@@ -73,6 +73,16 @@ func exactStatsLine(m ItemMetrics) string {
 	if len(qDef) > 0 {
 		fmt.Fprintf(&b, "20%% 品質換算防禦（Trade2 防具篩選預設已按滿品質計算）: %s\n", strings.Join(qDef, " / "))
 	}
+	if m.OverQuality {
+		b.WriteString("超品質裝備（品質 >20%，Patch 1.0 上限 50%）：目前面板已超過 20% 品質基準")
+		if m.PdpsAt0 != nil {
+			fmt.Fprintf(&b, "，0%% 品質基線物DPS約 %g", *m.PdpsAt0)
+		}
+		if m.ESAt0 != nil {
+			fmt.Fprintf(&b, "，0%% 基線能量護盾約 %g", *m.ESAt0)
+		}
+		b.WriteString("\n")
+	}
 	return b.String()
 }
 
@@ -187,6 +197,18 @@ func itemExtraContextLines(it ItemPayload) string {
 		if len(p) > 0 {
 			fmt.Fprintf(&b, "彙總 Pseudo 數值（不含符文）: %s\n", strings.Join(p, "、"))
 		}
+	}
+	if it.CanFracture {
+		fmt.Fprintf(&b, "破裂潛力: 具備（%d 條可破裂顯性詞綴，未汙染／未破裂／未聖化，若含 T1 核心詞綴有破裂賭胚價值）\n", it.FracturableModCount)
+	}
+	if it.UniqueRollPct != nil {
+		fmt.Fprintf(&b, "傳奇 Roll 完美度: %d%%（依 Ctrl+Alt+C 數值區間計算，對 Roll 敏感傳奇極關鍵）\n", *it.UniqueRollPct)
+	}
+	if it.WaystoneDeliriumPct != nil {
+		fmt.Fprintf(&b, "換界石譫妄塗層: %d%% 譫妄\n", *it.WaystoneDeliriumPct)
+	}
+	if len(it.WaystoneBrickMods) > 0 {
+		fmt.Fprintf(&b, "換界石高危毒詞（%d 條，大幅折損售價）: %s\n", len(it.WaystoneBrickMods), strings.Join(it.WaystoneBrickMods, "；"))
 	}
 	return b.String()
 }

@@ -66,7 +66,12 @@ type ItemMetrics struct {
 	DpsAt20    *float64 `json:"dpsAt20,omitempty"`
 	ArmourAt20 *float64 `json:"armourAt20,omitempty"`
 	EvasionAt20 *float64 `json:"evasionAt20,omitempty"`
-	ESAt20     *float64 `json:"esAt20,omitempty"`
+	ESAt20      *float64 `json:"esAt20,omitempty"`
+	PdpsAt0     *float64 `json:"pdpsAt0,omitempty"`
+	ArmourAt0   *float64 `json:"armourAt0,omitempty"`
+	EvasionAt0  *float64 `json:"evasionAt0,omitempty"`
+	ESAt0       *float64 `json:"esAt0,omitempty"`
+	OverQuality bool     `json:"overQuality,omitempty"`
 }
 
 type PseudoSummary struct {
@@ -124,7 +129,12 @@ type ItemPayload struct {
 	MapBonus           *int           `json:"mapBonus,omitempty"`
 	TabletUses         *int           `json:"tabletUses,omitempty"`
 	CharmSlots         *int           `json:"charmSlots,omitempty"`
-	Pseudo             *PseudoSummary `json:"pseudo,omitempty"`
+	Pseudo              *PseudoSummary `json:"pseudo,omitempty"`
+	FracturableModCount int            `json:"fracturableModCount,omitempty"`
+	CanFracture         bool           `json:"canFracture,omitempty"`
+	UniqueRollPct       *int           `json:"uniqueRollPct,omitempty"`
+	WaystoneDeliriumPct *int           `json:"waystoneDeliriumPct,omitempty"`
+	WaystoneBrickMods   []string       `json:"waystoneBrickMods,omitempty"`
 }
 
 type PropertyPayload struct {
@@ -145,12 +155,20 @@ type ModPayload struct {
 	AffixType string   `json:"affixType,omitempty"`
 	Tier      int      `json:"tier,omitempty"`
 	RollRange string   `json:"rollRange,omitempty"`
-	Tags      []string `json:"tags,omitempty"`
+	Tags           []string `json:"tags,omitempty"`
+	RollPerfection *int     `json:"rollPerfection,omitempty"`
+	OverMaxRoll    bool     `json:"overMaxRoll,omitempty"`
 }
 
 type StatsPayload struct {
 	Total               int                  `json:"total"`
 	PriceFixerSuspected bool                 `json:"priceFixerSuspected,omitempty"`
+	WeakLowOutlier      bool                 `json:"weakLowOutlier,omitempty"`
+	P10                 float64              `json:"p10,omitempty"`
+	P25                 float64              `json:"p25,omitempty"`
+	P75                 float64              `json:"p75,omitempty"`
+	StaleCount7d        int                  `json:"staleCount7d,omitempty"`
+	FreshCount24h       int                  `json:"freshCount24h,omitempty"`
 	Groups              []CurrencyGroupStats `json:"groups,omitempty"`
 }
 

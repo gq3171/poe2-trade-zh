@@ -39,6 +39,7 @@ func selectModsPrompt() string {
 		"技能等級或 exact 詞綴的 min 必須等於物品上的精確數值；一般數值詞綴的 min 約為該數值的 80%～90%。",
 		"只輸出純 JSON，包含 selectedMods 陣列（每項有 index 與 min）以及 reason。",
 		"若這件是明顯的垃圾裝（低階魔法／稀有，沒有任何值錢詞綴），另外輸出 vendorTrash: true；若有高階核心詞綴則 vendorTrash 為 false。",
+		"Patch 1.0 與破裂原則：法系武器（法杖／長杖／法器）的 +技能等級為前綴並與更多傷害前綴競爭；手套新增暴擊率、珠寶移除暴擊率；鞋子 35% 移速需 iLv 82；已破裂 T1 核心詞綴的高物等底材有獨立做裝價值，不可輕易標 vendorTrash。",
 	}, "\n")
 }
 

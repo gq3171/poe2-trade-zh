@@ -788,3 +788,132 @@ console.log('ALL PARSER TESTS PASSED');
   assert.equal(sFixer.weakLowOutlier, false);
   console.log('PASS v26_strength_aware_fixer');
 }
+
+
+// --- v2.6.1 Derived Metrics & Cross-Currency Market Microstructure tests ---
+{
+  // Cross-currency normalization + P10/P25/P50/P75 + 7d stale / 24h fresh
+  const freshIso = new Date(Date.now() - 3 * 3600 * 1000).toISOString();
+  const staleIso = new Date(Date.now() - 9 * 24 * 3600 * 1000).toISOString();
+  const midIso = new Date(Date.now() - 48 * 3600 * 1000).toISOString();
+  const listings = [
+    { listing: { price: { amount: 20, currency: 'chaos' }, indexed: freshIso } },
+    { listing: { price: { amount: 100, currency: 'exalted' }, indexed: freshIso } },
+    { listing: { price: { amount: 120, currency: 'exalted' }, indexed: midIso } },
+    { listing: { price: { amount: 0.75, currency: 'divine' }, indexed: staleIso } },
+    { listing: { price: { amount: 1, currency: 'divine' }, indexed: staleIso } },
+  ];
+  const s = P.summarize(listings, 5, { divineToExalted: 200, chaosToExalted: 4 });
+  assert.ok(s.unified, 'expected unified cross-currency group');
+  assert.equal(s.unified.count, 5);
+  assert.equal(s.unified.currency, 'exalted');
+  assert.equal(s.unified.lowest, 80);
+  assert.equal(s.unified.p10, 88);
+  assert.equal(s.unified.p25, 100);
+  assert.equal(s.unified.median, 120);
+  assert.equal(s.unified.p75, 150);
+  assert.equal(s.staleCount7d, 2);
+  assert.equal(s.freshCount24h, 2);
+  console.log('PASS v261_cross_currency_and_percentiles');
+}
+
+{
+  // Quality baseline with >20% over-quality + Fracturing potential (excluding desecrated)
+  const raw4Exp = [
+    '物品種類: 弓',
+    '稀有度: 稀有',
+    '超品質測試弓',
+    '雙弦弓',
+    '--------',
+    '品質: +25% (augmented)',
+    '物理傷害: 125-250 (augmented)',
+    '每秒攻擊次數: 1.60',
+    '--------',
+    '物品等級: 82',
+    '--------',
+    '+90 最大生命',
+    '+40% 火焰抗性',
+    '+35% 冰冷抗性',
+    '+30 力量',
+  ].join('\n');
+  const it = P.parsePoe2ItemText(raw4Exp);
+  assert.equal(it.overQuality, true);
+  assert.equal(it.pdps, 300);
+  assert.equal(it.pdpsAt0, 240);
+  assert.equal(it.fracturableModCount, 4);
+  assert.equal(it.canFracture, true);
+
+  // 3 explicit + 1 desecrated => only 3 fracturable => canFracture === false
+  const rawDesec = [
+    '物品種類: 弓',
+    '稀有度: 稀有',
+    '褻瀆弓',
+    '雙弦弓',
+    '--------',
+    '物品等級: 82',
+    '--------',
+    '+90 最大生命',
+    '+40% 火焰抗性',
+    '+35% 冰冷抗性',
+    '+30 力量 (desecrated)',
+  ].join('\n');
+  const itD = P.parsePoe2ItemText(rawDesec);
+  assert.equal(itD.desecrated, true);
+  assert.equal(itD.fracturableModCount, 3);
+  assert.equal(itD.canFracture, false);
+  console.log('PASS v261_over_quality_and_fracture_potential');
+}
+
+{
+  // Unique roll perfection % (including Sanctified/Vaal over-max roll)
+  const rawU = [
+    '物品種類: 項鍊',
+    '稀有度: 傳奇',
+    '均衡之符',
+    '星辰項鍊',
+    '--------',
+    '物品等級: 82',
+    '--------',
+    '+100(85-100) 全部能力值',
+    '-6(-10--6) 受到的物理傷害',
+  ].join('\n');
+  const u = P.parsePoe2ItemText(rawU);
+  assert.equal(u.uniqueRollPct, 100);
+  const rawOver = [
+    '物品種類: 項鍊',
+    '稀有度: 傳奇',
+    '均衡之符',
+    '星辰項鍊',
+    '--------',
+    '物品等級: 82',
+    '--------',
+    '+115(85-100) 全部能力值',
+    '--------',
+    '聖化的',
+  ].join('\n');
+  const uOver = P.parsePoe2ItemText(rawOver);
+  assert.equal(uOver.uniqueRollPct, 100);
+  assert.equal(uOver.mods[0].overMaxRoll, true);
+  console.log('PASS v261_unique_roll_perfection');
+}
+
+{
+  // Waystone Delirium % & brick/penalty mods
+  const rawWs = [
+    '物品種類: 換界石',
+    '稀有度: 稀有',
+    '死亡界域',
+    '換界石 (階級 15)',
+    '--------',
+    '換界石階級: 15',
+    '玩家在區域內處於 40% 譫妄狀態 (enchant)',
+    '--------',
+    '-12% 玩家最大元素抗性',
+    '怪物穿透 15% 元素抗性',
+    '玩家的生命和能量護盾恢復率降低 40%',
+  ].join('\n');
+  const ws = P.parsePoe2ItemText(rawWs);
+  assert.equal(ws.waystoneDeliriumPct, 40);
+  assert.ok(ws.waystoneBrickMods.length >= 2, 'brick mods: ' + JSON.stringify(ws.waystoneBrickMods));
+  console.log('PASS v261_waystone_delirium_and_bricks');
+}

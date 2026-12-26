@@ -33,10 +33,16 @@ type SearchStep struct {
 	Strategy            string           `json:"strategy"`
 	Total               int              `json:"total"`
 	Lowest              float64          `json:"lowest,omitempty"`
+	P10                 float64          `json:"p10,omitempty"`
+	P25                 float64          `json:"p25,omitempty"`
 	Median              float64          `json:"median,omitempty"`
+	P75                 float64          `json:"p75,omitempty"`
 	TrimmedMean         float64          `json:"trimmedMean,omitempty"`
 	Currency            string           `json:"currency,omitempty"`
 	PriceFixerSuspected bool             `json:"priceFixerSuspected,omitempty"`
+	WeakLowOutlier      bool             `json:"weakLowOutlier,omitempty"`
+	StaleCount7d        int              `json:"staleCount7d,omitempty"`
+	FreshCount24h       int              `json:"freshCount24h,omitempty"`
 	TradeURL            string           `json:"tradeUrl,omitempty"`
 	Error               string           `json:"error,omitempty"`
 	Listings            []ListingPayload `json:"listings,omitempty"`
@@ -112,8 +118,9 @@ type agentAction struct {
 }
 
 type currencyCacheEntry struct {
-	text string
-	at   time.Time
+	text  string
+	rates CurrencyRates
+	at    time.Time
 }
 
 var (
@@ -358,89 +365,13 @@ func toPayloads(rows []fetchedListing) []ListingPayload {
 }
 
 func summarizeFetched(rows []fetchedListing) (lowest, median, trimmed float64, currency string, fixer bool) {
-	groups := map[string][]fetchedListing{}
-	for _, r := range rows {
-		groups[r.Currency] = append(groups[r.Currency], r)
-	}
-	best := ""
-	for cur, items := range groups {
-		if best == "" || len(items) > len(groups[best]) {
-			best = cur
-		}
-	}
-	items := groups[best]
-	if len(items) == 0 {
-		return 0, 0, 0, "", false
-	}
-	sort.Slice(items, func(i, j int) bool { return items[i].Amount < items[j].Amount })
-	vals := make([]float64, len(items))
-	for i, it := range items {
-		vals[i] = it.Amount
-	}
-	lowest = vals[0]
-	median = medianFloat(vals)
-	trimmed = trimmedMeanFloat(vals)
-	if len(vals) >= 4 && median > 0 && vals[0] < median*0.55 {
-		// Strength-aware price-fixer check: do NOT flag if cheapest item is clearly weaker than median comps
-		powers := []float64{}
-		sockets := []float64{}
-		for _, it := range items {
-			p := it.DPS
-			if p <= 0 {
-				p = it.ES
-			}
-			if p <= 0 {
-				p = it.Evasion
-			}
-			if p <= 0 {
-				p = it.Armour
-			}
-			if p > 0 {
-				powers = append(powers, p)
-			}
-			if it.Sockets > 0 {
-				sockets = append(sockets, float64(it.Sockets))
-			}
-		}
-		cheapestPower := items[0].DPS
-		if cheapestPower <= 0 {
-			cheapestPower = items[0].ES
-		}
-		if cheapestPower <= 0 {
-			cheapestPower = items[0].Evasion
-		}
-		if cheapestPower <= 0 {
-			cheapestPower = items[0].Armour
-		}
-		weakerPower := len(powers) >= 3 && cheapestPower > 0 && cheapestPower < medianFloat(powers)*0.85
-		weakerSockets := len(sockets) >= 3 && items[0].Sockets > 0 && float64(items[0].Sockets) < medianFloat(sockets)
-		if !weakerPower && !weakerSockets {
-			fixer = true
-		}
-	}
-	return lowest, median, trimmed, currencyTW(best), fixer
+	d := summarizeFetchedWithRates(rows, CurrencyRates{})
+	return d.Lowest, d.Median, d.TrimmedMean, d.Currency, d.PriceFixerSuspected
 }
 
 // FetchCurrencyRates returns a cached Traditional Chinese exchange-rate sentence.
 func (c *Client) FetchCurrencyRates(ctx context.Context, searcher MarketSearcher, league string) string {
-	if searcher == nil || strings.TrimSpace(league) == "" {
-		return ""
-	}
-	currencyMu.Lock()
-	if ent, ok := currencyCache[league]; ok && time.Since(ent.at) < currencyTTL {
-		currencyMu.Unlock()
-		return ent.text
-	}
-	currencyMu.Unlock()
-
-	text := fetchDivineRate(ctx, searcher, league)
-	if text == "" {
-		return ""
-	}
-	currencyMu.Lock()
-	currencyCache[league] = currencyCacheEntry{text: text, at: time.Now()}
-	currencyMu.Unlock()
-	return text
+	return c.FetchCurrencyRatesStruct(ctx, searcher, league).Text
 }
 
 func fetchPairRate(ctx context.Context, searcher MarketSearcher, league, itemType, priceCurrency string) float64 {
@@ -767,7 +698,19 @@ func (c *Client) runMarketSearch(ctx context.Context, searcher MarketSearcher, l
 		rows = rows[:10]
 	}
 	step.Listings = toPayloads(rows)
-	step.Lowest, step.Median, step.TrimmedMean, step.Currency, step.PriceFixerSuspected = summarizeFetched(rows)
+	rates := c.FetchCurrencyRatesStruct(ctx, searcher, league)
+	dist := summarizeFetchedWithRates(rows, rates)
+	step.Lowest = dist.Lowest
+	step.P10 = dist.P10
+	step.P25 = dist.P25
+	step.Median = dist.Median
+	step.P75 = dist.P75
+	step.TrimmedMean = dist.TrimmedMean
+	step.Currency = dist.Currency
+	step.PriceFixerSuspected = dist.PriceFixerSuspected
+	step.WeakLowOutlier = dist.WeakLowOutlier
+	step.StaleCount7d = dist.StaleCount7d
+	step.FreshCount24h = dist.FreshCount24h
 	if step.Total == 0 {
 		step.Total = len(rows)
 	}
@@ -849,6 +792,9 @@ func agentSystemPrompt() string {
 		"賦予技能與 PoE2 特殊狀態：若有賦予技能（如法杖／長杖／盾牌），請評估技能本身與等級價值。若為破裂之物 (fractured)、聖化的 (sanctified)、雙重已汙染 (twiceCorrupted)、褻瀆 (desecrated)、突變 (mutated)、已複製 (mirrored) 或未鑑定 (unidentified)，務必納入估價並在 search_market 使用對應布林篩選。",
 		"寶石／換界石／碑牌／腰帶護符：技能寶石看 minGemLevel 與 minGemSockets（5 孔高溢價）；換界石看 minWaystoneTier、minMapPackSize、minMapIIR、minMapRareMonsters、minMapRevives、minMapBonus；碑牌看剩餘使用次數 (pseudo.pseudo_number_of_uses_remaining)；腰帶看護符欄位（3 欄極高溢價）。",
 		"Pseudo 彙總詞綴與市場過濾：單詞綴太窄時，search_market 可用 pseudoStats 傳入官方驗證 ID：pseudo.pseudo_total_elemental_resistance（總元抗）、pseudo.pseudo_total_resistance（總抗）、pseudo.pseudo_total_life（總生命）、pseudo.pseudo_total_attributes（總能力值）、pseudo.pseudo_number_of_empty_prefix_mods（空前綴）、pseudo.pseudo_number_of_empty_suffix_mods（空後綴）、pseudo.pseudo_number_of_uses_remaining（碑牌次數）。預設已開啟 collapse 合併同賣家刷屏，並可用 indexed（如 3days / 1week）過濾過期殭屍單。",
+		"市場微結構（分位數與過期單）：系統已跨通貨統一換算（神聖石／崇高石／混沌石）。估價時以 P10–P25 作為實際成交區間參考；上架超過 7 天仍未售出的掛單代表「價格天花板」而非成交價，切勿被高價殭屍單誤導。",
+		"破裂與傳奇 Roll：高物等基底只要帶有「已破裂的 T1 核心詞綴」，即便其餘詞綴全是垃圾也有獨立做裝底材價值；未破裂且具 4+ 條可破裂顯性詞綴（不含褻瀆）加 T1 核心詞綴具破裂潛力。Roll 敏感傳奇（均衡之符、獨創、朝氣之靈、時空之物等）務必看傳奇 Roll 完美度%；變體傳奇（信仰棱鏡、妄想症、從無到有、受控的蛻變、力抗黑暗、不敗亡者）務必按具體技能／天賦／半徑篩選；聖化與瓦爾重骰（0.78–1.22 倍）可讓數值突破正常上限。",
+		"Patch 1.0 關鍵門檻與機制：攻擊武器本地暴擊為百分比增加（T1 57–66%）乘算基礎暴擊；法系武器（法杖／長杖／法器）的 +技能等級已移至前綴（長杖全法術 +4／單系 +5、法杖 +3/+4、法器 +1）且與新增更多傷害前綴競爭；鞋子 35% 移速 T1 需 iLv 82（30% 僅需 65 且狂亂精髓可直出）；物理傷害% T1 需 iLv 82；胸甲精魂 T1 需 iLv 78、生命 T1 提至 +225–250；手套 1.0 新增暴擊率、珠寶移除暴擊率。項鍊塗油價值反映精煉情感成本，且已汙染／已複製／聖化項鍊無法重新塗油。聖物上限 2 詞（魔法），優先看榮譽抗性（75% 上限）、最大榮譽、聖物數量、商人額外選項。換界石須區分獎勵收益與譫妄／高危毒詞折損。",
 	}, "\n")
 }
 
@@ -896,8 +842,15 @@ func itemContextPrompt(req EvaluateRequest, rate string) string {
 	}
 	b.WriteString("詞綴（index 從 0 開始）：\n")
 	for i, mod := range req.Item.Mods {
-		fmt.Fprintf(&b, "[%d] statId=%s group=%s checked=%v exact=%v value=%s min=%s max=%s | %s\n",
-			i, mod.StatID, mod.Group, mod.Checked, mod.Exact, floatText(mod.Value), mod.Min, mod.Max, formatModForPrompt(mod))
+		rollNote := ""
+		if mod.RollPerfection != nil {
+			rollNote = fmt.Sprintf(" roll=%d%%", *mod.RollPerfection)
+			if mod.OverMaxRoll {
+				rollNote += "(超上限)"
+			}
+		}
+		fmt.Fprintf(&b, "[%d] statId=%s group=%s checked=%v exact=%v value=%s min=%s max=%s%s | %s\n",
+			i, mod.StatID, mod.Group, mod.Checked, mod.Exact, floatText(mod.Value), mod.Min, mod.Max, rollNote, formatModForPrompt(mod))
 	}
 	if len(req.Item.UnmappedMods) > 0 {
 		b.WriteString("未對應詞綴：\n")
@@ -946,10 +899,16 @@ func formatStepFeedback(step SearchStep) string {
 		fmt.Fprintf(&b, "錯誤：%s。", step.Error)
 	}
 	if step.Total > 0 {
-		fmt.Fprintf(&b, "最低 %g %s，中位數 %g %s，去極值均價 %g %s。", step.Lowest, step.Currency, step.Median, step.Currency, step.TrimmedMean, step.Currency)
+		fmt.Fprintf(&b, "統一換算分位數：最低 %g｜P10 %g｜P25 %g｜中位(P50) %g｜P75 %g %s（去極值均價 %g；P10–P25 接近實際成交價）。",
+			step.Lowest, step.P10, step.P25, step.Median, step.P75, step.Currency, step.TrimmedMean)
+		if step.StaleCount7d > 0 || step.FreshCount24h > 0 {
+			fmt.Fprintf(&b, "上架年齡：24h內 %d 筆｜≥7天過期單 %d 筆（≥7天未售出代表價格天花板，非成交價）。", step.FreshCount24h, step.StaleCount7d)
+		}
 	}
 	if step.PriceFixerSuspected {
 		b.WriteString("底部疑有壓價釣魚單。")
+	} else if step.WeakLowOutlier {
+		b.WriteString("最低價為數值／孔數明顯偏低的弱勢貨，非壓價假單。")
 	}
 	if step.TradeURL != "" {
 		fmt.Fprintf(&b, "市集連結：%s。", step.TradeURL)

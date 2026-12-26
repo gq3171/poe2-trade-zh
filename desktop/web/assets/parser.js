@@ -558,8 +558,16 @@
     if (block != null) res.block = block;
     if (spirit != null) res.spirit = spirit;
 
-    // 20%-quality normalized projections when quality < 20
+    // Quality baseline (0% baseline when quality > 0, 20% projection when quality < 20, Patch 1.0 cap = 50%)
     const q = res.quality != null ? res.quality : 0;
+    if (q > 0) {
+      const baseDiv = 1 + q / 100;
+      if (res.pdps != null && res.pdps > 0) res.pdpsAt0 = round1(res.pdps / baseDiv);
+      if (res.armour != null && res.armour > 0) res.armourAt0 = Math.round(res.armour / baseDiv);
+      if (res.evasion != null && res.evasion > 0) res.evasionAt0 = Math.round(res.evasion / baseDiv);
+      if (res.energyShield != null && res.energyShield > 0) res.esAt0 = Math.round(res.energyShield / baseDiv);
+    }
+    if (q > 20) res.overQuality = true;
     if (q >= 0 && q < 20) {
       const qFactor = 1.2 / (1 + q / 100);
       if (res.pdps != null && res.pdps > 0) {
@@ -605,6 +613,48 @@
       openPrefixes: res.openPrefixes,
       openSuffixes: res.openSuffixes,
     };
+
+    // Fracturing potential (explicit mods only, excluding desecrated/crafted/enchant/rune/implicit/fractured/skill)
+    let fracturable = 0;
+    const rollPcts = [];
+    const isWaystone = res.waystoneTier != null || /換界石|Waystone/i.test(res.itemClass || '');
+    const brickMods = [];
+    const BRICK_RE = /玩家最大.*抗性|maximum Player Resistances|恢復率降低|less Recovery Rate of Life and Energy Shield|怪物穿透|Monsters Penetrate|怪物.*暴擊|Monsters have.*Critical|無法偷取|Cannot Leech|無法回復|Cannot Regenerate/i;
+
+    for (const m of res.mods || []) {
+      const grp = String(m.group || 'explicit').toLowerCase();
+      const aff = String(m.affixType || '').toLowerCase();
+      const tg = String(m.tagGroup || '').toLowerCase();
+      const nonFrac = new Set(['desecrated', 'crafted', 'enchant', 'rune', 'implicit', 'fractured', 'skill']);
+      if (!nonFrac.has(grp) && !nonFrac.has(tg) && aff !== 'desecrated' && aff !== 'fractured') {
+        fracturable++;
+      }
+      if (m.rollRange && typeof m.value === 'number') {
+        const rm = /^\s*(-?\d+(?:\.\d+)?)\s*[-–—~]\s*(-?\d+(?:\.\d+)?)\s*$/.exec(String(m.rollRange));
+        if (rm) {
+          let lo = parseFloat(rm[1]);
+          let hi = parseFloat(rm[2]);
+          if (lo > hi) { const tmp = lo; lo = hi; hi = tmp; }
+          if (hi !== lo) {
+            const rawPct = (m.value - lo) / (hi - lo);
+            if (m.value > hi) m.overMaxRoll = true;
+            const pct = Math.max(0, Math.min(100, Math.round(rawPct * 100)));
+            m.rollPerfection = pct;
+            if (grp !== 'rune' && grp !== 'skill') rollPcts.push(pct);
+          }
+        }
+      }
+      if (isWaystone) {
+        const txt = m.twText || m.text || m.rawText || '';
+        if (BRICK_RE.test(txt)) brickMods.push(txt);
+      }
+    }
+    res.fracturableModCount = fracturable;
+    res.canFracture = res.rarity === 'Rare' && !res.corrupted && !res.mirrored && !res.sanctified && !res.fractured && fracturable >= 4;
+    if (res.rarity === 'Unique' && rollPcts.length > 0) {
+      res.uniqueRollPct = Math.round(rollPcts.reduce((a, b) => a + b, 0) / rollPcts.length);
+    }
+    if (brickMods.length > 0) res.waystoneBrickMods = brickMods;
   }
 
   function resolveGrantedSkill(line) {
@@ -655,6 +705,7 @@
       qualityType: '', grantedSkill: '', grantedSkillLevel: null, grantedSkillStatId: '',
       gemLevel: null, gemSockets: 0, waystoneTier: null, mapPackSize: null, mapIIR: null, mapRareMonsters: null, mapRevives: null, mapBonus: null,
       tabletUses: null, charmSlots: null, runeMods: [], socketedCount: 0, pseudo: null,
+      overQuality: false, fracturableModCount: 0, canFracture: false, uniqueRollPct: null, waystoneDeliriumPct: null, waystoneBrickMods: [],
       properties: [], mods: [], warnings: [], rawText: text,
       prefixCount: 0, suffixCount: 0, openPrefixes: null, openSuffixes: null, hasAffixInfo: false, sockets: 0, reqLevel: null,
     };
@@ -718,6 +769,8 @@
       if (m) res.mapRevives = parseInt(m[1], 10);
       m = /^(?:換界石掉落機率|Waystone Drop Chance)\s*[:：]\s*\+?(\d+)/i.exec(l);
       if (m) res.mapBonus = parseInt(m[1], 10);
+      const delM = /(\d+)%\s*(?:譫妄|Delirious)/i.exec(l) || /譫妄.*?(\d+)%/i.exec(l);
+      if (delM) res.waystoneDeliriumPct = parseInt(delM[1], 10);
       m = /^(?:剩餘(?:使用)?次數|Uses Remaining)\s*[:：]\s*(\d+)/i.exec(l) || /^(\d+)\s*次(?:剩餘)?使用(?:次數)?$/i.exec(l);
       if (m) res.tabletUses = parseInt(m[1], 10);
       m = /^(?:護符欄位|Charm Slots?)\s*[:：]\s*(\d+)/i.exec(l);
@@ -878,8 +931,8 @@
       if (m.group === 'rune' || m.tagGroup === 'rune') {
         res.runeMods.push(m.twText || m.text);
       }
-      if (m.group === 'fractured' || m.affixType === 'fractured') res.fractured = true;
-      if (m.group === 'desecrated' || m.affixType === 'desecrated') res.desecrated = true;
+      if (m.group === 'fractured' || m.tagGroup === 'fractured' || m.affixType === 'fractured') res.fractured = true;
+      if (m.group === 'desecrated' || m.tagGroup === 'desecrated' || m.affixType === 'desecrated') res.desecrated = true;
     }
     res.socketedCount = res.runeMods.length;
     if (res.sockets > 0 && res.socketedCount > res.sockets) res.socketedCount = res.sockets;
@@ -1078,83 +1131,182 @@
     return buckets.filter((b) => b.count > 0);
   }
 
-  function summarize(listings, total) {
+  function percentile(sorted, p) {
+    const n = sorted.length;
+    if (!n) return 0;
+    if (n === 1 || p <= 0) return Math.round(sorted[0] * 100) / 100;
+    if (p >= 1) return Math.round(sorted[n - 1] * 100) / 100;
+    const idx = p * (n - 1);
+    const lo = Math.floor(idx);
+    const hi = Math.ceil(idx);
+    if (lo === hi) return Math.round(sorted[lo] * 100) / 100;
+    const frac = idx - lo;
+    return Math.round((sorted[lo] + (sorted[hi] - sorted[lo]) * frac) * 100) / 100;
+  }
+
+  function normalizeRates(rates) {
+    if (!rates) return null;
+    let divEx = Number(rates.divineToExalted || 0);
+    let divCh = Number(rates.divineToChaos || 0);
+    let chEx = Number(rates.chaosToExalted || 0);
+    if (chEx <= 0 && divEx > 0 && divCh > 0) chEx = Math.round((divEx / divCh) * 100) / 100;
+    if (divEx <= 0 && divCh > 0 && chEx > 0) divEx = Math.round((divCh * chEx) * 100) / 100;
+    if (divEx <= 0 && chEx <= 0) return null;
+    return { divineToExalted: divEx, divineToChaos: divCh, chaosToExalted: chEx };
+  }
+
+  function toExalted(amount, cur, rates) {
+    if (!rates || !(amount > 0)) return null;
+    const c = String(cur || '').toLowerCase().trim();
+    if (c === 'exalted' || c === 'exalted orb') return amount;
+    if ((c === 'divine' || c === 'divine orb') && rates.divineToExalted > 0) return amount * rates.divineToExalted;
+    if ((c === 'chaos' || c === 'chaos orb') && rates.chaosToExalted > 0) return amount * rates.chaosToExalted;
+    return null;
+  }
+
+  function computeGroupStats(cur, name, items, divisor) {
+    items.sort((a, b) => a.amount - b.amount);
+    const div = divisor > 0 ? divisor : 1;
+    const arr = items.map((x) => Math.round((x.amount / div) * 100) / 100);
+    const lowest = arr[0];
+    const p10 = percentile(arr, 0.10);
+    const p25 = percentile(arr, 0.25);
+    const median = percentile(arr, 0.50);
+    const p75 = percentile(arr, 0.75);
+    let trimmedArr = arr;
+    if (arr.length >= 5) {
+      const cut = Math.max(1, Math.floor(arr.length * 0.1));
+      trimmedArr = arr.slice(cut, arr.length - cut);
+    }
+    const sum = trimmedArr.reduce((acc, v) => acc + v, 0);
+    const trimmedMean = Math.round((sum / Math.max(1, trimmedArr.length)) * 100) / 100;
+
+    let staleCount7d = 0;
+    let freshCount24h = 0;
+    for (const it of items) {
+      if (it.hasAge) {
+        if (it.ageHours >= 168) staleCount7d++;
+        if (it.ageHours < 24) freshCount24h++;
+      }
+    }
+
+    const powers = items.map((x) => x.power).filter((v) => v > 0).sort((a, b) => a - b);
+    const medianPower = powers.length >= 3 ? powers[Math.floor(powers.length / 2)] : 0;
+    const sockList = items.map((x) => x.sockets).filter((v) => v > 0).sort((a, b) => a - b);
+    const medianSockets = sockList.length >= 3 ? sockList[Math.floor(sockList.length / 2)] : 0;
+
+    let fixer = false;
+    let weakLow = false;
+    if (arr.length >= 4 && median > 0) {
+      const lowCount = Math.min(2, arr.length);
+      const lowItems = items.slice(0, lowCount);
+      const veryLow = lowItems.some((x) => (x.amount / div) < median * 0.55);
+      const oldLow = lowItems.some((x) => (x.amount / div) < median * 0.55 && x.ageHours >= 2);
+      const sharpGap = arr[0] < median * 0.55 && arr[Math.min(2, arr.length - 1)] >= median * 0.8;
+      if (veryLow && (oldLow || sharpGap)) {
+        const cheapest = items[0];
+        const weakerPower = medianPower > 0 && cheapest.power > 0 && cheapest.power < medianPower * 0.85;
+        const weakerSockets = medianSockets >= 2 && cheapest.sockets > 0 && cheapest.sockets < medianSockets;
+        if (weakerPower || weakerSockets) weakLow = true;
+        else fixer = true;
+      }
+    }
+
+    return {
+      currency: cur,
+      name,
+      count: arr.length,
+      lowest,
+      p10,
+      p25,
+      median,
+      p75,
+      trimmedMean,
+      staleCount7d,
+      freshCount24h,
+      buckets: buildBuckets(arr),
+      priceFixerSuspected: fixer,
+      weakLowOutlier: weakLow,
+    };
+  }
+
+  function summarize(listings, total, rawRates) {
+    const rates = normalizeRates(rawRates);
     const groups = new Map();
+    const convertible = [];
+    const distinctCurs = new Set();
     const now = Date.now();
     for (const r of listings) {
       const lst = r.listing || {};
       const p = lst.price;
       if (!p || p.amount == null) continue;
       const cur = p.currency || '?';
+      const amt = Number(p.amount);
+      if (!(amt > 0)) continue;
+      distinctCurs.add(cur.toLowerCase());
       if (!groups.has(cur)) groups.set(cur, []);
       let ageHours = 0;
+      let hasAge = false;
       if (lst.indexed) {
         const ts = Date.parse(lst.indexed);
-        if (!Number.isNaN(ts)) ageHours = Math.max(0, (now - ts) / 3600000);
+        if (!Number.isNaN(ts)) { ageHours = Math.max(0, (now - ts) / 3600000); hasAge = true; }
       }
       const it = r.item || {};
       const ext = it.extended || {};
       const power = Number(ext.dps || ext.es || ext.ev || ext.ar || 0);
       const sockets = Array.isArray(it.sockets) ? it.sockets.length : 0;
-      groups.get(cur).push({ amount: Number(p.amount), ageHours, power, sockets, corrupted: !!it.corrupted });
+      const entry = { amount: amt, ageHours, hasAge, power, sockets, corrupted: !!it.corrupted };
+      groups.get(cur).push(entry);
+      const exVal = toExalted(amt, cur, rates);
+      if (exVal != null) convertible.push(Object.assign({}, entry, { amount: exVal }));
     }
+
     const out = [];
     let priceFixerSuspected = false;
     let weakLowOutlier = false;
-    for (const [cur, items] of groups.entries()) {
-      items.sort((a, b) => a.amount - b.amount);
-      const arr = items.map((x) => x.amount);
-      const mid = Math.floor(arr.length / 2);
-      const median = arr.length % 2 ? arr[mid] : Math.round(((arr[mid - 1] + arr[mid]) / 2) * 100) / 100;
-      let trimmedArr = arr;
-      if (arr.length >= 5) {
-        const cut = Math.max(1, Math.floor(arr.length * 0.1));
-        trimmedArr = arr.slice(cut, arr.length - cut);
-      }
-      const sum = trimmedArr.reduce((acc, v) => acc + v, 0);
-      const trimmedMean = Math.round((sum / Math.max(1, trimmedArr.length)) * 100) / 100;
+    let unified = null;
 
-      const powers = items.map((x) => x.power).filter((v) => v > 0).sort((a, b) => a - b);
-      const medianPower = powers.length >= 3 ? powers[Math.floor(powers.length / 2)] : 0;
-      const sockList = items.map((x) => x.sockets).filter((v) => v > 0).sort((a, b) => a - b);
-      const medianSockets = sockList.length >= 3 ? sockList[Math.floor(sockList.length / 2)] : 0;
-
-      let fixer = false;
-      let weakLow = false;
-      if (arr.length >= 4 && median > 0) {
-        const lowCount = Math.min(2, arr.length);
-        const lowItems = items.slice(0, lowCount);
-        const veryLow = lowItems.some((x) => x.amount < median * 0.55);
-        const oldLow = lowItems.some((x) => x.amount < median * 0.55 && x.ageHours >= 2);
-        const sharpGap = arr[0] < median * 0.55 && arr[Math.min(2, arr.length - 1)] >= median * 0.8;
-        if (veryLow && (oldLow || sharpGap)) {
-          const cheapest = items[0];
-          const weakerPower = medianPower > 0 && cheapest.power > 0 && cheapest.power < medianPower * 0.85;
-          const weakerSockets = medianSockets >= 2 && cheapest.sockets > 0 && cheapest.sockets < medianSockets;
-          if (weakerPower || weakerSockets) {
-            weakLow = true;
-            weakLowOutlier = true;
-          } else {
-            fixer = true;
-            priceFixerSuspected = true;
-          }
-        }
-      }
-
-      out.push({
-        currency: cur,
-        name: currencyName(cur),
-        count: arr.length,
-        lowest: arr[0],
-        median,
-        trimmedMean,
-        buckets: buildBuckets(arr),
-        priceFixerSuspected: fixer,
-        weakLowOutlier: weakLow,
-      });
+    if (rates && convertible.length > 0 && distinctCurs.size > 1) {
+      convertible.sort((a, b) => a.amount - b.amount);
+      const medEx = percentile(convertible.map((x) => x.amount), 0.50);
+      const useDiv = rates.divineToExalted > 0 && medEx >= rates.divineToExalted;
+      unified = computeGroupStats(
+        useDiv ? 'divine' : 'exalted',
+        useDiv ? '神聖石' : '崇高石',
+        convertible,
+        useDiv ? rates.divineToExalted : 1,
+      );
+      unified.normalized = true;
+      if (unified.priceFixerSuspected) priceFixerSuspected = true;
+      if (unified.weakLowOutlier) weakLowOutlier = true;
+      out.push(unified);
     }
-    out.sort((a, b) => b.count - a.count);
-    return { total, groups: out, priceFixerSuspected, weakLowOutlier };
+
+    const rawGroups = [];
+    for (const [cur, items] of groups.entries()) {
+      const g = computeGroupStats(cur, currencyName(cur), items, 1);
+      if (!unified) {
+        if (g.priceFixerSuspected) priceFixerSuspected = true;
+        if (g.weakLowOutlier) weakLowOutlier = true;
+      }
+      rawGroups.push(g);
+    }
+    rawGroups.sort((a, b) => b.count - a.count);
+    for (const g of rawGroups) out.push(g);
+
+    const primary = out[0] || null;
+    return {
+      total,
+      groups: out,
+      unified,
+      priceFixerSuspected,
+      weakLowOutlier,
+      p10: primary ? primary.p10 : 0,
+      p25: primary ? primary.p25 : 0,
+      p75: primary ? primary.p75 : 0,
+      staleCount7d: primary ? primary.staleCount7d : 0,
+      freshCount24h: primary ? primary.freshCount24h : 0,
+    };
   }
 
   root.PoE2Parser = {

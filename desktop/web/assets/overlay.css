@@ -1336,3 +1336,8 @@ body { font-size: 15px; color: #f5f1e8; }
 .badge.state-map { background: rgba(251, 146, 60, 0.2); color: #fdba74; border-color: rgba(251, 146, 60, 0.45); }
 .badge.state-charm { background: rgba(74, 222, 128, 0.18); color: #86efac; border-color: rgba(74, 222, 128, 0.4); }
 .weak-low-banner { margin-top: 6px; padding: 6px 10px; border-radius: 6px; background: rgba(148, 163, 184, 0.12); border: 1px solid rgba(148, 163, 184, 0.28); color: #cbd5e1; font-size: 12.5px; }
+
+.badge.state-roll { background: rgba(245, 158, 11, 0.22); color: #fcd34d; border-color: rgba(245, 158, 11, 0.5); }
+.badge.state-brick { background: rgba(239, 68, 68, 0.22); color: #fca5a5; border-color: rgba(239, 68, 68, 0.5); }
+.weak-low-pill { padding: 2px 8px; border-radius: 999px; font-size: 12px; background: rgba(148, 163, 184, 0.14); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.3); }
+.market-micro-line { margin-top: 6px; padding: 5px 8px; border-radius: 6px; background: rgba(255, 255, 255, 0.04); color: #cbd5e1; font-size: 12.5px; line-height: 1.4; }

@@ -37,6 +37,7 @@
     cloudflareRequired: false,
     verifyReady: false,
     extensionConnected: false,
+    ratesByLeague: {},
     mode: 'direct',
     hotkey: 'Ctrl+3',
     opacity: 93,
@@ -506,7 +507,10 @@
       item.reqLevel != null ? h('span', { class: 'badge' }, '需 Lv ' + item.reqLevel) : null,
       item.gemLevel != null ? h('span', { class: 'badge state-gem' }, 'Lv ' + item.gemLevel) : null,
       item.gemSockets > 0 ? h('span', { class: 'badge socket-badge' + (item.gemSockets >= 4 ? ' socket-high' : '') }, item.gemSockets + ' 孔') : null,
+      item.uniqueRollPct != null ? h('span', { class: 'badge state-roll' }, 'Roll ' + item.uniqueRollPct + '%') : null,
       item.waystoneTier != null ? h('span', { class: 'badge state-map' }, 'T' + item.waystoneTier) : null,
+      item.waystoneDeliriumPct != null ? h('span', { class: 'badge state-map' }, '譫妄 ' + item.waystoneDeliriumPct + '%') : null,
+      item.waystoneBrickMods && item.waystoneBrickMods.length ? h('span', { class: 'badge state-brick' }, '毒詞 ' + item.waystoneBrickMods.length + ' 條') : null,
       item.tabletUses != null ? h('span', { class: 'badge state-map' }, '剩餘 ' + item.tabletUses + ' 次') : null,
       item.charmSlots != null ? h('span', { class: 'badge state-charm' }, item.charmSlots + ' 護符欄') : null,
       item.quality ? h('span', { class: 'badge' }, (item.qualityType ? ('+' + item.quality + '% ' + item.qualityType) : ('品質 +' + item.quality + '%'))) : null,
@@ -717,7 +721,7 @@
       const marketChildren = [
         h('div', { class: 'market-head' },
           h('div', { class: 'market-total' }, '共 ', h('b', {}, res.total.toLocaleString('zh-Hant')), ' 筆符合（樣本 ' + res.listings.length + ' 筆）'),
-          res.summary.priceFixerSuspected ? h('span', { class: 'fixer-badge' }, '⚠️ 底部疑有壓價釣魚單') : null,
+          res.summary.priceFixerSuspected ? h('span', { class: 'fixer-badge' }, '⚠️ 底部疑有壓價釣魚單') : (res.summary.weakLowOutlier ? h('span', { class: 'weak-low-pill' }, 'ℹ️ 低價為弱勢貨') : null),
           tradeUrl ? h('button', { class: 'chip-btn', type: 'button', onclick: () => openExternal(tradeUrl) }, '🌐 開啟市集') : null,
         ),
       ];
@@ -743,6 +747,18 @@
           ),
         );
 
+        if (primary.count >= 3) {
+          const microParts = [];
+          if (primary.p10 != null && primary.p25 != null) {
+            microParts.push('P10–P25 實際成交區間：' + fmtNum(primary.p10) + '–' + fmtNum(primary.p25) + ' ' + primary.name + (primary.normalized ? '（跨通貨統一換算）' : ''));
+          }
+          if (primary.staleCount7d > 0) {
+            microParts.push('≥7天未售出 ' + primary.staleCount7d + ' 筆（天花板參考）');
+          }
+          if (microParts.length) {
+            marketChildren.push(h('div', { class: 'market-micro-line' }, microParts.join(' · ')));
+          }
+        }
         if (primary.buckets && primary.buckets.length) {
           marketChildren.push(
             h('div', { class: 'hist-box' },
@@ -896,13 +912,25 @@
         }
       }
 
+      let rates = state.ratesByLeague[state.league] || null;
+      if (!rates) {
+        try {
+          const rResp = await fetch('/api/rates?league=' + encodeURIComponent(state.league));
+          const rJson = await rResp.json().catch(() => null);
+          if (rJson && rJson.ok) {
+            rates = rJson;
+            state.ratesByLeague[state.league] = rJson;
+          }
+        } catch (_) { /* ignore non-blocking rates failure */ }
+      }
+      if (seq !== state.reqSeq) return;
       state.busy = false;
       state.result = {
         total,
         queryId,
         league: state.league,
         listings,
-        summary: P.summarize(listings, total),
+        summary: P.summarize(listings, total, rates),
       };
       updateStatusDot();
       render();
@@ -959,6 +987,11 @@
     if (item.armourAt20 != null) out.armourAt20 = item.armourAt20;
     if (item.evasionAt20 != null) out.evasionAt20 = item.evasionAt20;
     if (item.esAt20 != null) out.esAt20 = item.esAt20;
+    if (item.pdpsAt0 != null) out.pdpsAt0 = item.pdpsAt0;
+    if (item.armourAt0 != null) out.armourAt0 = item.armourAt0;
+    if (item.evasionAt0 != null) out.evasionAt0 = item.evasionAt0;
+    if (item.esAt0 != null) out.esAt0 = item.esAt0;
+    if (item.overQuality) out.overQuality = true;
     return out;
   }
 
@@ -1074,6 +1107,11 @@
           tabletUses: item.tabletUses,
           charmSlots: item.charmSlots,
           pseudo: item.pseudo || null,
+          fracturableModCount: item.fracturableModCount || 0,
+          canFracture: !!item.canFracture,
+          uniqueRollPct: item.uniqueRollPct,
+          waystoneDeliriumPct: item.waystoneDeliriumPct,
+          waystoneBrickMods: item.waystoneBrickMods || [],
           properties: item.properties || [],
           metrics: buildItemMetrics(item),
           unmappedMods: (item.mods || []).filter((m) => !m.statId).map((m) => m.twText || m.text || m.rawText || ''),
@@ -1091,11 +1129,19 @@
             tier: m.tier != null ? m.tier : 0,
             rollRange: m.rollRange || '',
             tags: m.tags || [],
+            rollPerfection: m.rollPerfection != null ? m.rollPerfection : null,
+            overMaxRoll: !!m.overMaxRoll,
           })),
         },
         stats: {
           total: res.total || 0,
           priceFixerSuspected: !!(res.summary && res.summary.priceFixerSuspected),
+          weakLowOutlier: !!(res.summary && res.summary.weakLowOutlier),
+          p10: (res.summary && res.summary.p10) || 0,
+          p25: (res.summary && res.summary.p25) || 0,
+          p75: (res.summary && res.summary.p75) || 0,
+          staleCount7d: (res.summary && res.summary.staleCount7d) || 0,
+          freshCount24h: (res.summary && res.summary.freshCount24h) || 0,
           groups: ((res.summary && res.summary.groups) || []).map((g) => ({
             currency: g.currency,
             name: g.name,
@@ -1194,6 +1240,11 @@
           tabletUses: item.tabletUses,
           charmSlots: item.charmSlots,
           pseudo: item.pseudo || null,
+          fracturableModCount: item.fracturableModCount || 0,
+          canFracture: !!item.canFracture,
+          uniqueRollPct: item.uniqueRollPct,
+          waystoneDeliriumPct: item.waystoneDeliriumPct,
+          waystoneBrickMods: item.waystoneBrickMods || [],
         properties: item.properties || [],
         metrics: buildItemMetrics(item),
         mods: (item.mods || []).map((m, index) => ({

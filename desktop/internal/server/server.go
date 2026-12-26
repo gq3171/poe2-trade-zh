@@ -55,6 +55,7 @@ func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/status", s.handleStatus)
+	mux.HandleFunc("/api/rates", s.handleRates)
 	mux.HandleFunc("/api/config", s.handleConfig)
 	mux.HandleFunc("/api/window/opacity", s.handleWindowOpacity)
 	mux.HandleFunc("/api/window/", s.handleWindowAction)
@@ -406,7 +407,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"mode":               mode,
 		"extensionConnected": mode == "extension",
 		"verifyReady":        s.Client.HasBridge(),
-		"version":            "2.6.0",
+		"version":            "2.6.1",
 		"hotkey":             cfg.Hotkey,
 		"opacity":            cfg.Opacity,
 		"aiConfigured":       cfg.IsAIConfigured(),
@@ -534,4 +535,26 @@ func rewriteUnknownLeague(pathWithQuery string) string {
 	default:
 		return prefix + url.PathEscape("Conquerors of Wraeclast")
 	}
+}
+
+func (s *Server) handleRates(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	league := strings.TrimSpace(r.URL.Query().Get("league"))
+	if league == "" {
+		league = "Conquerors of Wraeclast"
+	}
+	rates := s.AIClient.FetchCurrencyRatesStruct(r.Context(), s, league)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":              rates.Text != "",
+		"league":          league,
+		"divineToExalted": rates.DivineToExalted,
+		"divineToChaos":   rates.DivineToChaos,
+		"chaosToExalted":  rates.ChaosToExalted,
+		"text":            rates.Text,
+	})
 }
