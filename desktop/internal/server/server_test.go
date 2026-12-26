@@ -39,7 +39,7 @@ func TestServerAssetsAndProxy(t *testing.T) {
 	}
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "PoE2 繁中裝備查價助手") {
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "流亡估價師") {
 		t.Fatalf("unexpected index.html response: status=%d", resp.StatusCode)
 	}
 

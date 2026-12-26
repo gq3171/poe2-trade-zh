@@ -108,7 +108,7 @@ func runDesktopApp() {
 	mutexHandle, ok := acquireSingleInstanceMutex("Local\\PoE2PriceCheckerDesktopMutex")
 	if !ok {
 		showInfoBox(
-			"PoE2 繁中裝備查價助手",
+			"流亡估價師",
 			"程式已在右下角系統托盤中運行。\n\n在《流亡黯道 2》（無邊框視窗模式）中把滑鼠移到裝備上按 Ctrl+3 即可查價。",
 		)
 		return
@@ -153,13 +153,13 @@ func runDesktopApp() {
 		srv.Logf = debugLog
 	}
 	if err != nil {
-		showInfoBox("PoE2 繁中裝備查價助手 - 啟動失敗", "無法啟動本機服務："+err.Error())
+		showInfoBox("流亡估價師 - 啟動失敗", "無法啟動本機服務："+err.Error())
 		return
 	}
 	defer srv.Close()
 
 	hInst, _, _ := procGetModuleHandleW.Call(0)
-	hIcon := createPoE2TrayIcon()
+	hIcon := loadEmbeddedAppIcon(32)
 	defer procDestroyIcon.Call(hIcon)
 
 	app := &desktopApp{
@@ -221,7 +221,7 @@ func runDesktopApp() {
 	})
 
 	if err := app.initOverlayWindow(); err != nil {
-		showInfoBox("PoE2 繁中裝備查價助手 - 啟動失敗", err.Error())
+		showInfoBox("流亡估價師 - 啟動失敗", err.Error())
 		return
 	}
 
@@ -293,7 +293,7 @@ func (a *desktopApp) initOverlayWindow() error {
 	hwnd, _, _ := procCreateWindowExW.Call(
 		wsExTopmost|wsExLayered|wsExToolWindow,
 		uintptr(unsafe.Pointer(className)),
-		uintptr(unsafe.Pointer(utf16Ptr("PoE2 繁中裝備查價助手"))),
+		uintptr(unsafe.Pointer(utf16Ptr("流亡估價師"))),
 		wsPopup|wsClipChildren,
 		uintptr(cx), uintptr(cy),
 		uintptr(fitW), uintptr(fitH),
@@ -786,7 +786,7 @@ func (a *desktopApp) openVerifyWindow() {
 		if !wv.Embed(a.verifyHwnd) {
 			debugLog("verify WebView2 Embed failed")
 			a.notifyVerifyResult(false, "驗證視窗的 WebView2 初始化失敗，詳見 debug.log")
-			showInfoBox("PoE2 繁中裝備查價助手", "無法初始化驗證視窗的 WebView2。\n請確認已安裝 Microsoft Edge WebView2 Runtime。\n日誌：%LOCALAPPDATA%\\PoE2PriceChecker\\debug.log")
+			showInfoBox("流亡估價師", "無法初始化驗證視窗的 WebView2。\n請確認已安裝 Microsoft Edge WebView2 Runtime。\n日誌：%LOCALAPPDATA%\\PoE2PriceChecker\\debug.log")
 			return
 		}
 		wv.Init(verifyBridgeInitScript)
@@ -928,8 +928,8 @@ func (a *desktopApp) addTrayIcon() {
 	nid.UCallbackMessage = wmAppTray
 	nid.HIcon = a.hIcon
 	nid.DwInfoFlags = niifInfo
-	copyUTF16(nid.SzTip[:], "PoE2 繁中裝備查價助手（遊戲內按 Ctrl+3）")
-	copyUTF16(nid.SzInfoTitle[:], "PoE2 繁中裝備查價助手已啟動")
+	copyUTF16(nid.SzTip[:], "流亡估價師（遊戲內按 Ctrl+3）")
+	copyUTF16(nid.SzInfoTitle[:], "流亡估價師已啟動")
 	copyUTF16(nid.SzInfo[:], "已駐留系統托盤。請於《流亡黯道 2》無邊框視窗模式中按 Ctrl+3 查價。")
 	procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&nid)))
 }
@@ -949,6 +949,8 @@ func (a *desktopApp) showTrayMenu() {
 	}
 	defer procDestroyMenu.Call(hMenu)
 
+	procAppendMenuW.Call(hMenu, mfString, 0, uintptr(unsafe.Pointer(utf16Ptr("流亡估價師 — PoE2 智能查價"))))
+	procAppendMenuW.Call(hMenu, mfSeparator, 0, 0)
 	procAppendMenuW.Call(hMenu, mfString, menuCheckClipboard, uintptr(unsafe.Pointer(utf16Ptr("立即用剪貼簿查價"))))
 	procAppendMenuW.Call(hMenu, mfString, menuOpenVerify, uintptr(unsafe.Pointer(utf16Ptr("驗證／登入國際服市集（解決 Cloudflare）"))))
 	procAppendMenuW.Call(hMenu, mfString, menuOpenTradeWeb, uintptr(unsafe.Pointer(utf16Ptr("打開國際服市集"))))

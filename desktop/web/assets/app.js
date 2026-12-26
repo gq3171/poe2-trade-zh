@@ -351,7 +351,7 @@
     if (state.error) nodes.push(h('div', { class: 'err-box' }, state.error));
     nodes.push(
       h('div', { class: 'item-card' },
-        h('div', { class: 'item-name', style: 'color:#ebd08c' }, 'PoE2 繁中裝備查價助手'),
+        h('div', { class: 'item-name', style: 'color:#ebd08c' }, '流亡估價師 — PoE2 智能查價'),
         h('div', { class: 'item-base' }, '系統托盤駐留中 · 支援繁體／簡體／英文裝備 · AI 最佳掛價分析'),
         h('div', { class: 'badge-row' },
           h('span', { class: 'badge prop' }, '熱鍵 ' + (state.hotkey || 'Ctrl+3')),

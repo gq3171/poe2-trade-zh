@@ -65,6 +65,7 @@ var (
 	procMessageBoxW                   = modUser32.NewProc("MessageBoxW")
 	procLoadCursorW                   = modUser32.NewProc("LoadCursorW")
 	procLoadIconW                     = modUser32.NewProc("LoadIconW")
+	procLoadImageW                    = modUser32.NewProc("LoadImageW")
 	procCreateIconIndirect            = modUser32.NewProc("CreateIconIndirect")
 	procDestroyIcon                   = modUser32.NewProc("DestroyIcon")
 	procGetDC                         = modUser32.NewProc("GetDC")

@@ -1308,3 +1308,9 @@ body { font-size: 15px; color: #f5f1e8; }
 .badge.socket-badge { color: #d7e3f4; border-color: #6d7f99; }
 .badge.socket-badge.socket-high { color: #f6c95e; border-color: #c9a24a; background: rgba(246, 201, 94, 0.12); }
 .socket-filter { white-space: nowrap; }
+.app-icon {
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+  flex: 0 0 auto;
+}

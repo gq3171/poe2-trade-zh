@@ -74,6 +74,6 @@ func (a *desktopApp) updateTrayTip() {
 	nid.HWnd = a.overlayHwnd
 	nid.UID = trayIconID
 	nid.UFlags = nifTip
-	copyUTF16(nid.SzTip[:], "PoE2 繁中裝備查價助手（遊戲內按 "+name+"）")
+	copyUTF16(nid.SzTip[:], "流亡估價師（遊戲內按 "+name+"）")
 	procShellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(&nid)))
 }

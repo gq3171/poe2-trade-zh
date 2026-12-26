@@ -1,4 +1,4 @@
-# PoE2 繁中裝備查價助手（Windows 獨立版）
+# 流亡估價師 — PoE2 智能查價（Windows 獨立版）
 
 純 Go（`CGO_ENABLED=0`）+ Windows 系統內建 WebView2 編譯的單檔 Windows x64 桌面查價工具，專為《流亡黯道 2》（Path of Exile 2 1.0 國際服）設計。
 

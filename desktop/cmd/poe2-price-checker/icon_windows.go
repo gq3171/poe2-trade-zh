@@ -132,3 +132,19 @@ func loadDefaultAppIcon() uintptr {
 	h, _, _ := procLoadIconW.Call(0, 32512) // IDI_APPLICATION
 	return h
 }
+
+const imageIcon = 1
+const lrDefaultColor = 0x0000
+
+func loadEmbeddedAppIcon(size int) uintptr {
+	hInst, _, _ := procGetModuleHandleW.Call(0)
+	// rsrc embeds the first icon group as resource ID 1.
+	h, _, _ := procLoadImageW.Call(hInst, 1, imageIcon, uintptr(size), uintptr(size), lrDefaultColor)
+	if h == 0 {
+		h, _, _ = procLoadIconW.Call(hInst, 1)
+	}
+	if h == 0 {
+		return createPoE2TrayIcon()
+	}
+	return h
+}
