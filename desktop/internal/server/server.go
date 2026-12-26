@@ -20,6 +20,8 @@ import (
 	"poe2-price-checker/web"
 )
 
+const leaguesCacheTTL = 30 * time.Minute
+
 // Server serves the embedded overlay UI and proxies /api/trade2/* and /api/ai/* requests locally.
 type Server struct {
 	Client   *trade.Client
@@ -37,6 +39,11 @@ type Server struct {
 	Logf      func(format string, args ...any)
 
 	autoExp *autoExpState
+
+	leaguesMu   sync.Mutex
+	leaguesBody []byte
+	leaguesCT   string
+	leaguesAt   time.Time
 }
 
 // Start binds an ephemeral localhost TCP port and starts serving in a background goroutine.
@@ -590,6 +597,26 @@ func (s *Server) handleTradeProxy(w http.ResponseWriter, r *http.Request) {
 
 	pathWithQuery = normalizeTradeLeaguePath(pathWithQuery)
 
+	// v2.8.2: serve the league list from an in-memory cache (30 min) so reopening or
+	// reloading the overlay does not re-hit GGG /api/trade2/data/leagues.
+	isLeagues := r.Method == http.MethodGet && strings.SplitN(pathWithQuery, "?", 2)[0] == "/api/trade2/data/leagues"
+	if isLeagues {
+		s.leaguesMu.Lock()
+		if len(s.leaguesBody) > 0 && time.Since(s.leaguesAt) < leaguesCacheTTL {
+			body, ct := s.leaguesBody, s.leaguesCT
+			s.leaguesMu.Unlock()
+			if ct == "" {
+				ct = "application/json; charset=utf-8"
+			}
+			w.Header().Set("Content-Type", ct)
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(body)
+			return
+		}
+		s.leaguesMu.Unlock()
+	}
+
 	if s.Client != nil {
 		done := s.Client.BeginForeground()
 		defer done()
@@ -598,6 +625,13 @@ func (s *Server) handleTradeProxy(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeJSONErr(w, http.StatusBadGateway, "無法連線至國際服市集："+err.Error(), false)
 		return
+	}
+	if isLeagues && resp != nil && resp.Status == http.StatusOK && len(resp.Body) > 0 && !resp.CloudflareRequired {
+		s.leaguesMu.Lock()
+		s.leaguesBody = append([]byte(nil), resp.Body...)
+		s.leaguesCT = resp.ContentType
+		s.leaguesAt = time.Now()
+		s.leaguesMu.Unlock()
 	}
 	if resp != nil && resp.Status >= 200 && resp.Status < 300 && strings.Contains(pathWithQuery, "/api/trade2/") {
 		// First successful Trade2 call: the market is reachable, so let the Agent

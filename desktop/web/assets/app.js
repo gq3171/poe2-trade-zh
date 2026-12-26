@@ -60,7 +60,7 @@
     aiError: null,
     settingsOpen: false,
     reqSeq: 0,
-    appVersion: '2.8.1',
+    appVersion: '2.8.2',
     fbVerdict: '',
     fbActualPrice: '',
     fbSaving: false,
@@ -996,7 +996,7 @@
 
       if (ids.length) {
         const FETCH_BATCH_SIZE = 10;
-        const wanted = ids.slice(0, 20);
+        const wanted = ids.slice(0, 10);
         for (let i = 0; i < wanted.length; i += FETCH_BATCH_SIZE) {
           const batch = wanted.slice(i, i + FETCH_BATCH_SIZE);
           try {

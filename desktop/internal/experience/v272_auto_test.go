@@ -6,6 +6,8 @@ import (
 
 	"os"
 	"poe2-price-checker/internal/ai"
+	"errors"
+	"poe2-price-checker/internal/meta"
 	"strings"
 	"testing"
 	"time"
@@ -47,6 +49,12 @@ func TestPruneStubLessonOnLoad(t *testing.T) {
 }
 
 func TestRefreshMarketZeroSamplesSavesNoStub(t *testing.T) {
+	SetMarketIntelSource(stubIntel{err: errOffline})
+	ai.SetEconomySource(stubEconomy{empty: true})
+	defer func() {
+		ai.SetEconomySource(stubEconomy{})
+		SetMarketIntelSource(stubIntel{items: []meta.UniqueQuote{{Category: "武器", Name: "X", DivineValue: 3}}})
+	}()
 	st := NewStore(t.TempDir())
 	league := "Conquerors of Wraeclast"
 	exp, err := RefreshMarket(context.Background(), st, nil, ai.Settings{}, false, &emptyMarket{}, league)
@@ -62,3 +70,5 @@ func TestRefreshMarketZeroSamplesSavesNoStub(t *testing.T) {
 		t.Fatal("empty scan must not be marked as a successful market refresh")
 	}
 }
+
+var errOffline = errors.New("offline")

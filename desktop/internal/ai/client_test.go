@@ -277,9 +277,9 @@ func TestCurrencyRateCache(t *testing.T) {
 	if first != second {
 		t.Fatalf("cache mismatch %q vs %q", first, second)
 	}
-	// First call queries Divine->Exalted and Divine->Chaos (2 Divine searches); second call hits cache (0 extra).
-	if market.divineCalls != 2 {
-		t.Fatalf("expected two divine searches (exalted + chaos) cached across both calls, got %d", market.divineCalls)
+	// v2.8.2: rates come from poe.ninja / poe2scout, never from GGG Trade2 searches.
+	if market.divineCalls != 0 {
+		t.Fatalf("expected 0 Trade2 divine searches for currency rates, got %d", market.divineCalls)
 	}
 }
 

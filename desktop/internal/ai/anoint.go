@@ -5,10 +5,8 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"strings"
 	"sync"
-	"time"
 )
 
 //go:embed anoint_recipes.json
@@ -53,15 +51,7 @@ var (
 	anointData anointFile
 	anointByName map[string][]anointRecipe
 
-	emotionPriceMu sync.Mutex
-	emotionPriceCache = map[string]emotionPriceEntry{}
 )
-
-type emotionPriceEntry struct {
-	exalted float64
-	ok      bool
-	at      time.Time
-}
 
 func loadAnointRecipes() {
 	anointOnce.Do(func() {
@@ -164,75 +154,31 @@ func formatAnointSummary(a AnointLookup) string {
 	return line
 }
 
-func (c *Client) emotionPriceExalted(ctx context.Context, searcher MarketSearcher, league, enName string, rates CurrencyRates) (float64, bool) {
-	if searcher == nil || enName == "" || league == "" {
+// emotionPriceExalted returns a Liquid Emotion price in Exalted from poe.ninja / poe2scout
+// (v2.8.2: never queries GGG Trade2, so anoint lookups cost zero Trade2 quota).
+func (c *Client) emotionPriceExalted(ctx context.Context, league, enName string) (float64, bool) {
+	if enName == "" || league == "" {
 		return 0, false
 	}
-	cacheKey := league + "|" + enName
-	emotionPriceMu.Lock()
-	if ent, ok := emotionPriceCache[cacheKey]; ok && time.Since(ent.at) < currencyTTL {
-		emotionPriceMu.Unlock()
-		return ent.exalted, ent.ok
-	}
-	emotionPriceMu.Unlock()
-
-	payload := map[string]any{
-		"query": map[string]any{
-			"status": map[string]any{"option": "online"},
-			"type":   enName,
-		},
-		"sort": map[string]any{"price": "asc"},
-	}
-	body, _ := json.Marshal(payload)
-	status, resp, err := searcher.TradeDo(ctx, "POST", "/api/trade2/search/poe2/"+url.PathEscape(league), body)
-	if err != nil || status < 200 || status >= 300 {
+	prices := EconomySource().EmotionPricesExalted(ctx, league)
+	if len(prices) == 0 {
 		return 0, false
 	}
-	var sr struct {
-		ID     string   `json:"id"`
-		Result []string `json:"result"`
-	}
-	if json.Unmarshal(resp, &sr) != nil || len(sr.Result) == 0 {
-		return 0, false
-	}
-	ids := sr.Result
-	if len(ids) > 10 {
-		ids = ids[:10]
-	}
-	path := "/api/trade2/fetch/" + strings.Join(ids, ",") + "?query=" + url.QueryEscape(sr.ID) + "&realm=poe2"
-	st, fb, err := searcher.TradeDo(ctx, "GET", path, nil)
-	if err != nil || st < 200 || st >= 300 {
-		return 0, false
-	}
-	rates = rates.normalizeMissing()
-	vals := []float64{}
-	for _, row := range parseFetchListings(fb) {
-		if ex, ok := ToExalted(row.Amount, row.Currency, rates); ok {
-			vals = append(vals, ex)
-		} else if row.Amount > 0 && (row.Currency == "exalted" || row.Currency == "") {
-			vals = append(vals, row.Amount)
-		}
-	}
-	if len(vals) == 0 {
-		return 0, false
-	}
-	med := medianFloat(vals)
-	emotionPriceMu.Lock()
-	emotionPriceCache[cacheKey] = emotionPriceEntry{exalted: med, ok: true, at: time.Now()}
-	emotionPriceMu.Unlock()
-	return med, true
+	v, ok := prices[strings.ToLower(strings.TrimSpace(enName))]
+	return v, ok && v > 0
 }
 
 // ResolveAnoint looks up the recipe and, when possible, prices the three emotions in Exalted.
 func (c *Client) ResolveAnoint(ctx context.Context, searcher MarketSearcher, league, notable string) AnointLookup {
 	out := LookupAnoint(notable)
-	if !out.OK || out.Ambiguous || len(out.EmotionEN) == 0 || searcher == nil {
+	if !out.OK || out.Ambiguous || len(out.EmotionEN) == 0 {
 		return out
 	}
+	_ = searcher
 	rates := c.FetchCurrencyRatesStruct(ctx, searcher, league)
 	total := 0.0
 	for _, en := range out.EmotionEN {
-		price, ok := c.emotionPriceExalted(ctx, searcher, league, en, rates)
+		price, ok := c.emotionPriceExalted(ctx, league, en)
 		if !ok {
 			return out
 		}

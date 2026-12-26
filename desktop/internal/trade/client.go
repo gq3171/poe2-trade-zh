@@ -22,7 +22,7 @@ const (
 	DefaultFgSpacing      = 1200 * time.Millisecond
 	DefaultBgSpacing      = 3500 * time.Millisecond
 	DefaultFgYieldWindow  = 30 * time.Second
-	DefaultMaxRetryAfter  = 5 * time.Second
+	DefaultMaxRetryAfter  = 6 * time.Second
 )
 
 // ErrBackgroundYielded is returned when a background Trade2 scan yields to foreground activity.
@@ -249,6 +249,8 @@ func (c *Client) Do(ctx context.Context, method, pathWithQuery string, body []by
 		}
 
 		// Automatic single backoff + retry on HTTP 429 for foreground calls.
+		// v2.8.2: only retry when the required cooldown is short (<= 6s); a longer
+		// penalty is surfaced immediately instead of retrying too early.
 		wait := retryWait
 		if wait <= 0 {
 			wait = parse429BodyWait(resp.Body)
@@ -261,7 +263,7 @@ func (c *Client) Do(ctx context.Context, method, pathWithQuery string, body []by
 			capWait = DefaultMaxRetryAfter
 		}
 		if wait > capWait {
-			wait = capWait
+			return resp, nil
 		}
 		c.setBlockedUntil(time.Now().Add(wait))
 		timer := time.NewTimer(wait)

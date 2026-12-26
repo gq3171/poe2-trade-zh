@@ -4,14 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"poe2-price-checker/internal/ai"
-	"poe2-price-checker/internal/trade"
+	"poe2-price-checker/internal/meta"
 )
 
 var (
@@ -19,125 +18,31 @@ var (
 	refreshInFlight = map[string]bool{}
 )
 
-type sampledListing struct {
-	Category string
-	BaseType string
-	Price    string
-	Ilvl     int
-	Mods     []string
+// MarketIntelSource supplies seasonal market intelligence from poe.ninja / poe2scout.
+// v2.8.2: the background market refresh never touches GGG Trade2.
+type MarketIntelSource interface {
+	MarketUniqueSnapshot(ctx context.Context, league string) ([]meta.UniqueQuote, error)
 }
 
-var marketSampleCategories = []struct {
-	Category string
-	Label    string
-}{
-	{Category: "weapon", Label: "高價武器"},
-	{Category: "armour.chest", Label: "高價胸甲"},
-	{Category: "armour.boots", Label: "高價靴子"},
-	{Category: "accessory.amulet", Label: "高價項鍊"},
+var (
+	marketIntelMu  sync.RWMutex
+	marketIntelSrc MarketIntelSource
+)
+
+func marketIntel() MarketIntelSource {
+	marketIntelMu.RLock()
+	defer marketIntelMu.RUnlock()
+	if marketIntelSrc == nil {
+		return meta.DefaultEconomy()
+	}
+	return marketIntelSrc
 }
 
-func sampleCategoryHighTier(ctx context.Context, searcher ai.MarketSearcher, league, category string) []sampledListing {
-	if searcher == nil {
-		return nil
-	}
-	catCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
-	defer cancel()
-
-	payload := map[string]any{
-		"query": map[string]any{
-			"status": map[string]any{"option": "online"},
-			"filters": map[string]any{
-				"type_filters": map[string]any{
-					"filters": map[string]any{
-						"category": map[string]any{"option": category},
-					},
-				},
-				"trade_filters": map[string]any{
-					"filters": map[string]any{
-						"collapse": map[string]any{"option": "true"},
-						"indexed":  map[string]any{"option": "3days"},
-						"price": map[string]any{
-							"min":    2,
-							"max":    150,
-							"option": "divine",
-						},
-					},
-				},
-			},
-		},
-		"sort": map[string]string{"price": "desc"},
-	}
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return nil
-	}
-	st, resp, err := searcher.TradeDo(trade.WithBackground(catCtx), "POST", "/api/trade2/search/poe2/"+url.PathEscape(league), body)
-	if err != nil || st < 200 || st >= 300 {
-		return nil
-	}
-	var sr struct {
-		ID     string   `json:"id"`
-		Result []string `json:"result"`
-	}
-	if json.Unmarshal(resp, &sr) != nil || len(sr.Result) == 0 {
-		return nil
-	}
-	ids := sr.Result
-	if len(ids) > 5 {
-		ids = ids[:5]
-	}
-	path := "/api/trade2/fetch/" + strings.Join(ids, ",") + "?query=" + url.QueryEscape(sr.ID) + "&realm=poe2"
-	fst, fb, err := searcher.TradeDo(trade.WithBackground(catCtx), "GET", path, nil)
-	if err != nil || fst < 200 || fst >= 300 {
-		return nil
-	}
-	var wrap struct {
-		Result []struct {
-			Listing struct {
-				Price *struct {
-					Amount   float64 `json:"amount"`
-					Currency string  `json:"currency"`
-				} `json:"price"`
-			} `json:"listing"`
-			Item struct {
-				TypeLine      string   `json:"typeLine"`
-				BaseType      string   `json:"baseType"`
-				Ilvl          int      `json:"ilvl"`
-				ExplicitMods  []string `json:"explicitMods"`
-				ImplicitMods  []string `json:"implicitMods"`
-				FracturedMods []string `json:"fracturedMods"`
-			} `json:"item"`
-		} `json:"result"`
-	}
-	if json.Unmarshal(fb, &wrap) != nil {
-		return nil
-	}
-	out := make([]sampledListing, 0, len(wrap.Result))
-	for _, r := range wrap.Result {
-		base := strings.TrimSpace(r.Item.BaseType)
-		if base == "" {
-			base = strings.TrimSpace(r.Item.TypeLine)
-		}
-		price := ""
-		if r.Listing.Price != nil && r.Listing.Price.Amount > 0 {
-			price = fmt.Sprintf("%g %s", r.Listing.Price.Amount, r.Listing.Price.Currency)
-		}
-		mods := make([]string, 0, 6)
-		mods = append(mods, r.Item.FracturedMods...)
-		mods = append(mods, r.Item.ExplicitMods...)
-		if len(mods) > 5 {
-			mods = mods[:5]
-		}
-		out = append(out, sampledListing{
-			Category: category,
-			BaseType: base,
-			Price:    price,
-			Ilvl:     r.Item.Ilvl,
-			Mods:     mods,
-		})
-	}
-	return out
+// SetMarketIntelSource overrides the market intelligence source (tests). nil restores default.
+func SetMarketIntelSource(src MarketIntelSource) {
+	marketIntelMu.Lock()
+	marketIntelSrc = src
+	marketIntelMu.Unlock()
 }
 
 func parseLessonsFromLLM(raw, defaultCat, source string, maxCount int) []Lesson {
@@ -225,7 +130,14 @@ func parseLessonsFromLLM(raw, defaultCat, source string, maxCount int) []Lesson 
 	return out
 }
 
-func deterministicMarketLessons(dateTag string, rates ai.CurrencyRates, trend string, samples []sampledListing) []Lesson {
+func uniqueLabel(u meta.UniqueQuote) string {
+	if u.BaseType != "" && !strings.EqualFold(u.BaseType, u.Name) {
+		return fmt.Sprintf("%s（%s·%s）", u.Name, u.Category, u.BaseType)
+	}
+	return fmt.Sprintf("%s（%s）", u.Name, u.Category)
+}
+
+func deterministicMarketLessons(dateTag string, rates ai.CurrencyRates, trend string, top, surging []meta.UniqueQuote) []Lesson {
 	now := time.Now()
 	out := []Lesson{}
 	if rates.DivineToExalted > 0 {
@@ -238,54 +150,30 @@ func deterministicMarketLessons(dateTag string, rates ai.CurrencyRates, trend st
 	if trend != "" {
 		out = append(out, Lesson{ID: newID("mkt"), Text: fmt.Sprintf("[%s] %s", dateTag, trend), Category: "通貨趨勢", UpdatedAt: now, Source: SourceMarketSnapshot})
 	}
-	byCat := map[string][]sampledListing{}
-	for _, s := range samples {
-		byCat[s.Category] = append(byCat[s.Category], s)
+	if len(top) > 0 {
+		parts := make([]string, 0, len(top))
+		for _, u := range top {
+			parts = append(parts, fmt.Sprintf("%s ≈ %g 神聖石", uniqueLabel(u), u.DivineValue))
+		}
+		out = append(out, Lesson{ID: newID("mkt"), Text: fmt.Sprintf("[%s] 高價暗金參考：%s", dateTag, strings.Join(parts, "、")), Category: "高價暗金", UpdatedAt: now, Source: SourceMarketSnapshot})
 	}
-	catLabels := map[string]string{
-		"weapon":           "武器",
-		"armour.chest":     "胸甲",
-		"armour.boots":     "靴子",
-		"accessory.amulet": "項鍊",
-	}
-	for _, cat := range []string{"weapon", "armour.chest", "armour.boots", "accessory.amulet"} {
-		list := byCat[cat]
-		if len(list) == 0 {
-			continue
+	if len(surging) > 0 {
+		parts := make([]string, 0, len(surging))
+		for _, u := range surging {
+			parts = append(parts, fmt.Sprintf("%s 7日 +%g%%（≈ %g 神聖石）", uniqueLabel(u), u.Change7dPct, u.DivineValue))
 		}
-		bases := []string{}
-		seen := map[string]bool{}
-		ilvlSum, ilvlCnt := 0, 0
-		for _, item := range list {
-			if item.BaseType != "" && !seen[item.BaseType] {
-				seen[item.BaseType] = true
-				bases = append(bases, item.BaseType)
-			}
-			if item.Ilvl > 0 {
-				ilvlSum += item.Ilvl
-				ilvlCnt++
-			}
-		}
-		if len(bases) > 3 {
-			bases = bases[:3]
-		}
-		avgIlvl := 0
-		if ilvlCnt > 0 {
-			avgIlvl = ilvlSum / ilvlCnt
-		}
-		txt := fmt.Sprintf("[%s] 近3日高價%s（≥2神聖石）常見基底：%s", dateTag, catLabels[cat], strings.Join(bases, "、"))
-		if avgIlvl > 0 {
-			txt += fmt.Sprintf("（均物等約 %d）", avgIlvl)
-		}
-		out = append(out, Lesson{ID: newID("mkt"), Text: txt, Category: catLabels[cat], UpdatedAt: now, Source: SourceMarketSnapshot})
+		out = append(out, Lesson{ID: newID("mkt"), Text: fmt.Sprintf("[%s] 近7日漲幅明顯的暗金：%s", dateTag, strings.Join(parts, "、")), Category: "行情異動", UpdatedAt: now, Source: SourceMarketSnapshot})
 	}
 	// v2.7.2: never persist a "no samples" placeholder lesson.
 	return out
 }
 
-// RefreshMarket collects live currency rates and recent high-tier Trade2 listings,
-// then distills concise league market lessons (using LLM if configured, else deterministic).
+// RefreshMarket collects live currency rates and unique-item market snapshots from
+// poe.ninja / poe2scout (v2.8.2: zero GGG Trade2 calls), then distills concise league
+// market lessons (using LLM if configured, else deterministic).
+// The searcher argument is kept for API compatibility and is intentionally never used.
 func RefreshMarket(ctx context.Context, store *Store, aiClient *ai.Client, aiSettings ai.Settings, aiConfigured bool, searcher ai.MarketSearcher, league string) (*LeagueExperience, error) {
+	_ = searcher
 	if store == nil {
 		return nil, fmt.Errorf("experience store unavailable")
 	}
@@ -305,9 +193,9 @@ func RefreshMarket(ctx context.Context, store *Store, aiClient *ai.Client, aiSet
 	}()
 
 	var rates ai.CurrencyRates
-	if aiClient != nil && searcher != nil {
+	if aiClient != nil {
 		rateCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-		rates = aiClient.FetchCurrencyRatesStruct(rateCtx, searcher, league)
+		rates = aiClient.FetchCurrencyRatesStruct(rateCtx, nil, league)
 		cancel()
 		if rates.DivineToExalted > 0 || rates.DivineToChaos > 0 || rates.ChaosToExalted > 0 {
 			_, _ = store.AppendCurrencyPoint(league, CurrencyPoint{
@@ -319,23 +207,19 @@ func RefreshMarket(ctx context.Context, store *Store, aiClient *ai.Client, aiSet
 		}
 	}
 
-	var samples []sampledListing
-	if searcher != nil {
-		for _, c := range marketSampleCategories {
-			if ctx.Err() != nil {
-				break
-			}
-			got := sampleCategoryHighTier(ctx, searcher, league, c.Category)
-			samples = append(samples, got...)
-		}
-	}
+	var uniques []meta.UniqueQuote
+	snapCtx, snapCancel := context.WithTimeout(ctx, 15*time.Second)
+	uniques, _ = marketIntel().MarketUniqueSnapshot(snapCtx, league)
+	snapCancel()
+	top := meta.TopValued(uniques, 8)
+	surging := meta.TopSurging(uniques, 8, 0.5)
 
 	curExp, _ := store.Load(league)
 	trend := CurrencyTrendText(curExp)
 	dateTag := time.Now().Format("01/02")
 
 	var lessons []Lesson
-	if aiConfigured && aiClient != nil && (rates.DivineToExalted > 0 || len(samples) > 0) {
+	if aiConfigured && aiClient != nil && (rates.DivineToExalted > 0 || len(uniques) > 0) {
 		var snap strings.Builder
 		fmt.Fprintf(&snap, "賽季：%s（日期：%s）\n", league, dateTag)
 		if rates.Text != "" {
@@ -344,13 +228,19 @@ func RefreshMarket(ctx context.Context, store *Store, aiClient *ai.Client, aiSet
 		if trend != "" {
 			snap.WriteString(trend + "\n")
 		}
-		if len(samples) > 0 {
-			snap.WriteString("近期（3天內）高價直購／線上掛單樣本：\n")
-			for _, s := range samples {
-				fmt.Fprintf(&snap, "- [%s] %s (iLv %d) %s｜%s\n", s.Category, s.BaseType, s.Ilvl, s.Price, strings.Join(s.Mods, "；"))
+		if len(top) > 0 {
+			snap.WriteString("當前高價暗金（poe.ninja，價格單位：神聖石）：\n")
+			for _, u := range top {
+				fmt.Fprintf(&snap, "- [%s] %s / %s ≈ %g 神聖石｜7日 %+g%%｜%s\n", u.Category, u.Name, u.BaseType, u.DivineValue, u.Change7dPct, strings.Join(u.Mods, "；"))
 			}
 		}
-		sysPrompt := "你是《流亡黯道 2》(PoE2) 1.0 國際服市場分析師。請根據提供的真實賽季匯率與近期高價掛單樣本，提煉 8～12 條精簡的繁體中文「本週賽季市場經驗」。每條 15～45 字，標註日期 [" + dateTag + "]，聚焦：通貨趨勢、高價熱門基底與物等、真正帶動溢價的詞綴組合。嚴禁捏造樣本中沒有的具體數字。只輸出 JSON 陣列，每項格式 {\"category\":\"分類\",\"text\":\"經驗文字\"}。"
+		if len(surging) > 0 {
+			snap.WriteString("近 7 日漲幅明顯的暗金：\n")
+			for _, u := range surging {
+				fmt.Fprintf(&snap, "- [%s] %s / %s ≈ %g 神聖石｜7日 +%g%%｜%s\n", u.Category, u.Name, u.BaseType, u.DivineValue, u.Change7dPct, strings.Join(u.Mods, "；"))
+			}
+		}
+		sysPrompt := fmt.Sprintf("你是《流亡黯道 2》(PoE2) 1.0 國際服市場分析師。請根據提供的真實賽季匯率與 poe.ninja 暗金行情快照，提煉 8～12 條精簡的繁體中文「本週賽季市場經驗」。每條 15～45 字，標註日期 [%s]，聚焦：通貨趨勢、當前高價與近期暴漲的暗金及其可能帶動的流派需求。嚴禁捏造樣本中沒有的具體數字。只輸出 JSON 陣列，每項格式 {category,text}。", dateTag)
 		llmCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 		raw, err := aiClient.CompleteText(llmCtx, aiSettings, sysPrompt, snap.String(), 1100)
 		cancel()
@@ -367,14 +257,16 @@ func RefreshMarket(ctx context.Context, store *Store, aiClient *ai.Client, aiSet
 	}
 	lessons = filtered
 
-	if len(samples) == 0 {
-		// No real high-value samples (Trade2 unreachable, bridge not connected yet, or
-		// nothing matched). Keep existing lessons untouched, never store a stub, and do
-		// not mark the scan successful so the background agent retries later.
+	if len(uniques) == 0 && rates.DivineToExalted <= 0 {
+		// External economy sources unreachable. Keep existing lessons untouched, never store
+		// a stub, and do not mark the scan successful so the background agent retries later.
 		return store.Load(league)
 	}
 	if len(lessons) == 0 {
-		lessons = deterministicMarketLessons(dateTag, rates, trend, samples)
+		lessons = deterministicMarketLessons(dateTag, rates, trend, top, surging)
+	}
+	if len(lessons) == 0 {
+		return store.Load(league)
 	}
 	return store.ReplaceLessonsBySource(league, SourceMarketSnapshot, lessons, true, false)
 }

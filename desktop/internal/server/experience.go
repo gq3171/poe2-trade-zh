@@ -12,6 +12,8 @@ import (
 )
 
 func (s *Server) expStore() *experience.Store {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.ExpStore != nil {
 		return s.ExpStore
 	}
@@ -30,9 +32,7 @@ func (s *Server) handleExperience(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		s.rememberLeague(league)
-		if s.tradeReachable() {
-			s.maybeAutoRefreshExperience(league)
-		}
+		s.maybeAutoRefreshExperience(league)
 		exp, err := store.Load(league)
 		if err != nil {
 			writeJSONErr(w, http.StatusInternalServerError, "無法讀取市場經驗", false)

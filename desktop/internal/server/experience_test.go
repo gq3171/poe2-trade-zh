@@ -17,7 +17,9 @@ func TestExperienceEndpoints(t *testing.T) {
 		t.Fatalf("Start failed: %v", err)
 	}
 	defer srv.Close()
+	srv.mu.Lock()
 	srv.ExpStore = experience.NewStore(t.TempDir())
+	srv.mu.Unlock()
 
 	league := "Conquerors of Wraeclast"
 

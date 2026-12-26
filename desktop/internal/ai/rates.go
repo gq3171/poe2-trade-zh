@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"poe2-price-checker/internal/meta"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -277,28 +279,48 @@ func itemPower(it fetchedListing) float64 {
 	return it.Armour
 }
 
-// FetchCurrencyRatesStruct returns cached structured live exchange rates for a league.
+// FetchCurrencyRatesStruct returns live exchange rates for a league from poe.ninja
+// (fallback poe2scout), cached in memory for 15 minutes. v2.8.2: it never calls GGG Trade2,
+// so currency conversion no longer consumes the shared Trade2 rate-limit bucket.
+// The searcher argument is kept for API compatibility and is intentionally unused.
 func (c *Client) FetchCurrencyRatesStruct(ctx context.Context, searcher MarketSearcher, league string) CurrencyRates {
-	if searcher == nil || strings.TrimSpace(league) == "" {
+	_ = searcher
+	league = strings.TrimSpace(league)
+	if league == "" {
 		return CurrencyRates{}
 	}
-	currencyMu.Lock()
-	if ent, ok := currencyCache[league]; ok && time.Since(ent.at) < currencyTTL {
-		currencyMu.Unlock()
-		return ent.rates
-	}
-	currencyMu.Unlock()
-
-	rates := CurrencyRates{
-		DivineToExalted: fetchPairRate(ctx, searcher, league, "Divine Orb", "exalted"),
-		DivineToChaos:   fetchPairRate(ctx, searcher, league, "Divine Orb", "chaos"),
-		ChaosToExalted:  fetchPairRate(ctx, searcher, league, "Chaos Orb", "exalted"),
+	q := EconomySource().LeagueCurrencyRates(ctx, league)
+	return CurrencyRates{
+		DivineToExalted: q.DivineToExalted,
+		DivineToChaos:   q.DivineToChaos,
+		ChaosToExalted:  q.ChaosToExalted,
 	}.normalizeMissing()
-	if rates.Text == "" {
-		return CurrencyRates{}
+}
+
+// EconomyProvider supplies league economy data from poe.ninja / poe2scout (never GGG Trade2).
+type EconomyProvider interface {
+	LeagueCurrencyRates(ctx context.Context, league string) meta.CurrencyQuote
+	EmotionPricesExalted(ctx context.Context, league string) map[string]float64
+}
+
+var (
+	economySourceMu sync.RWMutex
+	economySource   EconomyProvider
+)
+
+// EconomySource returns the configured economy provider (default: meta.DefaultEconomy()).
+func EconomySource() EconomyProvider {
+	economySourceMu.RLock()
+	defer economySourceMu.RUnlock()
+	if economySource == nil {
+		return meta.DefaultEconomy()
 	}
-	currencyMu.Lock()
-	currencyCache[league] = currencyCacheEntry{text: rates.Text, rates: rates, at: time.Now()}
-	currencyMu.Unlock()
-	return rates
+	return economySource
+}
+
+// SetEconomySource overrides the economy provider (used by tests). Passing nil restores the default.
+func SetEconomySource(p EconomyProvider) {
+	economySourceMu.Lock()
+	economySource = p
+	economySourceMu.Unlock()
 }

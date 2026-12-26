@@ -131,8 +131,10 @@ func leagueFromTradePath(p string) string {
 }
 
 // maybeAutoRefreshExperience schedules a non-blocking background market scan when
-// the league is stale (>48h since last success) and Trade2 is reachable. Failed
-// attempts are retried at most once every 10 minutes.
+// the league is stale (>48h since last success). v2.8.2: the scan reads poe.ninja /
+// poe2scout only (zero GGG Trade2 quota), so it neither waits for the extension bridge
+// nor competes with foreground price checks. Failed attempts are retried at most once
+// every 10 minutes.
 func (s *Server) maybeAutoRefreshExperience(league string) {
 	league = strings.TrimSpace(league)
 	if league == "" {
@@ -141,12 +143,6 @@ func (s *Server) maybeAutoRefreshExperience(league string) {
 	s.rememberLeague(league)
 	store := s.expStore()
 	if !store.NeedsMarketRefresh(league, experience.DefaultRefreshMaxAge) {
-		return
-	}
-	if !s.tradeReachable() {
-		return
-	}
-	if s.Client != nil && s.Client.IsForegroundBusy() {
 		return
 	}
 	st := s.autoState()
@@ -191,14 +187,13 @@ func (s *Server) startExperienceAutoWatch() {
 		go func() {
 			t := time.NewTicker(autoWatchInterval)
 			defer t.Stop()
+			s.maybeAutoRefreshExperience(s.currentLeague())
 			for {
 				select {
 				case <-st.stop:
 					return
 				case <-t.C:
-					if s.tradeReachable() {
-						s.maybeAutoRefreshExperience(s.currentLeague())
-					}
+					s.maybeAutoRefreshExperience(s.currentLeague())
 				}
 			}
 		}()

@@ -9,7 +9,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"poe2-price-checker/internal/meta"
@@ -21,8 +20,7 @@ var RoundDelay = 450 * time.Millisecond
 const (
 	MaxSearchRounds = 4
 	AgentTimeout    = 75 * time.Second
-	currencyTTL     = 10 * time.Minute
-)
+	)
 
 // MarketSearcher executes Trade2 calls through the same transport as the overlay.
 type MarketSearcher interface {
@@ -144,17 +142,6 @@ type agentAction struct {
 	Reason            string          `json:"reason,omitempty"`
 	MetaSpike         *MetaSpikeInfo  `json:"metaSpike,omitempty"`
 }
-
-type currencyCacheEntry struct {
-	text  string
-	rates CurrencyRates
-	at    time.Time
-}
-
-var (
-	currencyMu    sync.Mutex
-	currencyCache = map[string]currencyCacheEntry{}
-)
 
 var knownCategories = map[string]bool{
 	"weapon": true, "weapon.onemelee": true, "weapon.unarmed": true, "weapon.claw": true,
@@ -400,75 +387,6 @@ func summarizeFetched(rows []fetchedListing) (lowest, median, trimmed float64, c
 // FetchCurrencyRates returns a cached Traditional Chinese exchange-rate sentence.
 func (c *Client) FetchCurrencyRates(ctx context.Context, searcher MarketSearcher, league string) string {
 	return c.FetchCurrencyRatesStruct(ctx, searcher, league).Text
-}
-
-func fetchPairRate(ctx context.Context, searcher MarketSearcher, league, itemType, priceCurrency string) float64 {
-	payload := map[string]any{
-		"query": map[string]any{
-			"status": map[string]any{"option": "online"},
-			"type":   itemType,
-			"filters": map[string]any{
-				"trade_filters": map[string]any{
-					"filters": map[string]any{
-						"price": map[string]any{"option": priceCurrency},
-					},
-				},
-			},
-		},
-		"sort": map[string]any{"price": "asc"},
-	}
-	body, _ := json.Marshal(payload)
-	status, resp, err := searcher.TradeDo(ctx, "POST", "/api/trade2/search/poe2/"+url.PathEscape(league), body)
-	if err != nil || status < 200 || status >= 300 {
-		return 0
-	}
-	var sr struct {
-		ID     string   `json:"id"`
-		Result []string `json:"result"`
-	}
-	if json.Unmarshal(resp, &sr) != nil || len(sr.Result) == 0 {
-		return 0
-	}
-	ids := sr.Result
-	if len(ids) > 10 {
-		ids = ids[:10]
-	}
-	path := "/api/trade2/fetch/" + strings.Join(ids, ",") + "?query=" + url.QueryEscape(sr.ID) + "&realm=poe2"
-	st, fb, err := searcher.TradeDo(ctx, "GET", path, nil)
-	if err != nil || st < 200 || st >= 300 {
-		return 0
-	}
-	rows := parseFetchListings(fb)
-	vals := []float64{}
-	for _, r := range rows {
-		if r.Amount > 0 && (r.Currency == priceCurrency || r.Currency == "") {
-			vals = append(vals, r.Amount)
-		}
-	}
-	if len(vals) == 0 {
-		return 0
-	}
-	return medianFloat(vals)
-}
-
-func fetchDivineRate(ctx context.Context, searcher MarketSearcher, league string) string {
-	divEx := fetchPairRate(ctx, searcher, league, "Divine Orb", "exalted")
-	divChaos := fetchPairRate(ctx, searcher, league, "Divine Orb", "chaos")
-	chaosEx := fetchPairRate(ctx, searcher, league, "Chaos Orb", "exalted")
-	parts := []string{}
-	if divEx > 0 {
-		parts = append(parts, fmt.Sprintf("1 神聖石 ≈ %g 崇高石", divEx))
-	}
-	if divChaos > 0 {
-		parts = append(parts, fmt.Sprintf("1 神聖石 ≈ %g 混沌石", divChaos))
-	}
-	if chaosEx > 0 {
-		parts = append(parts, fmt.Sprintf("1 混沌石 ≈ %g 崇高石", chaosEx))
-	}
-	if len(parts) == 0 {
-		return ""
-	}
-	return "當前賽季即時匯率：" + strings.Join(parts, " ｜ ")
 }
 
 func validStatus(s string) string {
