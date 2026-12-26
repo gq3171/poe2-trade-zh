@@ -57,6 +57,9 @@ func selectModsUserPrompt(req SelectModsRequest) string {
 	if line := affixSummaryLine(it); line != "" {
 		b.WriteString(line)
 	}
+	if line := socketSummaryLine(it); line != "" {
+		b.WriteString(line)
+	}
 	b.WriteString("\n詞綴：\n")
 	for i, mod := range it.Mods {
 		fmt.Fprintf(&b, "[%d] [%s] %s value=%s exact=%v\n", i, mod.Group, formatModForPrompt(mod), floatText(mod.Value), mod.Exact)

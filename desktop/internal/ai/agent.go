@@ -64,6 +64,7 @@ type agentAction struct {
 	MinEvasion        float64         `json:"minEvasion"`
 	MinEs             float64         `json:"minEs"`
 	MinIlvl           float64         `json:"minIlvl"`
+	MinSockets        int             `json:"minSockets"`
 	QuickSell         string          `json:"quickSell"`
 	Recommended       string          `json:"recommended"`
 	HighBall          string          `json:"highBall"`
@@ -470,6 +471,9 @@ func buildAgentQuery(req EvaluateRequest, act agentAction) ([]byte, error) {
 	if act.MinEs > 0 {
 		eq["es"] = map[string]any{"min": act.MinEs}
 	}
+	if act.MinSockets > 0 {
+		eq["rune_sockets"] = map[string]any{"min": act.MinSockets}
+	}
 	if len(eq) > 0 {
 		qfilters["equipment_filters"] = map[string]any{"filters": eq}
 	}
@@ -587,7 +591,8 @@ func agentSystemPrompt() string {
 		"你是《流亡黯道 2》(Path of Exile 2) 國際服 1.0 的自主估價 Agent。你必須根據真實市集掛單報價，禁止憑空捏造價格。",
 		"詞綴階級：在 PoE2 中 T1 是最高／最好的階級（數字越小越好）。T1–T2 是高價值頂階，T5 以上是低階填充。估價與 vendorTrash 判斷要考慮詞綴階級，以及稀有裝備的空前綴／空後綴工藝空間，並在繁體中文理由中簡短點出關鍵階級。",
 		"每一輪你只能輸出一個純 JSON 物件，action 只能是 search_market 或 final_verdict。",
-		"search_market 必須包含 strategy、mods（使用詞綴 index）、includeBaseType、useCategory、status、corrupted，以及可選的 minTotalDps、minPdps、minEdps、minArmour、minEvasion、minEs、minIlvl。",
+		"search_market 必須包含 strategy、mods（使用詞綴 index）、includeBaseType、useCategory、status、corrupted，以及可選的 minTotalDps、minPdps、minEdps、minArmour、minEvasion、minEs、minIlvl、minSockets。",
+		"符文插槽：在 PoE2 中，額外符文插槽會明顯提高價值，尤其是瓦爾汙染多出的 1 孔，例如 3 孔胸甲或雙手武器，以及 2 孔頭盔、手套、靴子。當插槽數會實質影響價格時，search_market 應加上 minSockets。",
 		"mods.index 必須是裝備詞綴清單中的編號，禁止自行編造 statId。",
 		"final_verdict 必須包含 quickSell、recommended、highBall、confidence、priceFixerWarning、summary。",
 		"估價原則：",
@@ -634,6 +639,9 @@ func itemContextPrompt(req EvaluateRequest, rate string) string {
 		b.WriteString("\n")
 	}
 	if line := affixSummaryLine(req.Item); line != "" {
+		b.WriteString(line)
+	}
+	if line := socketSummaryLine(req.Item); line != "" {
 		b.WriteString(line)
 	}
 	b.WriteString("詞綴（index 從 0 開始）：\n")

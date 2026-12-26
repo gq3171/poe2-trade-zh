@@ -66,3 +66,10 @@ func affixSummaryLine(it ItemPayload) string {
 	b.WriteString("\n")
 	return b.String()
 }
+
+func socketSummaryLine(it ItemPayload) string {
+	if it.Sockets <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("插槽數: %d 孔\n", it.Sockets)
+}

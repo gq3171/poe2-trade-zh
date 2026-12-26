@@ -81,6 +81,7 @@ type ItemPayload struct {
 	OpenPrefixes  *int              `json:"openPrefixes,omitempty"`
 	OpenSuffixes  *int              `json:"openSuffixes,omitempty"`
 	HasAffixInfo  bool              `json:"hasAffixInfo,omitempty"`
+	Sockets       int               `json:"sockets,omitempty"`
 }
 
 type PropertyPayload struct {

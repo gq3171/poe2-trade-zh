@@ -210,6 +210,7 @@ func parseAgentAction(content string) (agentAction, bool) {
 	act.MinEvasion = asFloat(first(obj, "minEvasion", "min_evasion"))
 	act.MinEs = asFloat(first(obj, "minEs", "min_es"))
 	act.MinIlvl = asFloat(first(obj, "minIlvl", "min_ilvl"))
+	act.MinSockets = int(asFloat(first(obj, "minSockets", "min_sockets")))
 	act.QuickSell = asString(first(obj, "quickSell", "quick_sell"))
 	act.Recommended = asString(first(obj, "recommended"))
 	act.HighBall = asString(first(obj, "highBall", "high_ball"))

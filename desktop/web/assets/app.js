@@ -152,11 +152,11 @@
     if (hkEl) hkEl.textContent = '熱鍵 ' + (state.hotkey || 'Ctrl+3');
     if (modeEl) {
       if (extConnected) {
-        modeEl.textContent = 'v2.4.2 · 擴充連動';
+        modeEl.textContent = 'v2.4.3 · 擴充連動';
       } else if (state.verifyReady || state.mode === 'webview') {
-        modeEl.textContent = 'v2.4.2 · 驗證已連線';
+        modeEl.textContent = 'v2.4.3 · 驗證已連線';
       } else {
-        modeEl.textContent = 'v2.4.2';
+        modeEl.textContent = 'v2.4.3';
       }
     }
   }
@@ -507,6 +507,7 @@
       item.corrupted ? h('span', { class: 'badge corr' }, '已汙染') : null,
       item.unidentified ? h('span', { class: 'badge' }, '未鑑定') : null,
       affixSummaryBadge(item),
+      item.sockets > 0 ? h('span', { class: 'badge socket-badge' + (item.sockets >= 3 ? ' socket-high' : '') }, item.sockets + ' 孔') : null,
       ...(item.properties || []).slice(0, 4).map((p) => h('span', { class: 'badge prop' }, p.label + ' ' + p.value)),
     ];
 
@@ -646,6 +647,11 @@
     statusSel.addEventListener('change', () => { state.status = statusSel.value; });
 
     const optsChildren = [leagueSel, statusSel];
+    if (item.sockets > 0) {
+      const sockCk = h('input', { type: 'checkbox', checked: !!state.minSocketsOn });
+      sockCk.addEventListener('change', () => { state.minSocketsOn = sockCk.checked; doSearch(); });
+      optsChildren.push(h('label', { class: 'chk-inline socket-filter' }, sockCk, '插槽 ≥ ' + item.sockets));
+    }
     if (item.corrupted) {
       const corrCk = h('input', { type: 'checkbox', checked: state.corruptedOnly });
       corrCk.addEventListener('change', () => { state.corruptedOnly = corrCk.checked; });
@@ -812,7 +818,7 @@
     render();
 
     try {
-      const payload = P.buildQuery(state.item, { status: state.status, corruptedOnly: state.corruptedOnly });
+      const payload = P.buildQuery(state.item, { status: state.status, corruptedOnly: state.corruptedOnly, minSockets: state.minSocketsOn ? (state.item.sockets || 0) : 0 });
       let searchRes;
       try {
         searchRes = await apiJson('/api/trade2/search/poe2/' + encodeURIComponent(state.league), {
@@ -823,7 +829,7 @@
       } catch (err) {
         const msg = String(err && err.message || '');
         if (!/Invalid query/i.test(msg) || !P.buildFallbackQuery) throw err;
-        const fallback = P.buildFallbackQuery(state.item, { status: state.status, corruptedOnly: state.corruptedOnly });
+        const fallback = P.buildFallbackQuery(state.item, { status: state.status, corruptedOnly: state.corruptedOnly, minSockets: state.minSocketsOn ? (state.item.sockets || 0) : 0 });
         try {
           searchRes = await apiJson('/api/trade2/search/poe2/' + encodeURIComponent(state.league), {
             method: 'POST',
@@ -833,7 +839,7 @@
         } catch (err2) {
           const msg2 = String(err2 && err2.message || '');
           if (!/Invalid query/i.test(msg2) || !P.buildLooseQuery) throw err2;
-          const loose = P.buildLooseQuery(state.item, { status: state.status, corruptedOnly: state.corruptedOnly });
+          const loose = P.buildLooseQuery(state.item, { status: state.status, corruptedOnly: state.corruptedOnly, minSockets: state.minSocketsOn ? (state.item.sockets || 0) : 0 });
           searchRes = await apiJson('/api/trade2/search/poe2/' + encodeURIComponent(state.league), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
@@ -1027,6 +1033,7 @@
           openPrefixes: item.openPrefixes,
           openSuffixes: item.openSuffixes,
           hasAffixInfo: !!item.hasAffixInfo,
+          sockets: item.sockets || 0,
           properties: item.properties || [],
           metrics: buildItemMetrics(item),
           unmappedMods: (item.mods || []).filter((m) => !m.statId).map((m) => m.twText || m.text || m.rawText || ''),
@@ -1112,6 +1119,12 @@
         ilvl: item.ilvl,
         quality: item.quality,
         corrupted: !!item.corrupted,
+        prefixCount: item.prefixCount || 0,
+        suffixCount: item.suffixCount || 0,
+        openPrefixes: item.openPrefixes,
+        openSuffixes: item.openSuffixes,
+        hasAffixInfo: !!item.hasAffixInfo,
+        sockets: item.sockets || 0,
         properties: item.properties || [],
         metrics: buildItemMetrics(item),
         mods: (item.mods || []).map((m, index) => ({
@@ -1193,6 +1206,7 @@
     state.item = parsed;
     state.tolerance = 0.85;
     state.corruptedOnly = false;
+    state.minSocketsOn = (parsed.sockets || 0) >= 3;
     state.error = null;
     state.cloudflareRequired = false;
     state.result = null;

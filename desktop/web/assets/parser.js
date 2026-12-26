@@ -481,7 +481,7 @@
       ok: false, lang: hasCJK(text) ? 'tw' : 'en', itemClass: '', rarity: '', name: '', baseType: '',
       enName: '', enBaseType: '', twName: '', twBaseType: '', ilvl: null, quality: null,
       corrupted: false, unidentified: false, mirrored: false, properties: [], mods: [], warnings: [], rawText: text,
-      prefixCount: 0, suffixCount: 0, openPrefixes: null, openSuffixes: null, hasAffixInfo: false,
+      prefixCount: 0, suffixCount: 0, openPrefixes: null, openSuffixes: null, hasAffixInfo: false, sockets: 0,
     };
     if (!looksLikeItem(text)) { res.warnings.push('不是 PoE2 裝備文字'); return res; }
 
@@ -508,6 +508,13 @@
       const l = raw.trim();
       let m = /^(?:物品等級|Item Level)\s*[:：]\s*(\d+)/i.exec(l);
       if (m) res.ilvl = parseInt(m[1], 10);
+      const sock = /^(?:插槽|Sockets)\s*[:：]\s*(.*)$/i.exec(l);
+      if (sock) {
+        const tokens = sock[1].split(/[\s\-]+/).map((x) => x.trim()).filter(Boolean);
+        const letters = tokens.filter((x) => /^[SRGBWA]$/i.test(x));
+        if (letters.length) res.sockets = letters.length;
+        else if (/^\d+$/.test(sock[1].trim())) res.sockets = parseInt(sock[1].trim(), 10);
+      }
       m = /^(?:品質|Quality)\s*(?:\([^)]*\))?\s*[:：]\s*\+?(\d+)/i.exec(l);
       if (m) res.quality = parseInt(m[1], 10);
       if (/^(已汙染|已污染|Corrupted)$/i.test(l)) res.corrupted = true;
@@ -701,6 +708,12 @@
     if (opts.corruptedOnly && item.corrupted) {
       q.filters = q.filters || {};
       q.filters.misc_filters = { filters: { corrupted: { option: 'true' } } };
+    }
+    if (opts.minSockets > 0) {
+      q.filters = q.filters || {};
+      q.filters.equipment_filters = q.filters.equipment_filters || { filters: {} };
+      q.filters.equipment_filters.filters = q.filters.equipment_filters.filters || {};
+      q.filters.equipment_filters.filters.rune_sockets = { min: opts.minSockets };
     }
     return { query: q, sort: { price: 'asc' } };
   }

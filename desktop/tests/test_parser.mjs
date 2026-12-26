@@ -465,3 +465,50 @@ console.log('ALL PARSER TESTS PASSED');
   assert.equal((item.mods[2].tags || []).join(','), '護甲,能量護盾');
   console.log('PASS omen_crest_shield_tier_header');
 }
+
+{
+  const text = [
+    '物品種類: 魔符',
+    '稀有度: 稀有',
+    '腐化 加護',
+    '尖錐魔符',
+    '--------',
+    '物理傷害: 97 到 161 (augmented)',
+    '冰冷傷害: 22 到 28 (cold)',
+    '暴擊率: 11.00%',
+    '每秒攻擊次數: 1.25',
+    '--------',
+    '需求: 等級 67',
+    '--------',
+    '插槽: S S ',
+    '--------',
+    '物品等級: 78',
+    '--------',
+    '{ 前綴 "征服者的"(階層：3) — 傷害,物理,攻擊 }',
+    '增加59(55-64)%物理傷害',
+    '+145(124-149)命中值',
+    '{ 前綴 "寒風的"(階層：7) — 傷害,元素,冰冷,攻擊 }',
+    '附加22(15-22)至28(23-32)冰冷傷害',
+    '{ 前綴 "亞馬遜的"(階層：1) — 攻擊 }',
+    '+460(451-550)命中值',
+    '{ 後綴 "值得之"(階層：5) }',
+    '減少15%能力值需求',
+    '{ 後綴 "成功之"(階層：8) — 生命 }',
+    '每個被擊殺的敵人，獲得5(4-6)生命',
+  ].join('\n');
+  const item = P.parsePoe2ItemText(text);
+  assert.equal(item.ok, true);
+  assert.equal(item.enBaseType, 'Spiny Talisman');
+  assert.equal(item.sockets, 2);
+  assert.equal(item.mods.map((m) => m.tier).join(','), '3,3,7,1,5,8');
+  assert.equal(item.prefixCount, 3);
+  assert.equal(item.suffixCount, 2);
+  assert.equal(item.openPrefixes, 0);
+  assert.equal(item.openSuffixes, 1);
+  const q = P.buildQuery(item, { status: 'securable', minSockets: 2 });
+  assert.equal(q.query.filters.equipment_filters.filters.rune_sockets.min, 2);
+  const q0 = P.buildQuery(item, { status: 'securable' });
+  const sock0 = q0.query.filters && q0.query.filters.equipment_filters && q0.query.filters.equipment_filters.filters && q0.query.filters.equipment_filters.filters.rune_sockets;
+  assert.equal(sock0, undefined);
+  console.log('PASS spiny_talisman_sockets');
+}
