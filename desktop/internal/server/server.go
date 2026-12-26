@@ -1,0 +1,473 @@
+package server
+
+import (
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"poe2-price-checker/internal/ai"
+	"poe2-price-checker/internal/config"
+	"poe2-price-checker/internal/trade"
+	"poe2-price-checker/web"
+)
+
+// Server serves the embedded overlay UI and proxies /api/trade2/* and /api/ai/* requests locally.
+type Server struct {
+	Client   *trade.Client
+	AIClient *ai.Client
+	ln       net.Listener
+	srv      *http.Server
+	addr     string
+
+	mu        sync.Mutex
+	onWindow  func(action, rawURL string)
+	onHotkey  func(hotkey string)
+	onOpacity func(opacity int)
+	Logf      func(format string, args ...any)
+}
+
+// Start binds an ephemeral localhost TCP port and starts serving in a background goroutine.
+func Start(client *trade.Client) (*Server, error) {
+	return StartOn(client, "127.0.0.1:0")
+}
+
+// StartOn binds a specific localhost address (e.g. "127.0.0.1:0" or "127.0.0.1:18765").
+func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
+	if client == nil {
+		client = trade.NewClient()
+	}
+	ln, err := net.Listen("tcp", listenAddr)
+	if err != nil {
+		return nil, err
+	}
+
+	s := &Server{
+		Client:   client,
+		AIClient: ai.NewClient(),
+		ln:       ln,
+		addr:     ln.Addr().String(),
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/status", s.handleStatus)
+	mux.HandleFunc("/api/config", s.handleConfig)
+	mux.HandleFunc("/api/window/opacity", s.handleWindowOpacity)
+	mux.HandleFunc("/api/window/", s.handleWindowAction)
+	mux.HandleFunc("/api/ai/test", s.handleAITest)
+	mux.HandleFunc("/api/ai/evaluate", s.handleAIEvaluate)
+	mux.HandleFunc("/api/ai/select-mods", s.handleAISelectMods)
+	mux.HandleFunc("/api/trade2/", s.handleTradeProxy)
+	mux.Handle("/", http.FileServer(http.FS(web.Assets())))
+
+	s.srv = &http.Server{
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	go func() {
+		_ = s.srv.Serve(ln)
+	}()
+
+	return s, nil
+}
+
+// URL returns the local HTTP base URL (e.g. "http://127.0.0.1:54321").
+func (s *Server) URL() string {
+	return "http://" + s.addr
+}
+
+// Close shuts down the local HTTP server.
+func (s *Server) Close() error {
+	if s.srv != nil {
+		return s.srv.Close()
+	}
+	return nil
+}
+
+// SetWindowHandler registers the callback invoked for /api/window/* actions.
+// The callback must not block; on Windows it posts a message to the UI thread.
+func (s *Server) SetWindowHandler(fn func(action, rawURL string)) {
+	s.mu.Lock()
+	s.onWindow = fn
+	s.mu.Unlock()
+}
+
+// SetHotkeyHandler is called after a valid hotkey is saved.
+func (s *Server) SetHotkeyHandler(fn func(hotkey string)) {
+	s.mu.Lock()
+	s.onHotkey = fn
+	s.mu.Unlock()
+}
+
+// SetOpacityHandler is called after opacity is changed so the host updates SetLayeredWindowAttributes.
+func (s *Server) SetOpacityHandler(fn func(opacity int)) {
+	s.mu.Lock()
+	s.onOpacity = fn
+	s.mu.Unlock()
+}
+
+func (s *Server) handleWindowOpacity(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	defer r.Body.Close()
+	var payload struct {
+		Opacity int `json:"opacity"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&payload); err != nil {
+		writeJSONErr(w, http.StatusBadRequest, "無效的透明度數值", false)
+		return
+	}
+	clamped, err := config.SaveOpacity(payload.Opacity)
+	if err != nil {
+		writeJSONErr(w, http.StatusInternalServerError, "無法儲存透明度設定", false)
+		return
+	}
+	s.mu.Lock()
+	fn := s.onOpacity
+	s.mu.Unlock()
+	if fn != nil {
+		fn(clamped)
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":      true,
+		"opacity": clamped,
+	})
+}
+
+func (s *Server) handleWindowAction(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost && r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	action := strings.TrimPrefix(r.URL.Path, "/api/window/")
+	action = strings.Trim(action, "/")
+	switch action {
+	case "drag-start", "hide", "open-auth", "open-url", "check-clipboard":
+	default:
+		writeJSONErr(w, http.StatusNotFound, "未知的視窗操作", false)
+		return
+	}
+
+	rawURL := r.URL.Query().Get("url")
+	if r.Method == http.MethodPost && r.Body != nil {
+		defer r.Body.Close()
+		body, _ := io.ReadAll(io.LimitReader(r.Body, 16<<10))
+		if len(body) > 0 {
+			var payload struct {
+				URL string `json:"url"`
+			}
+			if json.Unmarshal(body, &payload) == nil && payload.URL != "" {
+				rawURL = payload.URL
+			}
+		}
+	}
+
+	s.mu.Lock()
+	fn := s.onWindow
+	s.mu.Unlock()
+	handled := false
+	if fn != nil {
+		fn(action, rawURL)
+		handled = true
+	}
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":      true,
+		"action":  action,
+		"handled": handled,
+	})
+}
+
+func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == http.MethodGet {
+		cfg := config.LoadConfig()
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":               true,
+			"hotkey":           cfg.Hotkey,
+			"opacity":          cfg.Opacity,
+			"aiProvider":       cfg.AIProvider,
+			"aiBaseURL":        cfg.AIBaseURL,
+			"aiAPIKey":         cfg.AIAPIKey,
+			"aiModel":          cfg.AIModel,
+			"aiConfigured":     cfg.IsAIConfigured(),
+			"aiAutoSelectMods": cfg.AutoSelectModsEnabled(),
+			"presets":          config.Presets,
+		})
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	defer r.Body.Close()
+	var payload struct {
+		Hotkey           *string `json:"hotkey"`
+		Opacity          *int    `json:"opacity"`
+		AIProvider       *string `json:"aiProvider"`
+		AIBaseURL        *string `json:"aiBaseURL"`
+		AIAPIKey         *string `json:"aiAPIKey"`
+		AIModel          *string `json:"aiModel"`
+		AIAutoSelectMods *bool   `json:"aiAutoSelectMods"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&payload); err != nil {
+		writeJSONErr(w, http.StatusBadRequest, "設定格式錯誤", false)
+		return
+	}
+
+	cur := config.LoadConfig()
+	hotkeyChanged := false
+	opacityChanged := false
+
+	if payload.Hotkey != nil {
+		if !config.Valid(*payload.Hotkey) {
+			writeJSONErr(w, http.StatusBadRequest, "不支援的熱鍵", false)
+			return
+		}
+		hotkeyChanged = (*payload.Hotkey != cur.Hotkey)
+		cur.Hotkey = *payload.Hotkey
+	}
+	if payload.Opacity != nil {
+		clamped := config.ClampOpacity(*payload.Opacity)
+		opacityChanged = (clamped != cur.Opacity)
+		cur.Opacity = clamped
+	}
+	if payload.AIProvider != nil {
+		cur.AIProvider = *payload.AIProvider
+	}
+	if payload.AIBaseURL != nil {
+		cur.AIBaseURL = *payload.AIBaseURL
+	}
+	if payload.AIAPIKey != nil {
+		cur.AIAPIKey = *payload.AIAPIKey
+	}
+	if payload.AIModel != nil {
+		cur.AIModel = *payload.AIModel
+	}
+	if payload.AIAutoSelectMods != nil {
+		v := *payload.AIAutoSelectMods
+		cur.AIAutoSelectMods = &v
+	}
+
+	cur = config.Normalize(cur)
+	if err := config.SaveConfig(cur); err != nil {
+		writeJSONErr(w, http.StatusInternalServerError, "無法儲存設定", false)
+		return
+	}
+
+	s.mu.Lock()
+	hkFn := s.onHotkey
+	opFn := s.onOpacity
+	s.mu.Unlock()
+	if hotkeyChanged && hkFn != nil {
+		hkFn(cur.Hotkey)
+	}
+	if opacityChanged && opFn != nil {
+		opFn(cur.Opacity)
+	}
+
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":               true,
+		"hotkey":           cur.Hotkey,
+		"opacity":          cur.Opacity,
+		"aiProvider":       cur.AIProvider,
+		"aiBaseURL":        cur.AIBaseURL,
+		"aiAPIKey":         cur.AIAPIKey,
+		"aiModel":          cur.AIModel,
+		"aiConfigured":     cur.IsAIConfigured(),
+		"aiAutoSelectMods": cur.AutoSelectModsEnabled(),
+		"presets":          config.Presets,
+	})
+}
+
+func (s *Server) handleAITest(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	defer r.Body.Close()
+	settings := ai.FromConfig(config.LoadConfig())
+	var override struct {
+		Provider string `json:"provider"`
+		BaseURL  string `json:"baseURL"`
+		APIKey   string `json:"apiKey"`
+		Model    string `json:"model"`
+		HasKey   bool   `json:"hasKeyOverride"`
+	}
+	if r.Body != nil {
+		body, _ := io.ReadAll(io.LimitReader(r.Body, 16<<10))
+		if len(body) > 0 && json.Unmarshal(body, &override) == nil {
+			if override.Provider != "" {
+				settings.Provider = override.Provider
+			}
+			if override.BaseURL != "" {
+				settings.BaseURL = override.BaseURL
+			}
+			if override.APIKey != "" || override.HasKey {
+				settings.APIKey = override.APIKey
+			}
+			if override.Model != "" {
+				settings.Model = override.Model
+			}
+		}
+	}
+	res := s.AIClient.TestConnection(r.Context(), settings)
+	if !res.OK {
+		w.WriteHeader(http.StatusBadGateway)
+	}
+	_ = json.NewEncoder(w).Encode(res)
+}
+
+func (s *Server) handleAISelectMods(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	defer r.Body.Close()
+	var req ai.SelectModsRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "選詞資料格式錯誤"})
+		return
+	}
+	cfg := config.LoadConfig()
+	if !cfg.IsAIConfigured() {
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "尚未設定 AI"})
+		return
+	}
+	res, err := s.AIClient.SelectMods(r.Context(), ai.FromConfig(cfg), req)
+	if err != nil {
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(res)
+}
+
+func (s *Server) handleAIEvaluate(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	defer r.Body.Close()
+	var req ai.EvaluateRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		writeJSONErr(w, http.StatusBadRequest, "估價資料格式錯誤", false)
+		return
+	}
+	cfg := config.LoadConfig()
+	if !cfg.IsAIConfigured() {
+		w.WriteHeader(http.StatusPreconditionRequired)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":          false,
+			"needsConfig": true,
+			"error":       "尚未設定 AI 模型 API Key，請先至設定頁完成配置。",
+		})
+		return
+	}
+	adv, err := s.AIClient.EvaluateAgent(r.Context(), ai.FromConfig(cfg), req, s)
+	if err != nil {
+		w.WriteHeader(http.StatusBadGateway)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":    false,
+			"error": err.Error(),
+		})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":     true,
+		"advice": adv,
+	})
+}
+
+func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	mode := s.Client.Mode()
+	cfg := config.LoadConfig()
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":                 true,
+		"mode":               mode,
+		"extensionConnected": mode == "extension",
+		"verifyReady":        s.Client.HasBridge(),
+		"version":            "2.3.1",
+		"hotkey":             cfg.Hotkey,
+		"opacity":            cfg.Opacity,
+		"aiConfigured":       cfg.IsAIConfigured(),
+	})
+}
+
+func (s *Server) handleTradeProxy(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var body []byte
+	if r.Method == http.MethodPost && r.Body != nil {
+		defer r.Body.Close()
+		var err error
+		body, err = io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		if err != nil {
+			writeJSONErr(w, http.StatusBadRequest, "無法讀取請求內容", false)
+			return
+		}
+	}
+
+	pathWithQuery := r.URL.Path
+	if r.URL.RawQuery != "" {
+		pathWithQuery += "?" + r.URL.RawQuery
+	}
+	if strings.Contains(pathWithQuery, "..") {
+		writeJSONErr(w, http.StatusBadRequest, "無效的請求路徑", false)
+		return
+	}
+
+	resp, err := s.Client.Do(r.Context(), r.Method, pathWithQuery, body)
+	if err != nil {
+		writeJSONErr(w, http.StatusBadGateway, "無法連線至國際服市集："+err.Error(), false)
+		return
+	}
+	if resp != nil && resp.Status == http.StatusBadRequest && strings.Contains(pathWithQuery, "/api/trade2/search/") && s.Logf != nil {
+		s.Logf("trade search http=400 path=%s req=%s resp=%s", pathWithQuery, clipLog(string(body), 400), clipLog(string(resp.Body), 300))
+	}
+
+	w.Header().Set("Content-Type", resp.ContentType)
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(resp.Status)
+	_, _ = w.Write(resp.Body)
+}
+
+func writeJSONErr(w http.ResponseWriter, status int, msg string, cf bool) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"error":              map[string]string{"message": msg},
+		"cloudflareRequired": cf,
+	})
+}
+
+func clipLog(s string, n int) string {
+	s = strings.ReplaceAll(s, "\n", " ")
+	s = strings.ReplaceAll(s, "", " ")
+	if len(s) <= n {
+		return s
+	}
+	return s[:n]
+}

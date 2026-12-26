@@ -1,0 +1,1364 @@
+(() => {
+  'use strict';
+
+  const P = window.PoE2Parser;
+
+  const RARITY_COLOR_V2 = {
+    Unique: '#af6025',
+    Rare: '#ffd97d',
+    Magic: '#8888ff',
+    Normal: '#e5e5e5',
+    Currency: '#c8a45d',
+    Gem: '#1ba29b',
+  };
+
+  const AI_PRESETS = {
+    deepseek: { label: 'DeepSeek', baseURL: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+    openai: { label: 'OpenAI', baseURL: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+    xai: { label: 'Grok (xAI)', baseURL: 'https://api.x.ai/v1', model: 'grok-3-mini' },
+    gemini: { label: 'Google Gemini', baseURL: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.5-flash' },
+    qwen: { label: '通義千問 (Qwen)', baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus' },
+    glm: { label: '智譜 GLM', baseURL: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-flash' },
+    openrouter: { label: 'OpenRouter', baseURL: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4o-mini' },
+    ollama: { label: '本地 Ollama (免 Key)', baseURL: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b' },
+    custom: { label: '自訂中轉 / Custom', baseURL: '', model: '' },
+  };
+
+  const state = {
+    item: null,
+    league: P.DEFAULT_LEAGUE,
+    leagues: [P.DEFAULT_LEAGUE, 'Hardcore Conquerors of Wraeclast', 'Standard', 'Hardcore'],
+    status: 'securable',
+    corruptedOnly: false,
+    tolerance: 0.85,
+    busy: false,
+    result: null,
+    error: null,
+    cloudflareRequired: false,
+    verifyReady: false,
+    extensionConnected: false,
+    mode: 'direct',
+    hotkey: 'Ctrl+3',
+    opacity: 93,
+    aiProvider: 'deepseek',
+    aiBaseURL: 'https://api.deepseek.com/v1',
+    aiAPIKey: '',
+    aiModel: 'deepseek-chat',
+    aiConfigured: false,
+    aiBusy: false,
+    aiAdvice: null,
+    aiAutoSelected: false,
+    aiVendorTrashHint: false,
+    aiAutoSelectMods: true,
+    aiSelectBusy: false,
+    aiSelectReason: '',
+    aiSelectLatency: 0,
+    selectSeq: 0,
+    selectAbort: null,
+    aiError: null,
+    settingsOpen: false,
+    reqSeq: 0,
+  };
+
+  function h(tag, attrs, ...children) {
+    const el = document.createElement(tag);
+    if (attrs) {
+      for (const [k, v] of Object.entries(attrs)) {
+        if (v == null || v === false) continue;
+        if (k === 'class') el.className = v;
+        else if (k === 'style') el.setAttribute('style', v);
+        else if (k === 'checked' || k === 'disabled' || k === 'selected' || k === 'open') el[k] = !!v;
+        else if (k === 'value') el.value = v;
+        else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
+        else el.setAttribute(k, String(v));
+      }
+    }
+    for (const c of children.flat()) {
+      if (c == null || c === false) continue;
+      el.append(typeof c === 'string' || typeof c === 'number' ? document.createTextNode(String(c)) : c);
+    }
+    return el;
+  }
+
+  function fmtNum(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return String(v == null ? '' : v);
+    return Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100);
+  }
+
+  function fmtAge(iso) {
+    if (!iso) return '';
+    const diff = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 1000));
+    if (Number.isNaN(diff)) return '';
+    if (diff < 60) return '剛剛';
+    if (diff < 3600) return Math.floor(diff / 60) + '分鐘前';
+    if (diff < 86400) return Math.floor(diff / 3600) + '小時前';
+    return Math.floor(diff / 86400) + '天前';
+  }
+
+  let toastTimer = null;
+  function showOverlayToast(text, isError) {
+    let el = document.getElementById('overlay-toast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'overlay-toast';
+      document.body.appendChild(el);
+    }
+    el.className = 'overlay-toast' + (isError ? ' err' : '');
+    el.textContent = text;
+    el.style.display = 'block';
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.style.display = 'none'; }, 3800);
+  }
+
+  async function hostAction(action, body) {
+    const resp = await fetch('/api/window/' + action, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+      body: JSON.stringify(body || {}),
+    });
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    return resp.json().catch(() => ({ ok: true }));
+  }
+
+  function hideOverlay() {
+    hostAction('hide').catch(() => {});
+  }
+
+  function openVerifyWindow() {
+    hostAction('open-auth').catch((err) => showOverlayToast('開啟驗證視窗失敗：' + err.message, true));
+  }
+
+  function openExternal(url) {
+    hostAction('open-url', { url }).catch(() => window.open(url, '_blank'));
+  }
+
+  function updateVerifyButtonVisibility(extConnected) {
+    if (extConnected == null) {
+      extConnected = !!(state.extensionConnected || state.mode === 'extension');
+    }
+    document.querySelectorAll('#btn-verify, .verify-action').forEach((el) => {
+      el.style.display = extConnected ? 'none' : '';
+    });
+  }
+
+  function updateStatusDot() {
+    const dot = document.getElementById('status-dot');
+    const modeEl = document.getElementById('footer-mode');
+    const hkEl = document.getElementById('footer-hotkey');
+    const extConnected = !!(state.extensionConnected || state.mode === 'extension');
+    if (dot) dot.className = 'brand-dot' + (state.cloudflareRequired ? ' cf' : '');
+    updateVerifyButtonVisibility(extConnected);
+    if (hkEl) hkEl.textContent = '熱鍵 ' + (state.hotkey || 'Ctrl+3');
+    if (modeEl) {
+      if (extConnected) {
+        modeEl.textContent = 'v2.3.1 · 擴充連動';
+      } else if (state.verifyReady || state.mode === 'webview') {
+        modeEl.textContent = 'v2.3.1 · 驗證已連線';
+      } else {
+        modeEl.textContent = 'v2.3.1';
+      }
+    }
+  }
+
+  function applyHotkeyLabel(name) {
+    const presets = ['Ctrl+3', 'F2', 'F3', 'F4', '3', 'Ctrl+D'];
+    if (!presets.includes(name)) name = 'Ctrl+3';
+    state.hotkey = name;
+    const sel = document.getElementById('setting-hotkey');
+    if (sel && sel.value !== name) sel.value = name;
+    updateStatusDot();
+    if (!state.item) render();
+  }
+
+  function syncSettingsForm() {
+    const hk = document.getElementById('setting-hotkey');
+    const op = document.getElementById('setting-opacity');
+    const opVal = document.getElementById('setting-opacity-val');
+    const prov = document.getElementById('setting-ai-provider');
+    const base = document.getElementById('setting-ai-baseurl');
+    const key = document.getElementById('setting-ai-key');
+    const mod = document.getElementById('setting-ai-model');
+
+    if (hk) hk.value = state.hotkey || 'Ctrl+3';
+    if (op) op.value = String(state.opacity || 93);
+    if (opVal) opVal.textContent = (state.opacity || 93) + '%';
+    if (prov) prov.value = AI_PRESETS[state.aiProvider] ? state.aiProvider : 'custom';
+    if (base) base.value = state.aiBaseURL || '';
+    if (key) key.value = state.aiAPIKey || '';
+    if (mod) mod.value = state.aiModel || '';
+    const autoSel = document.getElementById('setting-ai-autoselect');
+    if (autoSel) autoSel.checked = state.aiAutoSelectMods !== false;
+  }
+
+  function setSettingsStatus(msg, isErr) {
+    const el = document.getElementById('settings-status');
+    if (!el) return;
+    if (!msg) {
+      el.style.display = 'none';
+      return;
+    }
+    el.textContent = msg;
+    el.className = 'settings-status ' + (isErr ? 'err' : 'ok');
+    el.style.display = 'block';
+  }
+
+  function openSettingsDrawer(opts) {
+    opts = opts || {};
+    state.settingsOpen = true;
+    syncSettingsForm();
+    const drawer = document.getElementById('settings-drawer');
+    const bd = document.getElementById('settings-backdrop');
+    const hint = document.getElementById('settings-ai-hint');
+    if (drawer) {
+      drawer.classList.add('open');
+      drawer.setAttribute('aria-hidden', 'false');
+    }
+    if (bd) bd.classList.add('open');
+    if (hint) {
+      if (opts.hint) {
+        hint.textContent = opts.hint;
+        hint.style.display = 'block';
+      } else {
+        hint.style.display = 'none';
+      }
+    }
+    if (opts.focusAI) {
+      const sec = document.getElementById('settings-ai-section');
+      if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }
+
+  function closeSettingsDrawer() {
+    state.settingsOpen = false;
+    const drawer = document.getElementById('settings-drawer');
+    const bd = document.getElementById('settings-backdrop');
+    if (drawer) {
+      drawer.classList.remove('open');
+      drawer.setAttribute('aria-hidden', 'true');
+    }
+    if (bd) bd.classList.remove('open');
+  }
+
+  async function loadConfig() {
+    try {
+      const resp = await fetch('/api/config', { cache: 'no-store' });
+      const data = await resp.json();
+      if (data && data.ok) {
+        state.hotkey = data.hotkey || 'Ctrl+3';
+        state.opacity = data.opacity || 93;
+        state.aiProvider = data.aiProvider || 'deepseek';
+        state.aiBaseURL = data.aiBaseURL || '';
+        state.aiAPIKey = data.aiAPIKey || '';
+        state.aiModel = data.aiModel || '';
+        state.aiConfigured = !!data.aiConfigured;
+        if (typeof data.aiAutoSelectMods === 'boolean') state.aiAutoSelectMods = data.aiAutoSelectMods;
+        if (typeof data.aiAutoSelectMods === 'boolean') state.aiAutoSelectMods = data.aiAutoSelectMods;
+        syncSettingsForm();
+        updateStatusDot();
+        if (!state.item) render();
+      }
+    } catch (_) { /* ignore */ }
+  }
+
+  async function refreshStatusAndLeagues() {
+    try {
+      const st = await fetch('/api/status', { cache: 'no-store' }).then((r) => r.json());
+      if (st && st.ok) {
+        state.verifyReady = !!st.verifyReady;
+        state.extensionConnected = !!st.extensionConnected;
+        state.mode = st.mode || 'direct';
+        if (st.hotkey) state.hotkey = st.hotkey;
+        if (st.opacity) state.opacity = st.opacity;
+        if (typeof st.aiConfigured === 'boolean') state.aiConfigured = st.aiConfigured;
+        updateStatusDot();
+      }
+    } catch (_) { /* ignore */ }
+
+    try {
+      const resp = await fetch('/api/trade2/data/leagues', { cache: 'no-store' });
+      if (resp.ok) {
+        const data = await resp.json();
+        const ids = (data.result || []).filter((l) => l.realm === 'poe2').map((l) => l.id);
+        if (ids.length) {
+          state.leagues = ids;
+          if (!ids.includes(state.league)) {
+            state.league = ids.find((id) => id === P.DEFAULT_LEAGUE) || ids[0];
+          }
+          if (state.item) render();
+        }
+      }
+    } catch (_) { /* ignore */ }
+  }
+
+  function applyToleranceToMods(tol) {
+    state.tolerance = tol;
+    if (!state.item || !Array.isArray(state.item.mods)) return;
+    for (const m of state.item.mods) {
+      if (m.value == null) continue;
+      if (m.value > 0) {
+        m.min = P.computeModMin(m, tol);
+      } else if (m.value < 0) {
+        m.max = P.isExactValueMod(m) || tol >= 1 ? m.value : Math.ceil(m.value * tol);
+      }
+    }
+    render();
+  }
+
+  function applyQuickSelect(mode) {
+    if (!state.item || !Array.isArray(state.item.mods)) return;
+    const mods = state.item.mods;
+    if (mode === 'clear') {
+      for (const m of mods) m.checked = false;
+    } else if (mode === 'all') {
+      for (const m of mods) {
+        if (m.statId && m.group !== 'skill' && !m.groupMismatch) m.checked = true;
+      }
+    } else if (mode === 'core') {
+      for (const m of mods) m.checked = false;
+      const eligible = mods.filter((m) => m.statId && m.group !== 'skill' && m.group !== 'rune' && m.tagGroup !== 'rune' && !m.groupMismatch);
+      let count = 0;
+      for (const m of eligible) {
+        if (P.isSkillLevelMod(m)) { m.checked = true; count++; }
+      }
+      for (const m of eligible) {
+        if (count >= 5) break;
+        if (!m.checked && P.isCoreMod(m)) { m.checked = true; count++; }
+      }
+      if (count === 0) {
+        for (const m of eligible.slice(0, 4)) m.checked = true;
+      }
+    }
+    render();
+  }
+
+  function buildPasteDetails(openByDefault) {
+    const ta = h('textarea', { placeholder: '在遊戲中將滑鼠移到裝備上按 Ctrl+C，然後貼到這裡（或直接按 Ctrl+V）' });
+    const det = h('details', { class: 'paste-box', open: !!openByDefault },
+      h('summary', {}, '手動貼上 Ctrl+C 裝備文字（免進遊戲也可測試）'),
+      ta,
+      h('div', { style: 'margin-top:6px;display:flex;gap:8px;' },
+        h('button', { class: 'btn primary', type: 'button', onclick: () => loadItemText(ta.value, true) }, '解析並查價'),
+        h('button', { class: 'btn', type: 'button', onclick: () => { ta.value = ''; } }, '清空'),
+      ),
+    );
+    return det;
+  }
+
+  function renderWelcome() {
+    const body = document.getElementById('main-body');
+    const nodes = [];
+    if (state.error) nodes.push(h('div', { class: 'err-box' }, state.error));
+    nodes.push(
+      h('div', { class: 'item-card' },
+        h('div', { class: 'item-name', style: 'color:#ebd08c' }, 'PoE2 繁中裝備查價助手'),
+        h('div', { class: 'item-base' }, '系統托盤駐留中 · 支援繁體／簡體／英文裝備 · AI 最佳掛價分析'),
+        h('div', { class: 'badge-row' },
+          h('span', { class: 'badge prop' }, '熱鍵 ' + (state.hotkey || 'Ctrl+3')),
+          h('span', { class: 'badge' }, '1.0 官方繁中詞庫'),
+          h('span', { class: 'badge' }, '技能等級精確保護'),
+        ),
+      ),
+      h('div', { class: 'welcome-card' },
+        h('div', { class: 'welcome-title' }, '快速使用說明'),
+        h('ul', { class: 'welcome-list' },
+          h('li', {}, '將《流亡黯道 2》顯示模式設為「', h('b', {}, '無邊框視窗'), '」，在裝備上按 ', h('kbd', {}, state.hotkey || 'Ctrl+3'), ' 即刻彈出查價浮窗。'),
+          h('li', {}, '技能等級（如 ', h('b', {}, '+5 全部法術技能等級'), '）與斷層詞綴自動鎖定 ', h('b', {}, '100% 精確值'), '，不會被 85% 縮放降級。'),
+          h('li', {}, '查價完成後可點 ', h('b', {}, '🤖 AI Agent 自主查價'), '，由你自選的大模型給出快出／穩賣／試探三檔掛價與釣魚單提醒。'),
+          h('li', {}, '按 ', h('kbd', {}, 'Esc'), ' 關閉並將焦點還回遊戲；點右上 ', h('kbd', {}, '⚙️'), ' 可自訂熱鍵、透明度與 AI 模型。'),
+        ),
+        h('div', { class: 'quick-actions' },
+          h('button', {
+            class: 'btn primary',
+            type: 'button',
+            onclick: () => hostAction('check-clipboard').catch((err) => showOverlayToast('讀取剪貼簿失敗：' + err.message, true)),
+          }, '📋 立即用剪貼簿查價'),
+          h('button', { class: 'btn verify-action', type: 'button', onclick: openVerifyWindow }, '🔐 驗證／登入國際服市集'),
+          h('button', { class: 'btn', type: 'button', onclick: () => openSettingsDrawer() }, '⚙️ 開啟設定'),
+        ),
+      ),
+      buildPasteDetails(false),
+    );
+    body.replaceChildren(...nodes.filter(Boolean));
+    updateVerifyButtonVisibility();
+  }
+
+  function renderAICard() {
+    if (state.aiBusy) {
+      return h('div', { class: 'status-line' }, '🤖 Agent 正在自主分析裝備並檢索市集…（最多 4 輪）');
+    }
+    if (state.aiError) {
+      return h('div', { class: 'err-box' }, 'AI 估價失敗：' + state.aiError);
+    }
+    const adv = state.aiAdvice;
+    if (!adv) return null;
+
+    const confText = adv.confidence || '中';
+    const confCls = confText.includes('高') ? 'conf-pill' : (confText.includes('低') ? 'conf-pill low' : 'conf-pill mid');
+    const metaParts = [];
+    if (adv.model) metaParts.push(adv.model);
+    if (adv.latencyMs) metaParts.push((adv.latencyMs / 1000).toFixed(1) + 's');
+
+    const steps = Array.isArray(adv.steps) ? adv.steps : [];
+    const trace = steps.length ? h('details', { class: 'agent-trace' },
+      h('summary', {}, '🔎 Agent 查價軌跡（共 ' + steps.length + ' 輪檢索）'),
+      h('div', { class: 'agent-steps' },
+        steps.map((st) => h('div', { class: 'agent-step' },
+          h('div', { class: 'agent-step-main' },
+            h('span', { class: 'agent-round' }, '第 ' + st.round + ' 輪'),
+            h('span', { class: 'agent-strategy' }, st.strategy || '自主市集檢索'),
+          ),
+          h('div', { class: 'agent-step-meta' },
+            h('span', {}, '共 ' + (st.total || 0) + ' 筆'),
+            st.median ? h('span', {}, '中位 ' + fmtNum(st.median) + (st.currency ? ' ' + st.currency : '')) : null,
+            st.error ? h('span', { class: 'agent-err' }, st.error) : null,
+            st.tradeUrl ? h('button', {
+              class: 'chip-btn',
+              type: 'button',
+              onclick: () => openExternal(st.tradeUrl),
+            }, '市集') : null,
+          ),
+        )),
+      ),
+    ) : null;
+
+    const noComps = !!adv.noComps;
+    return h('div', { class: 'ai-card' + (noComps ? ' no-comps' : ''), id: 'ai-advice-card' },
+      h('div', { class: 'ai-card-head' },
+        h('span', { class: 'ai-card-title' }, noComps ? '無可比樣本 · 不憑空報價' : '🤖 AI Agent 自主查價建議'),
+        h('div', { class: 'ai-meta' },
+          metaParts.length ? h('span', {}, metaParts.join(' · ')) : null,
+          h('span', { class: noComps ? 'conf-pill mid' : confCls }, '信心 ' + confText),
+        ),
+      ),
+      adv.currencyRate ? h('div', { class: 'agent-rate' }, adv.currencyRate) : null,
+      h('div', { class: 'ai-tiers' },
+        h('div', { class: 'ai-tier' },
+          h('div', { class: 'ai-tier-label' }, '⚡ 快出價'),
+          h('div', { class: 'ai-tier-val' }, adv.quickSell || '—'),
+        ),
+        h('div', { class: 'ai-tier featured' },
+          h('div', { class: 'ai-tier-label' }, '★ 建議掛價'),
+          h('div', { class: 'ai-tier-val' }, adv.recommended || '—'),
+        ),
+        h('div', { class: 'ai-tier' },
+          h('div', { class: 'ai-tier-label' }, '🎯 偏高試探'),
+          h('div', { class: 'ai-tier-val' }, adv.highBall || '—'),
+        ),
+      ),
+      adv.vendorTrash ? h('div', { class: 'vendor-trash-banner' }, '🗑️ 建議直接丟商店／分解（不值得佔倉庫掛市集）') : null,
+      adv.priceFixerWarning ? h('div', { class: 'ai-warn' }, '⚠️ ' + adv.priceFixerWarning) : null,
+      adv.summary ? h('div', { class: 'ai-summary' }, adv.summary) : null,
+      trace,
+    );
+  }
+
+  function render() {
+    const item = state.item;
+    if (!item) {
+      renderWelcome();
+      return;
+    }
+
+    const color = RARITY_COLOR_V2[item.rarity] || P.RARITY_COLOR[item.rarity] || '#e5e5e5';
+    const titleName = item.name
+      ? (item.rarity === 'Unique' ? (item.twName || item.name) : item.name)
+      : (item.twBaseType || item.baseType);
+    const sub = item.name ? (item.twBaseType || item.baseType) : '';
+
+    const badges = [
+      h('span', { class: 'badge', style: 'color:' + color + ';border-color:' + color + '55' }, P.RARITY_TW[item.rarity] || item.rarity || '未知'),
+      item.ilvl != null ? h('span', { class: 'badge' }, 'iLv ' + item.ilvl) : null,
+      item.quality ? h('span', { class: 'badge' }, '品質 +' + item.quality + '%') : null,
+      item.corrupted ? h('span', { class: 'badge corr' }, '已汙染') : null,
+      item.unidentified ? h('span', { class: 'badge' }, '未鑑定') : null,
+      ...(item.properties || []).slice(0, 4).map((p) => h('span', { class: 'badge prop' }, p.label + ' ' + p.value)),
+    ];
+
+    const nodes = [];
+    let modPanelNode = null;
+    let optsBarNode = null;
+    nodes.push(
+      h('div', { class: 'item-card', id: 'item-header' },
+        h('div', { class: 'item-name', style: 'color:' + color }, titleName || '未知物品'),
+        sub && sub !== titleName ? h('div', { class: 'item-base' }, sub) : null,
+        h('div', { class: 'badge-row' }, badges),
+      ),
+    );
+
+    // Mod Filter Section
+    if (item.mods && item.mods.length) {
+      const matchedMods = item.mods.filter((m) => !!m.statId);
+      const unmatchedMods = item.mods.filter((m) => !m.statId);
+
+      const tolOptions = [
+        [0.8, '80%'],
+        [0.85, '85%'],
+        [0.9, '90%'],
+        [1.0, '精確'],
+      ];
+
+      const toolbar = h('div', { class: 'mods-toolbar' },
+        state.aiAutoSelected ? h('span', { class: 'ai-picked-tag' }, state.aiSelectReason ? ('✨ AI 選詞：' + state.aiSelectReason + (state.aiSelectLatency ? ' · ' + (state.aiSelectLatency / 1000).toFixed(1) + 's' : '')) : '✨ 已依 AI 判斷自動勾選關鍵詞綴') : null,
+        state.aiVendorTrashHint ? h('span', { class: 'vendor-trash-hint' }, '🗑️ 偏垃圾裝，建議丟商店／分解') : null,
+        h('div', { class: 'btn-group' },
+          h('button', { class: 'chip-btn', type: 'button', onclick: () => applyQuickSelect('core') }, '核心'),
+          h('button', { class: 'chip-btn', type: 'button', onclick: () => applyQuickSelect('all') }, '全選'),
+          h('button', { class: 'chip-btn', type: 'button', onclick: () => applyQuickSelect('clear') }, '清空'),
+        ),
+        h('div', { class: 'seg-group', title: '非精確詞綴的最小值縮放比例（技能等級永遠鎖定 100%）' },
+          tolOptions.map(([val, label]) =>
+            h('button', {
+              class: 'seg-btn' + (Math.abs(state.tolerance - val) < 0.001 ? ' active' : ''),
+              type: 'button',
+              onclick: () => applyToleranceToMods(val),
+            }, label),
+          ),
+        ),
+      );
+
+      const table = h('table', { class: 'mods-table' },
+        h('thead', {}, h('tr', {},
+          h('th', {}, ''),
+          h('th', {}, '詞綴篩選'),
+          h('th', { style: 'width:58px;text-align:right;' }, '最小'),
+          h('th', { style: 'width:58px;text-align:right;' }, '最大'),
+        )),
+      );
+      const tbody = h('tbody');
+
+      for (const m of matchedMods) {
+        const tr = h('tr', { class: 'mod-row' + (m.checked ? ' is-checked' : '') });
+        const ck = h('input', { type: 'checkbox', checked: !!m.checked });
+        ck.addEventListener('change', () => {
+          m.checked = ck.checked;
+          tr.classList.toggle('is-checked', m.checked);
+        });
+
+        const mn = h('input', { class: 'num-input', type: 'number', step: 'any', placeholder: '最小', value: m.min != null ? String(m.min) : '' });
+        const mx = h('input', { class: 'num-input', type: 'number', step: 'any', placeholder: '最大', value: m.max != null ? String(m.max) : '' });
+        mn.addEventListener('input', () => { m.min = mn.value; });
+        mx.addEventListener('input', () => { m.max = mx.value; });
+
+        const g = P.GROUP_TW[m.group] || '';
+        const isExact = P.isExactValueMod(m);
+
+        tr.append(
+          h('td', { class: 'ck' }, ck),
+          h('td', { class: 'mod-text' },
+            g ? h('span', { class: 'mod-tag' }, '[' + g + ']') : null,
+            m.twText || m.text,
+            isExact ? h('span', { class: 'exact-pill', title: '技能等級／斷層詞綴自動鎖定 100% 精確值' }, '精確') : null,
+          ),
+          h('td', {}, mn),
+          h('td', {}, mx),
+        );
+        tbody.append(tr);
+      }
+      table.append(tbody);
+
+      const panelChildren = [toolbar];
+      if (matchedMods.length) panelChildren.push(table);
+      if (unmatchedMods.length) {
+        panelChildren.push(
+          h('details', { class: 'unmatched-details' },
+            h('summary', {}, '未對應詞綴 (' + unmatchedMods.length + ')'),
+            h('div', { class: 'unmatched-list' },
+              unmatchedMods.map((m) => h('div', {}, '• ' + (m.twText || m.text))),
+            ),
+          ),
+        );
+      }
+      modPanelNode = h('div', { class: 'mods-panel' }, panelChildren);
+    }
+
+
+    const topSearchBtn = h('button', {
+      class: 'btn primary',
+      type: 'button',
+      disabled: state.busy,
+      onclick: () => doSearch(),
+    }, state.busy ? '查詢中…' : '🔄 重新查價');
+    const topAIBtn = h('button', {
+      class: 'btn ai-trigger',
+      id: 'btn-ai-eval',
+      type: 'button',
+      disabled: state.aiBusy || !state.result,
+      onclick: () => triggerAIEvaluate(),
+    }, state.aiBusy ? '🤖 Agent 查價中…' : (state.aiAdvice ? '🤖 重新執行 AI Agent 自主查價' : '🤖 AI Agent 自主查價'));
+    nodes.push(h('div', { class: 'action-bar' }, topAIBtn, topSearchBtn));
+
+    if (state.aiSelectBusy) {
+      nodes.push(h('div', { class: 'status-line' }, '🤖 AI 正在挑選關鍵詞綴…'));
+    }
+
+    // Search Options Row
+    const leagueSel = h('select', { title: '賽季' },
+      state.leagues.map((lg) => h('option', { value: lg, selected: lg === state.league }, lg)),
+    );
+    leagueSel.addEventListener('change', () => { state.league = leagueSel.value; });
+
+    const statusOptions = [
+      ['securable', '僅直購（即刻購買）'],
+      ['available', '直購或面對面'],
+      ['online', '線上'],
+      ['any', '全部'],
+    ];
+    const statusSel = h('select', { title: '賣家狀態' },
+      statusOptions.map(([val, label]) => h('option', { value: val, selected: val === state.status }, label)),
+    );
+    statusSel.addEventListener('change', () => { state.status = statusSel.value; });
+
+    const optsChildren = [leagueSel, statusSel];
+    if (item.corrupted) {
+      const corrCk = h('input', { type: 'checkbox', checked: state.corruptedOnly });
+      corrCk.addEventListener('change', () => { state.corruptedOnly = corrCk.checked; });
+      optsChildren.push(h('label', { class: 'chk-inline' }, corrCk, '僅已汙染'));
+    }
+    const searchBtn = h('button', {
+      class: 'btn primary',
+      type: 'button',
+      disabled: state.busy,
+      onclick: () => doSearch(),
+    }, state.busy ? '查詢中…' : '🔄 重新查價');
+    optsChildren.push(searchBtn);
+    optsBarNode = h('div', { class: 'opts-bar' }, optsChildren);
+
+    // Market Results + AI Trigger
+    if (state.busy) {
+      nodes.push(h('div', { class: 'status-line' }, '正在查詢國際服市集即時價格…'));
+    } else if (state.cloudflareRequired) {
+      nodes.push(h('div', { class: 'cf-box' },
+        h('div', { class: 'cf-title' }, '需要完成一次國際服市集 Cloudflare 驗證'),
+        h('div', {}, state.error || '國際服市集回傳 HTTP 403。建議使用 Edge/Chrome 繁中擴充 v1.2.0 自動免登入連動，或點下方開啟內建驗證視窗。'),
+        h('div', { class: 'quick-actions' },
+          h('button', { class: 'btn primary verify-action', type: 'button', onclick: openVerifyWindow }, '🔐 開啟市集驗證視窗'),
+          h('button', { class: 'btn', type: 'button', onclick: () => doSearch() }, '我已驗證，重新查價'),
+        ),
+      ));
+    } else if (state.error) {
+      nodes.push(h('div', { class: 'err-box' }, '查詢失敗：' + state.error));
+    } else if (state.result) {
+      const res = state.result;
+
+      const aiCardNode = renderAICard();
+      if (aiCardNode) nodes.push(aiCardNode);
+
+      // Market Summary KPI Strip + Mini Histogram
+      const primary = (res.summary && res.summary.groups && res.summary.groups[0]) || null;
+      const tradeUrl = res.queryId
+        ? 'https://www.pathofexile.com/trade2/search/poe2/' + encodeURIComponent(res.league) + '/' + encodeURIComponent(res.queryId)
+        : '';
+
+      const marketChildren = [
+        h('div', { class: 'market-head' },
+          h('div', { class: 'market-total' }, '共 ', h('b', {}, res.total.toLocaleString('zh-Hant')), ' 筆符合（樣本 ' + res.listings.length + ' 筆）'),
+          res.summary.priceFixerSuspected ? h('span', { class: 'fixer-badge' }, '⚠️ 底部疑有壓價釣魚單') : null,
+          tradeUrl ? h('button', { class: 'chip-btn', type: 'button', onclick: () => openExternal(tradeUrl) }, '🌐 開啟市集') : null,
+        ),
+      ];
+
+      if (primary) {
+        marketChildren.push(
+          h('div', { class: 'kpi-grid' },
+            h('div', { class: 'kpi-card' },
+              h('div', { class: 'kpi-label' }, '最低價'),
+              h('div', { class: 'kpi-val' }, fmtNum(primary.lowest)),
+              h('div', { class: 'kpi-sub' }, primary.name),
+            ),
+            h('div', { class: 'kpi-card' },
+              h('div', { class: 'kpi-label' }, '中位數'),
+              h('div', { class: 'kpi-val' }, fmtNum(primary.median)),
+              h('div', { class: 'kpi-sub' }, primary.name + ' · ' + primary.count + '筆'),
+            ),
+            h('div', { class: 'kpi-card' },
+              h('div', { class: 'kpi-label' }, '去極值均價'),
+              h('div', { class: 'kpi-val' }, fmtNum(primary.trimmedMean != null ? primary.trimmedMean : primary.median)),
+              h('div', { class: 'kpi-sub' }, primary.name),
+            ),
+          ),
+        );
+
+        if (primary.buckets && primary.buckets.length) {
+          marketChildren.push(
+            h('div', { class: 'hist-box' },
+              primary.buckets.map((b) =>
+                h('div', { class: 'hist-row' },
+                  h('span', { class: 'hist-label' }, b.label + ' ' + primary.name),
+                  h('div', { class: 'hist-track' }, h('div', { class: 'hist-fill', style: 'width:' + b.pct + '%' })),
+                  h('span', { class: 'hist-count' }, b.count + '筆'),
+                ),
+              ),
+            ),
+          );
+        }
+
+        if (res.summary.groups.length > 1) {
+          const otherText = res.summary.groups.slice(1, 3).map((g) => g.name + ' 最低 ' + fmtNum(g.lowest) + ' / 中位 ' + fmtNum(g.median) + '（' + g.count + '筆）').join(' · ');
+          marketChildren.push(h('div', { class: 'field-note' }, '其他通貨：' + otherText));
+        }
+      } else {
+        marketChildren.push(h('div', { class: 'field-note' }, '目前沒有符合條件的標價掛單，可取消勾選部分詞綴或放寬比例後重試。'));
+      }
+
+      nodes.push(h('div', { class: 'market-box' }, marketChildren));
+
+      // Listings
+      if (res.listings.length) {
+        const listEl = h('div', { class: 'listings' });
+        for (const r of res.listings) {
+          const lst = r.listing || {};
+          const p = lst.price || {};
+          const acc = lst.account || {};
+          const priceStr = p.amount != null ? (fmtNum(p.amount) + ' ' + P.currencyName(p.currency || '')) : '未標價';
+          const isOnline = !!acc.online;
+          const isInstant = !!(lst.fee || lst.method === 'psapi' || p.type === '~b/o');
+          const modLines = [];
+          const it = r.item || {};
+          for (const arr of [it.implicitMods, it.enchantMods, it.runeMods, it.fracturedMods, it.desecratedMods, it.explicitMods]) {
+            if (Array.isArray(arr)) {
+              for (const line of arr) modLines.push(P.translateModLine(line));
+            }
+          }
+          listEl.append(h('div', { class: 'listing-row' },
+            h('div', { class: 'listing-top' },
+              h('span', { class: 'price-pill' }, priceStr),
+              isInstant ? h('span', { class: 'tag-buyout' }, '直購') : null,
+              h('span', { class: isOnline ? 'online' : 'offline' }, isOnline ? '● 線上' : '○ 離線'),
+              h('span', { class: 'seller' }, acc.lastCharacterName || acc.name || ''),
+              h('span', { class: 'age' }, fmtAge(lst.indexed)),
+            ),
+            modLines.length ? h('div', { class: 'listing-mods' }, modLines.slice(0, 5).join('\n')) : null,
+          ));
+        }
+        nodes.push(listEl);
+      }
+    }
+
+    if (modPanelNode) nodes.push(modPanelNode);
+    if (optsBarNode) nodes.push(optsBarNode);
+
+    nodes.push(buildPasteDetails(false));
+    const body = document.getElementById('main-body');
+    body.replaceChildren(...nodes.filter(Boolean));
+    updateVerifyButtonVisibility();
+  }
+
+  async function apiJson(url, init) {
+    const resp = await fetch(url, init);
+    const text = await resp.text();
+    let json = null;
+    try { json = JSON.parse(text); } catch (_) { /* ignore */ }
+    if (resp.status === 403 && (json && json.cloudflareRequired || /cloudflare|just a moment|attention required/i.test(text))) {
+      const err = new Error((json && json.error && json.error.message) || '國際服市集需要 Cloudflare 驗證 (HTTP 403)');
+      err.cloudflareRequired = true;
+      throw err;
+    }
+    if (!resp.ok) {
+      const msg = (json && json.error && json.error.message) || ('HTTP ' + resp.status);
+      const err = new Error(msg);
+      if (json && json.cloudflareRequired) err.cloudflareRequired = true;
+      throw err;
+    }
+    return json;
+  }
+
+  async function doSearch() {
+    if (!state.item) return;
+    const seq = ++state.reqSeq;
+    state.busy = true;
+    state.error = null;
+    state.cloudflareRequired = false;
+    state.result = null;
+    state.aiAdvice = null;
+    state.aiError = null;
+    updateStatusDot();
+    render();
+
+    try {
+      const payload = P.buildQuery(state.item, { status: state.status, corruptedOnly: state.corruptedOnly });
+      let searchRes;
+      try {
+        searchRes = await apiJson('/api/trade2/search/poe2/' + encodeURIComponent(state.league), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+      } catch (err) {
+        const msg = String(err && err.message || '');
+        if (!/Invalid query/i.test(msg) || !P.buildFallbackQuery) throw err;
+        const fallback = P.buildFallbackQuery(state.item, { status: state.status, corruptedOnly: state.corruptedOnly });
+        try {
+          searchRes = await apiJson('/api/trade2/search/poe2/' + encodeURIComponent(state.league), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            body: JSON.stringify(fallback),
+          });
+        } catch (err2) {
+          const msg2 = String(err2 && err2.message || '');
+          if (!/Invalid query/i.test(msg2) || !P.buildLooseQuery) throw err2;
+          const loose = P.buildLooseQuery(state.item, { status: state.status, corruptedOnly: state.corruptedOnly });
+          searchRes = await apiJson('/api/trade2/search/poe2/' + encodeURIComponent(state.league), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            body: JSON.stringify(loose),
+          });
+        }
+      }
+      if (seq !== state.reqSeq) return;
+
+      const ids = (searchRes && searchRes.result) || [];
+      const total = (searchRes && searchRes.total) || 0;
+      const queryId = (searchRes && searchRes.id) || '';
+      let listings = [];
+
+      if (ids.length) {
+        const batch = ids.slice(0, 20);
+        const fetchRes = await apiJson(
+          '/api/trade2/fetch/' + batch.join(',') + '?query=' + encodeURIComponent(queryId) + '&realm=poe2',
+          { method: 'GET', headers: { 'Accept': 'application/json' } },
+        );
+        if (seq !== state.reqSeq) return;
+        listings = ((fetchRes && fetchRes.result) || []).filter(Boolean);
+      }
+
+      state.busy = false;
+      state.result = {
+        total,
+        queryId,
+        league: state.league,
+        listings,
+        summary: P.summarize(listings, total),
+      };
+      updateStatusDot();
+      render();
+    } catch (err) {
+      if (seq !== state.reqSeq) return;
+      state.busy = false;
+      state.cloudflareRequired = !!err.cloudflareRequired;
+      state.error = err.message || String(err);
+      updateStatusDot();
+      render();
+    }
+  }
+
+
+  function propNumber(item, labels) {
+    const props = item.properties || [];
+    for (const p of props) {
+      if (labels.includes(p.label)) {
+        const n = P.parseMetricNumber ? P.parseMetricNumber(p.value) : null;
+        if (n != null) return n;
+      }
+    }
+    return null;
+  }
+
+  function rawPropNumber(raw, labels) {
+    const text = String(raw || '');
+    for (const label of labels) {
+      const re = new RegExp(label + '\\s*[:：]\\s*([^\\n]+)');
+      const m = re.exec(text);
+      if (m) {
+        const n = P.parseMetricNumber ? P.parseMetricNumber(m[1]) : null;
+        if (n != null) return n;
+      }
+    }
+    return null;
+  }
+
+  function buildItemMetrics(item) {
+    const raw = item.rawText || '';
+    const armour = propNumber(item, ['護甲']);
+    const evasion = propNumber(item, ['閃避']);
+    const es = propNumber(item, ['能量護盾']);
+    const aps = rawPropNumber(raw, ['每秒攻擊次數', 'Attacks per Second']);
+    const crit = rawPropNumber(raw, ['暴擊率', 'Critical Hit Chance', 'Critical Strike Chance']);
+    const pdps = null;
+    const edps = null;
+    let totalDps = null;
+    const phys = rawPropNumber(raw, ['物理傷害', 'Physical Damage']);
+    const elem = rawPropNumber(raw, ['元素傷害', 'Elemental Damage']);
+    if (aps != null && (phys != null || elem != null)) {
+      totalDps = Math.round((((phys || 0) + (elem || 0)) * aps) * 10) / 10;
+    }
+    const out = {};
+    if (pdps != null) out.pdps = pdps;
+    if (edps != null) out.edps = edps;
+    if (totalDps != null) out.totalDps = totalDps;
+    if (aps != null) out.aps = aps;
+    if (crit != null) out.crit = crit;
+    if (armour != null) out.armour = armour;
+    if (evasion != null) out.evasion = evasion;
+    if (es != null) out.es = es;
+    return out;
+  }
+
+
+  function applySelectedMods(advice) {
+    if (!state.item || !advice || !Array.isArray(advice.selectedMods) || !advice.selectedMods.length) return false;
+    const mods = state.item.mods || [];
+    const wanted = new Map();
+    for (const sel of advice.selectedMods) {
+      const idx = Number(sel.index);
+      if (!Number.isInteger(idx) || idx < 0 || idx >= mods.length) continue;
+      wanted.set(idx, sel);
+    }
+    if (!wanted.size) return false;
+    mods.forEach((m, idx) => {
+      if (!m.statId) {
+        m.checked = false;
+        return;
+      }
+      const sel = wanted.get(idx);
+      m.checked = !!sel;
+      if (!sel) return;
+      if (P.isExactValueMod(m) && typeof m.value === 'number') {
+        m.min = m.value;
+      } else if (sel.min != null && sel.min !== '') {
+        m.min = Number(sel.min);
+      }
+    });
+    return true;
+  }
+
+  async function triggerAIEvaluate() {
+    if (!state.item || !state.result) return;
+    if (!state.aiConfigured) {
+      openSettingsDrawer({
+        focusAI: true,
+        hint: '請先設定 AI 服務商與 API Key（或選擇本地 Ollama），儲存後即可一鍵估價！',
+      });
+      return;
+    }
+
+    state.aiBusy = true;
+    state.aiError = null;
+    render();
+
+    try {
+      const item = state.item;
+      const res = state.result;
+      const listingsPayload = (res.listings || []).slice(0, 20).map((r) => {
+        const lst = r.listing || {};
+        const p = lst.price || {};
+        const acc = lst.account || {};
+        const it = r.item || {};
+        const modLines = [];
+        for (const arr of [it.implicitMods, it.enchantMods, it.runeMods, it.fracturedMods, it.desecratedMods, it.explicitMods]) {
+          if (Array.isArray(arr)) {
+            for (const line of arr) modLines.push(P.translateModLine(line));
+          }
+        }
+        return {
+          price: p.amount != null ? (fmtNum(p.amount) + ' ' + P.currencyName(p.currency || '')) : '未標價',
+          amount: Number(p.amount || 0),
+          currency: p.currency || '',
+          age: fmtAge(lst.indexed),
+          indexed: lst.indexed || '',
+          account: acc.lastCharacterName || acc.name || '',
+          online: !!acc.online,
+          instant: !!(lst.fee || lst.method === 'psapi' || p.type === '~b/o'),
+          mods: modLines.slice(0, 5),
+        };
+      });
+
+      const body = {
+        league: res.league || state.league,
+        item: {
+          rawText: item.rawText || '',
+          name: item.twName || item.name || '',
+          baseType: item.twBaseType || item.baseType || '',
+          enBaseType: item.enBaseType || '',
+          rarity: item.rarity || '',
+          itemClass: item.itemClass || '',
+          tradeCategory: P.tradeCategoryFor ? P.tradeCategoryFor(item.itemClass) : '',
+          ilvl: item.ilvl,
+          quality: item.quality,
+          corrupted: !!item.corrupted,
+          properties: item.properties || [],
+          metrics: buildItemMetrics(item),
+          unmappedMods: (item.mods || []).filter((m) => !m.statId).map((m) => m.twText || m.text || m.rawText || ''),
+          mods: (item.mods || []).map((m, index) => ({
+            index,
+            statId: m.statId || '',
+            text: m.twText || m.text || '',
+            group: P.GROUP_TW[m.group] || m.group || '',
+            checked: !!m.checked,
+            exact: P.isExactValueMod(m),
+            value: typeof m.value === 'number' ? m.value : null,
+            min: m.min != null ? String(m.min) : '',
+            max: m.max != null ? String(m.max) : '',
+          })),
+        },
+        stats: {
+          total: res.total || 0,
+          priceFixerSuspected: !!(res.summary && res.summary.priceFixerSuspected),
+          groups: ((res.summary && res.summary.groups) || []).map((g) => ({
+            currency: g.currency,
+            name: g.name,
+            count: g.count,
+            lowest: g.lowest,
+            median: g.median,
+            trimmedMean: g.trimmedMean || g.median,
+          })),
+        },
+        listings: listingsPayload,
+      };
+
+      const resp = await fetch('/api/ai/evaluate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.status === 428 || data.needsConfig) {
+        state.aiBusy = false;
+        state.aiConfigured = false;
+        render();
+        openSettingsDrawer({ focusAI: true, hint: data.error || '請先填寫 AI API Key 並儲存。' });
+        return;
+      }
+      if (!resp.ok || !data.ok) {
+        throw new Error(data.error || ('HTTP ' + resp.status));
+      }
+      state.aiBusy = false;
+      state.aiAdvice = data.advice;
+      state.aiAutoSelected = applySelectedMods(data.advice);
+      render();
+    } catch (err) {
+      state.aiBusy = false;
+      state.aiError = err.message || String(err);
+      render();
+    }
+  }
+
+
+  function mappedModCount(item) {
+    return (item.mods || []).filter((m) => m.statId).length;
+  }
+
+  function shouldPreselectMods(item) {
+    if (!item || state.aiAutoSelectMods === false || !state.aiConfigured) return false;
+    const rarity = String(item.rarity || '');
+    if (rarity === 'Unique' || rarity === 'Currency' || rarity === 'Gem') return false;
+    const cls = String(item.itemClass || '');
+    if (/通貨|寶石|地圖|換界石|Currency|Gem|Map|Waystone/i.test(cls)) return false;
+    if (mappedModCount(item) < 2) return false;
+    return true;
+  }
+
+  function selectModsPayload(item) {
+    return {
+      item: {
+        rawText: item.rawText || '',
+        name: item.twName || item.name || '',
+        baseType: item.twBaseType || item.baseType || '',
+        enBaseType: item.enBaseType || '',
+        rarity: item.rarity || '',
+        itemClass: item.itemClass || '',
+        tradeCategory: P.tradeCategoryFor ? P.tradeCategoryFor(item.itemClass) : '',
+        ilvl: item.ilvl,
+        quality: item.quality,
+        corrupted: !!item.corrupted,
+        properties: item.properties || [],
+        metrics: buildItemMetrics(item),
+        mods: (item.mods || []).map((m, index) => ({
+          index,
+          statId: m.statId || '',
+          text: m.twText || m.text || '',
+          group: P.GROUP_TW[m.group] || m.group || '',
+          checked: !!m.checked,
+          exact: P.isExactValueMod(m),
+          value: typeof m.value === 'number' ? m.value : null,
+          min: m.min != null ? String(m.min) : '',
+          max: m.max != null ? String(m.max) : '',
+        })),
+      },
+    };
+  }
+
+  async function preselectThenSearch(token) {
+    const item = state.item;
+    if (!shouldPreselectMods(item)) {
+      if (token === state.selectSeq) doSearch();
+      return;
+    }
+    state.aiSelectBusy = true;
+    state.aiSelectReason = '';
+    render();
+    const ctrl = new AbortController();
+    state.selectAbort = ctrl;
+    const timer = setTimeout(() => ctrl.abort(), 4800);
+    try {
+      const resp = await fetch('/api/ai/select-mods', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify(selectModsPayload(item)),
+        signal: ctrl.signal,
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (token !== state.selectSeq) return;
+      if (data && data.ok) {
+        if (Array.isArray(data.selectedMods) && data.selectedMods.length) {
+          state.aiAutoSelected = applySelectedMods(data);
+          state.aiSelectReason = data.reason || '';
+          state.aiSelectLatency = Number(data.latencyMs || 0);
+        }
+        state.aiVendorTrashHint = !!data.vendorTrash;
+      }
+    } catch (_) {
+      if (token !== state.selectSeq) return;
+    } finally {
+      clearTimeout(timer);
+    }
+    if (token !== state.selectSeq) return;
+    state.aiSelectBusy = false;
+    doSearch();
+  }
+
+  function loadItemText(text, autoSearch) {
+    closeSettingsDrawer();
+    const parsed = P.parsePoe2ItemText(text);
+    if (!parsed.ok) {
+      state.item = null;
+      state.result = null;
+      state.aiAdvice = null;
+      state.error = '剪貼簿內容不是有效的《流亡黯道 2》裝備文字。請將滑鼠移到遊戲內裝備上再按 ' + (state.hotkey || 'Ctrl+3') + '。';
+      render();
+      return;
+    }
+    state.selectSeq += 1;
+    if (state.selectAbort) {
+      try { state.selectAbort.abort(); } catch (_) {}
+      state.selectAbort = null;
+    }
+    const selectToken = state.selectSeq;
+    state.aiSelectBusy = false;
+    state.item = parsed;
+    state.tolerance = 0.85;
+    state.corruptedOnly = false;
+    state.error = null;
+    state.cloudflareRequired = false;
+    state.result = null;
+    state.aiAdvice = null;
+    state.aiAutoSelected = false;
+    state.aiVendorTrashHint = false;
+    state.aiSelectReason = '';
+    state.aiError = null;
+    render();
+    if (autoSearch !== false) preselectThenSearch(selectToken);
+  }
+
+  // Host hooks exposed to Go WebView2 Eval()
+  window.__poe2DesktopLoadItem = (text) => loadItemText(text, true);
+  window.__poe2DesktopSetHotkey = (name) => applyHotkeyLabel(String(name || 'Ctrl+3'));
+  window.__poe2DesktopToast = (msg, isErr) => showOverlayToast(String(msg || ''), !!isErr);
+  window.__poe2DesktopExtensionStatus = (connected) => {
+    state.extensionConnected = !!connected;
+    state.mode = connected ? 'extension' : (state.verifyReady ? 'webview' : 'direct');
+    updateStatusDot();
+  };
+  window.__poe2DesktopVerifyResult = (ok) => {
+    state.verifyReady = !!ok;
+    if (ok) state.cloudflareRequired = false;
+    updateStatusDot();
+    if (ok && state.item) doSearch();
+  };
+
+  function bindChromeEvents() {
+    document.getElementById('btn-close')?.addEventListener('click', hideOverlay);
+    document.getElementById('btn-verify')?.addEventListener('click', openVerifyWindow);
+    document.getElementById('btn-settings')?.addEventListener('click', () => {
+      if (state.settingsOpen) closeSettingsDrawer();
+      else openSettingsDrawer();
+    });
+    document.getElementById('btn-settings-close')?.addEventListener('click', closeSettingsDrawer);
+    document.getElementById('settings-backdrop')?.addEventListener('click', closeSettingsDrawer);
+
+    // Drag header
+    const dragHeader = document.getElementById('drag-header');
+    if (dragHeader) {
+      dragHeader.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
+        if (e.target.closest('button, input, select, textarea, a')) return;
+        dragHeader.classList.add('dragging');
+        hostAction('drag-start').catch(() => {});
+        const clearDrag = () => {
+          dragHeader.classList.remove('dragging');
+          window.removeEventListener('mouseup', clearDrag);
+        };
+        window.addEventListener('mouseup', clearDrag);
+      });
+    }
+
+    // Settings: Hotkey immediate save
+    const hkSel = document.getElementById('setting-hotkey');
+    hkSel?.addEventListener('change', async () => {
+      const next = hkSel.value;
+      try {
+        const resp = await fetch('/api/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ hotkey: next }),
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) throw new Error(data.error || '儲存失敗');
+        applyHotkeyLabel(data.hotkey || next);
+        showOverlayToast('已切換熱鍵為 ' + (data.hotkey || next), false);
+      } catch (err) {
+        hkSel.value = state.hotkey || 'Ctrl+3';
+        showOverlayToast('熱鍵設定失敗：' + err.message, true);
+      }
+    });
+
+    // Settings: Opacity live slider
+    const opRange = document.getElementById('setting-opacity');
+    const opVal = document.getElementById('setting-opacity-val');
+    let opTimer = null;
+    opRange?.addEventListener('input', () => {
+      const pct = parseInt(opRange.value, 10) || 93;
+      state.opacity = pct;
+      if (opVal) opVal.textContent = pct + '%';
+      clearTimeout(opTimer);
+      opTimer = setTimeout(() => {
+        fetch('/api/window/opacity', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ opacity: pct }),
+        }).catch(() => {});
+      }, 40);
+    });
+
+    // Settings: AI Provider preset auto-fill
+    const provSel = document.getElementById('setting-ai-provider');
+    const baseInp = document.getElementById('setting-ai-baseurl');
+    const keyInp = document.getElementById('setting-ai-key');
+    const modInp = document.getElementById('setting-ai-model');
+
+    provSel?.addEventListener('change', () => {
+      const preset = AI_PRESETS[provSel.value];
+      if (!preset) return;
+      if (provSel.value !== 'custom') {
+        if (baseInp) baseInp.value = preset.baseURL;
+        if (modInp) modInp.value = preset.model;
+      }
+      setSettingsStatus('', false);
+    });
+
+    // Settings: Show/hide API key
+    const toggleKeyBtn = document.getElementById('btn-toggle-key');
+    toggleKeyBtn?.addEventListener('click', () => {
+      if (!keyInp) return;
+      keyInp.type = keyInp.type === 'password' ? 'text' : 'password';
+      toggleKeyBtn.textContent = keyInp.type === 'password' ? '👁' : '🙈';
+    });
+
+    // Settings: Test connection
+    const testBtn = document.getElementById('btn-ai-test');
+    testBtn?.addEventListener('click', async () => {
+      testBtn.disabled = true;
+      testBtn.textContent = '測試中…';
+      setSettingsStatus('正在測試 AI 連線…', false);
+      try {
+        const resp = await fetch('/api/ai/test', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            provider: provSel ? provSel.value : 'custom',
+            baseURL: baseInp ? baseInp.value.trim() : '',
+            apiKey: keyInp ? keyInp.value.trim() : '',
+            hasKeyOverride: true,
+            model: modInp ? modInp.value.trim() : '',
+          }),
+        });
+        const data = await resp.json();
+        if (!data.ok) {
+          setSettingsStatus('連線失敗：' + (data.error || '未知錯誤'), true);
+        } else {
+          setSettingsStatus('✅ 連線成功！模型 ' + data.model + '（' + data.latencyMs + ' ms）', false);
+        }
+      } catch (err) {
+        setSettingsStatus('連線測試失敗：' + err.message, true);
+      } finally {
+        testBtn.disabled = false;
+        testBtn.textContent = '🔌 測試連線';
+      }
+    });
+
+    // Settings: Save
+    const saveBtn = document.getElementById('btn-settings-save');
+    saveBtn?.addEventListener('click', async () => {
+      saveBtn.disabled = true;
+      try {
+        const payload = {
+          hotkey: hkSel ? hkSel.value : state.hotkey,
+          opacity: opRange ? parseInt(opRange.value, 10) : state.opacity,
+          aiProvider: provSel ? provSel.value : state.aiProvider,
+          aiBaseURL: baseInp ? baseInp.value.trim() : '',
+          aiAPIKey: keyInp ? keyInp.value.trim() : '',
+          aiModel: modInp ? modInp.value.trim() : '',
+          aiAutoSelectMods: document.getElementById('setting-ai-autoselect') ? document.getElementById('setting-ai-autoselect').checked : true,
+        };
+        const resp = await fetch('/api/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) throw new Error(data.error || '儲存失敗');
+        state.hotkey = data.hotkey || state.hotkey;
+        state.opacity = data.opacity || state.opacity;
+        state.aiProvider = data.aiProvider || state.aiProvider;
+        state.aiBaseURL = data.aiBaseURL || '';
+        state.aiAPIKey = data.aiAPIKey || '';
+        state.aiModel = data.aiModel || '';
+        state.aiConfigured = !!data.aiConfigured;
+        updateStatusDot();
+        setSettingsStatus('✅ 設定已儲存至本機 config.json', false);
+        showOverlayToast('設定已儲存', false);
+      } catch (err) {
+        setSettingsStatus('儲存失敗：' + err.message, true);
+      } finally {
+        saveBtn.disabled = false;
+      }
+    });
+
+    // Keyboard shortcuts
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (state.settingsOpen) closeSettingsDrawer();
+        else hideOverlay();
+      }
+    });
+
+    document.addEventListener('paste', (e) => {
+      const tag = (e.target && e.target.tagName) || '';
+      if (tag === 'TEXTAREA' || tag === 'INPUT') return;
+      const text = (e.clipboardData && e.clipboardData.getData('text/plain')) || '';
+      if (P.looksLikeItem(text)) {
+        e.preventDefault();
+        loadItemText(text, true);
+      }
+    });
+  }
+
+  bindChromeEvents();
+  render();
+  loadConfig();
+  refreshStatusAndLeagues();
+  setInterval(async () => {
+    try {
+      const r = await fetch('/api/status', { cache: 'no-store' });
+      if (r.ok) {
+        const j = await r.json();
+        state.verifyReady = !!j.verifyReady;
+        state.extensionConnected = !!j.extensionConnected;
+        state.mode = j.mode || 'direct';
+        if (typeof j.aiConfigured === 'boolean') state.aiConfigured = j.aiConfigured;
+        updateStatusDot();
+      }
+    } catch (_) { /* ignore */ }
+  }, 10000);
+})();

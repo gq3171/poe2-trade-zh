@@ -1,0 +1,12 @@
+Item Class: Jewels
+Rarity: Rare
+Maelstrom Wound
+Sapphire
+--------
+Item Level: 66
+--------
+9% increased Ignite Magnitude
+8% faster Curse Activation
+Triggered Spells deal 15% increased Spell Damage
+--------
+Corrupted

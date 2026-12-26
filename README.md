@@ -1,0 +1,73 @@
+# PoE2 市集繁中漢化與查價工具（poe2-trade-zh）
+
+《流亡黯道 2》（Path of Exile 2）國際服交易市集的繁體中文漢化擴充，以及 Windows 桌面裝備查價懸浮窗。兩者可搭配使用：擴充負責把市集頁面顯示成繁中，並替桌面查價器轉發市集查詢。
+
+| 目錄 | 內容 | 版本 |
+| --- | --- | --- |
+| [`extension/`](extension/) | PoE2 國際服市集繁中漢化與橋接瀏覽器擴充（Chrome / Edge，Manifest V3） | v1.2.1 |
+| [`desktop/`](desktop/) | Windows 桌面查價懸浮窗，含 AI Agent 自主估價與垃圾裝判定 | v2.3.1 |
+
+## extension/ — 市集繁中漢化與橋接擴充 v1.2.1
+
+- 將 <https://www.pathofexile.com/trade2/> 的介面、物品卡片、詞綴與篩選器顯示為台服官方繁體中文，支援「官方繁中／中英對照／原文」顯示模式。
+- 搜尋框可輸入簡體，自動轉成繁體再篩選；物品的 `name` / `type` 送出時保持英文，翻譯只影響顯示。
+- 市集頁右下角提供「📋 裝備查價 (Ctrl+V)」：在遊戲中複製裝備文字後貼上即可解析並查價。
+- 橋接腳本（`content_bridge.js` / `background.js`）讓桌面查價器透過瀏覽器頁面查詢國際服市集，減少 Cloudflare 驗證造成的查詢失敗。
+- 可從 `pathofexile.tw` 的 trade2 data API 線上更新台服詞庫。
+
+### 安裝（載入未封裝擴充）
+
+1. 下載或 clone 本倉庫。
+2. 在 Chrome 開啟 `chrome://extensions`，或在 Edge 開啟 `edge://extensions`。
+3. 開啟「開發人員模式」。
+4. 點「載入未封裝項目」，選擇本倉庫的 `extension/` 資料夾。
+5. 打開國際服交易市集並重新整理頁面。
+
+更多說明見 [`extension/README.txt`](extension/README.txt)。
+
+## desktop/ — Windows 桌面查價懸浮窗 v2.3.1
+
+純 Go（`CGO_ENABLED=0`）+ Windows 內建 WebView2 的單檔 Windows x64 程式。
+
+- 遊戲中滑鼠指向裝備按熱鍵（預設 `Ctrl+3`），自動複製裝備並在滑鼠旁彈出查價浮窗；支援繁中／簡中／英文裝備文字。
+- 顯示最低價、中位數、去極值均價與價格分布，並偵測底部壓價釣魚單。
+- ✨ AI 判定最佳掛價，支援 DeepSeek、OpenAI、Grok (xAI)、Gemini、通義千問、智譜 GLM、OpenRouter、本地 Ollama 與自訂 OpenAI 相容接口。
+- 🤖 AI Agent 自主查價：可比掛單不足時自動放寬非核心詞綴、改查全線上或含離線，最多 4 輪，並列出查價軌跡；查不到可比樣本時不憑空報價。
+- 🗑️ 垃圾裝判定：AI 判斷裝備為垃圾裝或底價不到 1 崇高石的過渡裝時，提示「建議直接丟商店／分解」。
+- 查詢降級重試：市集回 `Invalid query` 時自動放寬條件重試，HTTP 400 的請求與回應會寫入 `debug.log`。
+
+API Key 只保存在本機 `%LOCALAPPDATA%\PoE2PriceChecker\config.json`，不會寫入程式或日誌；請勿把該檔案提交到倉庫。
+
+### 建置 Windows 程式
+
+需要 Go（版本見 [`desktop/go.mod`](desktop/go.mod)）。在 `desktop/` 目錄下執行：
+
+```bash
+cd desktop
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-H=windowsgui -s -w" -o PoE2PriceChecker.exe ./cmd/poe2-price-checker
+```
+
+`cmd/poe2-price-checker/rsrc_windows_amd64.syso` 是內嵌的 Windows 資源（應用程式清單），建置時會自動連結，請勿刪除。
+
+使用前請在遊戲設定中把顯示模式設為「無邊框視窗」。詳細操作見 [`desktop/使用說明.txt`](desktop/使用說明.txt)。
+
+### 測試
+
+```bash
+cd desktop
+go test -count=1 ./...
+node tests/test_parser.mjs
+```
+
+`desktop/tests/` 內的 Python 腳本是以 Playwright 截圖檢查浮窗 UI 的輔助腳本，需要另外安裝 Playwright 與 Chrome。
+
+## 目錄結構
+
+```
+extension/   瀏覽器擴充原始碼
+desktop/     桌面查價器 Go 原始碼（cmd/、internal/、web/、tests/）
+```
+
+## 免責聲明
+
+本專案為非官方的玩家自製工具，與 Grinding Gear Games 無關，亦未獲其認可或贊助。Path of Exile 為 Grinding Gear Games 的商標。使用第三方工具請自行承擔風險，並遵守遊戲與官方市集的使用條款。

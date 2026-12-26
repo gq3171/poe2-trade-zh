@@ -1,0 +1,1099 @@
+//go:build windows
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+	"unsafe"
+
+	"github.com/jchv/go-webview2/pkg/edge"
+
+	"poe2-price-checker/internal/bridge"
+	"poe2-price-checker/internal/config"
+	"poe2-price-checker/internal/server"
+	"poe2-price-checker/internal/trade"
+)
+
+const (
+	overlayWidth  = 640 // logical DIPs
+	overlayHeight = 860 // logical DIPs
+	verifyWidth   = 1120
+	verifyHeight  = 780
+
+	timerPollPoE2 = 1
+	timerDrag     = 2
+	hotkeyCtrlD   = 1
+	hotkeyEsc     = 2
+	trayIconID    = 100
+
+	menuCheckClipboard = 1001
+	menuOpenVerify     = 1002
+	menuOpenTradeWeb   = 1003
+	menuToggleOverlay  = 1004
+	menuExit           = 1005
+)
+
+type bridgeResult struct {
+	ID          string `json:"id"`
+	Status      int    `json:"status"`
+	ContentType string `json:"contentType"`
+	Body        string `json:"body"`
+	Err         string `json:"err"`
+}
+
+type desktopApp struct {
+	hInst    uintptr
+	hIcon    uintptr
+	dataPath string
+	srv      *server.Server
+	client   *trade.Client
+
+	overlayHwnd uintptr
+	overlayWV   *edge.Chromium
+	overlayVis  bool
+
+	verifyHwnd  uintptr
+	verifyWV    *edge.Chromium
+	verifyReady bool
+
+	hotkeyActive             bool
+	escHotkeyActive          bool
+	lastLoggedFG             uintptr
+	lastPoE2Hwnd             uintptr
+	pendingHotkey            string
+	hotkeyMu                 sync.Mutex
+	hotkeyName               string
+	hotkeyMods               uint32
+	hotkeyVK                 uint16
+	hotkeyScan               uint16
+	opacityMu                sync.Mutex
+	pendingOpacity           int
+	opacity                  int
+	ctrlDBusy                atomic.Bool
+	sendInputBlockedNotified bool
+
+	dragActive      bool
+	dragStartCursor point
+	dragStartRect   rect
+	dragStartedAt   time.Time
+
+	dispatchMu sync.Mutex
+	dispatchQ  []func()
+
+	bridgeMu      sync.Mutex
+	bridgeSeq     atomic.Uint64
+	bridgePending map[string]chan bridgeResult
+
+	urlMu      sync.Mutex
+	pendingURL string
+}
+
+var globalApp *desktopApp
+
+func runDesktopApp() {
+	runtime.LockOSThread()
+	enableDPIAwareness()
+
+	mutexHandle, ok := acquireSingleInstanceMutex("Local\\PoE2PriceCheckerDesktopMutex")
+	if !ok {
+		showInfoBox(
+			"PoE2 繁中裝備查價助手",
+			"程式已在右下角系統托盤中運行。\n\n在《流亡黯道 2》（無邊框視窗模式）中把滑鼠移到裝備上按 Ctrl+3 即可查價。",
+		)
+		return
+	}
+	defer procCloseHandle.Call(mutexHandle)
+
+	procOleInitialize.Call(0)
+	defer procOleUninitialize.Call()
+
+	localAppData := os.Getenv("LOCALAPPDATA")
+	if localAppData == "" {
+		localAppData = os.TempDir()
+	}
+	dataPath := filepath.Join(localAppData, "PoE2PriceChecker", "WebView2Data")
+	_ = os.MkdirAll(dataPath, 0o755)
+
+	client := trade.NewClient()
+
+	// Start local WebSocket bridge (127.0.0.1:47821) for zero-login Edge/Chrome extension cooperation.
+	// If the port is busy, skip gracefully so the desktop app still runs normally.
+	extBridge, bErr := bridge.Start(func(connected bool) {
+		debugLog("extension bridge connected=%v", connected)
+		if globalApp != nil {
+			globalApp.dispatch(func() {
+				if globalApp.overlayWV != nil {
+					globalApp.overlayWV.Eval(fmt.Sprintf("window.__poe2DesktopExtensionStatus && window.__poe2DesktopExtensionStatus(%v);", connected))
+				}
+			})
+		}
+	})
+	if bErr != nil {
+		debugLog("extension bridge disabled (port busy): %v", bErr)
+	} else {
+		defer extBridge.Close()
+		client.SetExtensionBridge(extBridge.Fetch, extBridge.Connected)
+		debugLog("extension bridge listening on %s", extBridge.Addr())
+	}
+
+	srv, err := server.Start(client)
+	if err == nil && srv.AIClient != nil {
+		srv.AIClient.Logf = debugLog
+		srv.Logf = debugLog
+	}
+	if err != nil {
+		showInfoBox("PoE2 繁中裝備查價助手 - 啟動失敗", "無法啟動本機服務："+err.Error())
+		return
+	}
+	defer srv.Close()
+
+	hInst, _, _ := procGetModuleHandleW.Call(0)
+	hIcon := createPoE2TrayIcon()
+	defer procDestroyIcon.Call(hIcon)
+
+	app := &desktopApp{
+		hInst:         hInst,
+		hIcon:         hIcon,
+		dataPath:      dataPath,
+		srv:           srv,
+		client:        client,
+		bridgePending: make(map[string]chan bridgeResult),
+	}
+	globalApp = app
+	cfgLoaded := config.LoadConfig()
+	loaded := lookupHotkey(cfgLoaded.Hotkey)
+	app.opacity = cfgLoaded.Opacity
+	app.hotkeyName = loaded.Name
+	app.hotkeyMods = loaded.Mods
+	app.hotkeyVK = loaded.VK
+	app.hotkeyScan = loaded.Scan
+
+	srv.SetHotkeyHandler(func(hotkey string) {
+		app.hotkeyMu.Lock()
+		app.pendingHotkey = hotkey
+		app.hotkeyMu.Unlock()
+		if app.overlayHwnd != 0 {
+			procPostMessageW.Call(app.overlayHwnd, wmAppSetHotkey, 0, 0)
+		}
+	})
+
+	srv.SetOpacityHandler(func(opacity int) {
+		app.opacityMu.Lock()
+		app.pendingOpacity = opacity
+		app.opacityMu.Unlock()
+		if app.overlayHwnd != 0 {
+			procPostMessageW.Call(app.overlayHwnd, wmAppSetOpacity, 0, 0)
+		}
+	})
+
+	srv.SetWindowHandler(func(action, rawURL string) {
+		debugLog("http window action=%s", action)
+		if app.overlayHwnd == 0 {
+			debugLog("window action ignored: overlay hwnd is 0")
+			return
+		}
+		switch action {
+		case "drag-start":
+			procPostMessageW.Call(app.overlayHwnd, wmAppDragStart, 0, 0)
+		case "hide":
+			procPostMessageW.Call(app.overlayHwnd, wmAppHide, 0, 0)
+		case "open-auth":
+			procPostMessageW.Call(app.overlayHwnd, wmAppOpenAuth, 0, 0)
+		case "check-clipboard":
+			procPostMessageW.Call(app.overlayHwnd, wmAppClipboard, 0, 0)
+		case "open-url":
+			app.urlMu.Lock()
+			app.pendingURL = rawURL
+			app.urlMu.Unlock()
+			procPostMessageW.Call(app.overlayHwnd, wmAppOpenURL, 0, 0)
+		}
+	})
+
+	if err := app.initOverlayWindow(); err != nil {
+		showInfoBox("PoE2 繁中裝備查價助手 - 啟動失敗", err.Error())
+		return
+	}
+
+	app.addTrayIcon()
+	app.updateTrayTip()
+	defer app.removeTrayIcon()
+
+	// Start 200ms foreground-window poller on the UI thread for dynamic Ctrl+D registration
+	procSetTimer.Call(app.overlayHwnd, timerPollPoE2, 200, 0)
+	defer procKillTimer.Call(app.overlayHwnd, timerPollPoE2)
+
+	// Show welcome overlay centered on first launch so user sees it is running
+	cx, cy := centerWindowCoords(fitOverlaySizeDPI(overlayWidth, overlayHeight, overlayDPIForWindow(app.overlayHwnd)))
+	app.showOverlayAt(cx, cy, true)
+
+	var m msg
+	for {
+		r, _, _ := procGetMessageW.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)
+		if int32(r) <= 0 {
+			break
+		}
+		procTranslateMessage.Call(uintptr(unsafe.Pointer(&m)))
+		procDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
+	}
+}
+
+func (a *desktopApp) dispatch(fn func()) {
+	a.dispatchMu.Lock()
+	a.dispatchQ = append(a.dispatchQ, fn)
+	a.dispatchMu.Unlock()
+	if a.overlayHwnd != 0 {
+		procPostMessageW.Call(a.overlayHwnd, wmAppDispatch, 0, 0)
+	}
+}
+
+func (a *desktopApp) drainDispatch() {
+	for {
+		a.dispatchMu.Lock()
+		if len(a.dispatchQ) == 0 {
+			a.dispatchMu.Unlock()
+			return
+		}
+		fn := a.dispatchQ[0]
+		a.dispatchQ = a.dispatchQ[1:]
+		a.dispatchMu.Unlock()
+		fn()
+	}
+}
+
+func (a *desktopApp) initOverlayWindow() error {
+	className := utf16Ptr("PoE2PriceCheckerOverlayClass")
+	hCursor, _, _ := procLoadCursorW.Call(0, 32512)       // IDC_ARROW
+	hBrush, _, _ := procCreateSolidBrush.Call(0x000A0D0F) // #0f0d0a in BGR
+
+	wc := wndClassExW{
+		CbSize:        uint32(unsafe.Sizeof(wndClassExW{})),
+		LpfnWndProc:   syscall.NewCallback(overlayWndProc),
+		HInstance:     a.hInst,
+		HIcon:         a.hIcon,
+		HIconSm:       a.hIcon,
+		HCursor:       hCursor,
+		HbrBackground: hBrush,
+		LpszClassName: className,
+	}
+	procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
+
+	fitW, fitH := fitOverlaySizeDPI(overlayWidth, overlayHeight, overlayDPIForWindow(a.overlayHwnd))
+	cx, cy := centerWindowCoords(fitW, fitH)
+	hwnd, _, _ := procCreateWindowExW.Call(
+		wsExTopmost|wsExLayered|wsExToolWindow,
+		uintptr(unsafe.Pointer(className)),
+		uintptr(unsafe.Pointer(utf16Ptr("PoE2 繁中裝備查價助手"))),
+		wsPopup|wsClipChildren,
+		uintptr(cx), uintptr(cy),
+		uintptr(fitW), uintptr(fitH),
+		0, 0, a.hInst, 0,
+	)
+	if hwnd == 0 {
+		return errors.New("建立浮窗失敗 (CreateWindowExW)")
+	}
+	a.overlayHwnd = hwnd
+
+	// Semi-transparent (~93% opacity) + Windows 11 rounded corners
+	a.applyOpacity(a.opacity)
+	applyRoundedCorners(hwnd)
+
+	wv := edge.NewChromium()
+	wv.DataPath = a.dataPath
+	wv.MessageCallback = a.handleOverlayMessage
+	wv.AcceleratorKeyCallback = func(vkey uint) bool {
+		if vkey == vkEscape {
+			a.hideOverlay(true)
+			return true
+		}
+		return false
+	}
+	if !wv.Embed(hwnd) {
+		return errors.New("初始化 WebView2 失敗：請確認系統已安裝 Microsoft Edge WebView2 Runtime。")
+	}
+	if ctrl := wv.GetController(); ctrl != nil {
+		if ctrl2 := ctrl.GetICoreWebView2Controller2(); ctrl2 != nil {
+			_ = ctrl2.PutDefaultBackgroundColor(edge.COREWEBVIEW2_COLOR{A: 255, R: 15, G: 13, B: 10})
+		}
+	}
+	wv.Resize()
+	wv.Navigate(a.srv.URL() + "/")
+	a.overlayWV = wv
+	return nil
+}
+
+func (a *desktopApp) showOverlayAt(x, y int32, focus bool) {
+	if a.overlayHwnd == 0 {
+		return
+	}
+	fitW, fitH := fitOverlaySizeDPI(overlayWidth, overlayHeight, overlayDPIForWindow(a.overlayHwnd))
+	procSetWindowPos.Call(
+		a.overlayHwnd,
+		hwndTopmost,
+		uintptr(x), uintptr(y),
+		uintptr(fitW), uintptr(fitH),
+		swpShowWind,
+	)
+	procShowWindow.Call(a.overlayHwnd, swShow)
+	if a.overlayWV != nil {
+		_ = a.overlayWV.Show()
+		a.overlayWV.Resize()
+		if focus {
+			procSetForegroundWindow.Call(a.overlayHwnd)
+			a.overlayWV.Focus()
+		}
+	}
+	a.overlayVis = true
+}
+
+// beginDrag starts a UI-thread cursor poll. GetCursorPos, GetWindowRect and
+// SetWindowPos all use physical screen pixels for a per-monitor DPI-aware process,
+// so WebView2 zoom/DPI does not affect the delta.
+func (a *desktopApp) beginDrag() {
+	if a.overlayHwnd == 0 || !a.overlayVis {
+		return
+	}
+	var pt point
+	procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
+	var r rect
+	procGetWindowRect.Call(a.overlayHwnd, uintptr(unsafe.Pointer(&r)))
+	a.dragStartCursor = pt
+	a.dragStartRect = r
+	a.dragStartedAt = time.Now()
+	a.dragActive = true
+	procSetTimer.Call(a.overlayHwnd, timerDrag, 10, 0)
+}
+
+func (a *desktopApp) stopDrag() {
+	if !a.dragActive && a.overlayHwnd == 0 {
+		return
+	}
+	a.dragActive = false
+	if a.overlayHwnd != 0 {
+		procKillTimer.Call(a.overlayHwnd, timerDrag)
+	}
+}
+
+func (a *desktopApp) tickDrag() {
+	if !a.dragActive || a.overlayHwnd == 0 || !a.overlayVis {
+		a.stopDrag()
+		return
+	}
+	// Safety stop so a missed button-up can never leave the window glued to the cursor.
+	if time.Since(a.dragStartedAt) > 2*time.Minute {
+		a.stopDrag()
+		return
+	}
+	down, _, _ := procGetAsyncKeyState.Call(vkLButton)
+	if down&0x8000 == 0 {
+		a.stopDrag()
+		return
+	}
+	var pt point
+	procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
+	newX := a.dragStartRect.Left + (pt.X - a.dragStartCursor.X)
+	newY := a.dragStartRect.Top + (pt.Y - a.dragStartCursor.Y)
+	procSetWindowPos.Call(
+		a.overlayHwnd,
+		0,
+		uintptr(int32(newX)),
+		uintptr(int32(newY)),
+		0,
+		0,
+		swpNoSize|swpNoZOrder|swpNoActivate,
+	)
+}
+
+func (a *desktopApp) hideOverlay(restorePoE2 bool) {
+	if a.overlayHwnd == 0 {
+		return
+	}
+	if a.overlayWV != nil {
+		_ = a.overlayWV.Hide()
+	}
+	procShowWindow.Call(a.overlayHwnd, swHide)
+	a.overlayVis = false
+	a.stopDrag()
+	if restorePoE2 && a.lastPoE2Hwnd != 0 && isPoE2Window(a.lastPoE2Hwnd) {
+		procSetForegroundWindow.Call(a.lastPoE2Hwnd)
+	}
+}
+
+func (a *desktopApp) toggleOverlay() {
+	if a.overlayVis {
+		a.hideOverlay(false)
+	} else {
+		cx, cy := centerWindowCoords(fitOverlaySizeDPI(overlayWidth, overlayHeight, overlayDPIForWindow(a.overlayHwnd)))
+		a.showOverlayAt(cx, cy, true)
+	}
+}
+
+func (a *desktopApp) loadItemInOverlay(text string, nearCursor bool) {
+	if nearCursor {
+		x, y := computeOverlayPositionNearCursor(fitOverlaySizeDPI(overlayWidth, overlayHeight, overlayDPIForWindow(a.overlayHwnd)))
+		a.showOverlayAt(x, y, true)
+	} else {
+		var r rect
+		procGetWindowRect.Call(a.overlayHwnd, uintptr(unsafe.Pointer(&r)))
+		if !a.overlayVis {
+			cx, cy := centerWindowCoords(fitOverlaySizeDPI(overlayWidth, overlayHeight, overlayDPIForWindow(a.overlayHwnd)))
+			a.showOverlayAt(cx, cy, true)
+		} else {
+			a.showOverlayAt(r.Left, r.Top, true)
+		}
+	}
+	if a.overlayWV != nil {
+		encoded, _ := json.Marshal(text)
+		a.overlayWV.Eval(fmt.Sprintf("window.__poe2DesktopLoadItem && window.__poe2DesktopLoadItem(%s);", string(encoded)))
+	}
+}
+
+func (a *desktopApp) handleOverlayMessage(raw string) {
+	var msg struct {
+		Type string `json:"type"`
+		URL  string `json:"url"`
+	}
+	if err := json.Unmarshal([]byte(raw), &msg); err != nil {
+		return
+	}
+	switch msg.Type {
+	case "startDrag":
+		// WebView2's child HWND keeps mouse capture, so WM_NCLBUTTONDOWN/HTCAPTION
+		// is ignored. Track the physical cursor on the UI thread instead.
+		a.dispatch(a.beginDrag)
+	case "hide":
+		a.hideOverlay(true)
+	case "openExternal":
+		if strings.HasPrefix(msg.URL, "https://") || strings.HasPrefix(msg.URL, "http://") {
+			openURLInBrowser(msg.URL)
+		}
+	case "openVerify":
+		debugLog("overlay requested openVerify")
+		// Do not create the second WebView2 inside the WebView2 message callback.
+		// Embed() runs a nested GetMessage loop; doing that re-entrantly from
+		// MessageReceived can hang or never finish controller creation.
+		a.dispatch(a.openVerifyWindow)
+	case "checkClipboard":
+		a.checkCurrentClipboard(false)
+	}
+}
+
+func (a *desktopApp) pollPoE2Foreground() {
+	fg, _, _ := procGetForegroundWindow.Call()
+	if fg != a.lastLoggedFG {
+		a.lastLoggedFG = fg
+		debugLog("foreground hwnd=%#x title=%q exe=%q poe2=%v overlay=%v", fg, getWindowTitle(fg), getWindowProcessExe(fg), isPoE2Window(fg), foregroundBelongsTo(fg, a.overlayHwnd))
+	}
+
+	poe2Focused := isPoE2Window(fg)
+	overlayWithPoE2 := a.overlayVis && foregroundBelongsTo(fg, a.overlayHwnd) && isWindowValid(a.lastPoE2Hwnd) && isPoE2Window(a.lastPoE2Hwnd)
+
+	if poe2Focused {
+		a.lastPoE2Hwnd = fg
+	}
+	if poe2Focused || overlayWithPoE2 {
+		if !a.hotkeyActive {
+			r, _, err := procRegisterHotKey.Call(a.overlayHwnd, hotkeyCtrlD, uintptr(a.hotkeyMods), uintptr(a.hotkeyVK))
+			if r != 0 {
+				a.hotkeyActive = true
+				debugLog("RegisterHotKey price-check ok (poe2=%v overlay=%v)", poe2Focused, overlayWithPoE2)
+			} else {
+				debugLog("RegisterHotKey price-check failed: %v", err)
+			}
+		}
+	} else if a.hotkeyActive {
+		procUnregisterHotKey.Call(a.overlayHwnd, hotkeyCtrlD)
+		a.hotkeyActive = false
+		debugLog("UnregisterHotKey price-check")
+	}
+
+	// Esc is handled natively while the overlay (or its WebView2 child) is foreground,
+	// so closing does not depend on the WebView2 postMessage bridge.
+	overlayFocused := a.overlayVis && foregroundBelongsTo(fg, a.overlayHwnd)
+	if overlayFocused && !a.escHotkeyActive {
+		r, _, err := procRegisterHotKey.Call(a.overlayHwnd, hotkeyEsc, modNoRepeat, vkEscape)
+		if r != 0 {
+			a.escHotkeyActive = true
+			debugLog("RegisterHotKey Esc ok")
+		} else {
+			debugLog("RegisterHotKey Esc failed: %v", err)
+		}
+	} else if !overlayFocused && a.escHotkeyActive {
+		procUnregisterHotKey.Call(a.overlayHwnd, hotkeyEsc)
+		a.escHotkeyActive = false
+	}
+}
+
+func (a *desktopApp) handleCtrlDHotkey() {
+	fg, _, _ := procGetForegroundWindow.Call()
+	var targetPoE2 uintptr
+	needRefocus := false
+
+	if isPoE2Window(fg) {
+		targetPoE2 = fg
+		a.lastPoE2Hwnd = fg
+	} else if foregroundBelongsTo(fg, a.overlayHwnd) && isWindowValid(a.lastPoE2Hwnd) && isPoE2Window(a.lastPoE2Hwnd) {
+		// User pressed Ctrl+D on a 2nd item while the overlay from the 1st check still had focus!
+		targetPoE2 = a.lastPoE2Hwnd
+		needRefocus = true
+	} else {
+		debugLog("Ctrl+D ignored: fg=%#x is neither PoE2 nor overlay with valid lastPoE2=%#x", fg, a.lastPoE2Hwnd)
+		return
+	}
+
+	if !a.ctrlDBusy.CompareAndSwap(false, true) {
+		debugLog("Ctrl+D skipped: previous check still capturing clipboard")
+		return
+	}
+
+	debugLog("Ctrl+D start fg=%#x targetPoE2=%#x needRefocus=%v", fg, targetPoE2, needRefocus)
+	if needRefocus {
+		procSetForegroundWindow.Call(targetPoE2)
+	}
+
+	// Run Ctrl+C + clipboard wait off the UI thread so Win32 message pump stays responsive
+	go func() {
+		defer a.ctrlDBusy.Store(false)
+
+		if needRefocus {
+			time.Sleep(60 * time.Millisecond)
+		} else {
+			time.Sleep(25 * time.Millisecond)
+		}
+
+		beforeSeq := getClipboardSeq()
+		sent1, ctrlHeld1, dHeld1, err1 := sendCtrlC(a.hotkeyVK, a.hotkeyScan)
+		debugLog("Ctrl+D sendCtrlC attempt=%d sent=%d ctrlHeld=%v dHeld=%v err=%v", 1, sent1, ctrlHeld1, dHeld1, err1)
+
+		waitClipboard := func(maxWait time.Duration) uint32 {
+			deadline := time.Now().Add(maxWait)
+			for time.Now().Before(deadline) {
+				time.Sleep(18 * time.Millisecond)
+				if cur := getClipboardSeq(); cur != beforeSeq {
+					return cur
+				}
+			}
+			return getClipboardSeq()
+		}
+
+		afterSeq := waitClipboard(320 * time.Millisecond)
+		sent2 := sent1
+		if afterSeq == beforeSeq {
+			debugLog("Ctrl+D attempt 1 clipboard unchanged (seq=%d), retrying Ctrl+C", beforeSeq)
+			if needRefocus || targetPoE2 != 0 {
+				procSetForegroundWindow.Call(targetPoE2)
+			}
+			time.Sleep(60 * time.Millisecond)
+			var ctrlHeld2, dHeld2 bool
+			var err2 error
+			sent2, ctrlHeld2, dHeld2, err2 = sendCtrlC(a.hotkeyVK, a.hotkeyScan)
+			debugLog("Ctrl+D sendCtrlC attempt=%d sent=%d ctrlHeld=%v dHeld=%v err=%v", 2, sent2, ctrlHeld2, dHeld2, err2)
+			releaseLeftCtrlIfUp()
+			afterSeq = waitClipboard(320 * time.Millisecond)
+		}
+
+		if sent1 == 0 && sent2 == 0 {
+			debugLog("Ctrl+D SendInput blocked on both attempts (possible UIPI/admin mismatch)")
+			a.dispatch(func() {
+				a.showSendInputBlockedNotice()
+			})
+			return
+		}
+
+		text := readClipboardText()
+		valid := looksLikePoE2ItemGo(text)
+		debugLog("Ctrl+D clipboard seq %d->%d len=%d validItem=%v", beforeSeq, afterSeq, len(text), valid)
+		if !valid {
+			return
+		}
+		a.dispatch(func() {
+			a.loadItemInOverlay(text, true)
+		})
+	}()
+}
+
+func (a *desktopApp) showSendInputBlockedNotice() {
+	if a.sendInputBlockedNotified {
+		return
+	}
+	a.sendInputBlockedNotified = true
+	msg := "無法從遊戲複製裝備。若《流亡黯道 2》是以系統管理員身分執行，請對 PoE2PriceChecker.exe 按右鍵，選擇「以系統管理員身分執行」後再試。也可以先在遊戲中對裝備按 Ctrl+C，再從系統托盤選擇「立即用剪貼簿查價」。"
+	cx, cy := centerWindowCoords(fitOverlaySizeDPI(overlayWidth, overlayHeight, overlayDPIForWindow(a.overlayHwnd)))
+	a.showOverlayAt(cx, cy, true)
+	if a.overlayWV != nil {
+		encoded, _ := json.Marshal(msg)
+		a.overlayWV.Eval("window.__poe2DesktopShowWelcome && window.__poe2DesktopShowWelcome(" + string(encoded) + ");")
+	}
+}
+
+func (a *desktopApp) checkCurrentClipboard(nearCursor bool) {
+	text := readClipboardText()
+	a.loadItemInOverlay(text, nearCursor)
+}
+
+func looksLikePoE2ItemGo(text string) bool {
+	if len(text) < 20 || !strings.Contains(text, "--------") {
+		return false
+	}
+	return strings.Contains(text, "稀有度:") ||
+		strings.Contains(text, "稀有度：") ||
+		strings.Contains(text, "Rarity:") ||
+		strings.Contains(text, "物品種類:") ||
+		strings.Contains(text, "物品種類：") ||
+		strings.Contains(text, "Item Class:")
+}
+
+// ================================================================ Cloudflare / Login Verify Window
+
+const verifyBridgeInitScript = `
+(() => {
+  if (window.__poe2pcVerifyBridge) return;
+  window.__poe2pcVerifyBridge = true;
+
+  window.__poe2pcFetch = async function(id, method, path, bodyStr) {
+    try {
+      const init = {
+        method: method || 'GET',
+        credentials: 'include',
+        headers: {
+          'Accept': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+      };
+      if (method === 'POST' && bodyStr) {
+        init.headers['Content-Type'] = 'application/json';
+        init.body = bodyStr;
+      }
+      const resp = await fetch('https://www.pathofexile.com' + path, init);
+      const text = await resp.text();
+      window.chrome.webview.postMessage(JSON.stringify({
+        type: 'fetchResult',
+        id,
+        status: resp.status,
+        contentType: resp.headers.get('content-type') || 'application/json',
+        body: text,
+      }));
+    } catch (e) {
+      window.chrome.webview.postMessage(JSON.stringify({
+        type: 'fetchResult',
+        id,
+        status: 0,
+        err: String(e && e.message || e),
+      }));
+    }
+  };
+
+  function injectBanner() {
+    if (!location.hostname.includes('pathofexile.com')) return;
+    if (document.getElementById('poe2pc-verify-banner')) return;
+    const bar = document.createElement('div');
+    bar.id = 'poe2pc-verify-banner';
+    bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:2147483647;background:#2a1f0d;color:#ffe6a3;border-bottom:1px solid #c79a44;padding:8px 14px;font:13px/1.5 "Microsoft JhengHei",sans-serif;text-align:center;';
+    bar.textContent = '✅ 若已完成 Cloudflare 驗證或登入國際服市集，直接關閉此視窗即可，查價浮窗將自動沿用此次驗證狀態。';
+    document.documentElement.appendChild(bar);
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', injectBanner);
+  } else {
+    injectBanner();
+  }
+})();
+`
+
+func (a *desktopApp) openVerifyWindow() {
+	debugLog("openVerifyWindow begin verifyHwnd=%#x verifyWV=%v", a.verifyHwnd, a.verifyWV != nil)
+	if a.verifyHwnd == 0 {
+		className := utf16Ptr("PoE2PriceCheckerVerifyClass")
+		hCursor, _, _ := procLoadCursorW.Call(0, 32512)
+		wc := wndClassExW{
+			CbSize:        uint32(unsafe.Sizeof(wndClassExW{})),
+			LpfnWndProc:   syscall.NewCallback(verifyWndProc),
+			HInstance:     a.hInst,
+			HIcon:         a.hIcon,
+			HIconSm:       a.hIcon,
+			HCursor:       hCursor,
+			LpszClassName: className,
+		}
+		procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
+
+		cx, cy := centerWindowCoords(verifyWidth, verifyHeight)
+		// WS_VISIBLE so the window is on screen before WebView2 is embedded.
+		// WS_EX_TOPMOST so it cannot open behind the always-on-top overlay.
+		hwnd, _, err := procCreateWindowExW.Call(
+			wsExTopmost,
+			uintptr(unsafe.Pointer(className)),
+			uintptr(unsafe.Pointer(utf16Ptr("驗證／登入 PoE2 國際服市集（完成後關閉即可）"))),
+			wsOverlappedWindow|wsClipChildren|wsVisible,
+			uintptr(cx), uintptr(cy),
+			verifyWidth, verifyHeight,
+			0, 0, a.hInst, 0,
+		)
+		if hwnd == 0 {
+			debugLog("CreateWindowExW verify failed: %v", err)
+			a.notifyVerifyResult(false, "無法建立驗證視窗")
+			return
+		}
+		a.verifyHwnd = hwnd
+		debugLog("verify hwnd created %#x at %d,%d", hwnd, cx, cy)
+	}
+
+	a.presentVerifyWindow()
+
+	if a.verifyWV == nil {
+		wv := edge.NewChromium()
+		wv.DataPath = a.dataPath
+		wv.MessageCallback = a.handleVerifyMessage
+		wv.NavigationCompletedCallback = func(_ *edge.ICoreWebView2, _ *edge.ICoreWebView2NavigationCompletedEventArgs) {
+			debugLog("verify navigation completed")
+			a.activateVerifyBridge()
+		}
+		debugLog("embedding verify WebView2 dataPath=%s", a.dataPath)
+		if !wv.Embed(a.verifyHwnd) {
+			debugLog("verify WebView2 Embed failed")
+			a.notifyVerifyResult(false, "驗證視窗的 WebView2 初始化失敗，詳見 debug.log")
+			showInfoBox("PoE2 繁中裝備查價助手", "無法初始化驗證視窗的 WebView2。\n請確認已安裝 Microsoft Edge WebView2 Runtime。\n日誌：%LOCALAPPDATA%\\PoE2PriceChecker\\debug.log")
+			return
+		}
+		wv.Init(verifyBridgeInitScript)
+		wv.Resize()
+		wv.Navigate("https://www.pathofexile.com/trade2/search/poe2")
+		a.verifyWV = wv
+		debugLog("verify WebView2 embedded and navigated")
+	} else {
+		_ = a.verifyWV.Show()
+		a.verifyWV.Resize()
+	}
+
+	a.presentVerifyWindow()
+	a.notifyVerifyResult(true, "")
+	debugLog("openVerifyWindow done")
+}
+
+func (a *desktopApp) presentVerifyWindow() {
+	if a.verifyHwnd == 0 {
+		return
+	}
+	procShowWindow.Call(a.verifyHwnd, swRestore)
+	procShowWindow.Call(a.verifyHwnd, swShow)
+	procSetWindowPos.Call(
+		a.verifyHwnd,
+		hwndTopmost,
+		0, 0, 0, 0,
+		swpNoMove|swpNoSize|swpShowWind,
+	)
+	procBringWindowToTop.Call(a.verifyHwnd)
+	procSetForegroundWindow.Call(a.verifyHwnd)
+	if a.verifyWV != nil {
+		_ = a.verifyWV.Show()
+		a.verifyWV.Resize()
+	}
+}
+
+func (a *desktopApp) notifyVerifyResult(ok bool, msg string) {
+	if a.overlayWV == nil {
+		return
+	}
+	payload, _ := json.Marshal(map[string]any{"ok": ok, "message": msg})
+	a.overlayWV.Eval("window.__poe2DesktopVerifyOpened && window.__poe2DesktopVerifyOpened(" + string(payload) + ");")
+}
+
+func (a *desktopApp) activateVerifyBridge() {
+	if a.verifyReady {
+		return
+	}
+	a.verifyReady = true
+	a.client.SetBridge(a.executeViaVerifyWebView)
+	if a.overlayWV != nil {
+		a.overlayWV.Eval("window.__poe2DesktopVerifyReady && window.__poe2DesktopVerifyReady(true);")
+	}
+}
+
+func (a *desktopApp) handleVerifyMessage(raw string) {
+	var payload struct {
+		Type        string `json:"type"`
+		ID          string `json:"id"`
+		Status      int    `json:"status"`
+		ContentType string `json:"contentType"`
+		Body        string `json:"body"`
+		Err         string `json:"err"`
+	}
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		return
+	}
+	if payload.Type != "fetchResult" || payload.ID == "" {
+		return
+	}
+	a.bridgeMu.Lock()
+	ch, ok := a.bridgePending[payload.ID]
+	if ok {
+		delete(a.bridgePending, payload.ID)
+	}
+	a.bridgeMu.Unlock()
+	if ok {
+		ch <- bridgeResult{
+			ID:          payload.ID,
+			Status:      payload.Status,
+			ContentType: payload.ContentType,
+			Body:        payload.Body,
+			Err:         payload.Err,
+		}
+	}
+}
+
+func (a *desktopApp) executeViaVerifyWebView(ctx context.Context, method, pathWithQuery string, body []byte) (int, string, []byte, error) {
+	if a.verifyWV == nil {
+		return 0, "", nil, errors.New("verify webview unavailable")
+	}
+	reqID := fmt.Sprintf("r%d", a.bridgeSeq.Add(1))
+	ch := make(chan bridgeResult, 1)
+
+	a.bridgeMu.Lock()
+	a.bridgePending[reqID] = ch
+	a.bridgeMu.Unlock()
+
+	defer func() {
+		a.bridgeMu.Lock()
+		delete(a.bridgePending, reqID)
+		a.bridgeMu.Unlock()
+	}()
+
+	jID, _ := json.Marshal(reqID)
+	jMethod, _ := json.Marshal(method)
+	jPath, _ := json.Marshal(pathWithQuery)
+	jBody, _ := json.Marshal(string(body))
+	script := fmt.Sprintf("window.__poe2pcFetch && window.__poe2pcFetch(%s,%s,%s,%s);", jID, jMethod, jPath, jBody)
+
+	a.dispatch(func() {
+		if a.verifyWV != nil {
+			a.verifyWV.Eval(script)
+		}
+	})
+
+	select {
+	case res := <-ch:
+		if res.Err != "" {
+			return 0, "", nil, errors.New(res.Err)
+		}
+		return res.Status, res.ContentType, []byte(res.Body), nil
+	case <-time.After(14 * time.Second):
+		return 0, "", nil, errors.New("verify webview fetch timeout")
+	case <-ctx.Done():
+		return 0, "", nil, ctx.Err()
+	}
+}
+
+// ================================================================ System Tray
+
+func (a *desktopApp) addTrayIcon() {
+	var nid notifyIconDataW
+	nid.CbSize = uint32(unsafe.Sizeof(nid))
+	nid.HWnd = a.overlayHwnd
+	nid.UID = trayIconID
+	nid.UFlags = nifMessage | nifIcon | nifTip | nifInfo
+	nid.UCallbackMessage = wmAppTray
+	nid.HIcon = a.hIcon
+	nid.DwInfoFlags = niifInfo
+	copyUTF16(nid.SzTip[:], "PoE2 繁中裝備查價助手（遊戲內按 Ctrl+3）")
+	copyUTF16(nid.SzInfoTitle[:], "PoE2 繁中裝備查價助手已啟動")
+	copyUTF16(nid.SzInfo[:], "已駐留系統托盤。請於《流亡黯道 2》無邊框視窗模式中按 Ctrl+3 查價。")
+	procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&nid)))
+}
+
+func (a *desktopApp) removeTrayIcon() {
+	var nid notifyIconDataW
+	nid.CbSize = uint32(unsafe.Sizeof(nid))
+	nid.HWnd = a.overlayHwnd
+	nid.UID = trayIconID
+	procShellNotifyIconW.Call(nimDelete, uintptr(unsafe.Pointer(&nid)))
+}
+
+func (a *desktopApp) showTrayMenu() {
+	hMenu, _, _ := procCreatePopupMenu.Call()
+	if hMenu == 0 {
+		return
+	}
+	defer procDestroyMenu.Call(hMenu)
+
+	procAppendMenuW.Call(hMenu, mfString, menuCheckClipboard, uintptr(unsafe.Pointer(utf16Ptr("立即用剪貼簿查價"))))
+	procAppendMenuW.Call(hMenu, mfString, menuOpenVerify, uintptr(unsafe.Pointer(utf16Ptr("驗證／登入國際服市集（解決 Cloudflare）"))))
+	procAppendMenuW.Call(hMenu, mfString, menuOpenTradeWeb, uintptr(unsafe.Pointer(utf16Ptr("打開國際服市集"))))
+	procAppendMenuW.Call(hMenu, mfString, menuToggleOverlay, uintptr(unsafe.Pointer(utf16Ptr("顯示／隱藏查價浮窗"))))
+	procAppendMenuW.Call(hMenu, mfSeparator, 0, 0)
+	procAppendMenuW.Call(hMenu, mfString, menuExit, uintptr(unsafe.Pointer(utf16Ptr("結束程式"))))
+
+	var pt point
+	procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
+	procSetForegroundWindow.Call(a.overlayHwnd)
+	procTrackPopupMenu.Call(hMenu, tpmBottomAlign|tpmRightButton, uintptr(pt.X), uintptr(pt.Y), 0, a.overlayHwnd, 0)
+}
+
+// ================================================================ Win32 WndProcs
+
+func overlayWndProc(hwnd uintptr, uMsg uint32, wParam, lParam uintptr) uintptr {
+	a := globalApp
+	if a == nil {
+		r, _, _ := procDefWindowProcW.Call(hwnd, uintptr(uMsg), wParam, lParam)
+		return r
+	}
+
+	switch uMsg {
+	case wmSize:
+		if a.overlayWV != nil {
+			a.overlayWV.Resize()
+		}
+		return 0
+	case wmMove:
+		if a.overlayWV != nil {
+			_ = a.overlayWV.NotifyParentWindowPositionChanged()
+		}
+		return 0
+	case wmTimer:
+		if wParam == timerPollPoE2 {
+			a.pollPoE2Foreground()
+		} else if wParam == timerDrag {
+			a.tickDrag()
+		}
+		return 0
+	case wmHotKey:
+		if wParam == hotkeyCtrlD {
+			debugLog("WM_HOTKEY %s", a.hotkeyName)
+			a.handleCtrlDHotkey()
+		} else if wParam == hotkeyEsc {
+			debugLog("WM_HOTKEY Esc")
+			a.hideOverlay(true)
+		}
+		return 0
+	case wmAppDispatch:
+		a.drainDispatch()
+		return 0
+	case wmAppHide:
+		debugLog("ui hide overlay")
+		a.hideOverlay(true)
+		return 0
+	case wmAppDragStart:
+		debugLog("ui drag start")
+		a.beginDrag()
+		return 0
+	case wmAppOpenAuth:
+		debugLog("ui open auth")
+		a.openVerifyWindow()
+		return 0
+	case wmAppSetHotkey:
+		a.hotkeyMu.Lock()
+		name := a.pendingHotkey
+		a.hotkeyMu.Unlock()
+		a.applyHotkey(name)
+	case wmAppSetOpacity:
+		a.opacityMu.Lock()
+		op := a.pendingOpacity
+		a.opacityMu.Unlock()
+		a.applyOpacity(op)
+	case wmAppClipboard:
+		a.checkCurrentClipboard(false)
+		return 0
+	case wmAppOpenURL:
+		a.urlMu.Lock()
+		u := a.pendingURL
+		a.pendingURL = ""
+		a.urlMu.Unlock()
+		if strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://") {
+			openURLInBrowser(u)
+		}
+		return 0
+	case wmAppTray:
+		switch uint32(lParam) {
+		case wmRButtonUp:
+			a.showTrayMenu()
+		case wmLButtonUp, wmLButtonDblClk:
+			a.toggleOverlay()
+		}
+		return 0
+	case wmCommand:
+		switch uint32(wParam & 0xFFFF) {
+		case menuCheckClipboard:
+			a.checkCurrentClipboard(false)
+		case menuOpenVerify:
+			a.openVerifyWindow()
+		case menuOpenTradeWeb:
+			openURLInBrowser("https://www.pathofexile.com/trade2/search/poe2")
+		case menuToggleOverlay:
+			a.toggleOverlay()
+		case menuExit:
+			if a.hotkeyActive {
+				procUnregisterHotKey.Call(a.overlayHwnd, hotkeyCtrlD)
+				a.hotkeyActive = false
+			}
+			a.removeTrayIcon()
+			if a.verifyHwnd != 0 {
+				procDestroyWindow.Call(a.verifyHwnd)
+			}
+			procDestroyWindow.Call(a.overlayHwnd)
+			procPostQuitMessage.Call(0)
+		}
+		return 0
+	case wmClose:
+		a.hideOverlay(true)
+		return 0
+	case wmDestroy:
+		procPostQuitMessage.Call(0)
+		return 0
+	}
+
+	r, _, _ := procDefWindowProcW.Call(hwnd, uintptr(uMsg), wParam, lParam)
+	return r
+}
+
+func verifyWndProc(hwnd uintptr, uMsg uint32, wParam, lParam uintptr) uintptr {
+	a := globalApp
+	if a == nil {
+		r, _, _ := procDefWindowProcW.Call(hwnd, uintptr(uMsg), wParam, lParam)
+		return r
+	}
+	switch uMsg {
+	case wmSize:
+		if a.verifyWV != nil {
+			a.verifyWV.Resize()
+		}
+		return 0
+	case wmMove:
+		if a.verifyWV != nil {
+			_ = a.verifyWV.NotifyParentWindowPositionChanged()
+		}
+		return 0
+	case wmClose:
+		// Keep verify WebView2 alive in background so cf_clearance / POESESSID session persists!
+		if a.verifyWV != nil {
+			_ = a.verifyWV.Hide()
+		}
+		procShowWindow.Call(hwnd, swHide)
+		return 0
+	}
+	r, _, _ := procDefWindowProcW.Call(hwnd, uintptr(uMsg), wParam, lParam)
+	return r
+}
+
+func (a *desktopApp) applyOpacity(pct int) {
+	if a.overlayHwnd == 0 {
+		return
+	}
+	pct = config.ClampOpacity(pct)
+	a.opacity = pct
+	alpha := uintptr(pct * 255 / 100)
+	if alpha < 180 {
+		alpha = 180
+	}
+	if alpha > 255 {
+		alpha = 255
+	}
+	procSetLayeredWindowAttributes.Call(a.overlayHwnd, 0, alpha, lwaAlpha)
+}

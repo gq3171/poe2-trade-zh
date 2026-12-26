@@ -1,0 +1,808 @@
+// PoE2 1.0 Item Clipboard Parser, Official zh-TW Dictionary Reverse-Index & Trade2 Query Builder
+// Works in both browser (window.PoE2Parser) and Node.js (globalThis.PoE2Parser).
+(function (root) {
+  'use strict';
+
+  const DEFAULT_LEAGUE = 'Conquerors of Wraeclast';
+
+  const RARITY_COLOR = {
+    Unique: '#af6025',
+    Rare: '#ffff77',
+    Magic: '#8888ff',
+    Normal: '#c8c8c8',
+    Gem: '#1ba29b',
+    Currency: '#aa9e82',
+  };
+  const RARITY_TW = {
+    Unique: '傳奇',
+    Rare: '稀有',
+    Magic: '魔法',
+    Normal: '普通',
+    Gem: '寶石',
+    Currency: '通貨',
+  };
+  const GROUP_TW = {
+    implicit: '固定',
+    enchant: '附魔',
+    rune: '符文',
+    fractured: '破裂',
+    desecrated: '褻瀆',
+    crafted: '工藝',
+    skill: '技能',
+    sanctum: '聖域',
+  };
+
+  const dict = () => root.__POE2ZH_DICT__ || null;
+
+  function s2t(s) {
+    const S = root.__POE2ZH_S2T__;
+    if (!S || !s || !/[\u3400-\u9fff]/.test(s)) return s;
+    const phrases = Object.assign({}, S.phrases || {}, S.overrides || {});
+    let maxL = 2;
+    for (const k of Object.keys(phrases)) if (k.length > maxL) maxL = k.length;
+    let out = '', i = 0;
+    while (i < s.length) {
+      let hit = null;
+      for (let L = Math.min(maxL, s.length - i); L >= 2; L--) {
+        const sub = s.substr(i, L);
+        if (Object.prototype.hasOwnProperty.call(phrases, sub)) { hit = [phrases[sub], L]; break; }
+      }
+      if (hit) { out += hit[0]; i += hit[1]; continue; }
+      const ch = s[i];
+      out += (S.chars && Object.prototype.hasOwnProperty.call(S.chars, ch)) ? S.chars[ch] : ch;
+      i++;
+    }
+    return out;
+  }
+
+  const stripMarkup = (s) => String(s).replace(/\[([^\]|]*)\|([^\]]*)\]/g, '$2').replace(/\[([^\]]*)\]/g, '$1');
+  const NUM_SRC = '[+-]?\\d+(?:\\.\\d+)?';
+  const hasCJK = (s) => /[\u3400-\u9fff]/.test(s);
+
+  function baseNorm(s) {
+    let t = stripMarkup(s).replace(/\r/g, '');
+    t = t.replace(/\uFF0B/g, '+').replace(/[\uFF0D\u2212]/g, '-').replace(/\uFF05/g, '%').replace(/\uFF03/g, '#');
+    t = t.replace(/\s*[（(]\s*(?:Local|部分|區域)\s*[)）]/gi, '');
+    t = t.replace(/\s+/g, ' ').trim().toLowerCase();
+    return t;
+  }
+
+  function matchKey(s) {
+    let t = baseNorm(s);
+    t = t.replace(new RegExp(NUM_SRC, 'g'), '#');
+    t = t.replace(/\+#/g, '#');
+    t = t.replace(/\s+/g, '');
+    t = t.replace(/[，,]/g, '、');
+    return t;
+  }
+
+  const GROUP_PRIORITY = ['explicit', 'implicit', 'fractured', 'desecrated', 'crafted', 'enchant', 'rune', 'sanctum', 'skill', 'pseudo'];
+
+  let RIDX = null;
+  let RIDX_DICT = null;
+  function buildReverseIndex() {
+    const D = dict();
+    if (!D) return null;
+    if (RIDX && RIDX_DICT === D) return RIDX;
+    const byKey = new Map();
+    const add = (text, id, lang) => {
+      if (!text || !id) return;
+      const group = id.split('.')[0];
+      const k = matchKey(text);
+      if (!k) return;
+      if (!byKey.has(k)) byKey.set(k, []);
+      const arr = byKey.get(k);
+      if (!arr.some((c) => c.id === id)) arr.push({ id, group, lang });
+    };
+    const st = D.stats || {};
+    for (const [id, tw] of Object.entries(st.byId || {})) add(tw, id, 'tw');
+    for (const [id, en] of Object.entries(st.enById || {})) add(en, id, 'en');
+    for (const [id, m] of Object.entries(st.variants || {})) {
+      for (const [en, tw] of Object.entries(m || {})) { add(en, id, 'en'); add(tw, id, 'tw'); }
+    }
+    const twToIds = new Map();
+    for (const [k, arr] of byKey.entries()) for (const c of arr) {
+      if (c.lang === 'tw') { if (!twToIds.has(k)) twToIds.set(k, []); twToIds.get(k).push(c); }
+    }
+    for (const [en, tw] of Object.entries(D.templates || {})) {
+      const ids = twToIds.get(matchKey(tw));
+      if (ids) for (const c of ids) add(en, c.id, 'en');
+    }
+    const I = D.items || {};
+    const revNames = Object.assign(Object.create(null), I.revNames || {});
+    const revBase = Object.assign(Object.create(null), I.revBase || {});
+    const enNames = Object.create(null), enBase = Object.create(null);
+    for (const [en, tw] of Object.entries(I.names || {})) { enNames[en.toLowerCase()] = en; if (!revNames[tw]) revNames[tw] = en; }
+    for (const [en, tw] of Object.entries(I.base || {})) { enBase[en.toLowerCase()] = en; if (!revBase[tw]) revBase[tw] = en; }
+    RIDX = { byKey, revNames, revBase, enNames, enBase, names: I.names || {}, base: I.base || {}, revFull: I.revFull || {}, full: I.full || {} };
+    RIDX_DICT = D;
+    return RIDX;
+  }
+
+  function pickCandidate(cands, groupHint) {
+    if (!cands || !cands.length) return null;
+    if (groupHint) {
+      const hit = cands.find((c) => c.group === groupHint);
+      if (hit) return hit;
+    }
+    return cands.slice().sort((a, b) => {
+      const pa = GROUP_PRIORITY.indexOf(a.group), pb = GROUP_PRIORITY.indexOf(b.group);
+      return (pa < 0 ? 99 : pa) - (pb < 0 ? 99 : pb);
+    })[0];
+  }
+
+  const SWAPS = [
+    ['reduced', 'increased'], ['減少', '增加'],
+    ['less', 'more'], ['更少', '更多'],
+  ];
+
+  function extractNumbers(text) {
+    const t = stripMarkup(text).replace(/\uFF0B/g, '+').replace(/[\uFF0D\u2212]/g, '-');
+    const m = t.match(new RegExp(NUM_SRC, 'g')) || [];
+    return m.map((x) => parseFloat(x)).filter((n) => !Number.isNaN(n));
+  }
+
+  function resolveMod(text, groupHint) {
+    const R = buildReverseIndex();
+    if (!R || !text) return null;
+    const tries = [];
+    const push = (t, inverted) => { if (t && !tries.some((x) => x.t === t)) tries.push({ t, inverted: !!inverted }); };
+    push(text, false);
+    const trad = s2t(text);
+    if (trad !== text) push(trad, false);
+    for (const src of [text, trad]) {
+      for (const [neg, pos] of SWAPS) {
+        if (src.toLowerCase().includes(neg)) push(src.replace(new RegExp(neg, 'gi'), pos), true);
+      }
+    }
+    for (const { t, inverted } of tries) {
+      const cands = R.byKey.get(matchKey(t));
+      if (cands && cands.length) {
+        const c = pickCandidate(cands, groupHint);
+        const groupMismatch = !!(groupHint && c.group !== groupHint);
+        let values = extractNumbers(text);
+        if (inverted) values = values.map((v) => -Math.abs(v));
+        return { statId: c.id, group: c.group, values, inverted, groupMismatch, candidates: cands.map((x) => x.id) };
+      }
+    }
+    return null;
+  }
+
+  function lookupName(name) {
+    const R = buildReverseIndex();
+    if (!R || !name) return null;
+    const n = name.trim();
+    if (R.enNames[n.toLowerCase()]) return R.enNames[n.toLowerCase()];
+    if (R.revNames[n]) return R.revNames[n];
+    const t = s2t(n);
+    if (R.revNames[t]) return R.revNames[t];
+    return null;
+  }
+
+  function lookupBase(base) {
+    const R = buildReverseIndex();
+    if (!R || !base) return null;
+    const n = base.trim();
+    if (R.enBase[n.toLowerCase()]) return R.enBase[n.toLowerCase()];
+    if (R.revBase[n]) return R.revBase[n];
+    const t = s2t(n);
+    if (R.revBase[t]) return R.revBase[t];
+    const stripped = n.replace(/^(Superior|精良的|精良)\s*/i, '');
+    if (stripped !== n) return lookupBase(stripped);
+    return null;
+  }
+
+  function findBaseInside(line) {
+    const R = buildReverseIndex();
+    if (!R || !line) return null;
+    const variants = [line, s2t(line)];
+    let best = null;
+    for (const v of variants) {
+      for (const [en, tw] of Object.entries(R.base)) {
+        for (const cand of [en, tw]) {
+          if (cand && cand.length >= 2 && v.includes(cand)) {
+            if (!best || cand.length > best.len) best = { en, len: cand.length };
+          }
+        }
+      }
+    }
+    return best ? best.en : null;
+  }
+
+  const SEP_RE = /^\s*-{4,}\s*$/;
+  const RARITY = {
+    normal: 'Normal', magic: 'Magic', rare: 'Rare', unique: 'Unique', gem: 'Gem', currency: 'Currency',
+    '普通': 'Normal', '魔法': 'Magic', '稀有': 'Rare', '傳奇': 'Unique', '宝石': 'Gem', '寶石': 'Gem', '通货': 'Currency', '通貨': 'Currency',
+  };
+  const TAGS = {
+    implicit: 'implicit', '固定': 'implicit', '固定詞綴': 'implicit', '固有': 'implicit',
+    enchant: 'enchant', '附魔': 'enchant',
+    rune: 'rune', augment: 'rune', '符文': 'rune', '增幅': 'rune',
+    fractured: 'fractured', '破裂': 'fractured', '已破裂': 'fractured',
+    desecrated: 'desecrated', '褻瀆': 'desecrated', '已褻瀆': 'desecrated',
+    crafted: 'crafted', '工藝': 'crafted', '已工藝': 'crafted',
+    sanctum: 'sanctum',
+  };
+  const HEADER_GROUPS = [
+    [/implicit modifier|固定詞綴/i, 'implicit'],
+    [/enchant|附魔/i, 'enchant'],
+    [/rune|augment|符文|增幅/i, 'rune'],
+    [/fractured|破裂/i, 'fractured'],
+    [/desecrated|褻瀆/i, 'desecrated'],
+    [/crafted|工藝/i, 'crafted'],
+    [/unique modifier|傳奇詞綴/i, 'explicit'],
+    [/prefix|suffix|前綴|後綴/i, 'explicit'],
+  ];
+  const META_PREFIX = /^(物品種類|item class|稀有度|rarity|物品等級|item level|品質|quality|需求|requirements|等級|level|插槽|sockets|堆疊數量|stack size|備註|note|地圖階級|map tier|換界石階級|waystone tier|區域等級|area level|護符欄位|charm slots|精魂|spirit|物理傷害|physical damage|元素傷害|elemental damage|閃電傷害|lightning damage|冰冷傷害|cold damage|火焰傷害|fire damage|混沌傷害|chaos damage|暴擊率|critical hit chance|每秒攻擊次數|attacks per second|護甲值|護甲|armou?r|閃避值|閃避|evasion rating|evasion|能量護盾|energy shield|符文保護|保護|ward|runic ward|格擋機率|block chance|重新載入時間|reload time|範圍|radius|力量|敏捷|智慧|str|dex|int|strength|dexterity|intelligence|魔符階級|talisman tier)\s*[:：]/i;
+  const FLAG_LINES = /^(已汙染|已污染|corrupted|已複製|mirrored|破裂之物|fractured item|聖化的|sanctified|不可調整的|unmodifiable|未鑑定|unidentified|雙重已汙染|twice corrupted)$/i;
+
+  function splitTag(line) {
+    let group = null;
+    let t = String(line == null ? '' : line);
+    const re = /\s*[（(]\s*([^()（）]+?)\s*[)）]\s*$/;
+    for (let i = 0; i < 3; i++) {
+      const m = re.exec(t);
+      if (!m) break;
+      const tag = m[1].trim().toLowerCase();
+      if (TAGS[tag]) { group = group || TAGS[tag]; t = t.slice(0, m.index); continue; }
+      break;
+    }
+    const lead = /^\s*[（(]\s*([^()（）]+?)\s*[)）]\s*/.exec(t);
+    if (lead && TAGS[lead[1].trim().toLowerCase()]) { group = group || TAGS[lead[1].trim().toLowerCase()]; t = t.slice(lead[0].length); }
+    return { text: t.trim(), group };
+  }
+
+  function stripRollRanges(line) {
+    return line
+      .replace(/\(\s*[+-]?\d+(?:\.\d+)?\s*[-–—~]\s*[+-]?\d+(?:\.\d+)?\s*%?\s*\)/g, '')
+      .replace(/\s*[—–-]\s*(?:Unscalable Value|無法變動的值)\s*$/i, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function looksLikeItem(text) {
+    if (!text || typeof text !== 'string') return false;
+    return /(^|\n)\s*(稀有度|Rarity)\s*[:：]/i.test(text) && /--------/.test(text);
+  }
+
+  function displayTw(cleaned, r) {
+    if (hasCJK(cleaned)) return s2t(cleaned);
+    if (!r) return cleaned;
+    const D = dict();
+    if (!D) return cleaned;
+    const st = D.stats || {};
+    let tw = st.byId && st.byId[r.statId];
+    if (!tw && st.variants && st.variants[r.statId]) tw = Object.values(st.variants[r.statId])[0];
+    if (!tw) return cleaned;
+    const nums = extractNumbers(cleaned).map((n) => String(Math.abs(n)));
+    let i = 0;
+    let out = String(tw).replace(/\+#/g, '#').replace(/#/g, () => (i < nums.length ? nums[i++] : '#'));
+    if (/\breduced\b/i.test(cleaned)) out = out.replace('增加', '減少');
+    if (/\bless\b/i.test(cleaned)) out = out.replace('更多', '更少');
+    if (/^\s*\+/.test(cleaned) && !/^\+/.test(out)) out = '+' + out;
+    return out.replace(/\s*[（(]部分[)）]/g, '');
+  }
+
+  function translateModLine(line) {
+    if (line == null) return '';
+    let domain = null;
+    let s = '';
+    if (typeof line === 'string') {
+      s = line;
+    } else if (typeof line === 'object') {
+      domain = line.domain || null;
+      s = line.description || line.text || '';
+    } else {
+      s = String(line);
+    }
+    s = stripMarkup(s).trim();
+    if (!s) return '';
+    if (hasCJK(s)) return s2t(s);
+    const tagged = splitTag(s);
+    const cleaned = stripRollRanges(tagged.text);
+    const group = tagged.group || (domain && domain !== 'explicit' ? domain : null);
+    const r = resolveMod(cleaned, group);
+    const tw = displayTw(cleaned, r);
+    const g = group && GROUP_TW[group] ? '（' + GROUP_TW[group] + '）' : '';
+    return tw + g;
+  }
+
+
+  const SKILL_LEVEL_RE = /(技能的等級|技能等級|寶石等級|所有[^\n]*技能[^\n]*等級|Level of all [^\n]* Skills?|Level of [^\n]* Gems?|Level of [^\n]* Skills?)/i;
+  const DISCRETE_MOD_RE = /(額外[^\n]*箭矢|額外[^\n]*投射物|additional Arrows?|additional Projectiles?|最大[^\n]*抗性|maximum [^\n]* Resistances?|額外[^\n]*圖騰|額外[^\n]*召喚|額外[^\n]*護符|額外[^\n]*詛咒|additional Totems?|additional Minions?|additional Charms?|additional Curses?|鑲孔|Has \d+ Sockets?)/i;
+  const CORE_MOD_RE = /(技能的等級|技能等級|寶石等級|Level of [^\n]*(?:Skills?|Gems?)|最大生命|maximum Life|精魂|Spirit|抗性|Resistance|護甲|Armou?r|閃避|Evasion|能量護盾|Energy Shield|保護|Ward|移動速度|Movement Speed|暴擊|Critical|攻擊速度|Attack Speed|施法速度|Cast Speed|傷害|Damage|額外[^\n]*(?:箭矢|投射物)|additional (?:Arrow|Projectile))/i;
+  const PROP_EXTRACT_RE = /^(保護|符文保護|護甲值|護甲|閃避值|閃避|能量護盾|格擋機率|精魂|物理傷害|元素傷害|Armou?r|Evasion Rating|Evasion|Energy Shield|Ward|Runic Ward|Block Chance|Spirit)\s*[:：]\s*([^\n]+)$/i;
+  const PROP_LABEL_MAP = {
+    '保護': '保護', '符文保護': '保護', 'ward': '保護', 'runic ward': '保護',
+    '護甲值': '護甲', '護甲': '護甲', 'armour': '護甲', 'armor': '護甲',
+    '閃避值': '閃避', '閃避': '閃避', 'evasion rating': '閃避', 'evasion': '閃避',
+    '能量護盾': '能量護盾', 'energy shield': '能量護盾',
+    '格擋機率': '格擋', 'block chance': '格擋',
+    '精魂': '精魂', 'spirit': '精魂',
+    '物理傷害': '物傷', '元素傷害': '元傷',
+  };
+
+  function isSkillLevelMod(mod) {
+    if (!mod) return false;
+    const txt = String(mod.twText || mod.text || mod.rawText || '');
+    return SKILL_LEVEL_RE.test(txt);
+  }
+
+  function isExactValueMod(mod) {
+    if (!mod) return false;
+    const txt = String(mod.twText || mod.text || mod.rawText || '');
+    if (SKILL_LEVEL_RE.test(txt)) return true;
+    if (DISCRETE_MOD_RE.test(txt)) return true;
+    const val = mod.value;
+    if (typeof val === 'number' && Number.isInteger(val) && val > 0 && val <= 6) {
+      const isRange = Array.isArray(mod.values) && mod.values.length >= 2 && /(adds|附加|added|至|\bto\b)/i.test(txt);
+      if (!txt.includes('%') && !isRange) return true;
+    }
+    return false;
+  }
+
+  function isCoreMod(mod) {
+    if (!mod) return false;
+    if (isSkillLevelMod(mod)) return true;
+    const txt = String(mod.twText || mod.text || mod.rawText || '');
+    return CORE_MOD_RE.test(txt);
+  }
+
+  function computeModMin(mod, tolerance) {
+    if (!mod || mod.value == null) return null;
+    const val = Number(mod.value);
+    if (!Number.isFinite(val)) return null;
+    const tol = typeof tolerance === 'number' && tolerance > 0 ? tolerance : 0.85;
+    if (isExactValueMod(mod) || tol >= 1) return val;
+    if (val > 0) return Math.floor(val * tol);
+    if (val < 0) return Math.ceil(val * tol);
+    return val;
+  }
+
+  function makeMod(rawText, cleaned, r, groupHint) {
+    const values = r ? r.values : extractNumbers(cleaned);
+    let value = null;
+    if (values.length >= 2 && /(adds|附加|added|至|\bto\b)/i.test(cleaned) && /(damage|傷害|thorns|荊棘)/i.test(cleaned)) {
+      value = Math.round(((values[0] + values[1]) / 2) * 100) / 100;
+    } else if (values.length) {
+      value = values[0];
+    }
+    const twText = displayTw(cleaned, r);
+    const modObj = {
+      rawText, text: cleaned, twText, statId: r ? r.statId : null,
+      group: r ? r.group : (groupHint || null), tagGroup: groupHint || null, groupMismatch: !!(r && r.groupMismatch),
+      values, value, exact: false, skillLevel: false, core: false,
+      suggestedMin: null, suggestedMax: null, min: null, max: null, checked: false, matched: !!r,
+    };
+    modObj.skillLevel = isSkillLevelMod(modObj);
+    modObj.exact = isExactValueMod(modObj);
+    modObj.core = isCoreMod(modObj);
+    if (value != null) {
+      if (value > 0) {
+        modObj.suggestedMin = computeModMin(modObj, 0.85);
+      } else if (value < 0) {
+        modObj.suggestedMax = modObj.exact ? value : Math.ceil(value * 0.85);
+      }
+      modObj.min = modObj.suggestedMin;
+      modObj.max = modObj.suggestedMax;
+    }
+    return modObj;
+  }
+
+
+  const TRADE_CATEGORY_BY_CLASS = {
+    '爪': 'weapon.claw', 'claws': 'weapon.claw',
+    '匕首': 'weapon.dagger', 'daggers': 'weapon.dagger',
+    '單手劍': 'weapon.onesword', 'one hand swords': 'weapon.onesword',
+    '單手斧': 'weapon.oneaxe', 'one hand axes': 'weapon.oneaxe',
+    '單手錘': 'weapon.onemace', 'one hand maces': 'weapon.onemace',
+    '長鋒': 'weapon.spear', 'spears': 'weapon.spear',
+    '鏈錘': 'weapon.flail', 'flails': 'weapon.flail',
+    '雙手劍': 'weapon.twosword', 'two hand swords': 'weapon.twosword',
+    '雙手斧': 'weapon.twoaxe', 'two hand axes': 'weapon.twoaxe',
+    '雙手錘': 'weapon.twomace', 'two hand maces': 'weapon.twomace',
+    '細杖': 'weapon.warstaff', 'quarterstaves': 'weapon.warstaff', 'warstaves': 'weapon.warstaff',
+    '魔符': 'weapon.talisman', 'talismans': 'weapon.talisman',
+    '弓': 'weapon.bow', 'bows': 'weapon.bow',
+    '十字弓': 'weapon.crossbow', 'crossbows': 'weapon.crossbow',
+    '法杖': 'weapon.wand', 'wands': 'weapon.wand',
+    '權杖': 'weapon.sceptre', 'sceptres': 'weapon.sceptre',
+    '長杖': 'weapon.staff', 'staves': 'weapon.staff',
+    '陷阱': 'weapon.trap',
+    '頭盔': 'armour.helmet', '頭部': 'armour.helmet', 'helmets': 'armour.helmet',
+    '胸甲': 'armour.chest', 'body armours': 'armour.chest',
+    '手套': 'armour.gloves', 'gloves': 'armour.gloves',
+    '鞋子': 'armour.boots', 'boots': 'armour.boots',
+    '箭袋': 'armour.quiver', 'quivers': 'armour.quiver',
+    '盾牌': 'armour.shield', 'shields': 'armour.shield',
+    '法器': 'armour.focus', 'foci': 'armour.focus',
+    '項鍊': 'accessory.amulet', '護身符': 'accessory.amulet', 'amulets': 'accessory.amulet',
+    '腰帶': 'accessory.belt', 'belts': 'accessory.belt',
+    '戒指': 'accessory.ring', 'rings': 'accessory.ring',
+  };
+
+  function tradeCategoryFor(itemClass) {
+    const key = String(itemClass || '').trim().toLowerCase();
+    if (!key) return '';
+    if (TRADE_CATEGORY_BY_CLASS[key]) return TRADE_CATEGORY_BY_CLASS[key];
+    const raw = String(itemClass || '').trim();
+    return TRADE_CATEGORY_BY_CLASS[raw] || '';
+  }
+
+  function parseMetricNumber(text) {
+    const m = String(text || '').match(/-?\d+(?:\.\d+)?/);
+    return m ? Number(m[0]) : null;
+  }
+
+  function parsePoe2ItemText(input) {
+    const text = String(input || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+    const lines = text.split('\n').map((l) => l.replace(/\u00a0/g, ' ').trimEnd());
+    const sections = [[]];
+    for (const l of lines) {
+      if (SEP_RE.test(l)) sections.push([]);
+      else sections[sections.length - 1].push(l);
+    }
+    const res = {
+      ok: false, lang: hasCJK(text) ? 'tw' : 'en', itemClass: '', rarity: '', name: '', baseType: '',
+      enName: '', enBaseType: '', twName: '', twBaseType: '', ilvl: null, quality: null,
+      corrupted: false, unidentified: false, mirrored: false, properties: [], mods: [], warnings: [], rawText: text,
+    };
+    if (!looksLikeItem(text)) { res.warnings.push('不是 PoE2 裝備文字'); return res; }
+
+    const head = sections[0].map((l) => l.trim()).filter(Boolean);
+    let nameLines = [];
+    let seenRarity = false;
+    for (const l of head) {
+      let m = /^(?:物品種類|Item Class)\s*[:：]\s*(.*)$/i.exec(l);
+      if (m) { res.itemClass = m[1].trim(); continue; }
+      m = /^(?:稀有度|Rarity)\s*[:：]\s*(.*)$/i.exec(l);
+      if (m) { const r = m[1].trim(); res.rarity = RARITY[r.toLowerCase()] || RARITY[s2t(r)] || r; seenRarity = true; continue; }
+      if (seenRarity) nameLines.push(l);
+    }
+    nameLines = nameLines.filter((l) => !FLAG_LINES.test(l));
+    if (res.rarity === 'Unique' || res.rarity === 'Rare') {
+      if (nameLines.length >= 2) { res.name = nameLines[0]; res.baseType = nameLines[nameLines.length - 1]; }
+      else if (nameLines.length === 1) { res.name = nameLines[0]; res.baseType = nameLines[0]; }
+    } else {
+      res.baseType = (nameLines[0] || '').replace(/^(Superior|精良的|精良)\s*/i, '');
+      res.name = '';
+    }
+
+    for (const sec of sections) for (const raw of sec) {
+      const l = raw.trim();
+      let m = /^(?:物品等級|Item Level)\s*[:：]\s*(\d+)/i.exec(l);
+      if (m) res.ilvl = parseInt(m[1], 10);
+      m = /^(?:品質|Quality)\s*(?:\([^)]*\))?\s*[:：]\s*\+?(\d+)/i.exec(l);
+      if (m) res.quality = parseInt(m[1], 10);
+      if (/^(已汙染|已污染|Corrupted)$/i.test(l)) res.corrupted = true;
+      if (/^(未鑑定|Unidentified)$/i.test(l)) res.unidentified = true;
+      if (/^(已複製|Mirrored)$/i.test(l)) res.mirrored = true;
+      const pm = PROP_EXTRACT_RE.exec(l);
+      if (pm) {
+        const key = pm[1].trim().toLowerCase();
+        const label = PROP_LABEL_MAP[key] || PROP_LABEL_MAP[pm[1].trim()] || pm[1].trim();
+        const val = pm[2].replace(/\s*\([^)]*\)/g, '').trim();
+        if (val && !res.properties.some((p) => p.label === label)) {
+          res.properties.push({ label, value: val });
+        }
+      }
+    }
+
+    const R = buildReverseIndex();
+    if (res.rarity === 'Unique') {
+      res.enName = lookupName(res.name) || (!hasCJK(res.name) ? res.name : '');
+      res.enBaseType = lookupBase(res.baseType) || (!hasCJK(res.baseType) ? res.baseType : '');
+      if (!res.enBaseType && R) {
+        const joinedTw = res.name + ' ' + res.baseType;
+        for (const [enFull, twFull] of Object.entries(R.full)) {
+          if (twFull === joinedTw || enFull === joinedTw) {
+            const en = R.revFull[twFull] || enFull;
+            if (res.enName && en.startsWith(res.enName + ' ')) res.enBaseType = en.slice(res.enName.length + 1);
+            break;
+          }
+        }
+      }
+    } else {
+      res.enName = '';
+      res.enBaseType = lookupBase(res.baseType) || findBaseInside(res.baseType) || (!hasCJK(res.baseType) ? res.baseType : '');
+    }
+    res.twName = res.rarity === 'Unique' ? ((R && R.names[res.enName]) || res.name) : '';
+    res.twBaseType = (R && res.enBaseType && R.base[res.enBaseType]) || res.baseType;
+
+    for (let si = 1; si < sections.length; si++) {
+      const sec = sections[si].map((l) => l.trim()).filter(Boolean);
+      if (!sec.length) continue;
+      if (/^(備註|Note)\s*[:：]/i.test(sec[0])) continue;
+      let headerGroup = null;
+      for (let li = 0; li < sec.length; li++) {
+        const l = sec[li];
+        if (/^\{.*\}$/.test(l)) {
+          headerGroup = null;
+          for (const [re, g] of HEADER_GROUPS) if (re.test(l)) { headerGroup = g; break; }
+          continue;
+        }
+        if (FLAG_LINES.test(l)) continue;
+        if (/^(賦予技能|Grants Skill)\s*[:：]/i.test(l)) {
+          const r = resolveMod(l, 'skill');
+          res.mods.push(makeMod(l, l, r, 'skill'));
+          continue;
+        }
+        if (META_PREFIX.test(l)) continue;
+        if (/^"[\s\S]*"$/.test(l) || /^「[\s\S]*」$/.test(l)) continue;
+        const tagged = splitTag(l);
+        const cleaned = stripRollRanges(tagged.text);
+        if (!cleaned) continue;
+        const group = tagged.group || headerGroup;
+        let r = resolveMod(cleaned, group);
+        let rawText = l;
+        if (!r && li + 1 < sec.length) {
+          const nxt = sec[li + 1];
+          if (!META_PREFIX.test(nxt) && !/^\{/.test(nxt) && !FLAG_LINES.test(nxt)) {
+            const joined = cleaned + '\n' + stripRollRanges(splitTag(nxt).text);
+            const r2 = resolveMod(joined, group);
+            if (r2) { r = r2; rawText = l + '\n' + nxt; li++; }
+          }
+        }
+        if (!r && /^(可以|右鍵|點擊|放入|使用|Place into|Right click|Can be used|Used when|Click)/i.test(cleaned)) continue;
+        res.mods.push(makeMod(rawText, cleaned, r, group));
+      }
+    }
+
+    const isUnique = res.rarity === 'Unique';
+    for (const m of res.mods) m.checked = false;
+    if (!isUnique) {
+      const eligible = res.mods.filter((m) => m.statId && m.group !== 'skill' && m.group !== 'rune' && m.tagGroup !== 'rune' && !m.groupMismatch);
+      let checkedCount = 0;
+      // 1. Always auto-check skill/gem level mods first (highest priority)
+      for (const m of eligible) {
+        if (m.skillLevel) {
+          m.checked = true;
+          checkedCount++;
+        }
+      }
+      // 2. Then core mods up to 5 total
+      for (const m of eligible) {
+        if (checkedCount >= 5) break;
+        if (!m.checked && m.core) {
+          m.checked = true;
+          checkedCount++;
+        }
+      }
+      // 3. Fill remaining slots up to 5
+      for (const m of eligible) {
+        if (checkedCount >= 5) break;
+        if (!m.checked) {
+          m.checked = true;
+          checkedCount++;
+        }
+      }
+    }
+    res.ok = !!(res.rarity || res.baseType);
+    return res;
+  }
+
+  function numOrNull(v) {
+    if (v === '' || v == null) return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function isAsciiBaseType(value) {
+    const s = String(value || '').trim();
+    if (!s || s.length > 80) return false;
+    if (/[\u3400-\u9FFF\uF900-\uFAFF]/.test(s)) return false;
+    if (!/[A-Za-z\u00C0-\u024F]/.test(s)) return false;
+    return true;
+  }
+
+  function isAsciiUniqueName(value) {
+    return isAsciiBaseType(value);
+  }
+
+  function safeStatId(id) {
+    const s = String(id || '').trim();
+    if (!s) return '';
+    if (!/^[a-z]+\.[A-Za-z0-9_]+$/.test(s)) return '';
+    return s;
+  }
+
+  function buildQuery(item, opts) {
+    opts = opts || {};
+    const q = { status: { option: opts.status || 'securable' }, stats: [{ type: 'and', filters: [] }] };
+    const base = isAsciiBaseType(item.enBaseType) ? String(item.enBaseType).trim() : '';
+    const category = tradeCategoryFor(item.itemClass);
+    if (item.rarity === 'Unique' && isAsciiUniqueName(item.enName)) {
+      q.name = String(item.enName).trim();
+      if (base) q.type = base;
+    } else if (item.rarity === 'Magic') {
+      // Magic names include prefixes/suffixes. Prefer category + stats.
+      // Only pin the base when the un-affixed English base type is known.
+      if (base) {
+        q.type = base;
+      } else if (category) {
+        q.filters = { type_filters: { filters: { category: { option: category } } } };
+      }
+    } else if (base) {
+      q.type = base;
+    } else if (category) {
+      q.filters = { type_filters: { filters: { category: { option: category } } } };
+    }
+    const seen = new Set();
+    for (const m of item.mods || []) {
+      const statId = safeStatId(m.statId);
+      if (!m.checked || !statId || seen.has(statId)) continue;
+      seen.add(statId);
+      const f = { id: statId, disabled: false };
+      const mn = numOrNull(m.min), mx = numOrNull(m.max);
+      if (mn != null || mx != null) {
+        f.value = {};
+        if (mn != null) f.value.min = mn;
+        if (mx != null) f.value.max = mx;
+      }
+      q.stats[0].filters.push(f);
+    }
+    if (opts.corruptedOnly && item.corrupted) {
+      q.filters = q.filters || {};
+      q.filters.misc_filters = { filters: { corrupted: { option: 'true' } } };
+    }
+    return { query: q, sort: { price: 'asc' } };
+  }
+
+  function stripRarityFilter(query) {
+    const tf = query && query.filters && query.filters.type_filters && query.filters.type_filters.filters;
+    if (tf && tf.rarity) delete tf.rarity;
+    if (tf && Object.keys(tf).length === 0) {
+      delete query.filters.type_filters;
+      if (Object.keys(query.filters).length === 0) delete query.filters;
+    }
+  }
+
+  function buildFallbackQuery(item, opts) {
+    const copy = Object.assign({}, item, { enBaseType: '', enName: item.rarity === 'Unique' ? item.enName : '' });
+    const built = buildQuery(copy, opts);
+    const category = tradeCategoryFor(item.itemClass);
+    delete built.query.type;
+    if (item.rarity !== 'Unique') delete built.query.name;
+    stripRarityFilter(built.query);
+    if (category) {
+      built.query.filters = built.query.filters || {};
+      built.query.filters.type_filters = built.query.filters.type_filters || { filters: {} };
+      built.query.filters.type_filters.filters.category = { option: category };
+    }
+    stripRarityFilter(built.query);
+    return built;
+  }
+
+  function buildLooseQuery(item, opts) {
+    const built = buildFallbackQuery(item, opts);
+    const tf = built.query.filters && built.query.filters.type_filters && built.query.filters.type_filters.filters;
+    if (tf && tf.category) delete tf.category;
+    stripRarityFilter(built.query);
+    if (built.query.stats && built.query.stats[0] && Array.isArray(built.query.stats[0].filters)) {
+      built.query.stats[0].filters = built.query.stats[0].filters.filter((f) => f && safeStatId(f.id));
+    }
+    return built;
+  }
+
+  function currencyName(id) {
+    const D = dict();
+    return (D && D.static && D.static.ids && D.static.ids[id]) || id;
+  }
+
+  function buildBuckets(sortedArr) {
+    if (!sortedArr.length) return [];
+    const min = sortedArr[0];
+    const max = sortedArr[sortedArr.length - 1];
+    if (min === max || sortedArr.length <= 2) {
+      return [{ label: String(min), count: sortedArr.length, pct: 100 }];
+    }
+    // Group by exact value if <= 5 distinct values
+    const counts = new Map();
+    for (const v of sortedArr) counts.set(v, (counts.get(v) || 0) + 1);
+    if (counts.size <= 5) {
+      const maxC = Math.max(...counts.values());
+      return Array.from(counts.entries()).map(([v, c]) => ({
+        label: String(v),
+        count: c,
+        pct: Math.max(12, Math.round((c / maxC) * 100)),
+      }));
+    }
+    const numBuckets = 4;
+    const step = (max - min) / numBuckets;
+    const buckets = [];
+    for (let i = 0; i < numBuckets; i++) {
+      const lo = min + i * step;
+      const hi = i === numBuckets - 1 ? max : min + (i + 1) * step;
+      const cnt = sortedArr.filter((v) => v >= lo && (i === numBuckets - 1 ? v <= hi : v < hi)).length;
+      const loStr = Math.round(lo * 10) / 10;
+      const hiStr = Math.round(hi * 10) / 10;
+      buckets.push({ label: loStr === hiStr ? String(loStr) : (loStr + '–' + hiStr), count: cnt, pct: 0 });
+    }
+    const maxC = Math.max(1, ...buckets.map((b) => b.count));
+    for (const b of buckets) b.pct = b.count ? Math.max(12, Math.round((b.count / maxC) * 100)) : 0;
+    return buckets.filter((b) => b.count > 0);
+  }
+
+  function summarize(listings, total) {
+    const groups = new Map();
+    const now = Date.now();
+    for (const r of listings) {
+      const lst = r.listing || {};
+      const p = lst.price;
+      if (!p || p.amount == null) continue;
+      const cur = p.currency || '?';
+      if (!groups.has(cur)) groups.set(cur, []);
+      let ageHours = 0;
+      if (lst.indexed) {
+        const ts = Date.parse(lst.indexed);
+        if (!Number.isNaN(ts)) ageHours = Math.max(0, (now - ts) / 3600000);
+      }
+      groups.get(cur).push({ amount: Number(p.amount), ageHours });
+    }
+    const out = [];
+    let priceFixerSuspected = false;
+    for (const [cur, items] of groups.entries()) {
+      items.sort((a, b) => a.amount - b.amount);
+      const arr = items.map((x) => x.amount);
+      const mid = Math.floor(arr.length / 2);
+      const median = arr.length % 2 ? arr[mid] : Math.round(((arr[mid - 1] + arr[mid]) / 2) * 100) / 100;
+      let trimmedArr = arr;
+      if (arr.length >= 5) {
+        const cut = Math.max(1, Math.floor(arr.length * 0.1));
+        trimmedArr = arr.slice(cut, arr.length - cut);
+      }
+      const sum = trimmedArr.reduce((acc, v) => acc + v, 0);
+      const trimmedMean = Math.round((sum / Math.max(1, trimmedArr.length)) * 100) / 100;
+
+      let fixer = false;
+      if (arr.length >= 4 && median > 0) {
+        const lowCount = Math.min(2, arr.length);
+        const lowItems = items.slice(0, lowCount);
+        const veryLow = lowItems.some((x) => x.amount < median * 0.55);
+        const oldLow = lowItems.some((x) => x.amount < median * 0.55 && x.ageHours >= 2);
+        const sharpGap = arr[0] < median * 0.55 && arr[Math.min(2, arr.length - 1)] >= median * 0.8;
+        if (veryLow && (oldLow || sharpGap)) {
+          fixer = true;
+          priceFixerSuspected = true;
+        }
+      }
+
+      out.push({
+        currency: cur,
+        name: currencyName(cur),
+        count: arr.length,
+        lowest: arr[0],
+        median,
+        trimmedMean,
+        buckets: buildBuckets(arr),
+        priceFixerSuspected: fixer,
+      });
+    }
+    out.sort((a, b) => b.count - a.count);
+    return { total, groups: out, priceFixerSuspected };
+  }
+
+  root.PoE2Parser = {
+    DEFAULT_LEAGUE,
+    RARITY_COLOR,
+    RARITY_TW,
+    GROUP_TW,
+    s2t,
+    looksLikeItem,
+    parsePoe2ItemText,
+    buildQuery,
+    buildFallbackQuery,
+    buildLooseQuery,
+    currencyName,
+    summarize,
+    resolveMod,
+    translateModLine,
+    buildReverseIndex,
+    tradeCategoryFor,
+    parseMetricNumber,
+    isSkillLevelMod,
+    isExactValueMod,
+    isCoreMod,
+    computeModMin,
+  };
+})(typeof window !== 'undefined' ? window : globalThis);

@@ -1,0 +1,26 @@
+Item Class: Crossbows
+Rarity: Rare
+Storm Needle
+Gemini Crossbow
+--------
+Physical Damage: 40-90 (augmented)
+Lightning Damage: 12-140 (augmented)
+Critical Hit Chance: 5.00%
+Attacks per Second: 1.60 (augmented)
+--------
+Requirements:
+Level: 65
+Dexterity: 80
+--------
+Sockets: S 
+--------
+Item Level: 80
+--------
+{ Prefix Modifier "Heavy" (Tier: 2) — Damage }
+145(140-154)% increased Physical Damage
+{ Prefix Modifier "Glinting" (Tier: 3) — Damage, Elemental, Lightning }
+Adds 12(10-14) to 24(20-26) Lightning Damage
+{ Suffix Modifier "of the Wind" (Tier: 2) — Attack, Speed }
+12(11-13)% increased Attack Speed
+{ Suffix Modifier "of the Lynx" (Tier: 4) — Attribute }
++25(21-27) to Dexterity

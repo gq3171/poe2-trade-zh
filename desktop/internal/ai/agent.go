@@ -1,0 +1,875 @@
+package ai
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"math"
+	"net/url"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// RoundDelay is the polite pause between autonomous market-search rounds.
+var RoundDelay = 450 * time.Millisecond
+
+const (
+	MaxSearchRounds = 4
+	AgentTimeout    = 75 * time.Second
+	currencyTTL     = 10 * time.Minute
+)
+
+// MarketSearcher executes Trade2 calls through the same transport as the overlay.
+type MarketSearcher interface {
+	TradeDo(ctx context.Context, method, path string, body []byte) (status int, respBody []byte, err error)
+}
+
+// SearchStep is one autonomous market query recorded for the UI trace.
+type SearchStep struct {
+	Round               int              `json:"round"`
+	Strategy            string           `json:"strategy"`
+	Total               int              `json:"total"`
+	Lowest              float64          `json:"lowest,omitempty"`
+	Median              float64          `json:"median,omitempty"`
+	TrimmedMean         float64          `json:"trimmedMean,omitempty"`
+	Currency            string           `json:"currency,omitempty"`
+	PriceFixerSuspected bool             `json:"priceFixerSuspected,omitempty"`
+	TradeURL            string           `json:"tradeUrl,omitempty"`
+	Error               string           `json:"error,omitempty"`
+	Listings            []ListingPayload `json:"listings,omitempty"`
+	Picks               []SelectedMod    `json:"-"`
+}
+
+type searchModPick struct {
+	Index int      `json:"index"`
+	Min   *float64 `json:"min"`
+	Max   *float64 `json:"max"`
+}
+
+type agentAction struct {
+	Action            string          `json:"action"`
+	Strategy          string          `json:"strategy"`
+	Mods              []searchModPick `json:"mods"`
+	IncludeBaseType   bool            `json:"includeBaseType"`
+	UseCategory       bool            `json:"useCategory"`
+	Status            string          `json:"status"`
+	Corrupted         string          `json:"corrupted"`
+	MinTotalDps       float64         `json:"minTotalDps"`
+	MinPdps           float64         `json:"minPdps"`
+	MinEdps           float64         `json:"minEdps"`
+	MinArmour         float64         `json:"minArmour"`
+	MinEvasion        float64         `json:"minEvasion"`
+	MinEs             float64         `json:"minEs"`
+	MinIlvl           float64         `json:"minIlvl"`
+	QuickSell         string          `json:"quickSell"`
+	Recommended       string          `json:"recommended"`
+	HighBall          string          `json:"highBall"`
+	Confidence        string          `json:"confidence"`
+	PriceFixerWarning string          `json:"priceFixerWarning"`
+	Summary           string          `json:"summary"`
+	KeyMods           []SelectedMod   `json:"-"`
+	VendorTrash       bool            `json:"vendorTrash,omitempty"`
+}
+
+type currencyCacheEntry struct {
+	text string
+	at   time.Time
+}
+
+var (
+	currencyMu    sync.Mutex
+	currencyCache = map[string]currencyCacheEntry{}
+)
+
+var knownCategories = map[string]bool{
+	"weapon": true, "weapon.onemelee": true, "weapon.unarmed": true, "weapon.claw": true,
+	"weapon.dagger": true, "weapon.onesword": true, "weapon.oneaxe": true, "weapon.onemace": true,
+	"weapon.spear": true, "weapon.flail": true, "weapon.twomelee": true, "weapon.twosword": true,
+	"weapon.twoaxe": true, "weapon.twomace": true, "weapon.warstaff": true, "weapon.talisman": true,
+	"weapon.ranged": true, "weapon.bow": true, "weapon.crossbow": true, "weapon.caster": true,
+	"weapon.wand": true, "weapon.sceptre": true, "weapon.staff": true, "weapon.rod": true, "weapon.trap": true,
+	"armour": true, "armour.helmet": true, "armour.chest": true, "armour.gloves": true, "armour.boots": true,
+	"armour.quiver": true, "armour.shield": true, "armour.towershield": true, "armour.targe": true,
+	"armour.crestshield": true, "armour.focus": true, "armour.buckler": true,
+	"accessory": true, "accessory.amulet": true, "accessory.belt": true, "accessory.ring": true,
+}
+
+func currencyTW(id string) string {
+	switch strings.ToLower(id) {
+	case "exalted", "exalted orb":
+		return "崇高石"
+	case "divine", "divine orb":
+		return "神聖石"
+	case "chaos", "chaos orb":
+		return "混沌石"
+	case "regal", "regal orb":
+		return "富豪石"
+	default:
+		if id == "" {
+			return ""
+		}
+		return id
+	}
+}
+
+func medianFloat(vals []float64) float64 {
+	if len(vals) == 0 {
+		return 0
+	}
+	cp := append([]float64(nil), vals...)
+	sort.Float64s(cp)
+	mid := len(cp) / 2
+	if len(cp)%2 == 1 {
+		return cp[mid]
+	}
+	return math.Round(((cp[mid-1]+cp[mid])/2)*100) / 100
+}
+
+func trimmedMeanFloat(vals []float64) float64 {
+	if len(vals) == 0 {
+		return 0
+	}
+	cp := append([]float64(nil), vals...)
+	sort.Float64s(cp)
+	if len(cp) >= 5 {
+		cut := int(math.Max(1, math.Floor(float64(len(cp))*0.1)))
+		if cut*2 < len(cp) {
+			cp = cp[cut : len(cp)-cut]
+		}
+	}
+	sum := 0.0
+	for _, v := range cp {
+		sum += v
+	}
+	return math.Round((sum/float64(len(cp)))*100) / 100
+}
+
+func ageText(indexed string) string {
+	if indexed == "" {
+		return ""
+	}
+	ts, err := time.Parse(time.RFC3339, indexed)
+	if err != nil {
+		ts, err = time.Parse(time.RFC3339Nano, indexed)
+		if err != nil {
+			return ""
+		}
+	}
+	d := time.Since(ts)
+	if d < time.Minute {
+		return "剛剛"
+	}
+	if d < time.Hour {
+		return fmt.Sprintf("%d分鐘前", int(d.Minutes()))
+	}
+	if d < 24*time.Hour {
+		return fmt.Sprintf("%d小時前", int(d.Hours()))
+	}
+	return fmt.Sprintf("%d天前", int(d.Hours()/24))
+}
+
+type fetchedListing struct {
+	Amount   float64
+	Currency string
+	Indexed  string
+	Account  string
+	Online   bool
+	Instant  bool
+	Mods     []string
+}
+
+func modLineText(line any) string {
+	switch v := line.(type) {
+	case string:
+		return v
+	case map[string]any:
+		if d, ok := v["description"].(string); ok {
+			return d
+		}
+	}
+	return ""
+}
+
+func parseFetchListings(body []byte) []fetchedListing {
+	var wrap struct {
+		Result []struct {
+			Listing struct {
+				Indexed string `json:"indexed"`
+				Fee     any    `json:"fee"`
+				Method  string `json:"method"`
+				Price   *struct {
+					Amount   float64 `json:"amount"`
+					Currency string  `json:"currency"`
+					Type     string  `json:"type"`
+				} `json:"price"`
+				Account struct {
+					Name              string `json:"name"`
+					LastCharacterName string `json:"lastCharacterName"`
+					Online            any    `json:"online"`
+				} `json:"account"`
+			} `json:"listing"`
+			Item struct {
+				ExplicitMods   []any `json:"explicitMods"`
+				ImplicitMods   []any `json:"implicitMods"`
+				RuneMods       []any `json:"runeMods"`
+				FracturedMods  []any `json:"fracturedMods"`
+				DesecratedMods []any `json:"desecratedMods"`
+				EnchantMods    []any `json:"enchantMods"`
+			} `json:"item"`
+		} `json:"result"`
+	}
+	if json.Unmarshal(body, &wrap) != nil {
+		return nil
+	}
+	out := make([]fetchedListing, 0, len(wrap.Result))
+	for _, r := range wrap.Result {
+		if r.Listing.Price == nil {
+			continue
+		}
+		acc := r.Listing.Account.LastCharacterName
+		if acc == "" {
+			acc = r.Listing.Account.Name
+		}
+		mods := []string{}
+		for _, arr := range [][]any{r.Item.ExplicitMods, r.Item.ImplicitMods, r.Item.RuneMods, r.Item.FracturedMods, r.Item.DesecratedMods, r.Item.EnchantMods} {
+			for _, line := range arr {
+				if t := modLineText(line); t != "" {
+					mods = append(mods, t)
+				}
+			}
+		}
+		if len(mods) > 5 {
+			mods = mods[:5]
+		}
+		out = append(out, fetchedListing{
+			Amount:   r.Listing.Price.Amount,
+			Currency: r.Listing.Price.Currency,
+			Indexed:  r.Listing.Indexed,
+			Account:  acc,
+			Online:   r.Listing.Account.Online != nil,
+			Instant:  r.Listing.Fee != nil || r.Listing.Method == "psapi" || r.Listing.Price.Type == "~b/o",
+			Mods:     mods,
+		})
+	}
+	return out
+}
+
+func toPayloads(rows []fetchedListing) []ListingPayload {
+	out := make([]ListingPayload, 0, len(rows))
+	for _, r := range rows {
+		name := currencyTW(r.Currency)
+		out = append(out, ListingPayload{
+			Price:    fmt.Sprintf("%g %s", r.Amount, name),
+			Amount:   r.Amount,
+			Currency: r.Currency,
+			Age:      ageText(r.Indexed),
+			Indexed:  r.Indexed,
+			Account:  r.Account,
+			Online:   r.Online,
+			Instant:  r.Instant,
+			Mods:     r.Mods,
+		})
+	}
+	return out
+}
+
+func summarizeFetched(rows []fetchedListing) (lowest, median, trimmed float64, currency string, fixer bool) {
+	groups := map[string][]fetchedListing{}
+	for _, r := range rows {
+		groups[r.Currency] = append(groups[r.Currency], r)
+	}
+	best := ""
+	for cur, items := range groups {
+		if best == "" || len(items) > len(groups[best]) {
+			best = cur
+		}
+	}
+	items := groups[best]
+	if len(items) == 0 {
+		return 0, 0, 0, "", false
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].Amount < items[j].Amount })
+	vals := make([]float64, len(items))
+	for i, it := range items {
+		vals[i] = it.Amount
+	}
+	lowest = vals[0]
+	median = medianFloat(vals)
+	trimmed = trimmedMeanFloat(vals)
+	if len(vals) >= 4 && median > 0 && vals[0] < median*0.55 {
+		fixer = true
+	}
+	return lowest, median, trimmed, currencyTW(best), fixer
+}
+
+// FetchCurrencyRates returns a cached Traditional Chinese exchange-rate sentence.
+func (c *Client) FetchCurrencyRates(ctx context.Context, searcher MarketSearcher, league string) string {
+	if searcher == nil || strings.TrimSpace(league) == "" {
+		return ""
+	}
+	currencyMu.Lock()
+	if ent, ok := currencyCache[league]; ok && time.Since(ent.at) < currencyTTL {
+		currencyMu.Unlock()
+		return ent.text
+	}
+	currencyMu.Unlock()
+
+	text := fetchDivineRate(ctx, searcher, league)
+	if text == "" {
+		return ""
+	}
+	currencyMu.Lock()
+	currencyCache[league] = currencyCacheEntry{text: text, at: time.Now()}
+	currencyMu.Unlock()
+	return text
+}
+
+func fetchDivineRate(ctx context.Context, searcher MarketSearcher, league string) string {
+	payload := map[string]any{
+		"query": map[string]any{
+			"status": map[string]any{"option": "online"},
+			"type":   "Divine Orb",
+			"filters": map[string]any{
+				"trade_filters": map[string]any{
+					"filters": map[string]any{
+						"price": map[string]any{"option": "exalted"},
+					},
+				},
+			},
+		},
+		"sort": map[string]any{"price": "asc"},
+	}
+	body, _ := json.Marshal(payload)
+	status, resp, err := searcher.TradeDo(ctx, "POST", "/api/trade2/search/poe2/"+url.PathEscape(league), body)
+	if err != nil || status < 200 || status >= 300 {
+		return ""
+	}
+	var sr struct {
+		ID     string   `json:"id"`
+		Result []string `json:"result"`
+	}
+	if json.Unmarshal(resp, &sr) != nil || len(sr.Result) == 0 {
+		return ""
+	}
+	ids := sr.Result
+	if len(ids) > 10 {
+		ids = ids[:10]
+	}
+	path := "/api/trade2/fetch/" + strings.Join(ids, ",") + "?query=" + url.QueryEscape(sr.ID) + "&realm=poe2"
+	st, fb, err := searcher.TradeDo(ctx, "GET", path, nil)
+	if err != nil || st < 200 || st >= 300 {
+		return ""
+	}
+	rows := parseFetchListings(fb)
+	vals := []float64{}
+	for _, r := range rows {
+		if r.Amount > 0 && (r.Currency == "exalted" || r.Currency == "") {
+			vals = append(vals, r.Amount)
+		}
+	}
+	if len(vals) == 0 {
+		return ""
+	}
+	med := medianFloat(vals)
+	return fmt.Sprintf("當前賽季即時匯率：1 神聖石 ≈ %g 崇高石", med)
+}
+
+func validStatus(s string) string {
+	switch s {
+	case "securable", "available", "online", "any":
+		return s
+	default:
+		return "securable"
+	}
+}
+
+func isSkillLevelText(s string) bool {
+	low := strings.ToLower(s)
+	if strings.Contains(s, "技能等級") || strings.Contains(s, "技能的等級") || strings.Contains(s, "寶石等級") {
+		return true
+	}
+	return strings.Contains(low, "level of") && (strings.Contains(low, "skill") || strings.Contains(low, "gem"))
+}
+
+func buildAgentQuery(req EvaluateRequest, act agentAction) ([]byte, error) {
+	filters := []map[string]any{}
+	seen := map[string]bool{}
+	for _, pick := range act.Mods {
+		if pick.Index < 0 || pick.Index >= len(req.Item.Mods) {
+			continue
+		}
+		mod := req.Item.Mods[pick.Index]
+		if mod.StatID == "" || seen[mod.StatID] {
+			continue
+		}
+		seen[mod.StatID] = true
+		f := map[string]any{"id": mod.StatID, "disabled": false}
+		minV := pick.Min
+		if (mod.Exact || isSkillLevelText(mod.Text)) && mod.Value != nil {
+			if minV == nil || *minV < *mod.Value {
+				v := *mod.Value
+				minV = &v
+			}
+		}
+		val := map[string]any{}
+		if minV != nil {
+			val["min"] = *minV
+		}
+		if pick.Max != nil {
+			val["max"] = *pick.Max
+		}
+		if len(val) > 0 {
+			f["value"] = val
+		}
+		filters = append(filters, f)
+	}
+
+	query := map[string]any{
+		"status": map[string]any{"option": validStatus(act.Status)},
+		"stats":  []any{map[string]any{"type": "and", "filters": filters}},
+	}
+	if act.IncludeBaseType && strings.TrimSpace(req.Item.EnBaseType) != "" {
+		query["type"] = req.Item.EnBaseType
+	}
+	typeFilters := map[string]any{}
+	if act.UseCategory && knownCategories[req.Item.TradeCategory] {
+		typeFilters["category"] = map[string]any{"option": req.Item.TradeCategory}
+	}
+	if act.MinIlvl > 0 {
+		typeFilters["ilvl"] = map[string]any{"min": act.MinIlvl}
+	}
+	qfilters := map[string]any{}
+	if len(typeFilters) > 0 {
+		qfilters["type_filters"] = map[string]any{"filters": typeFilters}
+	}
+	eq := map[string]any{}
+	if act.MinTotalDps > 0 {
+		eq["dps"] = map[string]any{"min": act.MinTotalDps}
+	}
+	if act.MinPdps > 0 {
+		eq["pdps"] = map[string]any{"min": act.MinPdps}
+	}
+	if act.MinEdps > 0 {
+		eq["edps"] = map[string]any{"min": act.MinEdps}
+	}
+	if act.MinArmour > 0 {
+		eq["ar"] = map[string]any{"min": act.MinArmour}
+	}
+	if act.MinEvasion > 0 {
+		eq["ev"] = map[string]any{"min": act.MinEvasion}
+	}
+	if act.MinEs > 0 {
+		eq["es"] = map[string]any{"min": act.MinEs}
+	}
+	if len(eq) > 0 {
+		qfilters["equipment_filters"] = map[string]any{"filters": eq}
+	}
+	switch strings.ToLower(strings.TrimSpace(act.Corrupted)) {
+	case "true", "yes", "corrupted":
+		qfilters["misc_filters"] = map[string]any{"filters": map[string]any{"corrupted": map[string]any{"option": "true"}}}
+	case "false", "no":
+		qfilters["misc_filters"] = map[string]any{"filters": map[string]any{"corrupted": map[string]any{"option": "false"}}}
+	}
+	if len(qfilters) > 0 {
+		query["filters"] = qfilters
+	}
+	return json.Marshal(map[string]any{"query": query, "sort": map[string]any{"price": "asc"}})
+}
+
+func (c *Client) runMarketSearch(ctx context.Context, searcher MarketSearcher, league string, req EvaluateRequest, act agentAction, round int) SearchStep {
+	step := SearchStep{Round: round, Strategy: strings.TrimSpace(act.Strategy)}
+	if step.Strategy == "" {
+		step.Strategy = "自主市集檢索"
+	}
+	if searcher == nil {
+		step.Error = "市集檢索通道不可用"
+		return step
+	}
+	body, err := buildAgentQuery(req, act)
+	if err != nil {
+		step.Error = "無法建立查詢"
+		return step
+	}
+	status, resp, err := searcher.TradeDo(ctx, "POST", "/api/trade2/search/poe2/"+url.PathEscape(league), body)
+	if err != nil {
+		step.Error = "市集搜尋失敗"
+		return step
+	}
+	if status < 200 || status >= 300 {
+		step.Error = fmt.Sprintf("市集搜尋 HTTP %d", status)
+		return step
+	}
+	var sr struct {
+		ID     string   `json:"id"`
+		Total  int      `json:"total"`
+		Result []string `json:"result"`
+	}
+	if json.Unmarshal(resp, &sr) != nil {
+		step.Error = "市集搜尋回應無法解析"
+		return step
+	}
+	step.Total = sr.Total
+	if sr.ID != "" {
+		step.TradeURL = "https://www.pathofexile.com/trade2/search/poe2/" + url.PathEscape(league) + "/" + url.PathEscape(sr.ID)
+	}
+	if len(sr.Result) == 0 {
+		return step
+	}
+	ids := sr.Result
+	if len(ids) > 12 {
+		ids = ids[:12]
+	}
+	path := "/api/trade2/fetch/" + strings.Join(ids, ",") + "?query=" + url.QueryEscape(sr.ID) + "&realm=poe2"
+	st, fb, err := searcher.TradeDo(ctx, "GET", path, nil)
+	if err != nil || st < 200 || st >= 300 {
+		return step
+	}
+	rows := parseFetchListings(fb)
+	if len(rows) > 10 {
+		rows = rows[:10]
+	}
+	step.Listings = toPayloads(rows)
+	step.Lowest, step.Median, step.TrimmedMean, step.Currency, step.PriceFixerSuspected = summarizeFetched(rows)
+	if step.Total == 0 {
+		step.Total = len(rows)
+	}
+	return step
+}
+
+func isRuneGroup(group string) bool {
+	return strings.Contains(group, "符文") || strings.EqualFold(group, "rune")
+}
+
+func fallbackAction(req EvaluateRequest, status string) agentAction {
+	act := agentAction{
+		Action:      "search_market",
+		Strategy:    "自動放寬：保留已勾選的核心詞綴（排除可替換的符文），並以物品分類搜尋可比掛單",
+		UseCategory: req.Item.TradeCategory != "",
+		Status:      status,
+		Corrupted:   "any",
+	}
+	for i, m := range req.Item.Mods {
+		if m.StatID == "" || !m.Checked || isRuneGroup(m.Group) {
+			continue
+		}
+		pick := searchModPick{Index: i}
+		if m.Value != nil && (m.Exact || isSkillLevelText(m.Text)) {
+			v := *m.Value
+			pick.Min = &v
+		}
+		act.Mods = append(act.Mods, pick)
+	}
+	if len(act.Mods) == 0 {
+		for i, m := range req.Item.Mods {
+			if m.StatID == "" || isRuneGroup(m.Group) {
+				continue
+			}
+			act.Mods = append(act.Mods, searchModPick{Index: i})
+			if len(act.Mods) >= 3 {
+				break
+			}
+		}
+	}
+	return act
+}
+
+func agentSystemPrompt() string {
+	return strings.Join([]string{
+		"你是《流亡黯道 2》(Path of Exile 2) 國際服 1.0 的自主估價 Agent。你必須根據真實市集掛單報價，禁止憑空捏造價格。",
+		"每一輪你只能輸出一個純 JSON 物件，action 只能是 search_market 或 final_verdict。",
+		"search_market 必須包含 strategy、mods（使用詞綴 index）、includeBaseType、useCategory、status、corrupted，以及可選的 minTotalDps、minPdps、minEdps、minArmour、minEvasion、minEs、minIlvl。",
+		"mods.index 必須是裝備詞綴清單中的編號，禁止自行編造 statId。",
+		"final_verdict 必須包含 quickSell、recommended、highBall、confidence、priceFixerWarning、summary。",
+		"估價原則：",
+		"1. 武器優先看總 DPS / 物理 DPS / 元素 DPS、攻擊速度、暴擊、技能等級；先丟掉 +8 智慧這類屬性填充詞綴與可替換的 [符文] 詞綴。",
+		"2. 防具與飾品優先看技能等級、精魂、移動速度、最大生命、能量護盾、元素抗性總和；先丟掉低階填充詞綴。",
+		"3. 技能等級、額外投射物、最大抗性差 1 級就是巨大價差。放寬條件時絕不可降低技能等級的 min，應改丟其他詞綴。",
+		"4. 若直購 securable 為 0 筆，改試 status online（全線上）或 any（含離線），再判斷是否真的沒有可比樣本。",
+		"5. 最終結論必須引用具體輪次與真實掛單數字，例如：根據第 2 輪檢索共 14 筆直購，最低 5 崇高、中位數 10 崇高。",
+		"6. 若所有檢索都沒有可比掛單，不要編造數字，應說明查過哪些條件。",
+		"7. quickSell、recommended、highBall 必須包含繁體中文通貨單位，例如「8 崇高石」「2 神聖石」，禁止只輸出裸數字。",
+		"8. priceFixerWarning 必須是一句繁體中文提醒，或空字串 \"\"，禁止輸出布林值 true/false。",
+		"9. 全部使用繁體中文與 PoE2 繁中術語（崇高石、神聖石、混沌石、已汙染）。",
+		"10. 若裝備詞綴偏弱或只是填充（沒有值錢的核心組合、數值偏低，例如普通／魔法／稀有的商店貨），且／或市集同類底價氾濫（≤ 1 崇高石，或 ≤ 1 蛻變石／增幅石／富豪石）且很難賣出，請設 vendorTrash 為 true，並輸出 quickSell「丟商店／分解」、recommended「不建議掛市集」、highBall「1 崇高石（清倉）」，在 summary 用白話說明原因，例如「缺乏高價核心詞綴且市集同類底價僅 1 崇高石，直接賣商店／分解更省時間」。",
+		"11. 若有可比掛單，丟商店結論必須以這些低價掛單為依據；若沒有掛單，只有在詞綴本身明顯是低階填充時才可標 vendorTrash。若裝備有真正高階稀有詞綴、只是暫時 0 筆可比，禁止標 vendorTrash。",
+	}, "\n")
+}
+
+func itemContextPrompt(req EvaluateRequest, rate string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "賽季：%s\n", fallback(req.League, "Conquerors of Wraeclast"))
+	if rate != "" {
+		b.WriteString(rate)
+		b.WriteString("\n")
+	}
+	fmt.Fprintf(&b, "裝備：%s / %s\n稀有度：%s\n物品種類：%s\n交易分類：%s\n",
+		fallback(req.Item.Name, req.Item.BaseType), req.Item.BaseType, req.Item.Rarity, req.Item.ItemClass, req.Item.TradeCategory)
+	if req.Item.Ilvl != nil {
+		fmt.Fprintf(&b, "物品等級：%d\n", *req.Item.Ilvl)
+	}
+	if req.Item.Corrupted {
+		b.WriteString("已汙染\n")
+	}
+	m := req.Item.Metrics
+	if m.TotalDps != nil || m.Pdps != nil || m.Edps != nil || m.Armour != nil || m.Evasion != nil || m.ES != nil {
+		b.WriteString("裝備數值：")
+		writeMetric(&b, "總DPS", m.TotalDps)
+		writeMetric(&b, "物理DPS", m.Pdps)
+		writeMetric(&b, "元素DPS", m.Edps)
+		writeMetric(&b, "每秒攻擊", m.APS)
+		writeMetric(&b, "暴擊", m.Crit)
+		writeMetric(&b, "護甲", m.Armour)
+		writeMetric(&b, "閃避", m.Evasion)
+		writeMetric(&b, "能量護盾", m.ES)
+		b.WriteString("\n")
+	}
+	b.WriteString("詞綴（index 從 0 開始）：\n")
+	for i, mod := range req.Item.Mods {
+		fmt.Fprintf(&b, "[%d] statId=%s group=%s checked=%v exact=%v value=%s min=%s max=%s | %s\n",
+			i, mod.StatID, mod.Group, mod.Checked, mod.Exact, floatText(mod.Value), mod.Min, mod.Max, mod.Text)
+	}
+	if len(req.Item.UnmappedMods) > 0 {
+		b.WriteString("未對應詞綴：\n")
+		for _, u := range req.Item.UnmappedMods {
+			b.WriteString("- " + u + "\n")
+		}
+	}
+	if strings.TrimSpace(req.Item.RawText) != "" {
+		b.WriteString("目前裝備原文：\n")
+		b.WriteString(truncate(req.Item.RawText, 1500))
+		b.WriteString("\n")
+	}
+	fmt.Fprintf(&b, "目前畫面初始查價結果：%d 筆，列出 %d 筆掛單。\n", req.Stats.Total, len(req.Listings))
+	for i, l := range req.Listings {
+		if i >= 10 {
+			break
+		}
+		fmt.Fprintf(&b, "- %s｜%s｜%s\n", l.Price, l.Age, l.Account)
+	}
+	b.WriteString("若初始可比掛單少於 3 筆，請先 search_market，不要直接報價。最多 4 輪檢索。\n")
+	return b.String()
+}
+
+func writeMetric(b *strings.Builder, label string, v *float64) {
+	if v == nil {
+		return
+	}
+	fmt.Fprintf(b, "%s %g；", label, *v)
+}
+
+func floatText(v *float64) string {
+	if v == nil {
+		return ""
+	}
+	return fmt.Sprintf("%g", *v)
+}
+
+func formatStepFeedback(step SearchStep) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "第 %d 輪真實市集結果：策略「%s」，共 %d 筆。", step.Round, step.Strategy, step.Total)
+	if step.Error != "" {
+		fmt.Fprintf(&b, "錯誤：%s。", step.Error)
+	}
+	if step.Total > 0 {
+		fmt.Fprintf(&b, "最低 %g %s，中位數 %g %s，去極值均價 %g %s。", step.Lowest, step.Currency, step.Median, step.Currency, step.TrimmedMean, step.Currency)
+	}
+	if step.PriceFixerSuspected {
+		b.WriteString("底部疑有壓價釣魚單。")
+	}
+	if step.TradeURL != "" {
+		fmt.Fprintf(&b, "市集連結：%s。", step.TradeURL)
+	}
+	b.WriteString("\n")
+	for i, l := range step.Listings {
+		fmt.Fprintf(&b, "%d. %s｜%s｜%s", i+1, l.Price, l.Age, l.Account)
+		if len(l.Mods) > 0 {
+			fmt.Fprintf(&b, "｜%s", strings.Join(l.Mods, "；"))
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString("請根據以上真實結果決定下一輪 search_market，或在已有可比樣本時輸出 final_verdict。若仍是 0 筆，請放寬非核心詞綴，或把 status 改為 online / any。\n")
+	return b.String()
+}
+
+var priceNumberRE = regexp.MustCompile("[0-9]+(?:\\.[0-9]+)?\\s*(?:崇高石|神聖石|混沌石|崇高|神聖|混沌)")
+
+func stripFabricatedPrices(summary string) string {
+	if summary == "" {
+		return "已嘗試自主檢索市集，但沒有找到可比掛單，因此不憑空報價。"
+	}
+	return priceNumberRE.ReplaceAllString(summary, "（無可比價格）")
+}
+
+// EvaluateAgent runs the autonomous pricing loop.
+func (c *Client) EvaluateAgent(ctx context.Context, s Settings, req EvaluateRequest, searcher MarketSearcher) (*Advice, error) {
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, AgentTimeout)
+		defer cancel()
+	}
+
+	rate := c.FetchCurrencyRates(ctx, searcher, req.League)
+	messages := []chatMessage{
+		{Role: "system", Content: agentSystemPrompt()},
+		{Role: "user", Content: itemContextPrompt(req, rate)},
+	}
+
+	initialComps := len(req.Listings)
+	totalComps := initialComps
+	searches := 0
+	guardUsed := false
+	fallbackUsed := false
+	parseFailedTurn1 := false
+	var verdictKeys []SelectedMod
+	steps := []SearchStep{}
+	var verdict *Advice
+	modelUsed := s.Model
+	start := time.Now()
+
+	doSearch := func(act agentAction) {
+		if searches >= MaxSearchRounds {
+			return
+		}
+		if searches > 0 && RoundDelay > 0 {
+			timer := time.NewTimer(RoundDelay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+		}
+		searches++
+		step := c.runMarketSearch(ctx, searcher, req.League, req, act, searches)
+		step.Picks = effectivePicks(req, act)
+		c.logf("agent search round=%d total=%d err=%s", step.Round, step.Total, step.Error)
+		steps = append(steps, step)
+		if step.Total > 0 {
+			totalComps += step.Total
+		} else if len(step.Listings) > 0 {
+			totalComps += len(step.Listings)
+		}
+		messages = append(messages, chatMessage{Role: "user", Content: formatStepFeedback(step)})
+	}
+
+	for turn := 1; turn <= MaxSearchRounds+3; turn++ {
+		if ctx.Err() != nil {
+			break
+		}
+		content, model, _, err := c.doChat(ctx, s, chatRequest{
+			Model:       s.Model,
+			Messages:    messages,
+			MaxTokens:   1800,
+			Temperature: 0.2,
+		})
+		if err != nil {
+			c.logf("agent turn=%d ok=false err=%v", turn, err)
+			if len(steps) > 0 || initialComps > 0 {
+				break
+			}
+			if searcher != nil && !fallbackUsed {
+				fallbackUsed = true
+				progressiveFallbackSearch(ctx, req, &totalComps, &searches, doSearch)
+				continue
+			}
+			return nil, err
+		}
+		if model != "" {
+			modelUsed = model
+		}
+		messages = append(messages, chatMessage{Role: "assistant", Content: content})
+
+		act, ok := parseAgentAction(content)
+		if !ok {
+			c.logf("agent parse failed turn=%d rawLen=%d preview=%s", turn, len(content), previewRaw(content))
+			if turn == 1 {
+				parseFailedTurn1 = true
+			}
+			if turn == 1 && totalComps < 3 && searches < MaxSearchRounds && searcher != nil && !fallbackUsed {
+				fallbackUsed = true
+				progressiveFallbackSearch(ctx, req, &totalComps, &searches, doSearch)
+				continue
+			}
+			messages = append(messages, chatMessage{Role: "user", Content: "上一則不是合法 JSON。請只輸出 action 為 search_market 或 final_verdict 的純 JSON。"})
+			continue
+		}
+		c.logf("agent turn=%d ok=true action=%s", turn, act.Action)
+
+		if act.Action == "search_market" {
+			if searches >= MaxSearchRounds {
+				messages = append(messages, chatMessage{Role: "user", Content: "已達 4 輪檢索上限。請根據已取得的真實市集結果輸出 final_verdict。若沒有任何可比掛單，不要編造價格。"})
+				continue
+			}
+			doSearch(act)
+			continue
+		}
+
+		if turn == 1 && initialComps < 3 && searches == 0 && !guardUsed {
+			guardUsed = true
+			messages = append(messages, chatMessage{Role: "user", Content: "你尚未檢索到任何可比掛單，請先呼叫 search_market 放寬非核心詞綴或改以核心屬性／DPS／全線上重新查詢市集！"})
+			continue
+		}
+		verdict = &Advice{
+			QuickSell:         act.QuickSell,
+			Recommended:       act.Recommended,
+			HighBall:          act.HighBall,
+			Confidence:        act.Confidence,
+			PriceFixerWarning: act.PriceFixerWarning,
+			Summary:           act.Summary,
+			VendorTrash:       act.VendorTrash,
+		}
+		verdictKeys = act.KeyMods
+		break
+	}
+
+	if totalComps == 0 && searches < MaxSearchRounds && searcher != nil {
+		progressiveFallbackSearch(ctx, req, &totalComps, &searches, doSearch)
+	} else if totalComps < 3 && parseFailedTurn1 && totalComps == 0 && searches < MaxSearchRounds && searcher != nil {
+		progressiveFallbackSearch(ctx, req, &totalComps, &searches, doSearch)
+	}
+
+	if (verdict == nil || strings.TrimSpace(verdict.Recommended) == "" || verdict.Recommended == "—") && totalComps > 0 {
+		if syn := c.synthesizeVerdict(ctx, s, req, steps); syn != nil {
+			verdict = syn
+			if len(syn.KeyMods) > 0 {
+				verdictKeys = syn.KeyMods
+			}
+		} else if det := deterministicVerdict(req, steps); det != nil {
+			verdict = det
+		}
+	}
+
+	if verdict == nil {
+		verdict = &Advice{
+			Summary: "Agent 未能在時限內形成有真實掛單依據的結論。",
+		}
+	}
+	if verdict.Confidence == "" {
+		verdict.Confidence = "中"
+	}
+
+	if totalComps == 0 {
+		verdict.NoComps = true
+		if !verdict.VendorTrash {
+			verdict.QuickSell = "無可比樣本"
+			verdict.Recommended = "無法直接報價"
+			verdict.HighBall = "建議試探掛價"
+			verdict.Confidence = "無參考"
+			verdict.Summary = stripFabricatedPrices(verdict.Summary)
+			verdict.PriceFixerWarning = ""
+		}
+	}
+
+	normalizeVerdictPrices(verdict, req, steps)
+	applyVendorTrash(verdict)
+
+	verdict.Steps = steps
+	verdict.SelectedMods = chooseSelectedMods(req, verdictKeys, steps)
+	verdict.Model = modelUsed
+	verdict.LatencyMs = time.Since(start).Milliseconds()
+	verdict.CurrencyRate = rate
+	return verdict, nil
+}

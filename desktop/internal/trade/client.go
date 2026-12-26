@@ -1,0 +1,314 @@
+package trade
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	DefaultBaseURL   = "https://www.pathofexile.com"
+	DefaultUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 PoE2PriceChecker/1.0"
+)
+
+// BridgeFunc executes a trade2 API call inside the authenticated WebView2 session
+// (sharing Chromium's TLS fingerprint, User-Agent, and HttpOnly cf_clearance/POESESSID cookies).
+type BridgeFunc func(ctx context.Context, method, pathWithQuery string, body []byte) (status int, contentType string, respBody []byte, err error)
+
+// Response represents a normalized trade2 API response.
+type Response struct {
+	Status             int
+	ContentType        string
+	Body               []byte
+	CloudflareRequired bool
+}
+
+// Client handles PoE2 trade2 API requests with rate-limit compliance and optional WebView2 fallback.
+type Client struct {
+	BaseURL    string
+	UserAgent  string
+	HTTPClient *http.Client
+
+	mu           sync.Mutex
+	extBridge    BridgeFunc
+	extConnected func() bool
+	bridge       BridgeFunc
+	blockedUntil time.Time
+}
+
+// NewClient constructs a Client targeting the official international PoE2 trade2 API.
+func NewClient() *Client {
+	return &Client{
+		BaseURL:   DefaultBaseURL,
+		UserAgent: DefaultUserAgent,
+		HTTPClient: &http.Client{
+			Timeout: 15 * time.Second,
+		},
+	}
+}
+
+// SetExtensionBridge registers the local browser-extension WebSocket fetch bridge (highest priority).
+func (c *Client) SetExtensionBridge(fn BridgeFunc, connected func() bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.extBridge = fn
+	c.extConnected = connected
+}
+
+// SetBridge registers (or clears, if nil) the WebView2 fetch bridge.
+func (c *Client) SetBridge(fn BridgeFunc) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.bridge = fn
+}
+
+// HasBridge reports whether a verified WebView2 bridge is currently active.
+func (c *Client) HasBridge() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.bridge != nil
+}
+
+// Mode returns the currently active transport channel: "extension", "webview", or "direct".
+func (c *Client) Mode() string {
+	c.mu.Lock()
+	ext := c.extBridge
+	extConn := c.extConnected
+	wv := c.bridge
+	c.mu.Unlock()
+	if ext != nil && (extConn == nil || extConn()) {
+		return "extension"
+	}
+	if wv != nil {
+		return "webview"
+	}
+	return "direct"
+}
+
+// Do executes a GET or POST request against /api/trade2/*.
+func (c *Client) Do(ctx context.Context, method, pathWithQuery string, body []byte) (*Response, error) {
+	if !strings.HasPrefix(pathWithQuery, "/api/trade2/") {
+		return nil, errors.New("only /api/trade2/ endpoints are allowed")
+	}
+	if method != http.MethodGet && method != http.MethodPost {
+		return nil, fmt.Errorf("unsupported method: %s", method)
+	}
+
+	if err := c.waitRateLimit(ctx); err != nil {
+		return &Response{
+			Status:      http.StatusTooManyRequests,
+			ContentType: "application/json; charset=utf-8",
+			Body:        mustJSONError("查詢太頻繁，請稍候幾秒再試（HTTP 429）", false),
+		}, nil
+	}
+
+	c.mu.Lock()
+	extBridge := c.extBridge
+	extConn := c.extConnected
+	bridge := c.bridge
+	c.mu.Unlock()
+
+	// Priority 1: Browser Extension WebSocket Bridge (zero-login, shares Edge/Chrome session)
+	if extBridge != nil && (extConn == nil || extConn()) {
+		status, ct, respBody, err := extBridge(ctx, method, pathWithQuery, body)
+		if err == nil && status > 0 {
+			return c.normalizeResponse(status, ct, respBody, ""), nil
+		}
+	}
+
+	// Priority 2: Built-in WebView2 Auth Window Bridge
+	if bridge != nil {
+		status, ct, respBody, err := bridge(ctx, method, pathWithQuery, body)
+		if err == nil && status > 0 {
+			return c.normalizeResponse(status, ct, respBody, ""), nil
+		}
+	}
+
+	return c.doDirect(ctx, method, pathWithQuery, body)
+}
+
+func (c *Client) doDirect(ctx context.Context, method, pathWithQuery string, body []byte) (*Response, error) {
+	base := strings.TrimRight(c.BaseURL, "/")
+	if base == "" {
+		base = DefaultBaseURL
+	}
+	var bodyReader io.Reader
+	if len(body) > 0 {
+		bodyReader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, base+pathWithQuery, bodyReader)
+	if err != nil {
+		return nil, err
+	}
+
+	ua := c.UserAgent
+	if ua == "" {
+		ua = DefaultUserAgent
+	}
+	req.Header.Set("User-Agent", ua)
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("X-Requested-With", "XMLHttpRequest")
+	req.Header.Set("Origin", base)
+	req.Header.Set("Referer", base+"/trade2/search/poe2")
+	if method == http.MethodPost {
+		req.Header.Set("Content-Type", "application/json")
+	}
+
+	hc := c.HTTPClient
+	if hc == nil {
+		hc = &http.Client{Timeout: 15 * time.Second}
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, err
+	}
+
+	c.updateRateLimit(resp.StatusCode, resp.Header)
+	return c.normalizeResponse(resp.StatusCode, resp.Header.Get("Content-Type"), respBody, resp.Header.Get("cf-mitigated")), nil
+}
+
+func (c *Client) normalizeResponse(status int, contentType string, body []byte, cfMitigated string) *Response {
+	cf := isCloudflareChallenge(status, contentType, body, cfMitigated)
+	if cf {
+		return &Response{
+			Status:             http.StatusForbidden,
+			ContentType:        "application/json; charset=utf-8",
+			Body:               mustJSONError("國際服市集要求通過 Cloudflare 安全驗證，請點擊「開啟市集驗證視窗」完成驗證。", true),
+			CloudflareRequired: true,
+		}
+	}
+	if contentType == "" {
+		contentType = "application/json; charset=utf-8"
+	}
+	return &Response{
+		Status:      status,
+		ContentType: contentType,
+		Body:        body,
+	}
+}
+
+func isCloudflareChallenge(status int, contentType string, body []byte, cfMitigated string) bool {
+	if strings.EqualFold(strings.TrimSpace(cfMitigated), "challenge") {
+		return true
+	}
+	if status != http.StatusForbidden && status != http.StatusServiceUnavailable {
+		return false
+	}
+	ct := strings.ToLower(contentType)
+	lower := strings.ToLower(string(body))
+	if strings.Contains(lower, "just a moment") ||
+		strings.Contains(lower, "cf-browser-verification") ||
+		strings.Contains(lower, "cloudflare") ||
+		strings.Contains(lower, "attention required") {
+		return true
+	}
+	if status == http.StatusForbidden && strings.Contains(ct, "text/html") {
+		return true
+	}
+	return false
+}
+
+func (c *Client) waitRateLimit(ctx context.Context) error {
+	c.mu.Lock()
+	until := c.blockedUntil
+	c.mu.Unlock()
+
+	wait := time.Until(until)
+	if wait <= 0 {
+		return nil
+	}
+	if wait > 4*time.Second {
+		return errors.New("rate limited")
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+// updateRateLimit inspects Retry-After and GGG's X-Rate-Limit-Ip / X-Rate-Limit-Ip-State headers.
+func (c *Client) updateRateLimit(status int, h http.Header) {
+	var backoff time.Duration
+
+	if ra := strings.TrimSpace(h.Get("Retry-After")); ra != "" {
+		if secs, err := strconv.Atoi(ra); err == nil && secs > 0 {
+			backoff = time.Duration(secs) * time.Second
+		}
+	} else if status == http.StatusTooManyRequests {
+		backoff = 5 * time.Second
+	}
+
+	if d := parseRateLimitBackoff(h.Get("X-Rate-Limit-Ip"), h.Get("X-Rate-Limit-Ip-State")); d > backoff {
+		backoff = d
+	}
+
+	if backoff > 0 {
+		until := time.Now().Add(backoff)
+		c.mu.Lock()
+		if until.After(c.blockedUntil) {
+			c.blockedUntil = until
+		}
+		c.mu.Unlock()
+	}
+}
+
+// parseRateLimitBackoff parses GGG's "max:period:timeout,..." and "cur:period:activeTimeout,..." headers.
+func parseRateLimitBackoff(limitHeader, stateHeader string) time.Duration {
+	if limitHeader == "" || stateHeader == "" {
+		return 0
+	}
+	limits := strings.Split(limitHeader, ",")
+	states := strings.Split(stateHeader, ",")
+	var backoff time.Duration
+	for i := 0; i < len(limits) && i < len(states); i++ {
+		lParts := strings.Split(strings.TrimSpace(limits[i]), ":")
+		sParts := strings.Split(strings.TrimSpace(states[i]), ":")
+		if len(lParts) < 3 || len(sParts) < 3 {
+			continue
+		}
+		maxHits, err1 := strconv.Atoi(lParts[0])
+		curHits, err2 := strconv.Atoi(sParts[0])
+		activeTimeout, err3 := strconv.Atoi(sParts[2])
+		if err1 != nil || err2 != nil || err3 != nil {
+			continue
+		}
+		if activeTimeout > 0 {
+			d := time.Duration(activeTimeout) * time.Second
+			if d > backoff {
+				backoff = d
+			}
+		} else if maxHits > 0 && curHits >= maxHits {
+			// At limit boundary: insert a gentle 1.2s pause to avoid triggering 429 penalty.
+			if d := 1200 * time.Millisecond; d > backoff {
+				backoff = d
+			}
+		}
+	}
+	return backoff
+}
+
+func mustJSONError(msg string, cf bool) []byte {
+	b, _ := json.Marshal(map[string]any{
+		"error":              map[string]string{"message": msg},
+		"cloudflareRequired": cf,
+	})
+	return b
+}

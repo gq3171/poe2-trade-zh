@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <title>PoE2 市集繁中漢化</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <img src="icons/icon48.png" alt="" width="28" height="28">
+    <div>
+      <h1>PoE2 市集繁中漢化</h1>
+      <p>國際服交易市集 · 官方繁體中文 · v1.2.1</p>
+    </div>
+  </header>
+
+  <label class="row">
+    <span>啟用漢化</span>
+    <input type="checkbox" id="enabled">
+  </label>
+
+  <fieldset>
+    <legend>顯示模式</legend>
+    <label><input type="radio" name="mode" value="zh"> 官方繁中</label>
+    <label><input type="radio" name="mode" value="bilingual"> 中英對照</label>
+    <label><input type="radio" name="mode" value="off"> 原文</label>
+  </fieldset>
+
+  <label class="row">
+    <span>簡體輸入自動轉繁體搜尋</span>
+    <input type="checkbox" id="s2tInput">
+  </label>
+
+  <section class="status" id="status">讀取詞庫資訊…</section>
+  <section class="status" id="bridgeStatus">桌面浮窗連動：偵測中…</section>
+
+  <div class="actions">
+    <button id="openTrade" type="button">打開國際服官方市集</button>
+    <button id="reload" type="button" class="secondary">重新整理目前交易頁</button>
+    <button id="update" type="button" class="secondary">線上更新台服詞庫</button>
+  </div>
+  <p class="hint">v1.2.1 新增：自動連動 Windows 獨立桌面查價浮窗（PoE2PriceChecker.exe），免重複登入即可在遊戲內 Ctrl+D 查價；亦可直接在市集頁按 Ctrl+V 或點「📋 裝備查價」。</p>
+  <p class="hint" id="hint">設定變更後，請重新整理交易頁以套用到已載入的資料。</p>
+  <script src="data/dict_bundle.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

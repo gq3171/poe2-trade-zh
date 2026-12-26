@@ -1,0 +1,529 @@
+package ai
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+
+	"poe2-price-checker/internal/config"
+)
+
+const RequestTimeout = 35 * time.Second
+
+// Settings holds the effective LLM connection parameters for a single call.
+type Settings struct {
+	Provider string `json:"provider"`
+	BaseURL  string `json:"baseURL"`
+	APIKey   string `json:"apiKey"`
+	Model    string `json:"model"`
+}
+
+func FromConfig(c config.Config) Settings {
+	return Settings{
+		Provider: c.AIProvider,
+		BaseURL:  c.AIBaseURL,
+		APIKey:   c.AIAPIKey,
+		Model:    c.AIModel,
+	}
+}
+
+// TestResult is returned by /api/ai/test.
+type TestResult struct {
+	OK        bool   `json:"ok"`
+	LatencyMs int64  `json:"latencyMs"`
+	Model     string `json:"model"`
+	Error     string `json:"error,omitempty"`
+}
+
+// EvaluateRequest is the payload sent by the frontend to /api/ai/evaluate.
+type EvaluateRequest struct {
+	Item     ItemPayload      `json:"item"`
+	League   string           `json:"league"`
+	Stats    StatsPayload     `json:"stats"`
+	Listings []ListingPayload `json:"listings"`
+}
+
+type ItemMetrics struct {
+	Pdps     *float64 `json:"pdps,omitempty"`
+	Edps     *float64 `json:"edps,omitempty"`
+	TotalDps *float64 `json:"totalDps,omitempty"`
+	APS      *float64 `json:"aps,omitempty"`
+	Crit     *float64 `json:"crit,omitempty"`
+	Armour   *float64 `json:"armour,omitempty"`
+	Evasion  *float64 `json:"evasion,omitempty"`
+	ES       *float64 `json:"es,omitempty"`
+}
+
+type ItemPayload struct {
+	RawText       string            `json:"rawText"`
+	Name          string            `json:"name"`
+	BaseType      string            `json:"baseType"`
+	EnBaseType    string            `json:"enBaseType,omitempty"`
+	Rarity        string            `json:"rarity"`
+	ItemClass     string            `json:"itemClass,omitempty"`
+	TradeCategory string            `json:"tradeCategory,omitempty"`
+	Ilvl          *int              `json:"ilvl,omitempty"`
+	Quality       *int              `json:"quality,omitempty"`
+	Corrupted     bool              `json:"corrupted"`
+	Properties    []PropertyPayload `json:"properties,omitempty"`
+	Metrics       ItemMetrics       `json:"metrics,omitempty"`
+	Mods          []ModPayload      `json:"mods,omitempty"`
+	UnmappedMods  []string          `json:"unmappedMods,omitempty"`
+}
+
+type PropertyPayload struct {
+	Label string `json:"label"`
+	Value string `json:"value"`
+}
+
+type ModPayload struct {
+	Index   int      `json:"index"`
+	StatID  string   `json:"statId,omitempty"`
+	Text    string   `json:"text"`
+	Group   string   `json:"group,omitempty"`
+	Checked bool     `json:"checked"`
+	Exact   bool     `json:"exact,omitempty"`
+	Value   *float64 `json:"value,omitempty"`
+	Min     string   `json:"min,omitempty"`
+	Max     string   `json:"max,omitempty"`
+}
+
+type StatsPayload struct {
+	Total               int                  `json:"total"`
+	PriceFixerSuspected bool                 `json:"priceFixerSuspected,omitempty"`
+	Groups              []CurrencyGroupStats `json:"groups,omitempty"`
+}
+
+type CurrencyGroupStats struct {
+	Currency    string  `json:"currency"`
+	Name        string  `json:"name"`
+	Count       int     `json:"count"`
+	Lowest      float64 `json:"lowest"`
+	Median      float64 `json:"median"`
+	TrimmedMean float64 `json:"trimmedMean,omitempty"`
+}
+
+type ListingPayload struct {
+	Price    string   `json:"price"`
+	Amount   float64  `json:"amount"`
+	Currency string   `json:"currency"`
+	Age      string   `json:"age"`
+	Indexed  string   `json:"indexed,omitempty"`
+	Account  string   `json:"account,omitempty"`
+	Online   bool     `json:"online"`
+	Instant  bool     `json:"instant"`
+	Mods     []string `json:"mods,omitempty"`
+}
+
+// Advice is the structured Traditional Chinese pricing recommendation returned to the UI.
+type Advice struct {
+	QuickSell         string        `json:"quickSell"`
+	Recommended       string        `json:"recommended"`
+	HighBall          string        `json:"highBall"`
+	Confidence        string        `json:"confidence"`
+	PriceFixerWarning string        `json:"priceFixerWarning"`
+	Summary           string        `json:"summary"`
+	Model             string        `json:"model,omitempty"`
+	LatencyMs         int64         `json:"latencyMs,omitempty"`
+	NoComps           bool          `json:"noComps"`
+	Steps             []SearchStep  `json:"steps,omitempty"`
+	CurrencyRate      string        `json:"currencyRate,omitempty"`
+	SelectedMods      []SelectedMod `json:"selectedMods,omitempty"`
+	KeyMods           []SelectedMod `json:"-"`
+	VendorTrash       bool          `json:"vendorTrash,omitempty"`
+}
+
+// SelectedMod is a key mod the agent judged as a value driver.
+type SelectedMod struct {
+	Index  int      `json:"index"`
+	Min    *float64 `json:"min,omitempty"`
+	Reason string   `json:"reason,omitempty"`
+}
+
+type chatMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+type chatRequest struct {
+	Model       string        `json:"model"`
+	Messages    []chatMessage `json:"messages"`
+	MaxTokens   int           `json:"max_tokens,omitempty"`
+	Temperature float64       `json:"temperature,omitempty"`
+}
+
+type chatResponse struct {
+	Model   string `json:"model"`
+	Choices []struct {
+		Message struct {
+			Content string `json:"content"`
+		} `json:"message"`
+	} `json:"choices"`
+	Error *struct {
+		Message string `json:"message"`
+		Type    string `json:"type"`
+	} `json:"error,omitempty"`
+}
+
+// Client invokes any OpenAI-compatible /chat/completions endpoint.
+type Client struct {
+	HTTPClient *http.Client
+	Logf       func(format string, args ...any)
+}
+
+func NewClient() *Client {
+	return &Client{
+		HTTPClient: &http.Client{Timeout: RequestTimeout},
+	}
+}
+
+func isLocalEndpoint(provider, baseURL string) bool {
+	if strings.EqualFold(strings.TrimSpace(provider), "ollama") {
+		return true
+	}
+	low := strings.ToLower(strings.TrimSpace(baseURL))
+	return strings.HasPrefix(low, "http://127.0.0.1") ||
+		strings.HasPrefix(low, "http://localhost") ||
+		strings.HasPrefix(low, "http://[::1]")
+}
+
+func buildEndpoint(baseURL string) (string, error) {
+	u := strings.TrimSpace(baseURL)
+	if u == "" {
+		return "", errors.New("請先在設定中填寫 AI Base URL")
+	}
+	if !strings.HasPrefix(strings.ToLower(u), "http://") && !strings.HasPrefix(strings.ToLower(u), "https://") {
+		return "", errors.New("Base URL 必須以 http:// 或 https:// 開頭")
+	}
+	u = strings.TrimRight(u, "/")
+	if strings.HasSuffix(strings.ToLower(u), "/chat/completions") {
+		return u, nil
+	}
+	return u + "/chat/completions", nil
+}
+
+func validateSettings(s Settings) (string, error) {
+	ep, err := buildEndpoint(s.BaseURL)
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(s.Model) == "" {
+		return "", errors.New("請先在設定中填寫模型名稱 (Model)")
+	}
+	if !isLocalEndpoint(s.Provider, s.BaseURL) && strings.TrimSpace(s.APIKey) == "" {
+		return "", errors.New("請先在設定中填寫 API Key（本地 Ollama 除外）")
+	}
+	return ep, nil
+}
+
+func (c *Client) doChat(ctx context.Context, s Settings, reqBody chatRequest) (string, string, int64, error) {
+	ep, err := validateSettings(s)
+	if err != nil {
+		return "", s.Model, 0, err
+	}
+
+	raw, err := json.Marshal(reqBody)
+	if err != nil {
+		return "", s.Model, 0, err
+	}
+
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, RequestTimeout)
+		defer cancel()
+	}
+
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, ep, bytes.NewReader(raw))
+	if err != nil {
+		return "", s.Model, 0, fmt.Errorf("建立請求失敗：%w", err)
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Accept", "application/json")
+	if key := strings.TrimSpace(s.APIKey); key != "" {
+		httpReq.Header.Set("Authorization", "Bearer "+key)
+	}
+
+	hc := c.HTTPClient
+	if hc == nil {
+		hc = &http.Client{Timeout: RequestTimeout}
+	}
+
+	start := time.Now()
+	resp, err := hc.Do(httpReq)
+	latency := time.Since(start).Milliseconds()
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || strings.Contains(strings.ToLower(err.Error()), "timeout") {
+			return "", s.Model, latency, errors.New("AI 服務連線逾時（35 秒），請檢查網路或更換模型")
+		}
+		return "", s.Model, latency, fmt.Errorf("無法連線至 AI 服務：%v", sanitizeErr(err, s.APIKey))
+	}
+	defer resp.Body.Close()
+
+	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if err != nil {
+		return "", s.Model, latency, fmt.Errorf("讀取 AI 回應失敗：%v", err)
+	}
+
+	var parsed chatResponse
+	_ = json.Unmarshal(respBytes, &parsed)
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		detail := ""
+		if parsed.Error != nil && parsed.Error.Message != "" {
+			detail = "：" + truncate(sanitizeString(parsed.Error.Message, s.APIKey), 140)
+		}
+		switch resp.StatusCode {
+		case http.StatusUnauthorized:
+			return "", s.Model, latency, errors.New("API Key 無效或未授權 (HTTP 401)" + detail)
+		case http.StatusForbidden:
+			return "", s.Model, latency, errors.New("無權限存取此模型或區域受限 (HTTP 403)" + detail)
+		case http.StatusNotFound:
+			return "", s.Model, latency, errors.New("找不到指定的模型或端點，請確認 Base URL 與 Model 名稱 (HTTP 404)" + detail)
+		case http.StatusTooManyRequests:
+			return "", s.Model, latency, errors.New("API 請求頻率超限或帳戶餘額不足 (HTTP 429)" + detail)
+		default:
+			return "", s.Model, latency, fmt.Errorf("AI 服務回傳 HTTP %d%s", resp.StatusCode, detail)
+		}
+	}
+
+	if len(parsed.Choices) == 0 {
+		return "", s.Model, latency, errors.New("AI 服務未回傳任何內容 (choices 為空)")
+	}
+
+	modelUsed := parsed.Model
+	if modelUsed == "" {
+		modelUsed = s.Model
+	}
+	return parsed.Choices[0].Message.Content, modelUsed, latency, nil
+}
+
+// TestConnection verifies endpoint reachability, auth, and model availability.
+func (c *Client) TestConnection(ctx context.Context, s Settings) TestResult {
+	_, model, latency, err := c.doChat(ctx, s, chatRequest{
+		Model: s.Model,
+		Messages: []chatMessage{
+			{Role: "user", Content: "Reply with OK."},
+		},
+		MaxTokens:   16,
+		Temperature: 0,
+	})
+	if err != nil {
+		return TestResult{
+			OK:        false,
+			LatencyMs: latency,
+			Model:     s.Model,
+			Error:     err.Error(),
+		}
+	}
+	return TestResult{
+		OK:        true,
+		LatencyMs: latency,
+		Model:     model,
+	}
+}
+
+// Evaluate asks the configured LLM to recommend optimal listing prices in Traditional Chinese.
+func (c *Client) Evaluate(ctx context.Context, s Settings, req EvaluateRequest) (*Advice, error) {
+	sysPrompt := strings.Join([]string{
+		"你是《流亡黯道 2》(Path of Exile 2, 國際服 1.0 Conquerors of Wraeclast 賽季) 資深市集估價專家。",
+		"請根據玩家提供的裝備資訊與國際服即時掛單，判斷合理掛價並識別底部壓價釣魚單（Price Fixer）。",
+		"",
+		"規則：",
+		"1. 全部內容必須使用「繁體中文」，並使用台服／PoE2 繁中術語（如：崇高石、神聖石、混沌石、機會石、已汙染、詞綴、抗性、技能等級）。",
+		"2. 特別注意「技能等級 +N」（例如所有法術技能等級 +5）、額外投射物、最大抗性、高精魂、高移速等斷層詞綴，差 1 級價差極大；已汙染裝備無法再加工也要納入考量。",
+		"3. 觀察掛單的上架時間與價格落差：若最低 1～2 筆明顯低於中位數（例如低於 55%）且掛很久沒賣掉，請在 priceFixerWarning 提醒玩家勿被壓價釣魚。",
+		"4. 請只輸出純 JSON（不要多餘前言），格式必須嚴格符合：",
+		"{",
+		"  \"quickSell\": \"快出價（例如：15 崇高石）\",",
+		"  \"recommended\": \"建議掛價（例如：22 崇高石）\",",
+		"  \"highBall\": \"偏高試探價（例如：30 崇高石）\",",
+		"  \"confidence\": \"高 或 中 或 低\",",
+		"  \"priceFixerWarning\": \"若疑有壓價釣魚單請寫一句提醒，否則留空字串\",",
+		"  \"summary\": \"2～3 句精簡估價理由（指出關鍵值錢詞綴、缺點或市集行情）\"",
+		"}",
+	}, "\n")
+
+	userPrompt := buildUserPrompt(req)
+	content, model, latency, err := c.doChat(ctx, s, chatRequest{
+		Model: s.Model,
+		Messages: []chatMessage{
+			{Role: "system", Content: sysPrompt},
+			{Role: "user", Content: userPrompt},
+		},
+		MaxTokens:   480,
+		Temperature: 0.2,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	adv := parseAdvice(content)
+	adv.Model = model
+	adv.LatencyMs = latency
+	return adv, nil
+}
+
+func buildUserPrompt(req EvaluateRequest) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "賽季：%s\n", fallback(req.League, "Conquerors of Wraeclast"))
+	fmt.Fprintf(&b, "裝備：%s (%s) | 稀有度：%s", fallback(req.Item.Name, req.Item.BaseType), req.Item.BaseType, req.Item.Rarity)
+	if req.Item.Ilvl != nil {
+		fmt.Fprintf(&b, " | iLv %d", *req.Item.Ilvl)
+	}
+	if req.Item.Quality != nil {
+		fmt.Fprintf(&b, " | 品質 +%d%%", *req.Item.Quality)
+	}
+	if req.Item.Corrupted {
+		b.WriteString(" | 已汙染")
+	}
+	b.WriteString("\n")
+
+	if len(req.Item.Properties) > 0 {
+		b.WriteString("基礎屬性：")
+		for i, p := range req.Item.Properties {
+			if i > 0 {
+				b.WriteString(" / ")
+			}
+			fmt.Fprintf(&b, "%s %s", p.Label, p.Value)
+		}
+		b.WriteString("\n")
+	}
+
+	if len(req.Item.Mods) > 0 {
+		b.WriteString("\n詞綴清單：\n")
+		for _, m := range req.Item.Mods {
+			mark := "[ ]"
+			if m.Checked {
+				mark = "[已勾選]"
+			}
+			exact := ""
+			if m.Exact {
+				exact = "(精確)"
+			}
+			grp := ""
+			if m.Group != "" {
+				grp = "[" + m.Group + "]"
+			}
+			fmt.Fprintf(&b, "- %s %s%s %s\n", mark, grp, exact, m.Text)
+		}
+	} else if strings.TrimSpace(req.Item.RawText) != "" {
+		b.WriteString("\n原始裝備文字：\n")
+		b.WriteString(truncate(req.Item.RawText, 1200))
+		b.WriteString("\n")
+	}
+
+	fmt.Fprintf(&b, "\n市集統計：共 %d 筆符合", req.Stats.Total)
+	if req.Stats.PriceFixerSuspected {
+		b.WriteString("（系統偵測底部可能存在壓價釣魚單）")
+	}
+	b.WriteString("\n")
+	for _, g := range req.Stats.Groups {
+		fmt.Fprintf(&b, "- %s：最低 %g、中位數 %g、去極值均價 %g（樣本 %d 筆）\n", g.Name, g.Lowest, g.Median, g.TrimmedMean, g.Count)
+	}
+
+	if len(req.Listings) > 0 {
+		limit := len(req.Listings)
+		if limit > 20 {
+			limit = 20
+		}
+		b.WriteString("\n前幾筆即時掛單：\n")
+		for i := 0; i < limit; i++ {
+			l := req.Listings[i]
+			status := "離線"
+			if l.Online {
+				status = "線上"
+			}
+			instant := ""
+			if l.Instant {
+				instant = "/直購"
+			}
+			fmt.Fprintf(&b, "%d. %s（%s%s｜%s｜賣家:%s）", i+1, l.Price, status, instant, fallback(l.Age, "未知時間"), fallback(l.Account, "-"))
+			if len(l.Mods) > 0 {
+				mLim := len(l.Mods)
+				if mLim > 4 {
+					mLim = 4
+				}
+				fmt.Fprintf(&b, " 詞綴: %s", strings.Join(l.Mods[:mLim], " ; "))
+			}
+			b.WriteString("\n")
+		}
+	} else {
+		b.WriteString("\n市集目前無完全符合的掛單。不可依據詞綴憑空報價。\n")
+	}
+
+	return b.String()
+}
+
+var (
+	reThinkBlock = regexp.MustCompile("(?is)<think>.*?</think>")
+	reCodeFence  = regexp.MustCompile("(?is)```(?:json)?\\s*(\\{.*?\\})\\s*```")
+)
+
+func parseAdvice(content string) *Advice {
+	cleaned := strings.TrimSpace(reThinkBlock.ReplaceAllString(content, ""))
+	candidate := ""
+	if m := reCodeFence.FindStringSubmatch(cleaned); len(m) >= 2 {
+		candidate = strings.TrimSpace(m[1])
+	} else if start := strings.Index(cleaned, "{"); start >= 0 {
+		if end := strings.LastIndex(cleaned, "}"); end > start {
+			candidate = strings.TrimSpace(cleaned[start : end+1])
+		}
+	}
+
+	if candidate != "" {
+		var adv Advice
+		if err := json.Unmarshal([]byte(candidate), &adv); err == nil {
+			if adv.Recommended != "" || adv.Summary != "" || adv.QuickSell != "" {
+				if adv.Confidence == "" {
+					adv.Confidence = "中"
+				}
+				return &adv
+			}
+		}
+	}
+
+	return &Advice{
+		QuickSell:   "—",
+		Recommended: "見分析說明",
+		HighBall:    "—",
+		Confidence:  "中",
+		Summary:     truncate(cleaned, 450),
+	}
+}
+
+func fallback(s, def string) string {
+	if strings.TrimSpace(s) == "" {
+		return def
+	}
+	return s
+}
+
+func truncate(s string, maxRunes int) string {
+	r := []rune(s)
+	if len(r) <= maxRunes {
+		return s
+	}
+	return string(r[:maxRunes]) + "…"
+}
+
+func sanitizeString(s, secret string) string {
+	sec := strings.TrimSpace(secret)
+	if sec != "" && strings.Contains(s, sec) {
+		return strings.ReplaceAll(s, sec, "[REDACTED]")
+	}
+	return s
+}
+
+func sanitizeErr(err error, secret string) string {
+	if err == nil {
+		return ""
+	}
+	return sanitizeString(err.Error(), secret)
+}

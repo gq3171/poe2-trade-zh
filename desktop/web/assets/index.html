@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PoE2 繁中裝備查價助手 v2.3.1</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%2312100e' stroke='%23c8a45d' stroke-width='3'/><polygon points='16,7 24,16 16,25 8,16' fill='%23c8a45d'/></svg>" />
+  <link rel="stylesheet" href="/overlay.css" />
+</head>
+<body>
+  <div class="shell" id="app-shell">
+    <div class="topbar" id="drag-header" title="拖曳此標題列可移動浮窗位置">
+      <div class="topbar-left">
+        <span class="brand-dot" id="status-dot"></span>
+        <span class="brand-title">PoE2 繁中查價</span>
+        <span class="ver-pill">v2.3.1</span>
+      </div>
+      <div class="topbar-actions" id="header-actions">
+        <button class="icon-btn" id="btn-settings" type="button" title="設定（快捷鍵 / 透明度 / AI 模型）">⚙️</button>
+        <button class="icon-btn verify-btn" id="btn-verify" type="button" title="驗證／登入國際服市集（解決 Cloudflare）">🔐 驗證</button>
+        <button class="icon-btn close" id="btn-close" type="button" title="隱藏浮窗 (Esc)">×</button>
+      </div>
+    </div>
+
+    <div class="body" id="main-body"></div>
+
+    <!-- Slide-over Settings Drawer -->
+    <div class="drawer-backdrop" id="settings-backdrop"></div>
+    <aside class="settings-drawer" id="settings-drawer" aria-hidden="true">
+      <div class="drawer-head">
+        <div class="drawer-title">⚙️ 設定</div>
+        <button class="icon-btn close" id="btn-settings-close" type="button" title="關閉設定">×</button>
+      </div>
+      <div class="drawer-body" id="settings-body">
+        <div class="settings-hint" id="settings-ai-hint" style="display:none;"></div>
+
+        <section class="settings-section">
+          <div class="section-label">查價快捷鍵</div>
+          <div class="field-row">
+            <select id="setting-hotkey" class="input-ctrl">
+              <option value="Ctrl+3">Ctrl+3（預設，不衝突 WASD）</option>
+              <option value="F2">F2</option>
+              <option value="F3">F3</option>
+              <option value="F4">F4</option>
+              <option value="3">3</option>
+              <option value="Ctrl+D">Ctrl+D</option>
+            </select>
+          </div>
+          <div class="field-note">僅在前景為《流亡黯道 2》時生效，切回瀏覽器自動釋放。</div>
+        </section>
+
+        <section class="settings-section">
+          <div class="section-label-row">
+            <span class="section-label">浮窗透明度</span>
+            <span class="opacity-val" id="setting-opacity-val">93%</span>
+          </div>
+          <input id="setting-opacity" type="range" min="75" max="100" step="1" value="93" class="range-ctrl" />
+          <div class="field-note">即時套用至 Windows 浮窗並自動儲存。</div>
+        </section>
+
+        <label class="field-group toggle-row">
+          <input id="setting-ai-autoselect" type="checkbox" checked />
+          <span>按熱鍵查價時，先由 AI 自動勾選關鍵詞綴（逾時自動退回本地規則）</span>
+        </label>
+
+        <section class="settings-section" id="settings-ai-section">
+          <div class="section-label">✨ AI 估價大模型（OpenAI 相容介面）</div>
+
+          <label class="field-group">
+            <span>服務商預設</span>
+            <select id="setting-ai-provider" class="input-ctrl">
+              <option value="deepseek">DeepSeek</option>
+              <option value="openai">OpenAI</option>
+              <option value="xai">Grok (xAI)</option>
+              <option value="gemini">Google Gemini</option>
+              <option value="qwen">通義千問 (Qwen)</option>
+              <option value="glm">智譜 GLM</option>
+              <option value="openrouter">OpenRouter</option>
+              <option value="ollama">本地 Ollama (免 Key)</option>
+              <option value="custom">自訂中轉 / Custom</option>
+            </select>
+          </label>
+
+          <label class="field-group">
+            <span>Base URL</span>
+            <input id="setting-ai-baseurl" type="text" class="input-ctrl" placeholder="https://api.deepseek.com/v1" autocomplete="off" />
+          </label>
+
+          <label class="field-group">
+            <span>API Key（僅儲存在本機，絕不寫入日誌）</span>
+            <div class="key-input-wrap">
+              <input id="setting-ai-key" type="password" class="input-ctrl" placeholder="sk-...（Ollama 可留空）" autocomplete="off" />
+              <button id="btn-toggle-key" class="icon-btn tiny" type="button" title="顯示／隱藏 API Key">👁</button>
+            </div>
+          </label>
+
+          <label class="field-group">
+            <span>Model</span>
+            <input id="setting-ai-model" type="text" class="input-ctrl" placeholder="deepseek-chat" autocomplete="off" />
+          </label>
+
+          <div class="drawer-actions">
+            <button id="btn-ai-test" class="btn" type="button">🔌 測試連線</button>
+            <button id="btn-settings-save" class="btn primary" type="button">💾 儲存設定</button>
+          </div>
+          <div id="settings-status" class="settings-status" style="display:none;"></div>
+        </section>
+      </div>
+    </aside>
+
+    <div class="footer">
+      <span id="footer-hint">按 Esc 返回遊戲 · 拖曳頂欄移動</span>
+      <span id="footer-hotkey" class="footer-hk">熱鍵 Ctrl+3</span>
+      <span id="footer-mode">v2.3.1</span>
+    </div>
+  </div>
+
+  <script src="/dict_bundle.js"></script>
+  <script src="/s2t_map.js"></script>
+  <script src="/parser.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

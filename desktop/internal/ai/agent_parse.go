@@ -1,0 +1,299 @@
+package ai
+
+import (
+	"encoding/json"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+var (
+	reThinkClosed   = regexp.MustCompile("(?is)<think>.*?</think>")
+	reThinkUnclosed = regexp.MustCompile("(?is)<think>.*")
+)
+
+func stripThink(content string) string {
+	cleaned := reThinkClosed.ReplaceAllString(content, "")
+	if i := strings.Index(strings.ToLower(cleaned), "<think>"); i >= 0 {
+		rest := cleaned[i:]
+		if j := strings.Index(rest, "{"); j >= 0 {
+			cleaned = cleaned[:i] + rest[j:]
+		} else {
+			cleaned = cleaned[:i]
+		}
+	}
+	return strings.TrimSpace(cleaned)
+}
+
+func extractJSONObject(content string) string {
+	cleaned := stripThink(content)
+	if m := reCodeFence.FindStringSubmatch(cleaned); len(m) >= 2 {
+		if obj := outermostJSON(m[1]); obj != "" {
+			return obj
+		}
+	}
+	return outermostJSON(cleaned)
+}
+
+func outermostJSON(s string) string {
+	start := strings.Index(s, "{")
+	if start < 0 {
+		return ""
+	}
+	depth := 0
+	inStr := false
+	esc := false
+	for i := start; i < len(s); i++ {
+		ch := s[i]
+		if inStr {
+			if esc {
+				esc = false
+				continue
+			}
+			if ch == '\\' {
+				esc = true
+				continue
+			}
+			if ch == '"' {
+				inStr = false
+			}
+			continue
+		}
+		switch ch {
+		case '"':
+			inStr = true
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return strings.TrimSpace(s[start : i+1])
+			}
+		}
+	}
+	end := strings.LastIndex(s, "}")
+	if end > start {
+		return strings.TrimSpace(s[start : end+1])
+	}
+	return ""
+}
+
+func mapGet(m map[string]any, keys ...string) (any, bool) {
+	for _, k := range keys {
+		if v, ok := m[k]; ok {
+			return v, true
+		}
+	}
+	return nil, false
+}
+
+func asString(v any) string {
+	switch t := v.(type) {
+	case string:
+		return strings.TrimSpace(t)
+	case float64:
+		return strconv.FormatFloat(t, 'f', -1, 64)
+	case bool:
+		if t {
+			return "true"
+		}
+		return "false"
+	case json.Number:
+		return t.String()
+	default:
+		return ""
+	}
+}
+
+func asBool(v any) bool {
+	switch t := v.(type) {
+	case bool:
+		return t
+	case string:
+		s := strings.ToLower(strings.TrimSpace(t))
+		return s == "true" || s == "1" || s == "yes"
+	case float64:
+		return t != 0
+	default:
+		return false
+	}
+}
+
+func asFloatPtr(v any) *float64 {
+	switch t := v.(type) {
+	case nil:
+		return nil
+	case float64:
+		x := t
+		return &x
+	case json.Number:
+		f, err := t.Float64()
+		if err != nil {
+			return nil
+		}
+		return &f
+	case string:
+		s := strings.TrimSpace(t)
+		if s == "" {
+			return nil
+		}
+		f, err := strconv.ParseFloat(s, 64)
+		if err != nil {
+			return nil
+		}
+		return &f
+	default:
+		return nil
+	}
+}
+
+func asFloat(v any) float64 {
+	if p := asFloatPtr(v); p != nil {
+		return *p
+	}
+	return 0
+}
+
+func asInt(v any) (int, bool) {
+	p := asFloatPtr(v)
+	if p == nil {
+		return 0, false
+	}
+	return int(*p), true
+}
+
+func corruptedString(v any) string {
+	if v == nil {
+		return "any"
+	}
+	switch t := v.(type) {
+	case bool:
+		if t {
+			return "true"
+		}
+		return "false"
+	case string:
+		s := strings.TrimSpace(t)
+		if s == "" {
+			return "any"
+		}
+		return s
+	default:
+		return "any"
+	}
+}
+
+func parseAgentAction(content string) (agentAction, bool) {
+	raw := extractJSONObject(content)
+	if raw == "" {
+		return agentAction{}, false
+	}
+	var obj map[string]any
+	if json.Unmarshal([]byte(raw), &obj) != nil {
+		return agentAction{}, false
+	}
+	var act agentAction
+	act.Action = strings.ToLower(asString(first(obj, "action", "type")))
+	act.Strategy = asString(first(obj, "strategy"))
+	act.IncludeBaseType = asBool(first(obj, "includeBaseType", "include_base_type"))
+	act.UseCategory = asBool(first(obj, "useCategory", "use_category"))
+	act.Status = asString(first(obj, "status"))
+	if v, ok := mapGet(obj, "corrupted"); ok {
+		act.Corrupted = corruptedString(v)
+	} else {
+		act.Corrupted = "any"
+	}
+	act.MinTotalDps = asFloat(first(obj, "minTotalDps", "min_total_dps"))
+	act.MinPdps = asFloat(first(obj, "minPdps", "min_pdps"))
+	act.MinEdps = asFloat(first(obj, "minEdps", "min_edps"))
+	act.MinArmour = asFloat(first(obj, "minArmour", "min_armour"))
+	act.MinEvasion = asFloat(first(obj, "minEvasion", "min_evasion"))
+	act.MinEs = asFloat(first(obj, "minEs", "min_es"))
+	act.MinIlvl = asFloat(first(obj, "minIlvl", "min_ilvl"))
+	act.QuickSell = asString(first(obj, "quickSell", "quick_sell"))
+	act.Recommended = asString(first(obj, "recommended"))
+	act.HighBall = asString(first(obj, "highBall", "high_ball"))
+	act.Confidence = asString(first(obj, "confidence"))
+	act.PriceFixerWarning = asString(first(obj, "priceFixerWarning", "price_fixer_warning"))
+	act.Summary = asString(first(obj, "summary"))
+	if v, ok := mapGet(obj, "vendorTrash", "vendor_trash"); ok {
+		act.VendorTrash = asBool(v)
+	}
+
+	if rawKeys, ok := mapGet(obj, "keyMods", "key_mods", "selectedMods", "selected_mods"); ok {
+		if arr, ok := rawKeys.([]any); ok {
+			for _, item := range arr {
+				mm, ok := item.(map[string]any)
+				if !ok {
+					if idx, ok := asInt(item); ok {
+						act.KeyMods = append(act.KeyMods, SelectedMod{Index: idx})
+					}
+					continue
+				}
+				idx, ok := asInt(first(mm, "index", "idx"))
+				if !ok {
+					continue
+				}
+				sel := SelectedMod{Index: idx, Reason: asString(first(mm, "reason"))}
+				if v, ok := mapGet(mm, "min"); ok {
+					sel.Min = asFloatPtr(v)
+				}
+				act.KeyMods = append(act.KeyMods, sel)
+			}
+		}
+	}
+
+	modsPresent := false
+	if rawMods, ok := mapGet(obj, "mods"); ok {
+		if arr, ok := rawMods.([]any); ok {
+			modsPresent = true
+			for _, item := range arr {
+				mm, ok := item.(map[string]any)
+				if !ok {
+					if idx, ok := asInt(item); ok {
+						act.Mods = append(act.Mods, searchModPick{Index: idx})
+					}
+					continue
+				}
+				idx, ok := asInt(first(mm, "index", "idx"))
+				if !ok {
+					continue
+				}
+				pick := searchModPick{Index: idx}
+				if v, ok := mapGet(mm, "min"); ok {
+					pick.Min = asFloatPtr(v)
+				}
+				if v, ok := mapGet(mm, "max"); ok {
+					pick.Max = asFloatPtr(v)
+				}
+				act.Mods = append(act.Mods, pick)
+			}
+		}
+	}
+
+	switch act.Action {
+	case "search_market", "search", "query", "market_search":
+		act.Action = "search_market"
+	case "final_verdict", "verdict", "final", "price":
+		act.Action = "final_verdict"
+	case "":
+		hasVerdict := act.Recommended != "" || act.QuickSell != "" || act.Summary != ""
+		hasSearch := modsPresent || act.Strategy != "" || act.MinTotalDps > 0 || act.MinArmour > 0 || act.MinEs > 0 || act.MinEvasion > 0
+		if hasVerdict && !modsPresent {
+			act.Action = "final_verdict"
+		} else if hasSearch && act.Recommended == "" {
+			act.Action = "search_market"
+		} else if hasVerdict {
+			act.Action = "final_verdict"
+		}
+	}
+	if act.Action != "search_market" && act.Action != "final_verdict" {
+		return act, false
+	}
+	return act, true
+}
+
+func first(m map[string]any, keys ...string) any {
+	v, _ := mapGet(m, keys...)
+	return v
+}

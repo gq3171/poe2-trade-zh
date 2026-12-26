@@ -1,0 +1,35 @@
+:root { color-scheme: dark; }
+body {
+  margin: 0;
+  width: 320px;
+  padding: 14px 14px 12px;
+  background: #16130f;
+  color: #efe6d6;
+  font: 13px/1.45 "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+}
+header { display: flex; gap: 10px; align-items: center; margin-bottom: 12px; }
+h1 { margin: 0; font-size: 15px; font-weight: 650; }
+header p { margin: 2px 0 0; color: #b7aa96; font-size: 12px; }
+.row {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 8px 0; border-top: 1px solid #2c261e;
+}
+fieldset {
+  border: 1px solid #2c261e; border-radius: 8px; margin: 8px 0; padding: 8px 10px 6px;
+}
+legend { padding: 0 4px; color: #d8c7a6; }
+fieldset label { display: block; margin: 4px 0; }
+input[type="checkbox"], input[type="radio"] { accent-color: #c9a15b; }
+.status {
+  margin-top: 8px; padding: 8px 10px; border-radius: 8px;
+  background: #211c16; color: #d9cdb8; font-size: 12px;
+}
+.actions { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+button {
+  border: 0; border-radius: 8px; padding: 8px 10px; cursor: pointer;
+  background: #8c6a32; color: #fff8ea; font: inherit;
+}
+button.secondary { background: #2d2822; color: #efe6d6; border: 1px solid #4a4034; }
+button:hover:not(:disabled) { filter: brightness(1.12); }
+button:disabled { opacity: .6; cursor: default; }
+.hint { margin: 8px 0 0; color: #9c907e; font-size: 11px; }
