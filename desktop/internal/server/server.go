@@ -14,6 +14,7 @@ import (
 	"poe2-price-checker/internal/config"
 	"poe2-price-checker/internal/experience"
 	"poe2-price-checker/internal/trade"
+	"poe2-price-checker/internal/version"
 	"poe2-price-checker/web"
 )
 
@@ -215,6 +216,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			"aiConfigured":     cfg.IsAIConfigured(),
 			"aiAutoSelectMods": cfg.AutoSelectModsEnabled(),
 			"presets":          config.Presets,
+			"version":          version.AppVersion,
 		})
 		return
 	}
@@ -423,7 +425,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"mode":               mode,
 		"extensionConnected": mode == "extension",
 		"verifyReady":        s.Client.HasBridge(),
-		"version":            "2.7.0",
+		"version":            version.AppVersion,
 		"hotkey":             cfg.Hotkey,
 		"opacity":            cfg.Opacity,
 		"aiConfigured":       cfg.IsAIConfigured(),

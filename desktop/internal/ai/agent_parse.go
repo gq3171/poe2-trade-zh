@@ -268,6 +268,10 @@ func parseAgentAction(content string) (agentAction, bool) {
 		act.HighMinPrice = asFloatPtr(v)
 	}
 	act.BuyerDriver = asString(first(obj, "buyerDriver", "buyer_driver"))
+	act.QuickSellPrice = asString(first(obj, "quickSellPrice", "quick_sell_price"))
+	act.PatientPrice = asString(first(obj, "patientPrice", "patient_price"))
+	act.Liquidity = asString(first(obj, "liquidity", "liquidityLevel", "liquidity_level"))
+	act.SellStrategy = asString(first(obj, "sellStrategy", "sell_strategy"))
 	if rawPseudo, ok := mapGet(obj, "pseudoStats", "pseudo_stats"); ok {
 		if arr, ok := rawPseudo.([]any); ok {
 			for _, item := range arr {

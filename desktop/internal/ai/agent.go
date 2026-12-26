@@ -45,6 +45,9 @@ type SearchStep struct {
 	WeakLowOutlier      bool             `json:"weakLowOutlier,omitempty"`
 	StaleCount7d        int              `json:"staleCount7d,omitempty"`
 	FreshCount24h       int              `json:"freshCount24h,omitempty"`
+	FreshRatio24h       float64          `json:"freshRatio24h,omitempty"`
+	StaleRatio7d        float64          `json:"staleRatio7d,omitempty"`
+	LiquidityLevel      string           `json:"liquidityLevel,omitempty"`
 	TradeURL            string           `json:"tradeUrl,omitempty"`
 	Error               string           `json:"error,omitempty"`
 	Listings            []ListingPayload `json:"listings,omitempty"`
@@ -116,6 +119,10 @@ type agentAction struct {
 	HighMinPrice      *float64         `json:"highMinPrice"`
 	PriceCurrency     string           `json:"priceCurrency"`
 	BuyerDriver       string           `json:"buyerDriver"`
+	QuickSellPrice    string           `json:"quickSellPrice"`
+	PatientPrice      string           `json:"patientPrice"`
+	Liquidity         string           `json:"liquidity"`
+	SellStrategy      string           `json:"sellStrategy"`
 	QuickSell         string           `json:"quickSell"`
 	Recommended       string          `json:"recommended"`
 	HighBall          string          `json:"highBall"`
@@ -720,6 +727,9 @@ func (c *Client) runMarketSearch(ctx context.Context, searcher MarketSearcher, l
 	step.WeakLowOutlier = dist.WeakLowOutlier
 	step.StaleCount7d = dist.StaleCount7d
 	step.FreshCount24h = dist.FreshCount24h
+	step.FreshRatio24h = dist.FreshRatio24h
+	step.StaleRatio7d = dist.StaleRatio7d
+	step.LiquidityLevel = dist.LiquidityLevel
 	if step.Total == 0 {
 		step.Total = len(rows)
 	}
@@ -775,6 +785,8 @@ func agentSystemPrompt() string {
 		"符文插槽：在 PoE2 中，額外符文插槽會明顯提高價值，尤其是瓦爾汙染多出的 1 孔，例如 3 孔胸甲或雙手武器，以及 2 孔頭盔、手套、靴子。當插槽數會實質影響價格時，search_market 應加上 minSockets。",
 		"mods.index 必須是裝備詞綴清單中的編號，禁止自行編造 statId。",
 		"final_verdict 必須包含 quickSell、recommended、highBall、confidence、priceFixerWarning、summary。",
+		"經濟學雙價：非垃圾裝的 final_verdict 還必須輸出 quickSellPrice（快出價，接近 P10–P20，用於快速變現）、patientPrice（耐心價，接近 P40–P60，可作為荷蘭式拍賣起掛價）、liquidity（只能是 high／medium／low／illiquid，優先採用市集回饋中的「流動性評估」）以及 sellStrategy（一句繁體中文出售策略）。",
+		"經濟學原則：① 倖存者偏差——市集掛單都是尚未賣出的庫存，P10–P25 接近實際成交價，≥7 天未售出的舊單代表價格天花板。② 資產分層與貶值——中階過渡稀有裝每天都在貶值，應偏向 quickSellPrice 盡快換成神聖石；稀缺終局底材、已破裂 T1 核心詞綴、具做裝選擇價值的物品與頂級傳奇能保值，可採 patientPrice 並以荷蘭式拍賣逐步降價。③ 舊單偏多、有價無市時，要明顯低於最舊底價才賣得掉。",
 		"估價原則：",
 		"1. 武器優先看總 DPS / 物理 DPS / 元素 DPS、攻擊速度、暴擊、技能等級；先丟掉 +8 智慧這類屬性填充詞綴與可替換的 [符文] 詞綴。",
 		"2. 防具與飾品優先看技能等級、精魂、移動速度、最大生命、能量護盾、元素抗性總和；先丟掉低階填充詞綴。",
@@ -919,6 +931,9 @@ func formatStepFeedback(step SearchStep) string {
 			step.Lowest, step.P10, step.P25, step.Median, step.P75, step.Currency, step.TrimmedMean)
 		if step.StaleCount7d > 0 || step.FreshCount24h > 0 {
 			fmt.Fprintf(&b, "上架年齡：24h內 %d 筆｜≥7天過期單 %d 筆（≥7天未售出代表價格天花板，非成交價）。", step.FreshCount24h, step.StaleCount7d)
+		}
+		if step.LiquidityLevel != "" {
+			b.WriteString(liquidityLine(step.LiquidityLevel, step.FreshRatio24h, step.StaleRatio7d))
 		}
 	}
 	if step.PriceFixerSuspected {
@@ -1096,6 +1111,10 @@ func (c *Client) EvaluateAgent(ctx context.Context, s Settings, req EvaluateRequ
 			Summary:           act.Summary,
 			VendorTrash:       act.VendorTrash,
 			BuyerDriver:       act.BuyerDriver,
+			QuickSellPrice:    act.QuickSellPrice,
+			PatientPrice:      act.PatientPrice,
+			Liquidity:         act.Liquidity,
+			SellStrategy:      act.SellStrategy,
 		}
 		verdictKeys = act.KeyMods
 		break
@@ -1141,6 +1160,7 @@ func (c *Client) EvaluateAgent(ctx context.Context, s Settings, req EvaluateRequ
 
 	normalizeVerdictPrices(verdict, req, steps)
 	applyVendorTrash(verdict)
+	applyEconomics(verdict, req, steps)
 
 	verdict.Steps = steps
 	verdict.SelectedMods = chooseSelectedMods(req, verdictKeys, steps)

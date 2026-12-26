@@ -1391,3 +1391,90 @@ html, body {
 .exp-del-btn:hover {
   color: #ff9e9e;
 }
+
+/* v2.7.1 Economics dual pricing & liquidity */
+.ai-econ {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ai-econ-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.econ-pill {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: #14110d;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.econ-pill.quick {
+  border-color: rgba(105, 214, 139, 0.45);
+  background: rgba(105, 214, 139, 0.10);
+}
+
+.econ-pill.patient {
+  border-color: rgba(200, 164, 93, 0.55);
+  background: rgba(200, 164, 93, 0.12);
+}
+
+.econ-label {
+  color: var(--text-soft);
+}
+
+.econ-val {
+  font-weight: 700;
+  color: var(--gold-bright);
+}
+
+.econ-liq {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  color: var(--text-soft);
+  white-space: nowrap;
+}
+
+.econ-liq.liq-high {
+  color: var(--green);
+  border-color: rgba(105, 214, 139, 0.45);
+}
+
+.econ-liq.liq-medium {
+  color: var(--amber);
+  border-color: rgba(240, 177, 75, 0.45);
+}
+
+.econ-liq.liq-low,
+.econ-liq.liq-illiquid {
+  color: #ffb8b8;
+  border-color: rgba(232, 107, 107, 0.45);
+}
+
+.ai-econ-strategy {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-soft);
+}
+
+/* v2.7.1 topbar app icon sizing */
+.app-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  object-fit: contain;
+  flex-shrink: 0;
+  display: block;
+}

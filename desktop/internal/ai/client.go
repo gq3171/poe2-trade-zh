@@ -221,6 +221,10 @@ type Advice struct {
 	KeyMods           []SelectedMod `json:"-"`
 	VendorTrash       bool          `json:"vendorTrash,omitempty"`
 	BuyerDriver       string        `json:"buyerDriver,omitempty"`
+	QuickSellPrice    string        `json:"quickSellPrice,omitempty"`
+	PatientPrice      string        `json:"patientPrice,omitempty"`
+	Liquidity         string        `json:"liquidity,omitempty"`
+	SellStrategy      string        `json:"sellStrategy,omitempty"`
 }
 
 // SelectedMod is a key mod the agent judged as a value driver.

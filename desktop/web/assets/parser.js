@@ -1414,10 +1414,29 @@
       trimmedMean,
       staleCount7d,
       freshCount24h,
+      ...liquidityStats(arr.length, arr.length, freshCount24h, staleCount7d),
       buckets: buildBuckets(arr),
       priceFixerSuspected: fixer,
       weakLowOutlier: weakLow,
     };
+  }
+
+  function classifyLiquidity(count, sample, fresh24h, stale7d) {
+    if (!(sample > 0)) sample = count;
+    if (!(count > 0)) count = sample;
+    const r2 = (v) => Math.round(v * 100) / 100;
+    const freshRatio24h = sample > 0 ? r2(fresh24h / sample) : 0;
+    const staleRatio7d = sample > 0 ? r2(stale7d / sample) : 0;
+    let liquidityLevel = 'medium';
+    if (count <= 1) liquidityLevel = 'illiquid';
+    else if (staleRatio7d >= 0.6 && fresh24h === 0) liquidityLevel = 'illiquid';
+    else if (count >= 10 && (fresh24h >= 3 || freshRatio24h >= 0.35) && staleRatio7d < 0.35) liquidityLevel = 'high';
+    else if (count < 5 || staleRatio7d >= 0.45) liquidityLevel = 'low';
+    return { liquidityLevel, freshRatio24h, staleRatio7d };
+  }
+
+  function liquidityStats(count, sample, fresh24h, stale7d) {
+    return classifyLiquidity(count, sample, fresh24h, stale7d);
   }
 
   function summarize(listings, total, rawRates) {
@@ -1496,6 +1515,9 @@
       p75: primary ? primary.p75 : 0,
       staleCount7d: primary ? primary.staleCount7d : 0,
       freshCount24h: primary ? primary.freshCount24h : 0,
+      freshRatio24h: primary ? primary.freshRatio24h : 0,
+      staleRatio7d: primary ? primary.staleRatio7d : 0,
+      liquidityLevel: primary ? primary.liquidityLevel : 'illiquid',
     };
   }
 
@@ -1505,6 +1527,7 @@
     RARITY_TW,
     GROUP_TW,
     s2t,
+    classifyLiquidity,
     looksLikeItem,
     parsePoe2ItemText,
     buildQuery,

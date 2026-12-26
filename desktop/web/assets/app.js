@@ -59,6 +59,7 @@
     aiError: null,
     settingsOpen: false,
     reqSeq: 0,
+    appVersion: '2.7.1',
     fbVerdict: '',
     fbActualPrice: '',
     fbSaving: false,
@@ -149,6 +150,16 @@
     });
   }
 
+  function applyAppVersion(v) {
+    const ver = String(v || '').trim().replace(/^v/i, '');
+    if (!ver) return;
+    state.appVersion = ver;
+    const pill = document.querySelector('.ver-pill');
+    if (pill) pill.textContent = 'v' + ver;
+    document.title = '流亡估價師 v' + ver;
+    updateStatusDot();
+  }
+
   function updateStatusDot() {
     const dot = document.getElementById('status-dot');
     const modeEl = document.getElementById('footer-mode');
@@ -159,11 +170,11 @@
     if (hkEl) hkEl.textContent = '熱鍵 ' + (state.hotkey || 'Ctrl+3');
     if (modeEl) {
       if (extConnected) {
-        modeEl.textContent = 'v2.5.2 · 擴充連動';
+        modeEl.textContent = 'v' + state.appVersion + ' · 擴充連動';
       } else if (state.verifyReady || state.mode === 'webview') {
-        modeEl.textContent = 'v2.5.2 · 驗證已連線';
+        modeEl.textContent = 'v' + state.appVersion + ' · 驗證已連線';
       } else {
-        modeEl.textContent = 'v2.5.2';
+        modeEl.textContent = 'v' + state.appVersion;
       }
     }
   }
@@ -262,6 +273,7 @@
         state.aiConfigured = !!data.aiConfigured;
         if (typeof data.aiAutoSelectMods === 'boolean') state.aiAutoSelectMods = data.aiAutoSelectMods;
         if (typeof data.aiAutoSelectMods === 'boolean') state.aiAutoSelectMods = data.aiAutoSelectMods;
+        if (data.version) applyAppVersion(data.version);
         syncSettingsForm();
         updateStatusDot();
         if (!state.item) render();
@@ -279,6 +291,7 @@
         if (st.hotkey) state.hotkey = st.hotkey;
         if (st.opacity) state.opacity = st.opacity;
         if (typeof st.aiConfigured === 'boolean') state.aiConfigured = st.aiConfigured;
+        if (st.version) applyAppVersion(st.version);
         updateStatusDot();
       }
     } catch (_) { /* ignore */ }
@@ -391,6 +404,34 @@
     updateVerifyButtonVisibility();
   }
 
+
+  function liquidityBadgeText(level) {
+    switch (level) {
+      case 'high': return '流動性：高（好出手）';
+      case 'medium': return '流動性：中';
+      case 'low': return '流動性：偏低';
+      case 'illiquid': return '⚠️ 有價無市';
+      default: return '';
+    }
+  }
+
+  function renderEconomicsRow(adv) {
+    if (!adv || adv.vendorTrash || adv.noComps) return null;
+    const quick = String(adv.quickSellPrice || '').trim();
+    const patient = String(adv.patientPrice || '').trim();
+    const liq = liquidityBadgeText(adv.liquidity);
+    const strat = String(adv.sellStrategy || '').trim();
+    if (!quick && !patient) return null;
+    return h('div', { class: 'ai-econ' },
+      h('div', { class: 'ai-econ-pills' },
+        quick ? h('span', { class: 'econ-pill quick' }, h('span', { class: 'econ-label' }, '⚡ 快出價：'), h('span', { class: 'econ-val' }, quick)) : null,
+        patient ? h('span', { class: 'econ-pill patient' }, h('span', { class: 'econ-label' }, '⏳ 耐心價：'), h('span', { class: 'econ-val' }, patient)) : null,
+        liq ? h('span', { class: 'econ-liq liq-' + adv.liquidity }, liq) : null,
+      ),
+      strat ? h('div', { class: 'ai-econ-strategy' }, '📌 ' + strat) : null,
+    );
+  }
+
   function renderAICard() {
     if (state.aiBusy) {
       return h('div', { class: 'status-line' }, '🤖 Agent 正在自主分析裝備並檢索市集…（最多 4 輪）');
@@ -451,6 +492,7 @@
       adv.buyerDriver ? h('div', { class: 'ai-driver' }, '💡 買家溢價關鍵：' + adv.buyerDriver) : null,
       adv.priceFixerWarning ? h('div', { class: 'ai-warn' }, '⚠️ ' + adv.priceFixerWarning) : null,
       adv.summary ? h('div', { class: 'ai-summary' }, adv.summary) : null,
+      renderEconomicsRow(adv),
       renderFeedbackBar(adv),
       trace,
     );
@@ -1876,6 +1918,7 @@
         state.extensionConnected = !!j.extensionConnected;
         state.mode = j.mode || 'direct';
         if (typeof j.aiConfigured === 'boolean') state.aiConfigured = j.aiConfigured;
+        if (j.version) applyAppVersion(j.version);
         updateStatusDot();
       }
     } catch (_) { /* ignore */ }

@@ -31,6 +31,9 @@ type MarketDist struct {
 	WeakLowOutlier      bool
 	StaleCount7d        int
 	FreshCount24h       int
+	FreshRatio24h       float64
+	StaleRatio7d        float64
+	LiquidityLevel      string
 	Normalized          bool
 }
 
@@ -239,7 +242,12 @@ func summarizeFetchedWithRates(rows []fetchedListing, rates CurrencyRates) Marke
 		}
 	}
 
+	liqLevel, freshRatio, staleRatio := ClassifyLiquidity(len(chosen), len(chosen), fresh24h, stale7d)
+
 	return MarketDist{
+		FreshRatio24h:       freshRatio,
+		StaleRatio7d:        staleRatio,
+		LiquidityLevel:      liqLevel,
 		Lowest:              lowest,
 		P10:                 p10,
 		P25:                 p25,
