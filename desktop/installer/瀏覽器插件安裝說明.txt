@@ -1,8 +1,0 @@
-﻿瀏覽器插件安裝說明（v1.2.1）
-
-1. 開啟 Microsoft Edge 的 edge://extensions，或 Google Chrome 的 chrome://extensions。
-2. 打開「開發人員模式」。
-3. 按「載入未封裝項目」，選擇這個資料夾：安裝目錄下的 browser-extension。
-4. 確認插件已啟用。它會自動連線到流亡估價師桌面程式的本機橋接，不需要另外設定。
-
-若桌面程式尚未啟動，請先開啟「流亡估價師」，再重新整理市集頁面。
