@@ -152,11 +152,11 @@
     if (hkEl) hkEl.textContent = '熱鍵 ' + (state.hotkey || 'Ctrl+3');
     if (modeEl) {
       if (extConnected) {
-        modeEl.textContent = 'v2.5.1 · 擴充連動';
+        modeEl.textContent = 'v2.5.2 · 擴充連動';
       } else if (state.verifyReady || state.mode === 'webview') {
-        modeEl.textContent = 'v2.5.1 · 驗證已連線';
+        modeEl.textContent = 'v2.5.2 · 驗證已連線';
       } else {
-        modeEl.textContent = 'v2.5.1';
+        modeEl.textContent = 'v2.5.2';
       }
     }
   }
@@ -503,6 +503,7 @@
     const badges = [
       h('span', { class: 'badge', style: 'color:' + color + ';border-color:' + color + '55' }, P.RARITY_TW[item.rarity] || item.rarity || '未知'),
       item.ilvl != null ? h('span', { class: 'badge' }, 'iLv ' + item.ilvl) : null,
+      item.reqLevel != null ? h('span', { class: 'badge' }, '需 Lv ' + item.reqLevel) : null,
       item.quality ? h('span', { class: 'badge' }, '品質 +' + item.quality + '%') : null,
       item.corrupted ? h('span', { class: 'badge corr' }, '已汙染') : null,
       item.unidentified ? h('span', { class: 'badge' }, '未鑑定') : null,
@@ -651,6 +652,17 @@
       const sockCk = h('input', { type: 'checkbox', checked: !!state.minSocketsOn });
       sockCk.addEventListener('change', () => { state.minSocketsOn = sockCk.checked; doSearch(); });
       optsChildren.push(h('label', { class: 'chk-inline socket-filter' }, sockCk, '插槽 ≥ ' + item.sockets));
+    }
+    if (item.ilvl != null) {
+      const ilvlCk = h('input', { type: 'checkbox', checked: !!state.ilvlFilterOn });
+      const ilvlInput = h('input', { class: 'ilvl-input', type: 'number', min: '1', max: '100', value: state.ilvlMin != null ? String(state.ilvlMin) : String(item.ilvl) });
+      ilvlCk.addEventListener('change', () => { state.ilvlFilterOn = ilvlCk.checked; doSearch(); });
+      ilvlInput.addEventListener('change', () => {
+        const n = Number(ilvlInput.value);
+        if (Number.isFinite(n) && n > 0) state.ilvlMin = n;
+        if (state.ilvlFilterOn) doSearch();
+      });
+      optsChildren.push(h('label', { class: 'chk-inline ilvl-filter' }, ilvlCk, '物等 ≥ ', ilvlInput));
     }
     if (item.corrupted) {
       const corrCk = h('input', { type: 'checkbox', checked: state.corruptedOnly });
@@ -818,7 +830,7 @@
     render();
 
     try {
-      const payload = P.buildQuery(state.item, { status: state.status, corruptedOnly: state.corruptedOnly, minSockets: state.minSocketsOn ? (state.item.sockets || 0) : 0 });
+      const payload = P.buildQuery(state.item, { status: state.status, corruptedOnly: state.corruptedOnly, minSockets: state.minSocketsOn ? (state.item.sockets || 0) : 0, minIlvl: state.ilvlFilterOn ? Number(state.ilvlMin || 0) : 0 });
       let searchRes;
       try {
         searchRes = await apiJson('/api/trade2/search/poe2/' + encodeURIComponent(state.league), {
@@ -829,7 +841,7 @@
       } catch (err) {
         const msg = String(err && err.message || '');
         if (!/Invalid query/i.test(msg) || !P.buildFallbackQuery) throw err;
-        const fallback = P.buildFallbackQuery(state.item, { status: state.status, corruptedOnly: state.corruptedOnly, minSockets: state.minSocketsOn ? (state.item.sockets || 0) : 0 });
+        const fallback = P.buildFallbackQuery(state.item, { status: state.status, corruptedOnly: state.corruptedOnly, minSockets: state.minSocketsOn ? (state.item.sockets || 0) : 0, minIlvl: state.ilvlFilterOn ? Number(state.ilvlMin || 0) : 0 });
         try {
           searchRes = await apiJson('/api/trade2/search/poe2/' + encodeURIComponent(state.league), {
             method: 'POST',
@@ -839,7 +851,7 @@
         } catch (err2) {
           const msg2 = String(err2 && err2.message || '');
           if (!/Invalid query/i.test(msg2) || !P.buildLooseQuery) throw err2;
-          const loose = P.buildLooseQuery(state.item, { status: state.status, corruptedOnly: state.corruptedOnly, minSockets: state.minSocketsOn ? (state.item.sockets || 0) : 0 });
+          const loose = P.buildLooseQuery(state.item, { status: state.status, corruptedOnly: state.corruptedOnly, minSockets: state.minSocketsOn ? (state.item.sockets || 0) : 0, minIlvl: state.ilvlFilterOn ? Number(state.ilvlMin || 0) : 0 });
           searchRes = await apiJson('/api/trade2/search/poe2/' + encodeURIComponent(state.league), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
@@ -1022,6 +1034,7 @@
           openSuffixes: item.openSuffixes,
           hasAffixInfo: !!item.hasAffixInfo,
           sockets: item.sockets || 0,
+          reqLevel: item.reqLevel,
           properties: item.properties || [],
           metrics: buildItemMetrics(item),
           unmappedMods: (item.mods || []).filter((m) => !m.statId).map((m) => m.twText || m.text || m.rawText || ''),
@@ -1113,6 +1126,7 @@
         openSuffixes: item.openSuffixes,
         hasAffixInfo: !!item.hasAffixInfo,
         sockets: item.sockets || 0,
+          reqLevel: item.reqLevel,
         properties: item.properties || [],
         metrics: buildItemMetrics(item),
         mods: (item.mods || []).map((m, index) => ({
@@ -1195,6 +1209,11 @@
     state.tolerance = 0.85;
     state.corruptedOnly = false;
     state.minSocketsOn = (parsed.sockets || 0) >= 3;
+    state.ilvlMin = parsed.ilvl;
+    state.ilvlFilterOn = parsed.ilvl != null && (
+      ((parsed.rarity === 'Normal' || parsed.rarity === 'Magic') && parsed.ilvl >= 78) ||
+      (parsed.rarity !== 'Unique' && parsed.ilvl >= 81)
+    );
     state.error = null;
     state.cloudflareRequired = false;
     state.result = null;

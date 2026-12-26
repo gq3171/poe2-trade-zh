@@ -1314,3 +1314,15 @@ body { font-size: 15px; color: #f5f1e8; }
   object-fit: contain;
   flex: 0 0 auto;
 }
+
+.ilvl-filter { white-space: nowrap; }
+.ilvl-input {
+  width: 46px;
+  margin-left: 2px;
+  background: #14110d;
+  color: #f3efe6;
+  border: 1px solid #6b5a38;
+  border-radius: 4px;
+  padding: 1px 4px;
+  font-size: 13px;
+}

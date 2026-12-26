@@ -406,7 +406,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"mode":               mode,
 		"extensionConnected": mode == "extension",
 		"verifyReady":        s.Client.HasBridge(),
-		"version":            "2.5.1",
+		"version":            "2.5.2",
 		"hotkey":             cfg.Hotkey,
 		"opacity":            cfg.Opacity,
 		"aiConfigured":       cfg.IsAIConfigured(),

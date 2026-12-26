@@ -550,7 +550,7 @@
       ok: false, lang: hasCJK(text) ? 'tw' : 'en', itemClass: '', rarity: '', name: '', baseType: '',
       enName: '', enBaseType: '', twName: '', twBaseType: '', ilvl: null, quality: null,
       corrupted: false, unidentified: false, mirrored: false, properties: [], mods: [], warnings: [], rawText: text,
-      prefixCount: 0, suffixCount: 0, openPrefixes: null, openSuffixes: null, hasAffixInfo: false, sockets: 0,
+      prefixCount: 0, suffixCount: 0, openPrefixes: null, openSuffixes: null, hasAffixInfo: false, sockets: 0, reqLevel: null,
     };
     if (!looksLikeItem(text)) { res.warnings.push('不是 PoE2 裝備文字'); return res; }
 
@@ -577,6 +577,8 @@
       const l = raw.trim();
       let m = /^(?:物品等級|Item Level)\s*[:：]\s*(\d+)/i.exec(l);
       if (m) res.ilvl = parseInt(m[1], 10);
+      const reqInline = /^(?:需求|Requirements)\s*[:：]\s*(?:等級|Level)\s*(\d+)/i.exec(l);
+      if (reqInline) res.reqLevel = parseInt(reqInline[1], 10);
       const sock = /^(?:插槽|Sockets)\s*[:：]\s*(.*)$/i.exec(l);
       if (sock) {
         const tokens = sock[1].split(/[\s\-]+/).map((x) => x.trim()).filter(Boolean);
@@ -710,6 +712,21 @@
       res.openPrefixes = Math.max(0, 3 - res.prefixCount);
       res.openSuffixes = Math.max(0, 3 - res.suffixCount);
     }
+
+    for (const sec of sections) {
+      let inReq = false;
+      for (const raw of sec) {
+        const l = raw.trim();
+        if (/^(?:需求|Requirements)\s*[:：]\s*$/i.test(l)) { inReq = true; continue; }
+        if (inReq) {
+          const lm = /^(?:等級|Level)\s*[:：]?\s*(\d+)/i.exec(l);
+          if (lm && res.reqLevel == null) res.reqLevel = parseInt(lm[1], 10);
+          if (/^(?:等級|Level)\b/i.test(l)) continue;
+          if (/^(?:力量|敏捷|智慧|Strength|Dexterity|Intelligence|Str|Dex|Int)\b/i.test(l)) continue;
+          inReq = false;
+        }
+      }
+    }
     computeItemStats(res);
     res.ok = !!(res.rarity || res.baseType);
     return res;
@@ -784,6 +801,12 @@
       q.filters.equipment_filters = q.filters.equipment_filters || { filters: {} };
       q.filters.equipment_filters.filters = q.filters.equipment_filters.filters || {};
       q.filters.equipment_filters.filters.rune_sockets = { min: opts.minSockets };
+    }
+    if (opts.minIlvl > 0) {
+      q.filters = q.filters || {};
+      q.filters.type_filters = q.filters.type_filters || { filters: {} };
+      q.filters.type_filters.filters = q.filters.type_filters.filters || {};
+      q.filters.type_filters.filters.ilvl = { min: Number(opts.minIlvl) };
     }
     return { query: q, sort: { price: 'asc' } };
   }

@@ -73,6 +73,7 @@ type ItemPayload struct {
 	ItemClass     string            `json:"itemClass,omitempty"`
 	TradeCategory string            `json:"tradeCategory,omitempty"`
 	Ilvl          *int              `json:"ilvl,omitempty"`
+	ReqLevel      *int              `json:"reqLevel,omitempty"`
 	Quality       *int              `json:"quality,omitempty"`
 	Corrupted     bool              `json:"corrupted"`
 	Properties    []PropertyPayload `json:"properties,omitempty"`

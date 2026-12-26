@@ -573,3 +573,27 @@ console.log('ALL PARSER TESTS PASSED');
   assert.equal(item.corrupted, true);
   console.log('PASS tw_corrupted_flag_line');
 }
+
+{
+  const tw = P.parsePoe2ItemText(['物品種類: 魔符','稀有度: 稀有','腐化 加護','尖錐魔符','--------','需求: 等級 67','--------','物品等級: 78'].join('\n'));
+  assert.equal(tw.reqLevel, 67);
+  assert.equal(tw.ilvl, 78);
+  const block = P.parsePoe2ItemText(['物品種類: 胸甲','稀有度: 普通','華麗胸甲','--------','需求:','等級: 62','--------','物品等級: 80'].join('\n'));
+  assert.equal(block.reqLevel, 62);
+  const en = P.parsePoe2ItemText(['Item Class: Body Armours','Rarity: Normal','Expert Plate','--------','Requirements:','Level: 65','--------','Item Level: 82'].join('\n'));
+  assert.equal(en.reqLevel, 65);
+  assert.equal(en.ilvl, 82);
+  console.log('PASS required_level');
+}
+{
+  const item = P.parsePoe2ItemText(['物品種類: 手套','稀有度: 魔法','教徒護手','--------','物品等級: 82'].join('\n'));
+  const q = P.buildQuery(item, { status: 'any', minIlvl: 82 });
+  const tf = q.query.filters.type_filters.filters;
+  assert.equal(tf.ilvl.min, 82);
+  if (tf.category) assert.equal(typeof tf.category.option, 'string');
+  const magic = P.parsePoe2ItemText(['物品種類: 手套','稀有度: 魔法','教徒護手','--------','物品等級: 82'].join('\n'));
+  const q2 = P.buildFallbackQuery(magic, { status: 'any', minIlvl: 80 });
+  assert.equal(q2.query.filters.type_filters.filters.ilvl.min, 80);
+  assert.ok(q2.query.filters.type_filters.filters.category);
+  console.log('PASS ilvl_filter_merge');
+}

@@ -663,6 +663,10 @@ func agentSystemPrompt() string {
 		"比較樣本時，必須對照樣本自己的 DPS、防禦與詞綴。若樣本 DPS 明顯更高，或帶有目標沒有的技能等級、高攻速、暴擊，代表查詢造成倖存者偏差：不要把高價終局裝往下折成目標的價格，應拿掉填充詞綴，改用相近 DPS／防禦區間重查。",
 		"壓價判斷：只有當低價掛單至少和其餘樣本一樣強時，才把它當成壓價釣魚。若低價掛單的 DPS／詞綴正好接近目標的弱勢，而高價掛單是明顯更強的終局裝，那些低價才是真實行情，不是釣魚。",
 		"腐化規則：只有提示寫「腐化狀態: 已汙染」時才能說裝備已汙染。稀有名稱裡出現「腐化」不代表已汙染。",
+		"物品等級：物品等級決定底材能骰出的最高詞綴階級。PoE2 終局高階底材通常是 iLvl 81/82 以上。",
+		"高物等做裝底材：普通／魔法的高物等底材，或高物等且基底、插槽、品質都不錯的稀有裝，不可只因為詞綴少或弱就判定 vendorTrash。必須先用 search_market，以 baseType 加上 minIlvl 查做裝底材的真實底價；若插槽 >= 2，再加上 minSockets，並視情況加上稀有度或未汙染條件。",
+		"稀有終局裝（尤其 iLvl 79–82 以上）比較樣本時可使用 minIlvl，避免低物等便宜掛單拉低估價。高物等且仍有空前綴／空後綴時，要考慮做裝價值；低物等則會限制上限。",
+		"需求等級：用需求等級區分低等過渡裝與終局裝，不要把低需求的過渡裝當成終局裝來估。",
 	}, "\n")
 }
 
@@ -679,6 +683,9 @@ func itemContextPrompt(req EvaluateRequest, rate string) string {
 	b.WriteString(exactStatsLine(req.Item.Metrics))
 	if req.Item.Ilvl != nil {
 		fmt.Fprintf(&b, "物品等級：%d\n", *req.Item.Ilvl)
+	}
+	if req.Item.ReqLevel != nil {
+		fmt.Fprintf(&b, "需求等級：%d\n", *req.Item.ReqLevel)
 	}
 	if req.Item.Corrupted {
 		b.WriteString("已汙染\n")
