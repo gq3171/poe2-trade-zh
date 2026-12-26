@@ -512,3 +512,64 @@ console.log('ALL PARSER TESTS PASSED');
   assert.equal(sock0, undefined);
   console.log('PASS spiny_talisman_sockets');
 }
+
+{
+  const text = [
+    '物品種類: 魔符',
+    '稀有度: 稀有',
+    '腐化 加護',
+    '尖錐魔符',
+    '--------',
+    '物理傷害: 97 到 161 (augmented)',
+    '冰冷傷害: 22 到 28 (cold)',
+    '暴擊率: 11.00%',
+    '每秒攻擊次數: 1.25',
+    '--------',
+    '插槽: S S',
+    '--------',
+    '物品等級: 78',
+  ].join('\n');
+  const item = P.parsePoe2ItemText(text);
+  assert.equal(item.corrupted, false);
+  assert.equal(item.sockets, 2);
+  assert.equal(item.pdps, 161.3);
+  assert.equal(item.edps, 31.3);
+  assert.equal(item.dps, 192.5);
+  assert.equal(item.aps, 1.25);
+  assert.equal(item.critChance, 11);
+  console.log('PASS spiny_talisman_exact_dps');
+}
+{
+  const text = [
+    'Item Class: Talismans',
+    'Rarity: Rare',
+    'Doom',
+    'Spiny Talisman',
+    '--------',
+    'Physical Damage: 97-161',
+    'Cold Damage: 22-28',
+    'Critical Hit Chance: 11.00%',
+    'Attacks per Second: 1.25',
+    '--------',
+    'Corrupted',
+  ].join('\n');
+  const item = P.parsePoe2ItemText(text);
+  assert.equal(item.corrupted, true);
+  assert.equal(item.dps, 192.5);
+  console.log('PASS corrupted_flag_line');
+}
+{
+  const text = [
+    '物品種類: 魔符',
+    '稀有度: 稀有',
+    '腐化 加護',
+    '尖錐魔符',
+    '--------',
+    '物品等級: 78',
+    '--------',
+    '已汙染',
+  ].join('\n');
+  const item = P.parsePoe2ItemText(text);
+  assert.equal(item.corrupted, true);
+  console.log('PASS tw_corrupted_flag_line');
+}

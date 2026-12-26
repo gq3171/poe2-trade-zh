@@ -469,6 +469,75 @@
     return m ? Number(m[0]) : null;
   }
 
+
+  function damageAverage(raw, labels) {
+    const text = String(raw || '');
+    for (const label of labels) {
+      const re = new RegExp('(?:^|\\n)\\s*' + label + '\\s*[:：]\\s*([^\\n]+)', 'i');
+      const m = re.exec(text);
+      if (!m) continue;
+      const nums = [...m[1].matchAll(/-?\d+(?:\.\d+)?/g)].map((x) => Number(x[0]));
+      if (nums.length >= 2) {
+        let a = nums[0], b = nums[1];
+        if (a >= 0 && b < 0 && /\d\s*[-–—]\s*\d/.test(m[1])) b = Math.abs(b);
+        return (a + b) / 2;
+      }
+      if (nums.length === 1) return nums[0];
+    }
+    return null;
+  }
+
+  function elementalAverage(raw) {
+    const parts = [
+      damageAverage(raw, ['火焰傷害', 'Fire Damage']),
+      damageAverage(raw, ['冰冷傷害', 'Cold Damage']),
+      damageAverage(raw, ['閃電傷害', 'Lightning Damage']),
+    ].filter((n) => n != null);
+    if (parts.length) return parts.reduce((a, b) => a + b, 0);
+    return damageAverage(raw, ['元素傷害', 'Elemental Damage']);
+  }
+
+  function round1(n) {
+    return Math.round(n * 10) / 10;
+  }
+
+  function computeItemStats(res) {
+    const raw = res.rawText || '';
+    const aps = damageAverage(raw, ['每秒攻擊次數', 'Attacks per Second']);
+    const crit = damageAverage(raw, ['暴擊率', 'Critical Hit Chance', 'Critical Strike Chance']);
+    const phys = damageAverage(raw, ['物理傷害', 'Physical Damage']);
+    const elem = elementalAverage(raw);
+    const chaos = damageAverage(raw, ['混沌傷害', 'Chaos Damage']);
+    if (aps != null) res.aps = aps;
+    if (crit != null) res.critChance = crit;
+    if (aps != null && phys != null) res.pdps = round1(phys * aps);
+    if (aps != null && elem != null) res.edps = round1(elem * aps);
+    if (aps != null && chaos != null) res.chaosDps = round1(chaos * aps);
+    if (res.pdps != null || res.edps != null || res.chaosDps != null) {
+      const totalAvg = (phys || 0) + (elem || 0) + (chaos || 0);
+      res.dps = round1(totalAvg * aps);
+    }
+    const prop = (labels) => {
+      for (const p of res.properties || []) {
+        if (labels.some((lb) => String(p.label || '').includes(lb))) {
+          const n = parseMetricNumber(p.value);
+          if (n != null) return n;
+        }
+      }
+      return damageAverage(raw, labels);
+    };
+    const armour = prop(['護甲', 'Armour', 'Armor']);
+    const evasion = prop(['閃避', 'Evasion']);
+    const es = prop(['能量護盾', 'Energy Shield']);
+    const block = prop(['格擋', 'Block']);
+    const spirit = prop(['精魂', 'Spirit']);
+    if (armour != null) res.armour = armour;
+    if (evasion != null) res.evasion = evasion;
+    if (es != null) res.energyShield = es;
+    if (block != null) res.block = block;
+    if (spirit != null) res.spirit = spirit;
+  }
+
   function parsePoe2ItemText(input) {
     const text = String(input || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
     const lines = text.split('\n').map((l) => l.replace(/\u00a0/g, ' ').trimEnd());
@@ -517,7 +586,7 @@
       }
       m = /^(?:品質|Quality)\s*(?:\([^)]*\))?\s*[:：]\s*\+?(\d+)/i.exec(l);
       if (m) res.quality = parseInt(m[1], 10);
-      if (/^(已汙染|已污染|Corrupted)$/i.test(l)) res.corrupted = true;
+      if (/^(已汙染|已污染|已腐化|Corrupted)$/i.test(l)) res.corrupted = true;
       if (/^(未鑑定|Unidentified)$/i.test(l)) res.unidentified = true;
       if (/^(已複製|Mirrored)$/i.test(l)) res.mirrored = true;
       const pm = PROP_EXTRACT_RE.exec(l);
@@ -641,6 +710,7 @@
       res.openPrefixes = Math.max(0, 3 - res.prefixCount);
       res.openSuffixes = Math.max(0, 3 - res.suffixCount);
     }
+    computeItemStats(res);
     res.ok = !!(res.rarity || res.baseType);
     return res;
   }

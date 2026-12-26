@@ -65,6 +65,16 @@ type agentAction struct {
 	MinEs             float64         `json:"minEs"`
 	MinIlvl           float64         `json:"minIlvl"`
 	MinSockets        int             `json:"minSockets"`
+	MinDps            float64         `json:"minDps"`
+	MaxDps            float64         `json:"maxDps"`
+	MaxPdps           float64         `json:"maxPdps"`
+	MaxEdps           float64         `json:"maxEdps"`
+	MaxArmour         float64         `json:"maxArmour"`
+	MaxEvasion        float64         `json:"maxEvasion"`
+	MaxEs             float64         `json:"maxEs"`
+	MinSpirit         float64         `json:"minSpirit"`
+	MaxSpirit         float64         `json:"maxSpirit"`
+	UseType           bool            `json:"useType"`
 	QuickSell         string          `json:"quickSell"`
 	Recommended       string          `json:"recommended"`
 	HighBall          string          `json:"highBall"`
@@ -185,7 +195,17 @@ type fetchedListing struct {
 	Account  string
 	Online   bool
 	Instant  bool
-	Mods     []string
+	Mods      []string
+	DPS       float64
+	PDPS      float64
+	EDPS      float64
+	Armour    float64
+	Evasion   float64
+	ES        float64
+	Ilvl      int
+	Corrupted bool
+	Sockets   int
+	Summary   string
 }
 
 func modLineText(line any) string {
@@ -219,12 +239,20 @@ func parseFetchListings(body []byte) []fetchedListing {
 				} `json:"account"`
 			} `json:"listing"`
 			Item struct {
-				ExplicitMods   []any `json:"explicitMods"`
-				ImplicitMods   []any `json:"implicitMods"`
-				RuneMods       []any `json:"runeMods"`
-				FracturedMods  []any `json:"fracturedMods"`
-				DesecratedMods []any `json:"desecratedMods"`
-				EnchantMods    []any `json:"enchantMods"`
+				ExplicitMods   []any          `json:"explicitMods"`
+				ImplicitMods   []any          `json:"implicitMods"`
+				RuneMods       []any          `json:"runeMods"`
+				FracturedMods  []any          `json:"fracturedMods"`
+				DesecratedMods []any          `json:"desecratedMods"`
+				EnchantMods    []any          `json:"enchantMods"`
+				Ilvl           int            `json:"ilvl"`
+				Corrupted      bool           `json:"corrupted"`
+				Sockets        []any          `json:"sockets"`
+				Extended       map[string]any `json:"extended"`
+				Properties     []struct {
+					Name   string `json:"name"`
+					Values [][]any `json:"values"`
+				} `json:"properties"`
 			} `json:"item"`
 		} `json:"result"`
 	}
@@ -251,15 +279,28 @@ func parseFetchListings(body []byte) []fetchedListing {
 		if len(mods) > 5 {
 			mods = mods[:5]
 		}
-		out = append(out, fetchedListing{
-			Amount:   r.Listing.Price.Amount,
-			Currency: r.Listing.Price.Currency,
-			Indexed:  r.Listing.Indexed,
-			Account:  acc,
-			Online:   r.Listing.Account.Online != nil,
-			Instant:  r.Listing.Fee != nil || r.Listing.Method == "psapi" || r.Listing.Price.Type == "~b/o",
-			Mods:     mods,
-		})
+		row := fetchedListing{
+			Amount:    r.Listing.Price.Amount,
+			Currency:  r.Listing.Price.Currency,
+			Indexed:   r.Listing.Indexed,
+			Account:   acc,
+			Online:    r.Listing.Account.Online != nil,
+			Instant:   r.Listing.Fee != nil || r.Listing.Method == "psapi" || r.Listing.Price.Type == "~b/o",
+			Mods:      mods,
+			Ilvl:      r.Item.Ilvl,
+			Corrupted: r.Item.Corrupted,
+			Sockets:   len(r.Item.Sockets),
+		}
+		if r.Item.Extended != nil {
+			row.DPS = asFloat(r.Item.Extended["dps"])
+			row.PDPS = asFloat(r.Item.Extended["pdps"])
+			row.EDPS = asFloat(r.Item.Extended["edps"])
+			row.Armour = asFloat(r.Item.Extended["ar"])
+			row.Evasion = asFloat(r.Item.Extended["ev"])
+			row.ES = asFloat(r.Item.Extended["es"])
+		}
+		row.Summary = formatSampleSummary(row)
+		out = append(out, row)
 	}
 	return out
 }
@@ -278,6 +319,7 @@ func toPayloads(rows []fetchedListing) []ListingPayload {
 			Online:   r.Online,
 			Instant:  r.Instant,
 			Mods:     r.Mods,
+			Summary:  r.Summary,
 		})
 	}
 	return out
@@ -438,7 +480,7 @@ func buildAgentQuery(req EvaluateRequest, act agentAction) ([]byte, error) {
 		"status": map[string]any{"option": validStatus(act.Status)},
 		"stats":  []any{map[string]any{"type": "and", "filters": filters}},
 	}
-	if act.IncludeBaseType && strings.TrimSpace(req.Item.EnBaseType) != "" {
+	if (act.IncludeBaseType || act.UseType) && strings.TrimSpace(req.Item.EnBaseType) != "" {
 		query["type"] = req.Item.EnBaseType
 	}
 	typeFilters := map[string]any{}
@@ -453,24 +495,30 @@ func buildAgentQuery(req EvaluateRequest, act agentAction) ([]byte, error) {
 		qfilters["type_filters"] = map[string]any{"filters": typeFilters}
 	}
 	eq := map[string]any{}
-	if act.MinTotalDps > 0 {
-		eq["dps"] = map[string]any{"min": act.MinTotalDps}
+	putRange := func(key string, min, max float64) {
+		if min <= 0 && max <= 0 {
+			return
+		}
+		rng := map[string]any{}
+		if min > 0 {
+			rng["min"] = min
+		}
+		if max > 0 {
+			rng["max"] = max
+		}
+		eq[key] = rng
 	}
-	if act.MinPdps > 0 {
-		eq["pdps"] = map[string]any{"min": act.MinPdps}
+	minDps := act.MinDps
+	if minDps <= 0 {
+		minDps = act.MinTotalDps
 	}
-	if act.MinEdps > 0 {
-		eq["edps"] = map[string]any{"min": act.MinEdps}
-	}
-	if act.MinArmour > 0 {
-		eq["ar"] = map[string]any{"min": act.MinArmour}
-	}
-	if act.MinEvasion > 0 {
-		eq["ev"] = map[string]any{"min": act.MinEvasion}
-	}
-	if act.MinEs > 0 {
-		eq["es"] = map[string]any{"min": act.MinEs}
-	}
+	putRange("dps", minDps, act.MaxDps)
+	putRange("pdps", act.MinPdps, act.MaxPdps)
+	putRange("edps", act.MinEdps, act.MaxEdps)
+	putRange("ar", act.MinArmour, act.MaxArmour)
+	putRange("ev", act.MinEvasion, act.MaxEvasion)
+	putRange("es", act.MinEs, act.MaxEs)
+	putRange("spirit", act.MinSpirit, act.MaxSpirit)
 	if act.MinSockets > 0 {
 		eq["rune_sockets"] = map[string]any{"min": act.MinSockets}
 	}
@@ -607,6 +655,14 @@ func agentSystemPrompt() string {
 		"9. 全部使用繁體中文與 PoE2 繁中術語（崇高石、神聖石、混沌石、已汙染）。所有通貨與物品名稱都必須寫繁體中文：waystone → 換界石，divine → 神聖石，exalted → 崇高石，chaos → 混沌石，alch → 點金石，regal → 富豪石，vaal → 瓦爾寶珠。禁止在回覆中留下英文通貨名。",
 		"10. 若裝備詞綴偏弱或只是填充（沒有值錢的核心組合、數值偏低，例如普通／魔法／稀有的商店貨），且／或市集同類底價氾濫（≤ 1 崇高石，或 ≤ 1 蛻變石／增幅石／富豪石）且很難賣出，請設 vendorTrash 為 true，並輸出 quickSell「丟商店／分解」、recommended「不建議掛市集」、highBall「1 崇高石（清倉）」，在 summary 用白話說明原因，例如「缺乏高價核心詞綴且市集同類底價僅 1 崇高石，直接賣商店／分解更省時間」。",
 		"11. 若有可比掛單，丟商店結論必須以這些低價掛單為依據；若沒有掛單，只有在詞綴本身明顯是低階填充時才可標 vendorTrash。若裝備有真正高階稀有詞綴、只是暫時 0 筆可比，禁止標 vendorTrash。",
+		"第一性原理：攻擊武器（弓、十字弓、錘、節杖、長矛、魔符等）的價值首先由實際武器 DPS（物理／元素／總 DPS）加上攻速、暴擊、技能等級、額外插槽決定。單獨一條高階填充詞綴（例如低 DPS 武器上的 T1 命中、降低能力值需求、擊殺獲得生命、暈眩門檻、照亮範圍）是「無效 T1 / 垃圾 T1」，不是核心價值。",
+		"法系武器（法杖、長杖、權杖、法器）不要看攻擊 DPS；價值看技能等級、法術／元素傷害、施放速度、暴擊、精魂、額外傷害。",
+		"防具與盾牌看基礎防禦（能量護盾／閃避／護甲）加上生命、抗性、精魂、鞋子移速、稀有度、技能等級。飾品看生命／能量護盾、抗性、屬性、附加攻擊傷害、技能等級、精魂、稀有度、速度。",
+		"檢查前後綴空位。攻擊武器若 3 前綴已滿且 DPS 偏低（例如混合物理加命中、低階附加元素、命中，缺少純物理%與附加物理），就沒有做裝空間。高物品等級、核心前綴強且仍有空位，才可能有做裝基底價值。不要把「增加物理傷害＋命中」的混合詞綴當成純物理傷害。",
+		"市場自我校準：對攻擊武器或以防禦為主的防具，先用相近的 DPS 或防禦區間校準該類裝備的底價，例如 minDps 約為目標的 0.85 倍、maxDps 約為 1.25 倍，且不要鎖命中這類填充詞綴。search_market 可用 minDps、maxDps、minPdps、maxPdps、minEdps、maxEdps、minArmour、maxArmour、minEvasion、maxEvasion、minEs、maxEs、minSpirit、maxSpirit。",
+		"比較樣本時，必須對照樣本自己的 DPS、防禦與詞綴。若樣本 DPS 明顯更高，或帶有目標沒有的技能等級、高攻速、暴擊，代表查詢造成倖存者偏差：不要把高價終局裝往下折成目標的價格，應拿掉填充詞綴，改用相近 DPS／防禦區間重查。",
+		"壓價判斷：只有當低價掛單至少和其餘樣本一樣強時，才把它當成壓價釣魚。若低價掛單的 DPS／詞綴正好接近目標的弱勢，而高價掛單是明顯更強的終局裝，那些低價才是真實行情，不是釣魚。",
+		"腐化規則：只有提示寫「腐化狀態: 已汙染」時才能說裝備已汙染。稀有名稱裡出現「腐化」不代表已汙染。",
 	}, "\n")
 }
 
@@ -619,6 +675,8 @@ func itemContextPrompt(req EvaluateRequest, rate string) string {
 	}
 	fmt.Fprintf(&b, "裝備：%s / %s\n稀有度：%s\n物品種類：%s\n交易分類：%s\n",
 		fallback(req.Item.Name, req.Item.BaseType), req.Item.BaseType, req.Item.Rarity, req.Item.ItemClass, req.Item.TradeCategory)
+	b.WriteString(corruptionStatusLine(req.Item.Corrupted))
+	b.WriteString(exactStatsLine(req.Item.Metrics))
 	if req.Item.Ilvl != nil {
 		fmt.Fprintf(&b, "物品等級：%d\n", *req.Item.Ilvl)
 	}
@@ -665,7 +723,11 @@ func itemContextPrompt(req EvaluateRequest, rate string) string {
 		if i >= 10 {
 			break
 		}
-		fmt.Fprintf(&b, "- %s｜%s｜%s\n", l.Price, l.Age, l.Account)
+		fmt.Fprintf(&b, "- %s｜%s｜%s", l.Price, l.Age, l.Account)
+		if len(l.Mods) > 0 {
+			fmt.Fprintf(&b, "｜%s", strings.Join(l.Mods, "；"))
+		}
+		b.WriteString("\n")
 	}
 	b.WriteString("若初始可比掛單少於 3 筆，請先 search_market，不要直接報價。最多 4 輪檢索。\n")
 	return b.String()
@@ -703,7 +765,9 @@ func formatStepFeedback(step SearchStep) string {
 	b.WriteString("\n")
 	for i, l := range step.Listings {
 		fmt.Fprintf(&b, "%d. %s｜%s｜%s", i+1, l.Price, l.Age, l.Account)
-		if len(l.Mods) > 0 {
+		if l.Summary != "" {
+			fmt.Fprintf(&b, "｜%s", l.Summary)
+		} else if len(l.Mods) > 0 {
 			fmt.Fprintf(&b, "｜%s", strings.Join(l.Mods, "；"))
 		}
 		b.WriteString("\n")

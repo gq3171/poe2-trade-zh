@@ -59,6 +59,9 @@ type ItemMetrics struct {
 	Armour   *float64 `json:"armour,omitempty"`
 	Evasion  *float64 `json:"evasion,omitempty"`
 	ES       *float64 `json:"es,omitempty"`
+	ChaosDps *float64 `json:"chaosDps,omitempty"`
+	Block    *float64 `json:"block,omitempty"`
+	Spirit   *float64 `json:"spirit,omitempty"`
 }
 
 type ItemPayload struct {
@@ -130,6 +133,7 @@ type ListingPayload struct {
 	Online   bool     `json:"online"`
 	Instant  bool     `json:"instant"`
 	Mods     []string `json:"mods,omitempty"`
+	Summary  string   `json:"summary,omitempty"`
 }
 
 // Advice is the structured Traditional Chinese pricing recommendation returned to the UI.

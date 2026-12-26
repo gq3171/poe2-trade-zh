@@ -31,6 +31,8 @@ func selectModsPrompt() string {
 		"你是《流亡黯道 2》國際服 1.0 市集估價助手。請從詞綴清單挑出 2～4 條真正決定價格的關鍵詞綴。",
 		"詞綴階級：在 PoE2 中 T1 是最高／最好的階級（數字越小越好）。T1–T2 是高價值頂階詞綴，T5 以上是低階填充。",
 		"選詞時優先 T1–T2 高價值詞綴。若詞綴大多是 T5–T8 低階填充，這是 vendorTrash: true 的強力證據。",
+		"不要因為某條是 T1 就把它當成核心高價詞綴。攻擊武器的價值首先看實際 DPS。低 DPS 武器上的命中、降低能力值需求、擊殺獲得生命、暈眩門檻、照亮範圍，即使是 T1 也是無效 T1／垃圾 T1，不要選成核心。",
+		"只有提示寫「腐化狀態: 已汙染」才代表已汙染。稀有名稱裡的「腐化」不代表已汙染。",
 		"武器優先：物理傷害%、附加物理／元素傷害、攻擊速度、暴擊、技能等級。",
 		"防具與飾品優先：技能等級、精魂、移動速度、最大生命、能量護盾、高額抗性。",
 		"不要選可替換的 [符文] 詞綴，也不要選 +8 智慧、低暈眩門檻、照亮範圍這類填充詞綴。",
@@ -44,6 +46,8 @@ func selectModsUserPrompt(req SelectModsRequest) string {
 	var b strings.Builder
 	it := req.Item
 	fmt.Fprintf(&b, "裝備：%s / %s\n種類：%s\n稀有度：%s\n", fallback(it.Name, it.BaseType), it.BaseType, it.ItemClass, it.Rarity)
+	b.WriteString(corruptionStatusLine(it.Corrupted))
+	b.WriteString(exactStatsLine(it.Metrics))
 	if it.Ilvl != nil {
 		fmt.Fprintf(&b, "物品等級：%d\n", *it.Ilvl)
 	}

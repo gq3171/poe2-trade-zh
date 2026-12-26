@@ -152,11 +152,11 @@
     if (hkEl) hkEl.textContent = '熱鍵 ' + (state.hotkey || 'Ctrl+3');
     if (modeEl) {
       if (extConnected) {
-        modeEl.textContent = 'v2.4.3 · 擴充連動';
+        modeEl.textContent = 'v2.5.0 · 擴充連動';
       } else if (state.verifyReady || state.mode === 'webview') {
-        modeEl.textContent = 'v2.4.3 · 驗證已連線';
+        modeEl.textContent = 'v2.5.0 · 驗證已連線';
       } else {
-        modeEl.textContent = 'v2.4.3';
+        modeEl.textContent = 'v2.5.0';
       }
     }
   }
@@ -920,32 +920,20 @@
   }
 
   function buildItemMetrics(item) {
-    const raw = item.rawText || '';
-    const armour = propNumber(item, ['護甲']);
-    const evasion = propNumber(item, ['閃避']);
-    const es = propNumber(item, ['能量護盾']);
-    const aps = rawPropNumber(raw, ['每秒攻擊次數', 'Attacks per Second']);
-    const crit = rawPropNumber(raw, ['暴擊率', 'Critical Hit Chance', 'Critical Strike Chance']);
-    const pdps = null;
-    const edps = null;
-    let totalDps = null;
-    const phys = rawPropNumber(raw, ['物理傷害', 'Physical Damage']);
-    const elem = rawPropNumber(raw, ['元素傷害', 'Elemental Damage']);
-    if (aps != null && (phys != null || elem != null)) {
-      totalDps = Math.round((((phys || 0) + (elem || 0)) * aps) * 10) / 10;
-    }
     const out = {};
-    if (pdps != null) out.pdps = pdps;
-    if (edps != null) out.edps = edps;
-    if (totalDps != null) out.totalDps = totalDps;
-    if (aps != null) out.aps = aps;
-    if (crit != null) out.crit = crit;
-    if (armour != null) out.armour = armour;
-    if (evasion != null) out.evasion = evasion;
-    if (es != null) out.es = es;
+    if (item.pdps != null) out.pdps = item.pdps;
+    if (item.edps != null) out.edps = item.edps;
+    if (item.chaosDps != null) out.chaosDps = item.chaosDps;
+    if (item.dps != null) out.totalDps = item.dps;
+    if (item.aps != null) out.aps = item.aps;
+    if (item.critChance != null) out.crit = item.critChance;
+    if (item.armour != null) out.armour = item.armour;
+    if (item.evasion != null) out.evasion = item.evasion;
+    if (item.energyShield != null) out.es = item.energyShield;
+    if (item.block != null) out.block = item.block;
+    if (item.spirit != null) out.spirit = item.spirit;
     return out;
   }
-
 
   function applySelectedMods(advice) {
     if (!state.item || !advice || !Array.isArray(advice.selectedMods) || !advice.selectedMods.length) return false;
