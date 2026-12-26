@@ -406,7 +406,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"mode":               mode,
 		"extensionConnected": mode == "extension",
 		"verifyReady":        s.Client.HasBridge(),
-		"version":            "2.3.2",
+		"version":            "2.3.3",
 		"hotkey":             cfg.Hotkey,
 		"opacity":            cfg.Opacity,
 		"aiConfigured":       cfg.IsAIConfigured(),
@@ -459,7 +459,7 @@ func (s *Server) handleTradeProxy(w http.ResponseWriter, r *http.Request) {
 			resp = retry
 		}
 	}
-	if resp != nil && resp.Status >= 400 && strings.Contains(pathWithQuery, "/api/trade2/search/") && s.Logf != nil {
+	if resp != nil && resp.Status >= 400 && strings.Contains(pathWithQuery, "/api/trade2/") && s.Logf != nil {
 		via := "direct"
 		if s.Client != nil {
 			via = s.Client.LastVia()

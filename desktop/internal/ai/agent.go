@@ -519,8 +519,8 @@ func (c *Client) runMarketSearch(ctx context.Context, searcher MarketSearcher, l
 		return step
 	}
 	ids := sr.Result
-	if len(ids) > 12 {
-		ids = ids[:12]
+	if len(ids) > 10 {
+		ids = ids[:10]
 	}
 	path := "/api/trade2/fetch/" + strings.Join(ids, ",") + "?query=" + url.QueryEscape(sr.ID) + "&realm=poe2"
 	st, fb, err := searcher.TradeDo(ctx, "GET", path, nil)

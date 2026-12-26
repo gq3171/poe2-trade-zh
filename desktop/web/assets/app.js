@@ -152,11 +152,11 @@
     if (hkEl) hkEl.textContent = '熱鍵 ' + (state.hotkey || 'Ctrl+3');
     if (modeEl) {
       if (extConnected) {
-        modeEl.textContent = 'v2.3.2 · 擴充連動';
+        modeEl.textContent = 'v2.3.3 · 擴充連動';
       } else if (state.verifyReady || state.mode === 'webview') {
-        modeEl.textContent = 'v2.3.2 · 驗證已連線';
+        modeEl.textContent = 'v2.3.3 · 驗證已連線';
       } else {
-        modeEl.textContent = 'v2.3.2';
+        modeEl.textContent = 'v2.3.3';
       }
     }
   }
@@ -813,13 +813,23 @@
       let listings = [];
 
       if (ids.length) {
-        const batch = ids.slice(0, 20);
-        const fetchRes = await apiJson(
-          '/api/trade2/fetch/' + batch.join(',') + '?query=' + encodeURIComponent(queryId) + '&realm=poe2',
-          { method: 'GET', headers: { 'Accept': 'application/json' } },
-        );
-        if (seq !== state.reqSeq) return;
-        listings = ((fetchRes && fetchRes.result) || []).filter(Boolean);
+        const FETCH_BATCH_SIZE = 10;
+        const wanted = ids.slice(0, 20);
+        for (let i = 0; i < wanted.length; i += FETCH_BATCH_SIZE) {
+          const batch = wanted.slice(i, i + FETCH_BATCH_SIZE);
+          try {
+            const fetchRes = await apiJson(
+              '/api/trade2/fetch/' + batch.join(',') + '?query=' + encodeURIComponent(queryId) + '&realm=poe2',
+              { method: 'GET', headers: { 'Accept': 'application/json' } },
+            );
+            if (seq !== state.reqSeq) return;
+            listings.push(...((fetchRes && fetchRes.result) || []).filter(Boolean));
+          } catch (fetchErr) {
+            if (seq !== state.reqSeq) return;
+            if (listings.length > 0) break;
+            throw fetchErr;
+          }
+        }
       }
 
       state.busy = false;
