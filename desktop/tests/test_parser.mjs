@@ -251,3 +251,44 @@ console.log('ALL PARSER TESTS PASSED');
   }
   console.log('PASS no_rarity_filter');
 }
+
+{
+  const text = [
+    '物品種類: 手套',
+    '稀有度: 稀有',
+    '魔域 靈指',
+    '教徒護手',
+    '--------',
+    '護甲: 176',
+    '閃避: 155',
+    '--------',
+    '物品等級: 78',
+    '--------',
+    '+78護甲值',
+    '+65閃避值',
+    '+46最大魔力',
+    '+40%冰冷抗性',
+    '獲得等同16%閃避值的偏斜值',
+    '每個被擊殺的敵人，獲得61生命',
+  ].join('\n');
+  const item = P.parsePoe2ItemText(text);
+  assert.equal(item.enBaseType, 'Cultist Gauntlets');
+  for (const m of item.mods) {
+    const label = m.twText || m.text;
+    m.checked = label.includes('冰冷抗性') || label.includes('偏斜');
+    if (label.includes('冰冷抗性')) m.min = 32;
+    if (label.includes('偏斜')) m.min = 13;
+  }
+  const q = P.buildQuery(item, { status: 'securable' });
+  assert.equal(q.query.status.option, 'securable');
+  assert.equal(q.query.type, 'Cultist Gauntlets');
+  const ids = q.query.stats[0].filters.map((f) => f.id).sort();
+  assert.equal(ids.join(','), 'explicit.stat_3033371881,explicit.stat_4220027924');
+  const cold = q.query.stats[0].filters.find((f) => f.id === 'explicit.stat_4220027924');
+  const defl = q.query.stats[0].filters.find((f) => f.id === 'explicit.stat_3033371881');
+  assert.equal(cold.value.min, 32);
+  assert.equal(defl.value.min, 13);
+  const rarity = q.query.filters && q.query.filters.type_filters && q.query.filters.type_filters.filters && q.query.filters.type_filters.filters.rarity;
+  assert.equal(rarity, undefined);
+  console.log('PASS cultist_gauntlets_payload');
+}

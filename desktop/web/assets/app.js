@@ -152,11 +152,11 @@
     if (hkEl) hkEl.textContent = '熱鍵 ' + (state.hotkey || 'Ctrl+3');
     if (modeEl) {
       if (extConnected) {
-        modeEl.textContent = 'v2.3.1 · 擴充連動';
+        modeEl.textContent = 'v2.3.2 · 擴充連動';
       } else if (state.verifyReady || state.mode === 'webview') {
-        modeEl.textContent = 'v2.3.1 · 驗證已連線';
+        modeEl.textContent = 'v2.3.2 · 驗證已連線';
       } else {
-        modeEl.textContent = 'v2.3.1';
+        modeEl.textContent = 'v2.3.2';
       }
     }
   }

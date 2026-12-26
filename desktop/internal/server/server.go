@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -405,7 +406,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"mode":               mode,
 		"extensionConnected": mode == "extension",
 		"verifyReady":        s.Client.HasBridge(),
-		"version":            "2.3.1",
+		"version":            "2.3.2",
 		"hotkey":             cfg.Hotkey,
 		"opacity":            cfg.Opacity,
 		"aiConfigured":       cfg.IsAIConfigured(),
@@ -438,13 +439,32 @@ func (s *Server) handleTradeProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	pathWithQuery = normalizeTradeLeaguePath(pathWithQuery)
+
 	resp, err := s.Client.Do(r.Context(), r.Method, pathWithQuery, body)
 	if err != nil {
 		writeJSONErr(w, http.StatusBadGateway, "無法連線至國際服市集："+err.Error(), false)
 		return
 	}
-	if resp != nil && resp.Status == http.StatusBadRequest && strings.Contains(pathWithQuery, "/api/trade2/search/") && s.Logf != nil {
-		s.Logf("trade search http=400 path=%s req=%s resp=%s", pathWithQuery, clipLog(string(body), 400), clipLog(string(resp.Body), 300))
+	if resp != nil && strings.Contains(pathWithQuery, "/api/trade2/search/") && resp.Status == http.StatusBadRequest && strings.Contains(string(resp.Body), "Invalid query") {
+		if fixed := rewriteUnknownLeague(pathWithQuery); fixed != pathWithQuery {
+			if retry, rerr := s.Client.Do(r.Context(), r.Method, fixed, body); rerr == nil && retry != nil {
+				pathWithQuery = fixed
+				resp = retry
+			}
+		}
+	}
+	if resp != nil && strings.Contains(pathWithQuery, "/api/trade2/search/") && resp.Status == http.StatusBadRequest && strings.Contains(string(resp.Body), "Invalid query") && len(body) > 0 && s.Client != nil && s.Client.LastVia() != "direct" {
+		if retry, rerr := s.Client.DoDirect(r.Context(), r.Method, pathWithQuery, body); rerr == nil && retry != nil && retry.Status >= 200 && retry.Status < 300 {
+			resp = retry
+		}
+	}
+	if resp != nil && resp.Status >= 400 && strings.Contains(pathWithQuery, "/api/trade2/search/") && s.Logf != nil {
+		via := "direct"
+		if s.Client != nil {
+			via = s.Client.LastVia()
+		}
+		s.Logf("trade search http=%d via=%s path=%s bodyLen=%d req=%s resp=%s", resp.Status, via, pathWithQuery, len(body), clipLog(string(body), 400), clipLog(string(resp.Body), 300))
 	}
 
 	w.Header().Set("Content-Type", resp.ContentType)
@@ -470,4 +490,48 @@ func clipLog(s string, n int) string {
 		return s
 	}
 	return s[:n]
+}
+
+func normalizeTradeLeaguePath(pathWithQuery string) string {
+	const prefix = "/api/trade2/search/poe2/"
+	if !strings.HasPrefix(pathWithQuery, prefix) {
+		return pathWithQuery
+	}
+	rest := strings.TrimPrefix(pathWithQuery, prefix)
+	league, query := rest, ""
+	if i := strings.Index(rest, "?"); i >= 0 {
+		league, query = rest[:i], rest[i:]
+	}
+	decoded, err := url.PathUnescape(league)
+	if err != nil {
+		decoded = league
+	}
+	decoded = strings.TrimSpace(decoded)
+	switch decoded {
+	case "Hardcore Conquerors of Wraeclast", "Hardcore Conquerors of Wraeclast ":
+		decoded = "HC Conquerors of Wraeclast"
+	}
+	return prefix + url.PathEscape(decoded) + query
+}
+
+func rewriteUnknownLeague(pathWithQuery string) string {
+	const prefix = "/api/trade2/search/poe2/"
+	if !strings.HasPrefix(pathWithQuery, prefix) {
+		return pathWithQuery
+	}
+	rest := strings.TrimPrefix(pathWithQuery, prefix)
+	league := rest
+	if i := strings.Index(rest, "?"); i >= 0 {
+		league = rest[:i]
+	}
+	decoded, err := url.PathUnescape(league)
+	if err != nil {
+		decoded = league
+	}
+	switch strings.TrimSpace(decoded) {
+	case "Conquerors of Wraeclast", "HC Conquerors of Wraeclast", "Standard", "Hardcore":
+		return pathWithQuery
+	default:
+		return prefix + url.PathEscape("Conquerors of Wraeclast")
+	}
 }

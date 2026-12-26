@@ -33,6 +33,8 @@ type Response struct {
 
 // Client handles PoE2 trade2 API requests with rate-limit compliance and optional WebView2 fallback.
 type Client struct {
+	lastVia string
+
 	BaseURL    string
 	UserAgent  string
 	HTTPClient *http.Client
@@ -78,6 +80,21 @@ func (c *Client) HasBridge() bool {
 }
 
 // Mode returns the currently active transport channel: "extension", "webview", or "direct".
+func (c *Client) LastVia() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.lastVia == "" {
+		return "direct"
+	}
+	return c.lastVia
+}
+
+func (c *Client) setVia(v string) {
+	c.mu.Lock()
+	c.lastVia = v
+	c.mu.Unlock()
+}
+
 func (c *Client) Mode() string {
 	c.mu.Lock()
 	ext := c.extBridge
@@ -120,6 +137,7 @@ func (c *Client) Do(ctx context.Context, method, pathWithQuery string, body []by
 	if extBridge != nil && (extConn == nil || extConn()) {
 		status, ct, respBody, err := extBridge(ctx, method, pathWithQuery, body)
 		if err == nil && status > 0 {
+			c.setVia("bridge")
 			return c.normalizeResponse(status, ct, respBody, ""), nil
 		}
 	}
@@ -128,10 +146,12 @@ func (c *Client) Do(ctx context.Context, method, pathWithQuery string, body []by
 	if bridge != nil {
 		status, ct, respBody, err := bridge(ctx, method, pathWithQuery, body)
 		if err == nil && status > 0 {
+			c.setVia("webview")
 			return c.normalizeResponse(status, ct, respBody, ""), nil
 		}
 	}
 
+	c.setVia("direct")
 	return c.doDirect(ctx, method, pathWithQuery, body)
 }
 
@@ -311,4 +331,10 @@ func mustJSONError(msg string, cf bool) []byte {
 		"cloudflareRequired": cf,
 	})
 	return b
+}
+
+// DoDirect bypasses the extension and WebView bridges.
+func (c *Client) DoDirect(ctx context.Context, method, pathWithQuery string, body []byte) (*Response, error) {
+	c.setVia("direct")
+	return c.doDirect(ctx, method, pathWithQuery, body)
 }
