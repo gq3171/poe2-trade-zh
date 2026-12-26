@@ -485,7 +485,7 @@ func writeJSONErr(w http.ResponseWriter, status int, msg string, cf bool) {
 
 func clipLog(s string, n int) string {
 	s = strings.ReplaceAll(s, "\n", " ")
-	s = strings.ReplaceAll(s, "\n", " ")
+	s = strings.ReplaceAll(s, "\r", " ")
 	if len(s) <= n {
 		return s
 	}
