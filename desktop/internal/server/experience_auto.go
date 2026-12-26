@@ -21,13 +21,15 @@ const (
 
 // autoExpState tracks background market-experience automation (guarded by autoMu).
 type autoExpState struct {
-	mu          sync.Mutex
-	league      string
-	lastAttempt map[string]time.Time
-	inFlight    map[string]bool
-	reachable   bool
-	watchOnce   sync.Once
-	stop        chan struct{}
+	mu              sync.Mutex
+	league          string
+	lastAttempt     map[string]time.Time
+	inFlight        map[string]bool
+	distillInFlight map[string]bool
+	distillPending  map[string]bool
+	reachable       bool
+	watchOnce       sync.Once
+	stop            chan struct{}
 }
 
 func (s *Server) autoState() *autoExpState {
@@ -35,10 +37,12 @@ func (s *Server) autoState() *autoExpState {
 	defer s.mu.Unlock()
 	if s.autoExp == nil {
 		s.autoExp = &autoExpState{
-			league:      defaultLeague,
-			lastAttempt: map[string]time.Time{},
-			inFlight:    map[string]bool{},
-			stop:        make(chan struct{}),
+			league:          defaultLeague,
+			lastAttempt:     map[string]time.Time{},
+			inFlight:        map[string]bool{},
+			distillInFlight: map[string]bool{},
+			distillPending:  map[string]bool{},
+			stop:            make(chan struct{}),
 		}
 	}
 	return s.autoExp
@@ -161,7 +165,7 @@ func (s *Server) maybeAutoRefreshExperience(league string) {
 			delete(st.inFlight, lg)
 			st.mu.Unlock()
 		}()
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
 		cfg := config.LoadConfig()
 		// RefreshMarket distills with the LLM automatically when an API key is configured
@@ -220,15 +224,41 @@ func (s *Server) stopExperienceAutoWatch() {
 // autoDistillFeedback runs feedback distillation in the background. With an LLM key it
 // asks the model; without one it falls back to deterministic local statistics.
 func (s *Server) autoDistillFeedback(league string) {
+	lg := strings.TrimSpace(league)
+	if lg == "" {
+		lg = s.currentLeague()
+	}
+	st := s.autoState()
+	st.mu.Lock()
+	if st.distillInFlight[lg] {
+		st.distillPending[lg] = true
+		st.mu.Unlock()
+		return
+	}
+	st.distillInFlight[lg] = true
+	st.mu.Unlock()
+
 	store := s.expStore()
-	go func(lg string) {
-		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
-		defer cancel()
-		cfg := config.LoadConfig()
-		if _, err := experience.DistillFeedback(ctx, store, s.AIClient, ai.FromConfig(cfg), cfg.IsAIConfigured(), lg); err != nil && s.Logf != nil {
-			s.Logf("auto feedback distill failed league=%s err=%v", lg, err)
+	go func(targetLeague string) {
+		for {
+			ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+			cfg := config.LoadConfig()
+			if _, err := experience.DistillFeedback(ctx, store, s.AIClient, ai.FromConfig(cfg), cfg.IsAIConfigured(), targetLeague); err != nil && s.Logf != nil {
+				s.Logf("auto feedback distill failed league=%s err=%v", targetLeague, err)
+			}
+			cancel()
+
+			st.mu.Lock()
+			if st.distillPending[targetLeague] {
+				delete(st.distillPending, targetLeague)
+				st.mu.Unlock()
+				continue
+			}
+			delete(st.distillInFlight, targetLeague)
+			st.mu.Unlock()
+			return
 		}
-	}(league)
+	}(lg)
 }
 
 // recordAgentObservation lets the experience store learn from a normal AI price check

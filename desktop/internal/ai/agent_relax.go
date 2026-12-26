@@ -356,6 +356,7 @@ func (c *Client) synthesizeVerdict(ctx context.Context, s Settings, req Evaluate
 		Summary:           act.Summary,
 		KeyMods:           act.KeyMods,
 		VendorTrash:       act.VendorTrash,
+		BuyerDriver:       act.BuyerDriver,
 		QuickSellPrice:    act.QuickSellPrice,
 		PatientPrice:      act.PatientPrice,
 		Liquidity:         act.Liquidity,

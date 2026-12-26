@@ -439,8 +439,11 @@ func fetchTierListings(ctx context.Context, searcher MarketSearcher, league stri
 	}
 	path := "/api/trade2/fetch/" + strings.Join(ids, ",") + "?query=" + url.QueryEscape(sr.ID) + "&realm=poe2"
 	st, fb, err := searcher.TradeDo(ctx, "GET", path, nil)
-	if err != nil || st < 200 || st >= 300 {
+	if err != nil {
 		return nil, sr.Total, tradeURL, err
+	}
+	if st < 200 || st >= 300 {
+		return nil, sr.Total, tradeURL, fmt.Errorf("市集明細 HTTP %d", st)
 	}
 	rows := parseFetchListings(fb)
 	if len(rows) > limit {
@@ -474,20 +477,34 @@ func (c *Client) runCompareTiers(ctx context.Context, searcher MarketSearcher, l
 		step.Error = "無法建立高價檔查詢"
 		return step, formatCompareTiersFeedback(step, TierComparison{})
 	}
+	is429 := func(e error) bool {
+		return e != nil && strings.Contains(e.Error(), "429")
+	}
+
+	rateLimitedErr := error(nil)
 	highRows, _, highURL, highErr := fetchTierListings(ctx, searcher, league, highBody, 6)
-	if len(highRows) == 0 && act.HighMinPrice == nil {
+	if is429(highErr) {
+		rateLimitedErr = highErr
+	}
+	if rateLimitedErr == nil && len(highRows) == 0 && act.HighMinPrice == nil {
 		// Fallback to high-tier Exalted listings if no Divine listings exist in this segment.
 		if fbBody, e := buildCompareTierQuery(req, act, true, indexedWindow, true); e == nil {
-			if rows2, _, u2, e2 := fetchTierListings(ctx, searcher, league, fbBody, 6); e2 == nil && len(rows2) > 0 {
+			rows2, _, u2, e2 := fetchTierListings(ctx, searcher, league, fbBody, 6)
+			if is429(e2) {
+				rateLimitedErr = e2
+			} else if e2 == nil && len(rows2) > 0 {
 				highRows = rows2
 				highURL = u2
 				highErr = nil
 			}
 		}
 	}
-	if len(highRows) < 2 && indexedWindow == "3days" {
+	if rateLimitedErr == nil && len(highRows) < 2 && indexedWindow == "3days" {
 		if fbBody, e := buildCompareTierQuery(req, act, true, "1week", act.HighMinPrice == nil && len(highRows) == 0); e == nil {
-			if rows2, _, u2, e2 := fetchTierListings(ctx, searcher, league, fbBody, 6); e2 == nil && len(rows2) > len(highRows) {
+			rows2, _, u2, e2 := fetchTierListings(ctx, searcher, league, fbBody, 6)
+			if is429(e2) {
+				rateLimitedErr = e2
+			} else if e2 == nil && len(rows2) > len(highRows) {
 				highRows = rows2
 				highURL = u2
 				highErr = nil
@@ -495,20 +512,38 @@ func (c *Client) runCompareTiers(ctx context.Context, searcher MarketSearcher, l
 		}
 	}
 
-	// Tier B: Low-price recent listings
-	lowBody, err := buildCompareTierQuery(req, act, false, indexedWindow, false)
-	if err != nil {
-		step.Error = "無法建立低價檔查詢"
-		return step, formatCompareTiersFeedback(step, TierComparison{})
-	}
-	lowRows, _, lowURL, lowErr := fetchTierListings(ctx, searcher, league, lowBody, 6)
-	if len(lowRows) < 2 && indexedWindow == "3days" {
-		if fbBody, e := buildCompareTierQuery(req, act, false, "1week", false); e == nil {
-			if rows2, _, u2, e2 := fetchTierListings(ctx, searcher, league, fbBody, 6); e2 == nil && len(rows2) > len(lowRows) {
-				lowRows = rows2
-				lowURL = u2
-				lowErr = nil
+	// Tier B: Low-price recent listings (skip immediately if Tier A already hit HTTP 429)
+	var lowRows []fetchedListing
+	var lowURL string
+	var lowErr error
+	if rateLimitedErr == nil {
+		lowBody, err := buildCompareTierQuery(req, act, false, indexedWindow, false)
+		if err != nil {
+			step.Error = "無法建立低價檔查詢"
+			return step, formatCompareTiersFeedback(step, TierComparison{})
+		}
+		lowRows, _, lowURL, lowErr = fetchTierListings(ctx, searcher, league, lowBody, 6)
+		if is429(lowErr) {
+			rateLimitedErr = lowErr
+		}
+		if rateLimitedErr == nil && len(lowRows) < 2 && indexedWindow == "3days" {
+			if fbBody, e := buildCompareTierQuery(req, act, false, "1week", false); e == nil {
+				rows2, _, u2, e2 := fetchTierListings(ctx, searcher, league, fbBody, 6)
+				if is429(e2) {
+					rateLimitedErr = e2
+				} else if e2 == nil && len(rows2) > len(lowRows) {
+					lowRows = rows2
+					lowURL = u2
+					lowErr = nil
+				}
 			}
+		}
+	}
+
+	if rateLimitedErr != nil {
+		step.Error = "高低價對照觸發速率限制（HTTP 429）：" + rateLimitedErr.Error()
+		if len(highRows) == 0 && len(lowRows) == 0 {
+			return step, formatCompareTiersFeedback(step, TierComparison{})
 		}
 	}
 

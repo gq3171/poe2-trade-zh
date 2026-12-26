@@ -146,6 +146,9 @@ func (s *Store) loadLocked(league string) (*LeagueExperience, error) {
 	}
 	var exp LeagueExperience
 	if err := json.Unmarshal(raw, &exp); err != nil {
+		// Preserve corrupted file as a timestamped backup instead of silently overwriting user data.
+		backup := strings.TrimSuffix(p, ".json") + fmt.Sprintf(".corrupt-%d.json", time.Now().Unix())
+		_ = os.Rename(p, backup)
 		return &LeagueExperience{
 			League:        league,
 			MarketLessons: []Lesson{},

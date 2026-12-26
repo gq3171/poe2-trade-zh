@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -44,7 +45,11 @@ func Start(client *trade.Client) (*Server, error) {
 }
 
 // StartOn binds a specific localhost address (e.g. "127.0.0.1:0" or "127.0.0.1:18765").
+// Non-loopback addresses are rejected to prevent exposing local APIs on the network.
 func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
+	if !isLoopbackListenAddr(listenAddr) {
+		return nil, fmt.Errorf("refusing to bind non-loopback address %q", listenAddr)
+	}
 	if client == nil {
 		client = trade.NewClient()
 	}
@@ -81,8 +86,9 @@ func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
 	mux.Handle("/", noStoreStatic(http.FileServer(http.FS(web.Assets()))))
 
 	s.srv = &http.Server{
-		Handler:           mux,
+		Handler:           s.securityMiddleware(mux),
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	go func() {
@@ -207,24 +213,140 @@ func (s *Server) handleWindowAction(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func maskAPIKey(key string) string {
+	k := strings.TrimSpace(key)
+	if k == "" {
+		return ""
+	}
+	if len(k) <= 6 {
+		return "****"
+	}
+	if strings.HasPrefix(k, "sk-") && len(k) >= 10 {
+		return "sk-****" + k[len(k)-4:]
+	}
+	return k[:2] + "****" + k[len(k)-4:]
+}
+
+func isLoopbackHostname(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	if h == "localhost" || h == "127.0.0.1" || h == "::1" {
+		return true
+	}
+	return false
+}
+
+func extractHostWithoutPort(hostport string) (string, bool) {
+	hp := strings.TrimSpace(hostport)
+	if hp == "" {
+		return "", false
+	}
+	if strings.HasPrefix(hp, "[") {
+		if strings.HasSuffix(hp, "]") {
+			return hp[1 : len(hp)-1], true
+		}
+		h, _, err := net.SplitHostPort(hp)
+		if err != nil {
+			return "", false
+		}
+		return h, true
+	}
+	if strings.Contains(hp, ":") {
+		h, _, err := net.SplitHostPort(hp)
+		if err != nil {
+			return "", false
+		}
+		return h, true
+	}
+	return hp, true
+}
+
+func isLoopbackHost(hostHeader string) bool {
+	h, ok := extractHostWithoutPort(hostHeader)
+	if !ok {
+		return false
+	}
+	return isLoopbackHostname(h)
+}
+
+func isLoopbackListenAddr(listenAddr string) bool {
+	h, _, err := net.SplitHostPort(strings.TrimSpace(listenAddr))
+	if err != nil {
+		return false
+	}
+	return isLoopbackHostname(h)
+}
+
+func (s *Server) securityMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// 1. Strict Host header check (prevents DNS rebinding).
+		if !isLoopbackHost(r.Host) {
+			http.Error(w, "forbidden host", http.StatusForbidden)
+			return
+		}
+
+		isAPI := strings.HasPrefix(r.URL.Path, "/api/")
+		isWrite := r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch || r.Method == http.MethodDelete
+
+		// 2. Origin & Sec-Fetch-Site check (prevents cross-site CSRF / exfiltration).
+		if isAPI || isWrite {
+			if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+				ou, err := url.Parse(origin)
+				if err != nil || !strings.EqualFold(ou.Scheme, "http") || !isLoopbackHost(ou.Host) || !strings.EqualFold(ou.Host, strings.TrimSpace(r.Host)) {
+					http.Error(w, "forbidden origin", http.StatusForbidden)
+					return
+				}
+			}
+			if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs != "" {
+				if sfs != "same-origin" && sfs != "none" {
+					http.Error(w, "forbidden fetch site", http.StatusForbidden)
+					return
+				}
+			}
+		}
+
+		// 3. Require application/json on state-changing /api/* requests (blocks simple-request CSRF).
+		if isAPI && isWrite {
+			ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
+			if idx := strings.Index(ct, ";"); idx >= 0 {
+				ct = strings.TrimSpace(ct[:idx])
+			}
+			if ct != "application/json" {
+				http.Error(w, "unsupported media type", http.StatusUnsupportedMediaType)
+				return
+			}
+		}
+
+		next.ServeHTTP(w, r)
+	})
+}
+
+func configResponseMap(cfg config.Config, includeVersion bool) map[string]any {
+	m := map[string]any{
+		"ok":                 true,
+		"hotkey":             cfg.Hotkey,
+		"opacity":            cfg.Opacity,
+		"aiProvider":         cfg.AIProvider,
+		"aiBaseURL":          cfg.AIBaseURL,
+		"aiAPIKey":           "",
+		"aiAPIKeyMasked":     maskAPIKey(cfg.AIAPIKey),
+		"aiAPIKeyConfigured": strings.TrimSpace(cfg.AIAPIKey) != "",
+		"aiModel":            cfg.AIModel,
+		"aiConfigured":       cfg.IsAIConfigured(),
+		"aiAutoSelectMods":   cfg.AutoSelectModsEnabled(),
+		"presets":            config.Presets,
+	}
+	if includeVersion {
+		m["version"] = version.AppVersion
+	}
+	return m
+}
+
 func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method == http.MethodGet {
 		cfg := config.LoadConfig()
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":               true,
-			"hotkey":           cfg.Hotkey,
-			"opacity":          cfg.Opacity,
-			"aiProvider":       cfg.AIProvider,
-			"aiBaseURL":        cfg.AIBaseURL,
-			"aiAPIKey":         cfg.AIAPIKey,
-			"aiModel":          cfg.AIModel,
-			"aiConfigured":     cfg.IsAIConfigured(),
-			"aiAutoSelectMods": cfg.AutoSelectModsEnabled(),
-			"presets":          config.Presets,
-			"version":          version.AppVersion,
-		})
+		_ = json.NewEncoder(w).Encode(configResponseMap(cfg, true))
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -238,6 +360,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		AIProvider       *string `json:"aiProvider"`
 		AIBaseURL        *string `json:"aiBaseURL"`
 		AIAPIKey         *string `json:"aiAPIKey"`
+		ClearAPIKey      bool    `json:"clearApiKey"`
 		AIModel          *string `json:"aiModel"`
 		AIAutoSelectMods *bool   `json:"aiAutoSelectMods"`
 	}
@@ -269,8 +392,13 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	if payload.AIBaseURL != nil {
 		cur.AIBaseURL = *payload.AIBaseURL
 	}
-	if payload.AIAPIKey != nil {
-		cur.AIAPIKey = *payload.AIAPIKey
+	if payload.ClearAPIKey {
+		cur.AIAPIKey = ""
+	} else if payload.AIAPIKey != nil {
+		trimmed := strings.TrimSpace(*payload.AIAPIKey)
+		if trimmed != "" && !strings.Contains(trimmed, "****") {
+			cur.AIAPIKey = trimmed
+		}
 	}
 	if payload.AIModel != nil {
 		cur.AIModel = *payload.AIModel
@@ -297,18 +425,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		opFn(cur.Opacity)
 	}
 
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"ok":               true,
-		"hotkey":           cur.Hotkey,
-		"opacity":          cur.Opacity,
-		"aiProvider":       cur.AIProvider,
-		"aiBaseURL":        cur.AIBaseURL,
-		"aiAPIKey":         cur.AIAPIKey,
-		"aiModel":          cur.AIModel,
-		"aiConfigured":     cur.IsAIConfigured(),
-		"aiAutoSelectMods": cur.AutoSelectModsEnabled(),
-		"presets":          config.Presets,
-	})
+	_ = json.NewEncoder(w).Encode(configResponseMap(cur, false))
 }
 
 func (s *Server) handleAITest(w http.ResponseWriter, r *http.Request) {

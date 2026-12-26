@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -124,13 +125,30 @@ func (r *Researcher) queryPoe2Scout(ctx context.Context, req Request) (*PriceTre
 			break
 		}
 	}
-	if matched == nil {
+	// Only fall back to substring matching when an explicit item name was given (>= 4 chars),
+	// and pick the shortest unambiguous candidate to avoid cross-item mismatches.
+	if matched == nil && strings.TrimSpace(req.ItemNameEN) != "" && len(target) >= 4 {
+		var best *scoutItem
+		bestLen := 1 << 30
+		matchCount := 0
 		for i := range items {
 			it := &items[i]
-			if strings.Contains(strings.ToLower(it.Name), target) || strings.Contains(strings.ToLower(it.Text), target) {
-				matched = it
-				break
+			lnName := strings.ToLower(it.Name)
+			lnText := strings.ToLower(it.Text)
+			if strings.Contains(lnName, target) || strings.Contains(lnText, target) {
+				matchCount++
+				candLen := len(lnName)
+				if candLen == 0 || (len(lnText) > 0 && len(lnText) < candLen) {
+					candLen = len(lnText)
+				}
+				if best == nil || candLen < bestLen {
+					best = it
+					bestLen = candLen
+				}
 			}
+		}
+		if best != nil && matchCount <= 3 {
+			matched = best
 		}
 	}
 	if matched == nil {
@@ -286,88 +304,116 @@ func (r *Researcher) getNinjaItems(ctx context.Context, league string) ([]ninjaI
 	stashTypes := []string{"UniqueArmours", "UniqueWeapons", "UniqueAccessories", "UniqueJewels", "UniqueFlasks"}
 	exchTypes := []string{"Currency", "Essences"}
 
-	var out []ninjaItem
-	anyOK := false
+	var (
+		out     []ninjaItem
+		mu      sync.Mutex
+		wg      sync.WaitGroup
+		okCount int
+	)
+	totalReqs := len(stashTypes) + len(exchTypes)
 
 	for _, t := range stashTypes {
-		if ctx.Err() != nil {
-			break
-		}
-		u := fmt.Sprintf("%s/poe2/api/economy/stash/current/item/overview?league=%s&type=%s", base, url.QueryEscape(league), url.QueryEscape(t))
-		status, ct, body, err := r.doGetTier1(ctx, u, map[string]string{"Accept": "application/json"}, 4<<20)
-		if err != nil || status != http.StatusOK || strings.Contains(strings.ToLower(ct), "text/html") {
-			continue
-		}
-		var parsed ninjaStashResp
-		if json.Unmarshal(body, &parsed) != nil {
-			continue
-		}
-		anyOK = true
-		for _, ln := range parsed.Lines {
-			var pts []float64
-			for _, p := range ln.SparkLine.Data {
-				if p != nil {
-					pts = append(pts, *p)
-				}
+		t := t
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if ctx.Err() != nil {
+				return
 			}
-			out = append(out, ninjaItem{
-				Name:         ln.Name,
-				BaseType:     ln.BaseType,
-				PrimaryValue: ln.PrimaryValue,
-				Change7dPct:  ln.SparkLine.TotalChange,
-				SparkData:    pts,
-			})
-		}
+			u := fmt.Sprintf("%s/poe2/api/economy/stash/current/item/overview?league=%s&type=%s", base, url.QueryEscape(league), url.QueryEscape(t))
+			status, ct, body, err := r.doGetTier1(ctx, u, map[string]string{"Accept": "application/json"}, 4<<20)
+			if err != nil || status != http.StatusOK || strings.Contains(strings.ToLower(ct), "text/html") {
+				return
+			}
+			var parsed ninjaStashResp
+			if json.Unmarshal(body, &parsed) != nil {
+				return
+			}
+			var local []ninjaItem
+			for _, ln := range parsed.Lines {
+				var pts []float64
+				for _, p := range ln.SparkLine.Data {
+					if p != nil {
+						pts = append(pts, *p)
+					}
+				}
+				local = append(local, ninjaItem{
+					Name:         ln.Name,
+					BaseType:     ln.BaseType,
+					PrimaryValue: ln.PrimaryValue,
+					Change7dPct:  ln.SparkLine.TotalChange,
+					SparkData:    pts,
+				})
+			}
+			mu.Lock()
+			okCount++
+			out = append(out, local...)
+			mu.Unlock()
+		}()
 	}
 
 	for _, t := range exchTypes {
-		if ctx.Err() != nil {
-			break
-		}
-		u := fmt.Sprintf("%s/poe2/api/economy/exchange/current/overview?league=%s&type=%s", base, url.QueryEscape(league), url.QueryEscape(t))
-		status, ct, body, err := r.doGetTier1(ctx, u, map[string]string{"Accept": "application/json"}, 2<<20)
-		if err != nil || status != http.StatusOK || strings.Contains(strings.ToLower(ct), "text/html") {
-			continue
-		}
-		var parsed ninjaExchangeResp
-		if json.Unmarshal(body, &parsed) != nil {
-			continue
-		}
-		anyOK = true
-		names := map[string]string{}
-		for _, it := range parsed.Items {
-			names[it.ID] = it.Name
-		}
-		for _, ln := range parsed.Lines {
-			nm := names[ln.ID]
-			if nm == "" {
-				continue
+		t := t
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if ctx.Err() != nil {
+				return
 			}
-			var pts []float64
-			for _, p := range ln.Sparkline.Data {
-				if p != nil {
-					pts = append(pts, *p)
+			u := fmt.Sprintf("%s/poe2/api/economy/exchange/current/overview?league=%s&type=%s", base, url.QueryEscape(league), url.QueryEscape(t))
+			status, ct, body, err := r.doGetTier1(ctx, u, map[string]string{"Accept": "application/json"}, 2<<20)
+			if err != nil || status != http.StatusOK || strings.Contains(strings.ToLower(ct), "text/html") {
+				return
+			}
+			var parsed ninjaExchangeResp
+			if json.Unmarshal(body, &parsed) != nil {
+				return
+			}
+			names := map[string]string{}
+			for _, it := range parsed.Items {
+				names[it.ID] = it.Name
+			}
+			var local []ninjaItem
+			for _, ln := range parsed.Lines {
+				nm := names[ln.ID]
+				if nm == "" {
+					continue
 				}
+				var pts []float64
+				for _, p := range ln.Sparkline.Data {
+					if p != nil {
+						pts = append(pts, *p)
+					}
+				}
+				local = append(local, ninjaItem{
+					Name:         nm,
+					PrimaryValue: ln.PrimaryValue,
+					Change7dPct:  ln.Sparkline.TotalChange,
+					SparkData:    pts,
+				})
 			}
-			out = append(out, ninjaItem{
-				Name:         nm,
-				PrimaryValue: ln.PrimaryValue,
-				Change7dPct:  ln.Sparkline.TotalChange,
-				SparkData:    pts,
-			})
-		}
+			mu.Lock()
+			okCount++
+			out = append(out, local...)
+			mu.Unlock()
+		}()
 	}
 
-	if !anyOK {
+	wg.Wait()
+
+	if okCount == 0 {
 		return nil, errors.New("poe.ninja unavailable")
 	}
 
-	r.mu.Lock()
-	if r.ninjaCache == nil {
-		r.ninjaCache = map[string]ninjaCacheEntry{}
+	// Only cache complete snapshots so partial failures don't poison the cache for 10 minutes.
+	if okCount == totalReqs {
+		r.mu.Lock()
+		if r.ninjaCache == nil {
+			r.ninjaCache = map[string]ninjaCacheEntry{}
+		}
+		r.ninjaCache[key] = ninjaCacheEntry{fetchedAt: time.Now(), items: out}
+		r.mu.Unlock()
 	}
-	r.ninjaCache[key] = ninjaCacheEntry{fetchedAt: time.Now(), items: out}
-	r.mu.Unlock()
 	return out, nil
 }
 
@@ -435,14 +481,16 @@ func containsAnyKeyword(text string, kws []string) bool {
 	return false
 }
 
+var bdWordRe = regexp.MustCompile(`(?i)(^|[^a-z0-9])bd([^a-z0-9]|$)`)
+
 func containsPoE2Context(text string) bool {
 	low := strings.ToLower(text)
-	for _, marker := range []string{"poe2", "poe 2", "path of exile 2", "流放之路2", "流放之路 2", "流亡黯道2", "流亡黯道 2", "流放2", "暗黑", "bd", "build", "流派", "攻略"} {
+	for _, marker := range []string{"poe2", "poe 2", "path of exile 2", "流放之路2", "流放之路 2", "流亡黯道2", "流亡黯道 2", "流放2", "build", "流派", "攻略"} {
 		if strings.Contains(low, marker) {
 			return true
 		}
 	}
-	return false
+	return bdWordRe.MatchString(low)
 }
 
 // --- Tier 2a: Bilibili (Mainland direct) ---
@@ -755,7 +803,7 @@ func walkYTNode(node any, out *[]Evidence, kws []string) {
 		if vr, ok := v["videoRenderer"].(map[string]any); ok {
 			title := extractYTText(vr["title"])
 			videoID, _ := vr["videoId"].(string)
-			if title != "" && videoID != "" && (containsAnyKeyword(title, kws) || containsPoE2Context(title)) {
+			if title != "" && videoID != "" && containsAnyKeyword(title, kws) && containsPoE2Context(title) {
 				*out = append(*out, Evidence{
 					Source: "youtube",
 					Title:  title,

@@ -78,6 +78,7 @@ func StartOn(listenAddr string, onStatus func(connected bool)) (*Server, error) 
 	s.srv = &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 	go func() {
 		_ = s.srv.Serve(ln)

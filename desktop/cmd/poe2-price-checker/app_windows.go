@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1033,8 +1034,8 @@ func overlayWndProc(hwnd uintptr, uMsg uint32, wParam, lParam uintptr) uintptr {
 		u := a.pendingURL
 		a.pendingURL = ""
 		a.urlMu.Unlock()
-		if strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://") {
-			openURLInBrowser(u)
+		if parsed, err := url.Parse(strings.TrimSpace(u)); err == nil && (strings.EqualFold(parsed.Scheme, "https") || strings.EqualFold(parsed.Scheme, "http")) && parsed.Host != "" {
+			openURLInBrowser(parsed.String())
 		}
 		return 0
 	case wmAppTray:

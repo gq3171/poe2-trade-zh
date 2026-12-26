@@ -43,7 +43,8 @@
     opacity: 93,
     aiProvider: 'deepseek',
     aiBaseURL: 'https://api.deepseek.com/v1',
-    aiAPIKey: '',
+    aiAPIKeyMasked: '',
+    aiAPIKeyConfigured: false,
     aiModel: 'deepseek-chat',
     aiConfigured: false,
     aiBusy: false,
@@ -59,7 +60,7 @@
     aiError: null,
     settingsOpen: false,
     reqSeq: 0,
-    appVersion: '2.8.0',
+    appVersion: '2.8.1',
     fbVerdict: '',
     fbActualPrice: '',
     fbSaving: false,
@@ -138,7 +139,11 @@
   }
 
   function openExternal(url) {
-    hostAction('open-url', { url }).catch(() => window.open(url, '_blank'));
+    const clean = String(url || '').trim();
+    if (!/^https:\/\//i.test(clean)) return;
+    hostAction('open-url', { url: clean }).catch(() => {
+      if (/^https:\/\//i.test(clean)) window.open(clean, '_blank', 'noopener,noreferrer');
+    });
   }
 
   function updateVerifyButtonVisibility(extConnected) {
@@ -203,7 +208,12 @@
     if (opVal) opVal.textContent = (state.opacity || 93) + '%';
     if (prov) prov.value = AI_PRESETS[state.aiProvider] ? state.aiProvider : 'custom';
     if (base) base.value = state.aiBaseURL || '';
-    if (key) key.value = state.aiAPIKey || '';
+    if (key) {
+      key.value = '';
+      key.placeholder = state.aiAPIKeyConfigured
+        ? ('已設定（' + (state.aiAPIKeyMasked || '****') + '），留空表示維持原 Key')
+        : 'sk-...';
+    }
     if (mod) mod.value = state.aiModel || '';
     const autoSel = document.getElementById('setting-ai-autoselect');
     if (autoSel) autoSel.checked = state.aiAutoSelectMods !== false;
@@ -268,7 +278,8 @@
         state.opacity = data.opacity || 93;
         state.aiProvider = data.aiProvider || 'deepseek';
         state.aiBaseURL = data.aiBaseURL || '';
-        state.aiAPIKey = data.aiAPIKey || '';
+        state.aiAPIKeyMasked = data.aiAPIKeyMasked || '';
+        state.aiAPIKeyConfigured = !!data.aiAPIKeyConfigured;
         state.aiModel = data.aiModel || '';
         state.aiConfigured = !!data.aiConfigured;
         if (typeof data.aiAutoSelectMods === 'boolean') state.aiAutoSelectMods = data.aiAutoSelectMods;
@@ -780,13 +791,7 @@
       corrCk.addEventListener('change', () => { state.corruptedOnly = corrCk.checked; });
       optsChildren.push(h('label', { class: 'chk-inline' }, corrCk, '僅已汙染'));
     }
-    const searchBtn = h('button', {
-      class: 'btn primary',
-      type: 'button',
-      disabled: state.busy,
-      onclick: () => doSearch(),
-    }, state.busy ? '查詢中…' : '🔄 重新查價');
-    optsChildren.push(searchBtn);
+
     optsBarNode = h('div', { class: 'opts-bar' }, optsChildren);
 
     // Market Results + AI Trigger
@@ -1042,29 +1047,6 @@
   }
 
 
-  function propNumber(item, labels) {
-    const props = item.properties || [];
-    for (const p of props) {
-      if (labels.includes(p.label)) {
-        const n = P.parseMetricNumber ? P.parseMetricNumber(p.value) : null;
-        if (n != null) return n;
-      }
-    }
-    return null;
-  }
-
-  function rawPropNumber(raw, labels) {
-    const text = String(raw || '');
-    for (const label of labels) {
-      const re = new RegExp(label + '\\s*[:：]\\s*([^\\n]+)');
-      const m = re.exec(text);
-      if (m) {
-        const n = P.parseMetricNumber ? P.parseMetricNumber(m[1]) : null;
-        if (n != null) return n;
-      }
-    }
-    return null;
-  }
 
   function buildItemMetrics(item) {
     const out = {};
@@ -1672,7 +1654,7 @@
   async function deleteExperienceLesson(id) {
     if (!id) return;
     try {
-      const resp = await fetch('/api/experience/lesson?league=' + encodeURIComponent(state.league || '') + '&id=' + encodeURIComponent(id), { method: 'DELETE' });
+      const resp = await fetch('/api/experience/lesson?league=' + encodeURIComponent(state.league || '') + '&id=' + encodeURIComponent(id), { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
       const data = await resp.json();
       if (data && data.ok) {
         state.expData = data.experience;
@@ -1785,7 +1767,7 @@
             provider: provSel ? provSel.value : 'custom',
             baseURL: baseInp ? baseInp.value.trim() : '',
             apiKey: keyInp ? keyInp.value.trim() : '',
-            hasKeyOverride: true,
+            hasKeyOverride: !!(keyInp && keyInp.value.trim()),
             model: modInp ? modInp.value.trim() : '',
           }),
         });
@@ -1828,7 +1810,14 @@
         state.opacity = data.opacity || state.opacity;
         state.aiProvider = data.aiProvider || state.aiProvider;
         state.aiBaseURL = data.aiBaseURL || '';
-        state.aiAPIKey = data.aiAPIKey || '';
+        state.aiAPIKeyMasked = data.aiAPIKeyMasked || '';
+        state.aiAPIKeyConfigured = !!data.aiAPIKeyConfigured;
+        if (keyInp) {
+          keyInp.value = '';
+          keyInp.placeholder = state.aiAPIKeyConfigured
+            ? ('已設定（' + (state.aiAPIKeyMasked || '****') + '），留空表示維持原 Key')
+            : 'sk-...';
+        }
         state.aiModel = data.aiModel || '';
         state.aiConfigured = !!data.aiConfigured;
         updateStatusDot();
@@ -1849,7 +1838,7 @@
       expRefreshBtn.textContent = '刷新中…';
       setExpStatus('正在採樣本賽季即時匯率與近期高價掛單…', false);
       try {
-        const resp = await fetch('/api/experience/refresh?league=' + encodeURIComponent(state.league || ''), { method: 'POST' });
+        const resp = await fetch('/api/experience/refresh?league=' + encodeURIComponent(state.league || ''), { method: 'POST', headers: { 'Content-Type': 'application/json' } });
         const data = await resp.json();
         if (!resp.ok || !data.ok) throw new Error(data.error || ('HTTP ' + resp.status));
         state.expData = data.experience;
@@ -1870,7 +1859,7 @@
       expDistillBtn.textContent = '提煉中…';
       setExpStatus('正在整理本地實戰賣貨經驗…', false);
       try {
-        const resp = await fetch('/api/experience/distill?league=' + encodeURIComponent(state.league || ''), { method: 'POST' });
+        const resp = await fetch('/api/experience/distill?league=' + encodeURIComponent(state.league || ''), { method: 'POST', headers: { 'Content-Type': 'application/json' } });
         const data = await resp.json();
         if (!resp.ok || !data.ok) throw new Error(data.error || ('HTTP ' + resp.status));
         state.expData = data.experience;
@@ -1888,7 +1877,7 @@
     expClearBtn?.addEventListener('click', async () => {
       if (!window.confirm('確定要清空「' + (state.league || '') + '」賽季的所有市場經驗與實戰回饋紀錄嗎？')) return;
       try {
-        const resp = await fetch('/api/experience?league=' + encodeURIComponent(state.league || ''), { method: 'DELETE' });
+        const resp = await fetch('/api/experience?league=' + encodeURIComponent(state.league || ''), { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
         const data = await resp.json();
         if (!resp.ok || !data.ok) throw new Error(data.error || ('HTTP ' + resp.status));
         state.expData = data.experience;

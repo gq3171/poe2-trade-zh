@@ -69,6 +69,7 @@ func TestExperienceEndpoints(t *testing.T) {
 
 	// 5. DELETE /api/experience/lesson
 	delReq, _ := http.NewRequest(http.MethodDelete, srv.URL()+"/api/experience/lesson?league=Conquerors+of+Wraeclast&id="+addOut.Lesson.ID, nil)
+	delReq.Header.Set("Content-Type", "application/json")
 	resp, err = http.DefaultClient.Do(delReq)
 	if err != nil || resp.StatusCode != 200 {
 		t.Fatalf("DELETE /api/experience/lesson failed: %v", err)
@@ -77,6 +78,7 @@ func TestExperienceEndpoints(t *testing.T) {
 
 	// 6. DELETE /api/experience (clear)
 	clrReq, _ := http.NewRequest(http.MethodDelete, srv.URL()+"/api/experience?league=Conquerors+of+Wraeclast", nil)
+	clrReq.Header.Set("Content-Type", "application/json")
 	resp, err = http.DefaultClient.Do(clrReq)
 	if err != nil || resp.StatusCode != 200 {
 		t.Fatalf("DELETE /api/experience failed: %v", err)

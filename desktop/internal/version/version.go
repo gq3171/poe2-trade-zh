@@ -2,4 +2,4 @@ package version
 
 // AppVersion is the single source of truth for the desktop app version.
 // Served to the overlay via /api/status and /api/config.
-const AppVersion = "2.8.0"
+const AppVersion = "2.8.1"

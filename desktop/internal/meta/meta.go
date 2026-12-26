@@ -415,12 +415,7 @@ func (r *Researcher) ResearchMetaSpike(ctx context.Context, req Request) (*Resul
 		}
 	}
 	if anyOK {
-		r.mu.Lock()
-		if r.resultCache == nil {
-			r.resultCache = map[string]resultCacheEntry{}
-		}
-		r.resultCache[cacheKey] = resultCacheEntry{fetchedAt: time.Now(), result: res}
-		r.mu.Unlock()
+		r.storeResultCache(cacheKey, res)
 	}
 
 	return res, nil
@@ -453,4 +448,37 @@ func dedupeEvidence(in []Evidence, limit int) []Evidence {
 		}
 	}
 	return out
+}
+
+const maxResultCacheEntries = 200
+
+func (r *Researcher) storeResultCache(key string, res *Result) {
+	now := time.Now()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.resultCache == nil {
+		r.resultCache = map[string]resultCacheEntry{}
+	}
+	// Evict expired entries first.
+	for k, v := range r.resultCache {
+		if now.Sub(v.fetchedAt) >= ResultCacheTTL {
+			delete(r.resultCache, k)
+		}
+	}
+	r.resultCache[key] = resultCacheEntry{fetchedAt: now, result: res}
+	// Cap total entries by evicting oldest.
+	for len(r.resultCache) > maxResultCacheEntries {
+		var oldestKey string
+		var oldestTime time.Time
+		for k, v := range r.resultCache {
+			if oldestKey == "" || v.fetchedAt.Before(oldestTime) {
+				oldestKey = k
+				oldestTime = v.fetchedAt
+			}
+		}
+		if oldestKey == "" {
+			break
+		}
+		delete(r.resultCache, oldestKey)
+	}
 }

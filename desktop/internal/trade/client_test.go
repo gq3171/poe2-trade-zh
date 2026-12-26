@@ -86,6 +86,9 @@ func TestLiveTrade2API(t *testing.T) {
 	if leaguesResp.CloudflareRequired {
 		t.Skipf("skipping live trade2 test (Cloudflare challenge returned as expected): status=%d", leaguesResp.Status)
 	}
+	if leaguesResp.Status == http.StatusTooManyRequests {
+		t.Skipf("skipping live trade2 test (HTTP 429 rate limited)")
+	}
 	if leaguesResp.Status != http.StatusOK {
 		t.Fatalf("expected 200 from /api/trade2/data/leagues, got %d: %s", leaguesResp.Status, string(leaguesResp.Body))
 	}
@@ -108,6 +111,9 @@ func TestLiveTrade2API(t *testing.T) {
 	}
 	if searchResp.CloudflareRequired {
 		t.Skipf("live search hit Cloudflare challenge (handled by UI)")
+	}
+	if searchResp.Status == http.StatusTooManyRequests {
+		t.Skipf("live search hit HTTP 429 rate limit")
 	}
 	if searchResp.Status != http.StatusOK {
 		t.Fatalf("expected 200 from live search, got %d: %s", searchResp.Status, string(searchResp.Body))
