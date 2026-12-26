@@ -1,12 +1,10 @@
 import json, threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-import os
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
-DESKTOP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ASSETS = Path(DESKTOP, "web/assets")
-OUT = Path(DESKTOP, "overlay_v24_tiers.png")
+ASSETS = Path("/workspace/poe2_price_checker_desktop/web/assets")
+OUT = Path("/workspace/poe2_price_checker_desktop/overlay_v24_tiers.png")
 
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):

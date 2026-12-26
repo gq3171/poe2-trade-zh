@@ -59,6 +59,12 @@
     aiError: null,
     settingsOpen: false,
     reqSeq: 0,
+    fbVerdict: '',
+    fbActualPrice: '',
+    fbSaving: false,
+    fbSavedMsg: '',
+    expData: null,
+    expTrend: '',
   };
 
   function h(tag, attrs, ...children) {
@@ -208,6 +214,7 @@
     opts = opts || {};
     state.settingsOpen = true;
     syncSettingsForm();
+    loadExperience();
     const drawer = document.getElementById('settings-drawer');
     const bd = document.getElementById('settings-backdrop');
     const hint = document.getElementById('settings-ai-hint');
@@ -404,11 +411,13 @@
     const trace = steps.length ? h('details', { class: 'agent-trace' },
       h('summary', {}, '🔎 Agent 查價軌跡（共 ' + steps.length + ' 輪檢索）'),
       h('div', { class: 'agent-steps' },
-        steps.map((st) => h('div', { class: 'agent-step' },
+        steps.map((st) => h('div', { class: 'agent-step' + (st.kind === 'compare_tiers' ? ' compare-step' : '') },
           h('div', { class: 'agent-step-main' },
             h('span', { class: 'agent-round' }, '第 ' + st.round + ' 輪'),
+            st.kind === 'compare_tiers' ? h('span', { class: 'agent-kind-compare' }, '🔍 逆向歸因') : null,
             h('span', { class: 'agent-strategy' }, st.strategy || '自主市集檢索'),
           ),
+          st.diffSummary ? h('div', { class: 'agent-diff-summary' }, st.diffSummary) : null,
           h('div', { class: 'agent-step-meta' },
             h('span', {}, '共 ' + (st.total || 0) + ' 筆'),
             st.median ? h('span', {}, '中位 ' + fmtNum(st.median) + (st.currency ? ' ' + st.currency : '')) : null,
@@ -439,8 +448,10 @@
         priceTierCard('🎯 偏高試探', adv.highBall || '—', false),
       ),
       adv.vendorTrash ? h('div', { class: 'vendor-trash-banner' }, '🗑️ 建議直接丟商店／分解（不值得佔倉庫掛市集）') : null,
+      adv.buyerDriver ? h('div', { class: 'ai-driver' }, '💡 買家溢價關鍵：' + adv.buyerDriver) : null,
       adv.priceFixerWarning ? h('div', { class: 'ai-warn' }, '⚠️ ' + adv.priceFixerWarning) : null,
       adv.summary ? h('div', { class: 'ai-summary' }, adv.summary) : null,
+      renderFeedbackBar(adv),
       trace,
     );
   }
@@ -1187,6 +1198,10 @@
       }
       state.aiBusy = false;
       state.aiAdvice = data.advice;
+      state.fbVerdict = '';
+      state.fbActualPrice = '';
+      state.fbSaving = false;
+      state.fbSavedMsg = '';
       state.aiAutoSelected = applySelectedMods(data.advice);
       render();
     } catch (err) {
@@ -1213,6 +1228,7 @@
 
   function selectModsPayload(item) {
     return {
+      league: state.league,
       item: {
         rawText: item.rawText || '',
         name: item.twName || item.name || '',
@@ -1390,6 +1406,194 @@
     if (ok && state.item) doSearch();
   };
 
+
+  function extractPriceRange(adv) {
+    const rec = String((adv && adv.recommended) || '').trim();
+    const qs = String((adv && adv.quickSell) || '').trim();
+    const hb = String((adv && adv.highBall) || '').trim();
+    let cur = '';
+    for (const s of [rec, qs, hb]) {
+      if (s.includes('神聖石')) { cur = '神聖石'; break; }
+      if (s.includes('崇高石')) { cur = '崇高石'; break; }
+      if (s.includes('混沌石')) { cur = '混沌石'; break; }
+    }
+    return { aiMin: qs || rec, aiMax: hb || rec, aiCurrency: cur };
+  }
+
+  async function submitFeedback(verdict, actualPriceOverride) {
+    if (state.fbSaving || !state.item || !state.aiAdvice) return;
+    state.fbVerdict = verdict || state.fbVerdict || 'accurate';
+    const actualPrice = actualPriceOverride != null ? String(actualPriceOverride).trim() : String(state.fbActualPrice || '').trim();
+    state.fbActualPrice = actualPrice;
+    state.fbSaving = true;
+    render();
+    try {
+      const it = state.item;
+      const pr = extractPriceRange(state.aiAdvice);
+      const keyMods = (it.mods || []).filter((m) => m.checked).slice(0, 5).map((m) => m.twText || m.text || '');
+      const resp = await fetch('/api/experience/feedback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          league: state.league,
+          itemClass: it.itemClass || '',
+          baseType: it.twBaseType || it.baseType || '',
+          rarity: it.rarity || '',
+          ilvl: it.ilvl || 0,
+          keyMods,
+          aiMin: pr.aiMin,
+          aiMax: pr.aiMax,
+          aiCurrency: pr.aiCurrency,
+          verdict: state.fbVerdict,
+          actualPrice,
+        }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+      state.fbSavedMsg = data.autoDistilling
+        ? '✅ 已記錄並自動提煉賣貨經驗，Agent 下次估價會參考'
+        : '✅ 已記錄，Agent 下次估價會參考';
+      if (data.experience) state.expData = data.experience;
+    } catch (err) {
+      state.fbSavedMsg = '⚠️ 記錄失敗：' + (err.message || String(err));
+    } finally {
+      state.fbSaving = false;
+      render();
+    }
+  }
+
+  function renderFeedbackBar(adv) {
+    if (!adv || !state.item) return null;
+    const verdictBtn = (v, label) => h('button', {
+      type: 'button',
+      class: 'fb-btn' + (state.fbVerdict === v ? ' active' : ''),
+      disabled: state.fbSaving,
+      onclick: () => submitFeedback(v),
+    }, label);
+
+    return h('div', { class: 'ai-feedback-wrap' },
+      h('div', { class: 'ai-feedback-bar' },
+        verdictBtn('accurate', '👍 估得準'),
+        verdictBtn('too_low', '📈 估低了'),
+        verdictBtn('too_high', '📉 估高了'),
+        h('input', {
+          type: 'text',
+          class: 'fb-input',
+          placeholder: '實賣價：如 2.5 神聖石',
+          value: state.fbActualPrice || '',
+          oninput: (e) => { state.fbActualPrice = e.target.value; },
+          onkeydown: (e) => { if (e.key === 'Enter') submitFeedback(state.fbVerdict || 'accurate', e.target.value); },
+        }),
+        h('button', {
+          type: 'button',
+          class: 'fb-btn fb-save',
+          disabled: state.fbSaving,
+          onclick: () => submitFeedback(state.fbVerdict || 'accurate'),
+        }, state.fbSaving ? '…' : '儲存'),
+      ),
+      state.fbSavedMsg ? h('div', { class: 'fb-saved-msg' }, state.fbSavedMsg) : null,
+    );
+  }
+
+  function setExpStatus(text, isErr) {
+    const el = document.getElementById('exp-status');
+    if (!el) return;
+    if (!text) {
+      el.style.display = 'none';
+      el.textContent = '';
+      return;
+    }
+    el.style.display = 'block';
+    el.className = 'settings-status ' + (isErr ? 'err' : 'ok');
+    el.textContent = text;
+  }
+
+  function fmtTimeShort(iso) {
+    if (!iso || String(iso).startsWith('0001-')) return '尚未刷新';
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return '尚未刷新';
+    return d.toLocaleString('zh-TW', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+  }
+
+  function renderExperiencePanel() {
+    const badge = document.getElementById('exp-league-badge');
+    const meta = document.getElementById('exp-meta');
+    const trendEl = document.getElementById('exp-trend');
+    const listEl = document.getElementById('exp-lessons-list');
+    if (!meta || !listEl) return;
+
+    const exp = state.expData;
+    if (badge) badge.textContent = state.league || '';
+    if (!exp) {
+      meta.textContent = '尚無本賽季經驗紀錄。';
+      listEl.innerHTML = '';
+      return;
+    }
+    const fbCount = Array.isArray(exp.feedbackLog) ? exp.feedbackLog.length : 0;
+    const pending = exp.pendingFeedbackCount || 0;
+    meta.textContent = '上次市場刷新：' + fmtTimeShort(exp.lastMarketRefresh) + ' · 實戰回饋 ' + fbCount + ' 筆' + (pending > 0 ? '（待提煉 ' + pending + '）' : '');
+
+    if (trendEl) {
+      if (state.expTrend) {
+        trendEl.style.display = 'block';
+        trendEl.textContent = '💱 ' + state.expTrend;
+      } else {
+        trendEl.style.display = 'none';
+      }
+    }
+
+    const lessons = Array.isArray(exp.marketLessons) ? exp.marketLessons : [];
+    listEl.innerHTML = '';
+    if (!lessons.length) {
+      listEl.appendChild(h('div', { class: 'field-note' }, '尚未累積經驗條目，可點擊上方「刷新賽季市場經驗」或在估價後記錄實戰回饋。'));
+      return;
+    }
+    const srcTag = (src) => {
+      if (src === 'manual') return { text: '自訂', cls: 'exp-tag manual' };
+      if (src === 'user_feedback') return { text: '實戰', cls: 'exp-tag feedback' };
+      return { text: '市場', cls: 'exp-tag market' };
+    };
+    for (const l of lessons) {
+      const tag = srcTag(l.source);
+      listEl.appendChild(h('div', { class: 'exp-lesson-item' },
+        h('span', { class: tag.cls }, tag.text),
+        h('span', { class: 'exp-lesson-text' }, l.text || ''),
+        h('button', {
+          type: 'button',
+          class: 'exp-del-btn',
+          title: '刪除此條經驗',
+          onclick: () => deleteExperienceLesson(l.id),
+        }, '✕'),
+      ));
+    }
+  }
+
+  async function loadExperience() {
+    try {
+      const resp = await fetch('/api/experience?league=' + encodeURIComponent(state.league || ''), { cache: 'no-store' });
+      const data = await resp.json();
+      if (data && data.ok) {
+        state.expData = data.experience;
+        state.expTrend = data.currencyTrend || '';
+        renderExperiencePanel();
+      }
+    } catch (_) { /* ignore */ }
+  }
+
+  async function deleteExperienceLesson(id) {
+    if (!id) return;
+    try {
+      const resp = await fetch('/api/experience/lesson?league=' + encodeURIComponent(state.league || '') + '&id=' + encodeURIComponent(id), { method: 'DELETE' });
+      const data = await resp.json();
+      if (data && data.ok) {
+        state.expData = data.experience;
+        renderExperiencePanel();
+      }
+    } catch (err) {
+      setExpStatus('刪除失敗：' + err.message, true);
+    }
+  }
+
   function bindChromeEvents() {
     document.getElementById('btn-close')?.addEventListener('click', hideOverlay);
     document.getElementById('btn-verify')?.addEventListener('click', openVerifyWindow);
@@ -1545,6 +1749,97 @@
         setSettingsStatus('儲存失敗：' + err.message, true);
       } finally {
         saveBtn.disabled = false;
+      }
+    });
+
+
+    // Settings: Experience panel actions
+    const expRefreshBtn = document.getElementById('btn-exp-refresh');
+    expRefreshBtn?.addEventListener('click', async () => {
+      expRefreshBtn.disabled = true;
+      expRefreshBtn.textContent = '刷新中…';
+      setExpStatus('正在採樣本賽季即時匯率與近期高價掛單…', false);
+      try {
+        const resp = await fetch('/api/experience/refresh?league=' + encodeURIComponent(state.league || ''), { method: 'POST' });
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+        state.expData = data.experience;
+        state.expTrend = data.currencyTrend || '';
+        renderExperiencePanel();
+        setExpStatus('✅ 已更新本賽季市場經驗', false);
+      } catch (err) {
+        setExpStatus('刷新失敗：' + err.message, true);
+      } finally {
+        expRefreshBtn.disabled = false;
+        expRefreshBtn.textContent = '🔄 刷新賽季市場經驗';
+      }
+    });
+
+    const expDistillBtn = document.getElementById('btn-exp-distill');
+    expDistillBtn?.addEventListener('click', async () => {
+      expDistillBtn.disabled = true;
+      expDistillBtn.textContent = '提煉中…';
+      setExpStatus('正在整理本地實戰賣貨經驗…', false);
+      try {
+        const resp = await fetch('/api/experience/distill?league=' + encodeURIComponent(state.league || ''), { method: 'POST' });
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+        state.expData = data.experience;
+        renderExperiencePanel();
+        setExpStatus('✅ 已提煉最新實戰賣貨經驗', false);
+      } catch (err) {
+        setExpStatus('提煉失敗：' + err.message, true);
+      } finally {
+        expDistillBtn.disabled = false;
+        expDistillBtn.textContent = '🧠 立即提煉賣貨經驗';
+      }
+    });
+
+    const expClearBtn = document.getElementById('btn-exp-clear');
+    expClearBtn?.addEventListener('click', async () => {
+      if (!window.confirm('確定要清空「' + (state.league || '') + '」賽季的所有市場經驗與實戰回饋紀錄嗎？')) return;
+      try {
+        const resp = await fetch('/api/experience?league=' + encodeURIComponent(state.league || ''), { method: 'DELETE' });
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+        state.expData = data.experience;
+        state.expTrend = '';
+        renderExperiencePanel();
+        setExpStatus('✅ 已清空本賽季經驗', false);
+      } catch (err) {
+        setExpStatus('清空失敗：' + err.message, true);
+      }
+    });
+
+    const expAddBtn = document.getElementById('btn-exp-add');
+    const expManualInput = document.getElementById('exp-manual-input');
+    const submitManualLesson = async () => {
+      const text = expManualInput ? expManualInput.value.trim() : '';
+      if (!text) return;
+      if (expAddBtn) expAddBtn.disabled = true;
+      try {
+        const resp = await fetch('/api/experience/lesson', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ league: state.league, text, category: '自訂規則' }),
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+        if (expManualInput) expManualInput.value = '';
+        state.expData = data.experience;
+        renderExperiencePanel();
+        setExpStatus('✅ 已新增自訂經驗規則', false);
+      } catch (err) {
+        setExpStatus('新增失敗：' + err.message, true);
+      } finally {
+        if (expAddBtn) expAddBtn.disabled = false;
+      }
+    };
+    expAddBtn?.addEventListener('click', submitManualLesson);
+    expManualInput?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        submitManualLesson();
       }
     });
 

@@ -3,12 +3,10 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from playwright.sync_api import sync_playwright
-import os
-DESKTOP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-ASSETS = Path(DESKTOP, "web/assets")
-OUT_ITEM = Path(DESKTOP, "overlay_v2_item_ai.png")
-OUT_SETTINGS = Path(DESKTOP, "overlay_v2_settings.png")
+ASSETS = Path("/workspace/poe2_price_checker_desktop/web/assets")
+OUT_ITEM = Path("/workspace/poe2_price_checker_desktop/overlay_v2_item_ai.png")
+OUT_SETTINGS = Path("/workspace/poe2_price_checker_desktop/overlay_v2_settings.png")
 
 now = datetime.now(timezone.utc)
 mock_listings = [

@@ -105,13 +105,33 @@
           </div>
           <div id="settings-status" class="settings-status" style="display:none;"></div>
         </section>
+
+        <section class="settings-section" id="settings-exp-section">
+          <div class="section-label-row">
+            <span class="section-label">📚 市場經驗（本賽季記憶）</span>
+            <span id="exp-league-badge" class="field-note"></span>
+          </div>
+          <div id="exp-meta" class="field-note">讀取中…</div>
+          <div id="exp-trend" class="exp-trend" style="display:none;"></div>
+          <div class="exp-actions">
+            <button id="btn-exp-refresh" class="btn tiny-btn" type="button">🔄 刷新賽季市場經驗</button>
+            <button id="btn-exp-distill" class="btn tiny-btn" type="button">🧠 立即提煉賣貨經驗</button>
+            <button id="btn-exp-clear" class="btn tiny-btn danger-btn" type="button">🗑️ 清空經驗</button>
+          </div>
+          <div class="exp-add-row">
+            <input id="exp-manual-input" type="text" class="input-ctrl" placeholder="自訂規則，例：本週雷霆大跳熱門，高物等高暴擊戰杖溢價高" autocomplete="off" />
+            <button id="btn-exp-add" class="btn tiny-btn" type="button">＋ 新增</button>
+          </div>
+          <div id="exp-status" class="settings-status" style="display:none;"></div>
+          <div id="exp-lessons-list" class="exp-lessons-list"></div>
+        </section>
       </div>
     </aside>
 
     <div class="footer">
       <span id="footer-hint">按 Esc 返回遊戲 · 拖曳頂欄移動</span>
       <span id="footer-hotkey" class="footer-hk">熱鍵 Ctrl+3</span>
-      <span id="footer-mode">v2.6.2</span>
+      <span id="footer-mode">v2.7.0</span>
     </div>
   </div>
 

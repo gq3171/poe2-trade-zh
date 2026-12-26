@@ -1,13 +1,11 @@
 
 import asyncio, subprocess, time
 from playwright.async_api import async_playwright
-import os
-DESKTOP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 async def main():
     bin_path = "/tmp/poe2_price_checker_linux_test"
-    subprocess.run(["go", "build", "-o", bin_path, "./cmd/poe2-price-checker"], cwd=DESKTOP, check=True)
-    srv = subprocess.Popen([bin_path, "--server-only", "127.0.0.1:0"], cwd=DESKTOP, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    subprocess.run(["go", "build", "-o", bin_path, "./cmd/poe2-price-checker"], cwd="/workspace/poe2_price_checker_desktop", check=True)
+    srv = subprocess.Popen([bin_path, "--server-only", "127.0.0.1:0"], cwd="/workspace/poe2_price_checker_desktop", stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         ready = None
         for _ in range(120):
@@ -43,7 +41,7 @@ async def main():
             await page.mouse.down()
             await page.wait_for_timeout(200)
             await page.mouse.up()
-            await page.screenshot(path=os.path.join(DESKTOP, "overlay_welcome_v1.0.2.png"))
+            await page.screenshot(path="/workspace/poe2_price_checker_desktop/overlay_welcome_v1.0.2.png")
             await browser.close()
         print("WINDOW_REQUESTS", hits)
         print("CONSOLE_ERRORS", errors)

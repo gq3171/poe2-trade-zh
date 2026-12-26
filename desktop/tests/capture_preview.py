@@ -3,20 +3,17 @@ import subprocess
 import time
 from pathlib import Path
 from playwright.async_api import async_playwright
-import os
-DESKTOP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
 
 async def main():
     bin_path = "/tmp/poe2_price_checker_linux_test"
     subprocess.run(
         ["go", "build", "-o", bin_path, "./cmd/poe2-price-checker"],
-        cwd=DESKTOP,
+        cwd="/workspace/poe2_price_checker_desktop",
         check=True,
     )
     srv_proc = subprocess.Popen(
         [bin_path, "--server-only", "127.0.0.1:0"],
-        cwd=DESKTOP,
+        cwd="/workspace/poe2_price_checker_desktop",
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -29,7 +26,7 @@ async def main():
                 ready_url = line.strip().split(" ", 1)[1]
                 break
             time.sleep(0.05)
-        item_text = Path(FIXTURES, "tw_vertex.txt").read_text(encoding="utf-8")
+        item_text = Path("/workspace/poe2_trade_cn_ext/fixtures/tw_vertex.txt").read_text(encoding="utf-8")
 
         async with async_playwright() as p:
             browser = await p.chromium.launch(executable_path="/usr/bin/google-chrome", headless=True)
@@ -48,7 +45,7 @@ async def main():
 
             body_text = await page.locator("#main-body").inner_text()
             listing_count = await page.locator(".listing-row").count()
-            await page.screenshot(path=os.path.join(DESKTOP, "overlay_preview.png"))
+            await page.screenshot(path="/workspace/poe2_price_checker_desktop/overlay_preview.png")
             await browser.close()
 
             print("REQS:", reqs)

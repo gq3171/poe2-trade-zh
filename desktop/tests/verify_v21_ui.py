@@ -3,11 +3,9 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from playwright.sync_api import sync_playwright
-import os
-DESKTOP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-ASSETS = Path(DESKTOP, "web/assets")
-OUT = Path(DESKTOP, "overlay_v21_agent.png")
+ASSETS = Path("/workspace/poe2_price_checker_desktop/web/assets")
+OUT = Path("/workspace/poe2_price_checker_desktop/overlay_v21_agent.png")
 
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):

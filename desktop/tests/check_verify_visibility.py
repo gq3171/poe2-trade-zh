@@ -1,11 +1,9 @@
 import asyncio, subprocess, time
 from playwright.async_api import async_playwright
-import os
-DESKTOP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 async def main():
     bin_path = "/tmp/poe2_v106"
-    subprocess.run(["go", "build", "-o", bin_path, "./cmd/poe2-price-checker"], cwd=DESKTOP, check=True)
+    subprocess.run(["go", "build", "-o", bin_path, "./cmd/poe2-price-checker"], cwd="/workspace/poe2_price_checker_desktop", check=True)
     srv = subprocess.Popen([bin_path, "--server-only", "127.0.0.1:0"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         ready = None

@@ -1,14 +1,11 @@
 import asyncio, subprocess, time
 from pathlib import Path
 from playwright.async_api import async_playwright
-import os
-DESKTOP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
 
 async def main():
     bin_path = "/tmp/poe2_price_checker_linux_v103"
-    subprocess.run(["go", "build", "-o", bin_path, "./cmd/poe2-price-checker"], cwd=DESKTOP, check=True)
-    srv = subprocess.Popen([bin_path, "--server-only", "127.0.0.1:0"], cwd=DESKTOP, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    subprocess.run(["go", "build", "-o", bin_path, "./cmd/poe2-price-checker"], cwd="/workspace/poe2_price_checker_desktop", check=True)
+    srv = subprocess.Popen([bin_path, "--server-only", "127.0.0.1:0"], cwd="/workspace/poe2_price_checker_desktop", stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         ready = None
         for _ in range(120):
@@ -20,8 +17,8 @@ async def main():
         if not ready:
             raise RuntimeError(srv.stderr.read())
 
-        item1 = Path(FIXTURES, "tw_vertex.txt").read_text(encoding="utf-8")
-        item2 = Path(FIXTURES, "tw_mjolner.txt").read_text(encoding="utf-8")
+        item1 = Path("/workspace/poe2_trade_cn_ext/fixtures/tw_vertex.txt").read_text(encoding="utf-8")
+        item2 = Path("/workspace/poe2_trade_cn_ext/fixtures/tw_mjolner.txt").read_text(encoding="utf-8")
 
         async with async_playwright() as p:
             browser = await p.chromium.launch(executable_path="/usr/bin/google-chrome", headless=True)

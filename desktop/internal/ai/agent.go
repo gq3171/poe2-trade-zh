@@ -30,7 +30,9 @@ type MarketSearcher interface {
 // SearchStep is one autonomous market query recorded for the UI trace.
 type SearchStep struct {
 	Round               int              `json:"round"`
+	Kind                string           `json:"kind,omitempty"`
 	Strategy            string           `json:"strategy"`
+	DiffSummary         string           `json:"diffSummary,omitempty"`
 	Total               int              `json:"total"`
 	Lowest              float64          `json:"lowest,omitempty"`
 	P10                 float64          `json:"p10,omitempty"`
@@ -107,6 +109,13 @@ type agentAction struct {
 	PseudoStats       []pseudoStatPick `json:"pseudoStats"`
 	Collapse          *bool            `json:"collapse"`
 	Indexed           string           `json:"indexed"`
+	Category          string           `json:"category"`
+	BaseType          string           `json:"baseType"`
+	Rarity            string           `json:"rarity"`
+	LowMaxPrice       *float64         `json:"lowMaxPrice"`
+	HighMinPrice      *float64         `json:"highMinPrice"`
+	PriceCurrency     string           `json:"priceCurrency"`
+	BuyerDriver       string           `json:"buyerDriver"`
 	QuickSell         string           `json:"quickSell"`
 	Recommended       string          `json:"recommended"`
 	HighBall          string          `json:"highBall"`
@@ -758,7 +767,10 @@ func agentSystemPrompt() string {
 	return strings.Join([]string{
 		"你是《流亡黯道 2》(Path of Exile 2) 國際服 1.0 的自主估價 Agent。你必須根據真實市集掛單報價，禁止憑空捏造價格。",
 		"詞綴階級：在 PoE2 中 T1 是最高／最好的階級（數字越小越好）。T1–T2 是高價值頂階，T5 以上是低階填充。估價與 vendorTrash 判斷要考慮詞綴階級，以及稀有裝備的空前綴／空後綴工藝空間，並在繁體中文理由中簡短點出關鍵階級。",
-		"每一輪你只能輸出一個純 JSON 物件，action 只能是 search_market 或 final_verdict。",
+		"每一輪你只能輸出一個純 JSON 物件，action 只能是 search_market、compare_tiers 或 final_verdict。",
+		"compare_tiers（高低價逆向歸因工具）：可傳入 strategy、category 或 baseType（可選 includeBaseType、rarity、minIlvl、minSockets、corrupted、lowMaxPrice、highMinPrice、priceCurrency、indexed）。它會同時拉取近期（3天內，自動折疊賣家）高價檔與低價檔掛單，並計算詞綴出現率差集，幫你逆向分析買家目前到底在為哪些詞綴組合付溢價。",
+		"何時使用 compare_tiers：當初始查價或 search_market 出現價格跨度極大（例如 P75 > 3 倍 P25）、精準搜尋 0 筆、或遇到高潛力稀有裝／底材／傳奇但不確定當下熱門溢價點時，呼叫 compare_tiers 做逆向歸因。遇到明顯垃圾裝或低價過渡裝時禁止呼叫 compare_tiers，以保持查價速度。",
+		"凡是透過 compare_tiers 或逆向對照看出明確溢價因子時，final_verdict 請額外輸出 buyerDriver（一句簡潔繁體中文「買家溢價關鍵」，例如「高價檔 80% 同時具備 +4 攻擊技能與 35% 移速」），並在 summary 中呼應。",
 		"search_market 必須包含 strategy、mods（使用詞綴 index）、includeBaseType、useCategory、status、corrupted，以及可選的 minTotalDps、minPdps、minEdps、minArmour、minEvasion、minEs、minIlvl、minSockets。",
 		"符文插槽：在 PoE2 中，額外符文插槽會明顯提高價值，尤其是瓦爾汙染多出的 1 孔，例如 3 孔胸甲或雙手武器，以及 2 孔頭盔、手套、靴子。當插槽數會實質影響價格時，search_market 應加上 minSockets。",
 		"mods.index 必須是裝備詞綴清單中的編號，禁止自行編造 statId。",
@@ -839,6 +851,10 @@ func itemContextPrompt(req EvaluateRequest, rate string) string {
 	}
 	if extra := itemExtraContextLines(req.Item); extra != "" {
 		b.WriteString(extra)
+	}
+	if expCtx := strings.TrimSpace(req.ExperienceContext); expCtx != "" {
+		b.WriteString(expCtx)
+		b.WriteString("\n")
 	}
 	b.WriteString("詞綴（index 從 0 開始）：\n")
 	for i, mod := range req.Item.Mods {
@@ -1027,7 +1043,7 @@ func (c *Client) EvaluateAgent(ctx context.Context, s Settings, req EvaluateRequ
 				progressiveFallbackSearch(ctx, req, &totalComps, &searches, doSearch)
 				continue
 			}
-			messages = append(messages, chatMessage{Role: "user", Content: "上一則不是合法 JSON。請只輸出 action 為 search_market 或 final_verdict 的純 JSON。"})
+			messages = append(messages, chatMessage{Role: "user", Content: "上一則不是合法 JSON。請只輸出 action 為 search_market、compare_tiers 或 final_verdict 的純 JSON。"})
 			continue
 		}
 		c.logf("agent turn=%d ok=true action=%s", turn, act.Action)
@@ -1038,6 +1054,31 @@ func (c *Client) EvaluateAgent(ctx context.Context, s Settings, req EvaluateRequ
 				continue
 			}
 			doSearch(act)
+			continue
+		}
+
+		if act.Action == "compare_tiers" {
+			if searches >= MaxSearchRounds {
+				messages = append(messages, chatMessage{Role: "user", Content: "已達 4 輪檢索上限。請根據已取得的真實市集結果輸出 final_verdict。若沒有任何可比掛單，不要編造價格。"})
+				continue
+			}
+			if searches > 0 && RoundDelay > 0 {
+				timer := time.NewTimer(RoundDelay)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					break
+				case <-timer.C:
+				}
+			}
+			searches++
+			step, fb := c.runCompareTiers(ctx, searcher, req.League, req, act, searches)
+			c.logf("agent compare_tiers round=%d total=%d err=%s", step.Round, step.Total, step.Error)
+			steps = append(steps, step)
+			if step.Total > 0 {
+				totalComps += step.Total
+			}
+			messages = append(messages, chatMessage{Role: "user", Content: fb})
 			continue
 		}
 
@@ -1054,6 +1095,7 @@ func (c *Client) EvaluateAgent(ctx context.Context, s Settings, req EvaluateRequ
 			PriceFixerWarning: act.PriceFixerWarning,
 			Summary:           act.Summary,
 			VendorTrash:       act.VendorTrash,
+			BuyerDriver:       act.BuyerDriver,
 		}
 		verdictKeys = act.KeyMods
 		break

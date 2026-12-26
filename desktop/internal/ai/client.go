@@ -44,10 +44,11 @@ type TestResult struct {
 
 // EvaluateRequest is the payload sent by the frontend to /api/ai/evaluate.
 type EvaluateRequest struct {
-	Item     ItemPayload      `json:"item"`
-	League   string           `json:"league"`
-	Stats    StatsPayload     `json:"stats"`
-	Listings []ListingPayload `json:"listings"`
+	Item              ItemPayload      `json:"item"`
+	League            string           `json:"league"`
+	Stats             StatsPayload     `json:"stats"`
+	Listings          []ListingPayload `json:"listings"`
+	ExperienceContext string           `json:"experienceContext,omitempty"`
 }
 
 type ItemMetrics struct {
@@ -219,6 +220,7 @@ type Advice struct {
 	SelectedMods      []SelectedMod `json:"selectedMods,omitempty"`
 	KeyMods           []SelectedMod `json:"-"`
 	VendorTrash       bool          `json:"vendorTrash,omitempty"`
+	BuyerDriver       string        `json:"buyerDriver,omitempty"`
 }
 
 // SelectedMod is a key mod the agent judged as a value driver.
@@ -383,6 +385,23 @@ func (c *Client) doChat(ctx context.Context, s Settings, reqBody chatRequest) (s
 		modelUsed = s.Model
 	}
 	return parsed.Choices[0].Message.Content, modelUsed, latency, nil
+}
+
+// CompleteText runs a single system+user completion for auxiliary tasks such as experience distillation.
+func (c *Client) CompleteText(ctx context.Context, s Settings, systemPrompt, userPrompt string, maxTokens int) (string, error) {
+	if maxTokens <= 0 {
+		maxTokens = 900
+	}
+	content, _, _, err := c.doChat(ctx, s, chatRequest{
+		Model: s.Model,
+		Messages: []chatMessage{
+			{Role: "system", Content: systemPrompt},
+			{Role: "user", Content: userPrompt},
+		},
+		MaxTokens:   maxTokens,
+		Temperature: 0.25,
+	})
+	return content, err
 }
 
 // TestConnection verifies endpoint reachability, auth, and model availability.

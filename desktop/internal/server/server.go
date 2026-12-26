@@ -12,6 +12,7 @@ import (
 
 	"poe2-price-checker/internal/ai"
 	"poe2-price-checker/internal/config"
+	"poe2-price-checker/internal/experience"
 	"poe2-price-checker/internal/trade"
 	"poe2-price-checker/web"
 )
@@ -20,6 +21,7 @@ import (
 type Server struct {
 	Client   *trade.Client
 	AIClient *ai.Client
+	ExpStore *experience.Store
 	ln       net.Listener
 	srv      *http.Server
 	addr     string
@@ -49,6 +51,7 @@ func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
 	s := &Server{
 		Client:   client,
 		AIClient: ai.NewClient(),
+		ExpStore: experience.NewStore(config.Dir()),
 		ln:       ln,
 		addr:     ln.Addr().String(),
 	}
@@ -63,6 +66,11 @@ func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
 	mux.HandleFunc("/api/ai/test", s.handleAITest)
 	mux.HandleFunc("/api/ai/evaluate", s.handleAIEvaluate)
 	mux.HandleFunc("/api/ai/select-mods", s.handleAISelectMods)
+	mux.HandleFunc("/api/experience", s.handleExperience)
+	mux.HandleFunc("/api/experience/refresh", s.handleExperienceRefresh)
+	mux.HandleFunc("/api/experience/feedback", s.handleExperienceFeedback)
+	mux.HandleFunc("/api/experience/distill", s.handleExperienceDistill)
+	mux.HandleFunc("/api/experience/lesson", s.handleExperienceLesson)
 	mux.HandleFunc("/api/trade2/", s.handleTradeProxy)
 	mux.Handle("/", http.FileServer(http.FS(web.Assets())))
 
@@ -352,6 +360,9 @@ func (s *Server) handleAISelectMods(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "尚未設定 AI"})
 		return
 	}
+	if strings.TrimSpace(req.ExperienceContext) == "" {
+		req.ExperienceContext = s.expStore().BuildPromptContext(req.League, req.Item.ItemClass, req.Item.BaseType)
+	}
 	res, err := s.AIClient.SelectMods(r.Context(), ai.FromConfig(cfg), req)
 	if err != nil {
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
@@ -383,6 +394,10 @@ func (s *Server) handleAIEvaluate(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if strings.TrimSpace(req.ExperienceContext) == "" {
+		req.ExperienceContext = s.expStore().BuildPromptContext(req.League, req.Item.ItemClass, req.Item.BaseType)
+	}
+	s.maybeAutoRefreshExperience(req.League)
 	adv, err := s.AIClient.EvaluateAgent(r.Context(), ai.FromConfig(cfg), req, s)
 	if err != nil {
 		w.WriteHeader(http.StatusBadGateway)
@@ -408,7 +423,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"mode":               mode,
 		"extensionConnected": mode == "extension",
 		"verifyReady":        s.Client.HasBridge(),
-		"version":            "2.6.2",
+		"version":            "2.7.0",
 		"hotkey":             cfg.Hotkey,
 		"opacity":            cfg.Opacity,
 		"aiConfigured":       cfg.IsAIConfigured(),

@@ -13,7 +13,9 @@ import (
 const SelectModsTimeout = 4500 * time.Millisecond
 
 type SelectModsRequest struct {
-	Item ItemPayload `json:"item"`
+	Item              ItemPayload `json:"item"`
+	League            string      `json:"league,omitempty"`
+	ExperienceContext string      `json:"experienceContext,omitempty"`
 }
 
 type SelectModsResult struct {
@@ -70,6 +72,11 @@ func selectModsUserPrompt(req SelectModsRequest) string {
 	}
 	if extra := itemExtraContextLines(it); extra != "" {
 		b.WriteString(extra)
+	}
+	if expCtx := strings.TrimSpace(req.ExperienceContext); expCtx != "" {
+		b.WriteString("\n")
+		b.WriteString(expCtx)
+		b.WriteString("\n")
 	}
 	b.WriteString("\n詞綴：\n")
 	for i, mod := range it.Mods {

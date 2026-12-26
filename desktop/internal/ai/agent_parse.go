@@ -257,6 +257,17 @@ func parseAgentAction(content string) (agentAction, bool) {
 		act.Collapse = &b
 	}
 	act.Indexed = asString(first(obj, "indexed"))
+	act.Category = asString(first(obj, "category"))
+	act.BaseType = asString(first(obj, "baseType", "base_type"))
+	act.Rarity = asString(first(obj, "rarity"))
+	act.PriceCurrency = asString(first(obj, "priceCurrency", "price_currency"))
+	if v, ok := mapGet(obj, "lowMaxPrice", "low_max_price"); ok {
+		act.LowMaxPrice = asFloatPtr(v)
+	}
+	if v, ok := mapGet(obj, "highMinPrice", "high_min_price"); ok {
+		act.HighMinPrice = asFloatPtr(v)
+	}
+	act.BuyerDriver = asString(first(obj, "buyerDriver", "buyer_driver"))
 	if rawPseudo, ok := mapGet(obj, "pseudoStats", "pseudo_stats"); ok {
 		if arr, ok := rawPseudo.([]any); ok {
 			for _, item := range arr {
@@ -343,6 +354,8 @@ func parseAgentAction(content string) (agentAction, bool) {
 	switch act.Action {
 	case "search_market", "search", "query", "market_search":
 		act.Action = "search_market"
+	case "compare_tiers", "compare", "tier_compare", "contrast":
+		act.Action = "compare_tiers"
 	case "final_verdict", "verdict", "final", "price":
 		act.Action = "final_verdict"
 	case "":
@@ -356,7 +369,7 @@ func parseAgentAction(content string) (agentAction, bool) {
 			act.Action = "final_verdict"
 		}
 	}
-	if act.Action != "search_market" && act.Action != "final_verdict" {
+	if act.Action != "search_market" && act.Action != "compare_tiers" && act.Action != "final_verdict" {
 		return act, false
 	}
 	return act, true
