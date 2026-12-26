@@ -572,6 +572,31 @@ func (a *desktopApp) handleCtrlDHotkey() {
 		}
 
 		beforeSeq := getClipboardSeq()
+		sentAlt, ctrlHeldAlt, dHeldAlt, errAlt := sendCtrlAltC(a.hotkeyVK, a.hotkeyScan)
+		debugLog("Ctrl+D sendCtrlAltC sent=%d ctrlHeld=%v dHeld=%v err=%v", sentAlt, ctrlHeldAlt, dHeldAlt, errAlt)
+		releaseLeftAltIfUp()
+		waitClipboardAlt := func(maxWait time.Duration) uint32 {
+			deadline := time.Now().Add(maxWait)
+			for time.Now().Before(deadline) {
+				time.Sleep(18 * time.Millisecond)
+				if cur := getClipboardSeq(); cur != beforeSeq {
+					return cur
+				}
+			}
+			return getClipboardSeq()
+		}
+		altSeq := waitClipboardAlt(320 * time.Millisecond)
+		altText := readClipboardText()
+		if altSeq != beforeSeq && looksLikePoE2ItemGo(altText) {
+			debugLog("capture=ctrl+alt+c clipboard seq %d->%d len=%d validItem=true", beforeSeq, altSeq, len(altText))
+			a.dispatch(func() {
+				a.loadItemInOverlay(altText, true)
+			})
+			return
+		}
+		debugLog("capture=ctrl+alt+c missed seq %d->%d validItem=%v, falling back to Ctrl+C", beforeSeq, altSeq, looksLikePoE2ItemGo(altText))
+		beforeSeq = getClipboardSeq()
+
 		sent1, ctrlHeld1, dHeld1, err1 := sendCtrlC(a.hotkeyVK, a.hotkeyScan)
 		debugLog("Ctrl+D sendCtrlC attempt=%d sent=%d ctrlHeld=%v dHeld=%v err=%v", 1, sent1, ctrlHeld1, dHeld1, err1)
 
@@ -612,7 +637,7 @@ func (a *desktopApp) handleCtrlDHotkey() {
 
 		text := readClipboardText()
 		valid := looksLikePoE2ItemGo(text)
-		debugLog("Ctrl+D clipboard seq %d->%d len=%d validItem=%v", beforeSeq, afterSeq, len(text), valid)
+		debugLog("capture=ctrl+c clipboard seq %d->%d len=%d validItem=%v", beforeSeq, afterSeq, len(text), valid)
 		if !valid {
 			return
 		}

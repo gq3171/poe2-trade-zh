@@ -252,6 +252,41 @@
     return { text: t.trim(), group };
   }
 
+  const ROLL_RANGE_RE = /\(\s*(-?\d+(?:\.\d+)?)\s*[-–—~]\s*(-?\d+(?:\.\d+)?)\s*\)/g;
+
+  function extractRollRange(line) {
+    const re = new RegExp(ROLL_RANGE_RE.source, 'g');
+    const found = [];
+    let m;
+    while ((m = re.exec(String(line || '')))) {
+      found.push(m[1] + '-' + m[2]);
+    }
+    return found.join(', ');
+  }
+
+  function parseAffixHeader(line) {
+    const inner = String(line || '').replace(/^\{\s*/, '').replace(/\s*\}$/, '');
+    let affixType = '';
+    if (/前綴|prefix/i.test(inner)) affixType = 'prefix';
+    else if (/後綴|suffix/i.test(inner)) affixType = 'suffix';
+    else if (/固定|implicit/i.test(inner)) affixType = 'implicit';
+    else if (/附魔|enchant/i.test(inner)) affixType = 'enchant';
+    else if (/符文|增幅|rune|augment/i.test(inner)) affixType = 'rune';
+    else if (/破裂|fractured/i.test(inner)) affixType = 'fractured';
+    else if (/褻瀆|desecrated/i.test(inner)) affixType = 'desecrated';
+    const tierM = /(?:階級|Tier)\s*[:：]\s*(\d+)/i.exec(inner);
+    const tier = tierM ? parseInt(tierM[1], 10) : null;
+    let modName = '';
+    const nameM = /[「"]([^」"]+)[」"]/.exec(inner);
+    if (nameM) modName = nameM[1].trim();
+    let tags = [];
+    const tagM = /[—–-]\s*([^}]+)$/.exec(inner);
+    if (tagM) {
+      tags = tagM[1].split(/[,，]/).map((x) => x.trim()).filter(Boolean);
+    }
+    return { affixType, tier, modName, tags, headerId: inner };
+  }
+
   function stripRollRanges(line) {
     return line
       .replace(/\(\s*[+-]?\d+(?:\.\d+)?\s*[-–—~]\s*[+-]?\d+(?:\.\d+)?\s*%?\s*\)/g, '')
@@ -446,6 +481,7 @@
       ok: false, lang: hasCJK(text) ? 'tw' : 'en', itemClass: '', rarity: '', name: '', baseType: '',
       enName: '', enBaseType: '', twName: '', twBaseType: '', ilvl: null, quality: null,
       corrupted: false, unidentified: false, mirrored: false, properties: [], mods: [], warnings: [], rawText: text,
+      prefixCount: 0, suffixCount: 0, openPrefixes: null, openSuffixes: null, hasAffixInfo: false,
     };
     if (!looksLikeItem(text)) { res.warnings.push('不是 PoE2 裝備文字'); return res; }
 
@@ -514,11 +550,18 @@
       if (!sec.length) continue;
       if (/^(備註|Note)\s*[:：]/i.test(sec[0])) continue;
       let headerGroup = null;
+      let headerInfo = null;
       for (let li = 0; li < sec.length; li++) {
         const l = sec[li];
         if (/^\{.*\}$/.test(l)) {
           headerGroup = null;
           for (const [re, g] of HEADER_GROUPS) if (re.test(l)) { headerGroup = g; break; }
+          headerInfo = parseAffixHeader(l);
+          if (headerInfo.affixType === 'prefix' || headerInfo.affixType === 'suffix' || headerInfo.tier != null) {
+            res.hasAffixInfo = true;
+          }
+          if (headerInfo.affixType === 'prefix') res.prefixCount += 1;
+          if (headerInfo.affixType === 'suffix') res.suffixCount += 1;
           continue;
         }
         if (FLAG_LINES.test(l)) continue;
@@ -530,6 +573,7 @@
         if (META_PREFIX.test(l)) continue;
         if (/^"[\s\S]*"$/.test(l) || /^「[\s\S]*」$/.test(l)) continue;
         const tagged = splitTag(l);
+        const rollRange = extractRollRange(tagged.text);
         const cleaned = stripRollRanges(tagged.text);
         if (!cleaned) continue;
         const group = tagged.group || headerGroup;
@@ -544,7 +588,15 @@
           }
         }
         if (!r && /^(可以|右鍵|點擊|放入|使用|Place into|Right click|Can be used|Used when|Click)/i.test(cleaned)) continue;
-        res.mods.push(makeMod(rawText, cleaned, r, group));
+        const modObj = makeMod(rawText, cleaned, r, group);
+        if (rollRange) modObj.rollRange = rollRange;
+        if (headerInfo) {
+          if (headerInfo.affixType) modObj.affixType = headerInfo.affixType;
+          if (headerInfo.tier != null) modObj.tier = headerInfo.tier;
+          if (headerInfo.modName) modObj.modName = headerInfo.modName;
+          if (headerInfo.tags && headerInfo.tags.length) modObj.tags = headerInfo.tags;
+        }
+        res.mods.push(modObj);
       }
     }
 
@@ -576,6 +628,10 @@
           checkedCount++;
         }
       }
+    }
+    if (res.hasAffixInfo && res.rarity === 'Rare') {
+      res.openPrefixes = Math.max(0, 3 - res.prefixCount);
+      res.openSuffixes = Math.max(0, 3 - res.suffixCount);
     }
     res.ok = !!(res.rarity || res.baseType);
     return res;

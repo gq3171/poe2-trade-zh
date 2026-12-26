@@ -29,6 +29,8 @@ type SelectModsResult struct {
 func selectModsPrompt() string {
 	return strings.Join([]string{
 		"你是《流亡黯道 2》國際服 1.0 市集估價助手。請從詞綴清單挑出 2～4 條真正決定價格的關鍵詞綴。",
+		"詞綴階級：在 PoE2 中 T1 是最高／最好的階級（數字越小越好）。T1–T2 是高價值頂階詞綴，T5 以上是低階填充。",
+		"選詞時優先 T1–T2 高價值詞綴。若詞綴大多是 T5–T8 低階填充，這是 vendorTrash: true 的強力證據。",
 		"武器優先：物理傷害%、附加物理／元素傷害、攻擊速度、暴擊、技能等級。",
 		"防具與飾品優先：技能等級、精魂、移動速度、最大生命、能量護盾、高額抗性。",
 		"不要選可替換的 [符文] 詞綴，也不要選 +8 智慧、低暈眩門檻、照亮範圍這類填充詞綴。",
@@ -52,9 +54,12 @@ func selectModsUserPrompt(req SelectModsRequest) string {
 	writeMetric(&b, "護甲", m.Armour)
 	writeMetric(&b, "閃避", m.Evasion)
 	writeMetric(&b, "能量護盾", m.ES)
+	if line := affixSummaryLine(it); line != "" {
+		b.WriteString(line)
+	}
 	b.WriteString("\n詞綴：\n")
 	for i, mod := range it.Mods {
-		fmt.Fprintf(&b, "[%d] [%s] %s value=%s exact=%v\n", i, mod.Group, mod.Text, floatText(mod.Value), mod.Exact)
+		fmt.Fprintf(&b, "[%d] [%s] %s value=%s exact=%v\n", i, mod.Group, formatModForPrompt(mod), floatText(mod.Value), mod.Exact)
 	}
 	return b.String()
 }

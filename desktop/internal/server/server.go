@@ -406,7 +406,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"mode":               mode,
 		"extensionConnected": mode == "extension",
 		"verifyReady":        s.Client.HasBridge(),
-		"version":            "2.3.3",
+		"version":            "2.4.0",
 		"hotkey":             cfg.Hotkey,
 		"opacity":            cfg.Opacity,
 		"aiConfigured":       cfg.IsAIConfigured(),
@@ -485,7 +485,7 @@ func writeJSONErr(w http.ResponseWriter, status int, msg string, cf bool) {
 
 func clipLog(s string, n int) string {
 	s = strings.ReplaceAll(s, "\n", " ")
-	s = strings.ReplaceAll(s, "", " ")
+	s = strings.ReplaceAll(s, "\n", " ")
 	if len(s) <= n {
 		return s
 	}

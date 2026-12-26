@@ -579,6 +579,7 @@ func fallbackAction(req EvaluateRequest, status string) agentAction {
 func agentSystemPrompt() string {
 	return strings.Join([]string{
 		"你是《流亡黯道 2》(Path of Exile 2) 國際服 1.0 的自主估價 Agent。你必須根據真實市集掛單報價，禁止憑空捏造價格。",
+		"詞綴階級：在 PoE2 中 T1 是最高／最好的階級（數字越小越好）。T1–T2 是高價值頂階，T5 以上是低階填充。估價與 vendorTrash 判斷要考慮詞綴階級，以及稀有裝備的空前綴／空後綴工藝空間，並在繁體中文理由中簡短點出關鍵階級。",
 		"每一輪你只能輸出一個純 JSON 物件，action 只能是 search_market 或 final_verdict。",
 		"search_market 必須包含 strategy、mods（使用詞綴 index）、includeBaseType、useCategory、status、corrupted，以及可選的 minTotalDps、minPdps、minEdps、minArmour、minEvasion、minEs、minIlvl。",
 		"mods.index 必須是裝備詞綴清單中的編號，禁止自行編造 statId。",
@@ -626,10 +627,13 @@ func itemContextPrompt(req EvaluateRequest, rate string) string {
 		writeMetric(&b, "能量護盾", m.ES)
 		b.WriteString("\n")
 	}
+	if line := affixSummaryLine(req.Item); line != "" {
+		b.WriteString(line)
+	}
 	b.WriteString("詞綴（index 從 0 開始）：\n")
 	for i, mod := range req.Item.Mods {
 		fmt.Fprintf(&b, "[%d] statId=%s group=%s checked=%v exact=%v value=%s min=%s max=%s | %s\n",
-			i, mod.StatID, mod.Group, mod.Checked, mod.Exact, floatText(mod.Value), mod.Min, mod.Max, mod.Text)
+			i, mod.StatID, mod.Group, mod.Checked, mod.Exact, floatText(mod.Value), mod.Min, mod.Max, formatModForPrompt(mod))
 	}
 	if len(req.Item.UnmappedMods) > 0 {
 		b.WriteString("未對應詞綴：\n")

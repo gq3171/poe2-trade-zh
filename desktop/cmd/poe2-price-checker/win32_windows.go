@@ -147,6 +147,10 @@ const (
 	vkControl    = 0x11
 	vkEscape     = 0x1B
 	vkC          = 0x43
+	vkMenu       = 0x12
+	vkLMenu      = 0xA4
+	vkRMenu      = 0xA5
+	scanLMenu    = 0x38
 	vkD          = 0x44
 	vkLControl   = 0xA2
 	vkRControl   = 0xA3
@@ -651,4 +655,71 @@ func fitOverlaySizeDPI(w, h, dpi int32) (int32, int32) {
 		}
 	}
 	return w, h
+}
+
+func sendCtrlAltC(triggerVK, triggerScan uint16) (sent uint32, ctrlHeld bool, dHeld bool, err error) {
+	for i := 0; i < 9; i++ {
+		if !isKeyDown(uintptr(triggerVK)) {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	dHeld = isKeyDown(uintptr(triggerVK))
+	ctrlHeld = isKeyDown(vkLControl) || isKeyDown(vkRControl) || isKeyDown(vkControl)
+	altHeld := isKeyDown(vkLMenu) || isKeyDown(vkRMenu) || isKeyDown(vkMenu)
+
+	add := func(vk, scan uint16, up bool) error {
+		n, e := sendKey(vk, scan, up)
+		if n == 0 {
+			sent = 0
+			return e
+		}
+		sent += n
+		return nil
+	}
+
+	if dHeld {
+		if err = add(triggerVK, triggerScan, true); err != nil {
+			return 0, ctrlHeld, dHeld, err
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	if err = add(vkLControl, scanLControl, false); err != nil {
+		return 0, ctrlHeld, dHeld, err
+	}
+	time.Sleep(15 * time.Millisecond)
+	if err = add(vkLMenu, scanLMenu, false); err != nil {
+		_, _ = sendKey(vkLControl, scanLControl, true)
+		return 0, ctrlHeld, dHeld, err
+	}
+	time.Sleep(20 * time.Millisecond)
+	if err = add(vkC, scanC, false); err != nil {
+		_, _ = sendKey(vkLMenu, scanLMenu, true)
+		return 0, ctrlHeld, dHeld, err
+	}
+	time.Sleep(35 * time.Millisecond)
+	if err = add(vkC, scanC, true); err != nil {
+		_, _ = sendKey(vkLMenu, scanLMenu, true)
+		return 0, ctrlHeld, dHeld, err
+	}
+	time.Sleep(15 * time.Millisecond)
+	if !altHeld {
+		if err = add(vkLMenu, scanLMenu, true); err != nil {
+			return 0, ctrlHeld, dHeld, err
+		}
+	}
+	time.Sleep(15 * time.Millisecond)
+	if !ctrlHeld {
+		if err = add(vkLControl, scanLControl, true); err != nil {
+			return 0, ctrlHeld, dHeld, err
+		}
+	}
+	return sent, ctrlHeld, dHeld, nil
+}
+
+func releaseLeftAltIfUp() {
+	if !isKeyDown(vkLMenu) {
+		_, _ = sendKey(vkLMenu, scanLMenu, true)
+	}
 }

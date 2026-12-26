@@ -1249,3 +1249,21 @@ body { font-size: 15px; color: #f5f1e8; }
   font-size: 12.5px;
   white-space: nowrap;
 }
+
+.affix-badge {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid #6b6254;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.4;
+  white-space: nowrap;
+  color: #cbd5e1;
+}
+.affix-badge.t1 { color: #f6c95e; border-color: #c9a24a; background: rgba(246, 201, 94, 0.14); }
+.affix-badge.t2 { color: #67d4f1; border-color: #3d8ea3; background: rgba(103, 212, 241, 0.12); }
+.affix-badge.t3 { color: #cbd5e1; border-color: #7d8796; background: rgba(203, 213, 225, 0.08); }
+.affix-badge.t4 { color: #8b92a1; border-color: #5c6370; background: rgba(139, 146, 161, 0.08); }
+.badge.affix-sum { color: #e8d7a8; border-color: #8a7340; }

@@ -292,3 +292,122 @@ console.log('ALL PARSER TESTS PASSED');
   assert.equal(rarity, undefined);
   console.log('PASS cultist_gauntlets_payload');
 }
+
+{
+  const text = [
+    '物品種類: 手套',
+    '稀有度: 稀有',
+    '魔域 靈指',
+    '教徒護手',
+    '--------',
+    '物品等級: 78',
+    '--------',
+    '{ 前綴詞綴「堅固的」(階級: 1) — 防禦, 護甲 }',
+    '+78(70-85)護甲值',
+    '{ 前綴詞綴「混合」(階級: 2) — 防禦 }',
+    '+65(60-70)閃避值',
+    '+20(15-25)最大能量護盾',
+    '{ 後綴詞綴「冰冷的」(階級：1) — 元素, 冰冷, 抗性 }',
+    '+40(36-40)% 冰冷抗性 (最高階級)',
+    '{ 後綴詞綴「偏斜」(階級: 3) }',
+    '獲得等同16(14-16)%閃避值的偏斜值',
+    '{ 固定詞綴 }',
+    '增加 18(15-20)% 移動速度 (implicit)',
+  ].join('\n');
+  const item = P.parsePoe2ItemText(text);
+  assert.equal(item.ok, true);
+  assert.equal(item.prefixCount, 2);
+  assert.equal(item.suffixCount, 2);
+  assert.equal(item.openPrefixes, 1);
+  assert.equal(item.openSuffixes, 1);
+  assert.equal(item.hasAffixInfo, true);
+  assert.equal(item.mods.some((m) => String(m.rawText || '').startsWith('{')), false);
+  const armour = item.mods.find((m) => (m.twText || '').includes('護甲值'));
+  assert.equal(armour.affixType, 'prefix');
+  assert.equal(armour.tier, 1);
+  assert.equal(armour.rollRange, '70-85');
+  assert.equal(armour.statId != null, true);
+  const hybrid = item.mods.filter((m) => m.modName === '混合');
+  assert.equal(hybrid.length, 2);
+  const cold = item.mods.find((m) => (m.twText || '').includes('冰冷抗性'));
+  assert.equal(cold.affixType, 'suffix');
+  assert.equal(cold.tier, 1);
+  assert.equal(cold.rollRange, '36-40');
+  assert.equal((cold.twText || '').includes('36-40'), false);
+  const ms = item.mods.find((m) => (m.twText || '').includes('移動速度'));
+  assert.equal(ms.affixType, 'implicit');
+  assert.equal(ms.rollRange, '15-20');
+  console.log('PASS ctrl_alt_c_tw');
+}
+
+{
+  const text = [
+    'Item Class: Gloves',
+    'Rarity: Rare',
+    'Doom Grip',
+    'Cultist Gauntlets',
+    '--------',
+    'Item Level: 80',
+    '--------',
+    '{ Prefix Modifier "Sturdy" (Tier: 1) — Defences, Armour }',
+    '+78(70-85) to Armour',
+    '{ Suffix Modifier "of the Ice" (Tier: 2) — Elemental, Cold, Resistance }',
+    '+40(36-40)% to Cold Resistance',
+    '{ Implicit Modifier }',
+    'Adds 12(10-14) to 24(21-27) Fire Damage',
+  ].join('\n');
+  const item = P.parsePoe2ItemText(text);
+  assert.equal(item.prefixCount, 1);
+  assert.equal(item.suffixCount, 1);
+  assert.equal(item.openPrefixes, 2);
+  assert.equal(item.openSuffixes, 2);
+  const pre = item.mods.find((m) => m.affixType === 'prefix');
+  assert.equal(pre.tier, 1);
+  assert.equal(pre.rollRange, '70-85');
+  const suf = item.mods.find((m) => m.affixType === 'suffix');
+  assert.equal(suf.tier, 2);
+  const imp = item.mods.find((m) => m.affixType === 'implicit');
+  assert.ok(imp.rollRange.includes('10-14'));
+  console.log('PASS ctrl_alt_c_en');
+}
+
+{
+  const text = [
+    '物品種類: 手套',
+    '稀有度: 稀有',
+    '魔域 靈指',
+    '教徒護手',
+    '--------',
+    '物品等級: 78',
+    '--------',
+    '+40% 冰冷抗性',
+    '獲得等同16%閃避值的偏斜值',
+  ].join('\n');
+  const item = P.parsePoe2ItemText(text);
+  assert.equal(item.hasAffixInfo, false);
+  assert.equal(item.mods.length >= 2, true);
+  assert.equal(item.mods.every((m) => m.tier == null), true);
+  const cold = item.mods.find((m) => (m.twText || '').includes('冰冷抗性'));
+  assert.equal(!!cold.statId, true);
+  console.log('PASS plain_ctrl_c_compat');
+}
+
+{
+  const text = [
+    '物品種類: 戒指',
+    '稀有度: 稀有',
+    '測試',
+    '藍寶石戒指',
+    '--------',
+    '{ 前綴詞綴「負向」(階級: 4) }',
+    '(-10--5) 某詞綴',
+    '{ 後綴詞綴「小數」(階級: 2) }',
+    '增加 (1.2-1.5)% 攻擊速度',
+  ].join('\n');
+  const item = P.parsePoe2ItemText(text);
+  const neg = item.mods.find((m) => m.tier === 4);
+  assert.equal(neg.rollRange, '-10--5');
+  const dec = item.mods.find((m) => m.tier === 2);
+  assert.equal(dec.rollRange, '1.2-1.5');
+  console.log('PASS negative_and_decimal_ranges');
+}

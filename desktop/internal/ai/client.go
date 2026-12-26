@@ -76,6 +76,11 @@ type ItemPayload struct {
 	Metrics       ItemMetrics       `json:"metrics,omitempty"`
 	Mods          []ModPayload      `json:"mods,omitempty"`
 	UnmappedMods  []string          `json:"unmappedMods,omitempty"`
+	PrefixCount   int               `json:"prefixCount,omitempty"`
+	SuffixCount   int               `json:"suffixCount,omitempty"`
+	OpenPrefixes  *int              `json:"openPrefixes,omitempty"`
+	OpenSuffixes  *int              `json:"openSuffixes,omitempty"`
+	HasAffixInfo  bool              `json:"hasAffixInfo,omitempty"`
 }
 
 type PropertyPayload struct {
@@ -91,8 +96,12 @@ type ModPayload struct {
 	Checked bool     `json:"checked"`
 	Exact   bool     `json:"exact,omitempty"`
 	Value   *float64 `json:"value,omitempty"`
-	Min     string   `json:"min,omitempty"`
-	Max     string   `json:"max,omitempty"`
+	Min       string   `json:"min,omitempty"`
+	Max       string   `json:"max,omitempty"`
+	AffixType string   `json:"affixType,omitempty"`
+	Tier      int      `json:"tier,omitempty"`
+	RollRange string   `json:"rollRange,omitempty"`
+	Tags      []string `json:"tags,omitempty"`
 }
 
 type StatsPayload struct {

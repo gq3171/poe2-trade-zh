@@ -152,11 +152,11 @@
     if (hkEl) hkEl.textContent = '熱鍵 ' + (state.hotkey || 'Ctrl+3');
     if (modeEl) {
       if (extConnected) {
-        modeEl.textContent = 'v2.3.3 · 擴充連動';
+        modeEl.textContent = 'v2.4.0 · 擴充連動';
       } else if (state.verifyReady || state.mode === 'webview') {
-        modeEl.textContent = 'v2.3.3 · 驗證已連線';
+        modeEl.textContent = 'v2.4.0 · 驗證已連線';
       } else {
-        modeEl.textContent = 'v2.3.3';
+        modeEl.textContent = 'v2.4.0';
       }
     }
   }
@@ -453,6 +453,33 @@
     );
   }
 
+  function affixBadge(mod) {
+    if (!mod || (!mod.affixType && mod.tier == null)) return null;
+    const labelMap = { prefix: '前', suffix: '後', implicit: '固', enchant: '附', rune: '符', fractured: '裂', desecrated: '褻' };
+    const kind = labelMap[mod.affixType] || '';
+    const tier = mod.tier != null ? (' T' + mod.tier) : '';
+    const text = (kind + tier).trim();
+    if (!text) return null;
+    let tierCls = '';
+    if (mod.tier === 1) tierCls = ' t1';
+    else if (mod.tier === 2) tierCls = ' t2';
+    else if (mod.tier === 3) tierCls = ' t3';
+    else if (mod.tier >= 4) tierCls = ' t4';
+    return h('span', { class: 'affix-badge' + tierCls, title: mod.modName || '' }, text);
+  }
+
+  function affixSummaryBadge(item) {
+    if (!item || item.rarity !== 'Rare' || !item.hasAffixInfo) return null;
+    const pre = item.prefixCount || 0;
+    const suf = item.suffixCount || 0;
+    if (pre >= 3 && suf >= 3) return h('span', { class: 'badge affix-sum' }, '滿詞綴');
+    const open = [];
+    if (item.openPrefixes > 0) open.push('空' + item.openPrefixes + '前');
+    if (item.openSuffixes > 0) open.push('空' + item.openSuffixes + '後');
+    const text = pre + '前' + suf + '後' + (open.length ? ' · ' + open.join(' · ') : '');
+    return h('span', { class: 'badge affix-sum' }, text);
+  }
+
   function render() {
     const item = state.item;
     if (!item) {
@@ -472,6 +499,7 @@
       item.quality ? h('span', { class: 'badge' }, '品質 +' + item.quality + '%') : null,
       item.corrupted ? h('span', { class: 'badge corr' }, '已汙染') : null,
       item.unidentified ? h('span', { class: 'badge' }, '未鑑定') : null,
+      affixSummaryBadge(item),
       ...(item.properties || []).slice(0, 4).map((p) => h('span', { class: 'badge prop' }, p.label + ' ' + p.value)),
     ];
 
@@ -546,6 +574,7 @@
         tr.append(
           h('td', { class: 'ck' }, ck),
           h('td', { class: 'mod-text' },
+            affixBadge(m),
             g ? h('span', { class: 'mod-tag' }, '[' + g + ']') : null,
             m.twText || m.text,
             isExact ? h('span', { class: 'exact-pill', title: '技能等級／斷層詞綴自動鎖定 100% 精確值' }, '精確') : null,
@@ -986,6 +1015,11 @@
           ilvl: item.ilvl,
           quality: item.quality,
           corrupted: !!item.corrupted,
+          prefixCount: item.prefixCount || 0,
+          suffixCount: item.suffixCount || 0,
+          openPrefixes: item.openPrefixes,
+          openSuffixes: item.openSuffixes,
+          hasAffixInfo: !!item.hasAffixInfo,
           properties: item.properties || [],
           metrics: buildItemMetrics(item),
           unmappedMods: (item.mods || []).filter((m) => !m.statId).map((m) => m.twText || m.text || m.rawText || ''),
@@ -1083,6 +1117,10 @@
           value: typeof m.value === 'number' ? m.value : null,
           min: m.min != null ? String(m.min) : '',
           max: m.max != null ? String(m.max) : '',
+          affixType: m.affixType || '',
+          tier: m.tier != null ? m.tier : 0,
+          rollRange: m.rollRange || '',
+          tags: m.tags || [],
         })),
       },
     };
