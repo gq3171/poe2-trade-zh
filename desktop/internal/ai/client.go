@@ -95,6 +95,7 @@ type PseudoSummary struct {
 type ItemPayload struct {
 	RawText       string            `json:"rawText"`
 	Name          string            `json:"name"`
+	EnName        string            `json:"enName,omitempty"`
 	BaseType      string            `json:"baseType"`
 	EnBaseType    string            `json:"enBaseType,omitempty"`
 	Rarity        string            `json:"rarity"`
@@ -224,7 +225,24 @@ type Advice struct {
 	QuickSellPrice    string        `json:"quickSellPrice,omitempty"`
 	PatientPrice      string        `json:"patientPrice,omitempty"`
 	Liquidity         string        `json:"liquidity,omitempty"`
-	SellStrategy      string        `json:"sellStrategy,omitempty"`
+	SellStrategy      string         `json:"sellStrategy,omitempty"`
+	MetaSpike         *MetaSpikeInfo `json:"metaSpike,omitempty"`
+}
+
+// MetaSpikeSource is a clickable evidence link returned in MetaSpikeInfo.
+type MetaSpikeSource struct {
+	Title  string `json:"title"`
+	URL    string `json:"url"`
+	Source string `json:"source"`
+}
+
+// MetaSpikeInfo summarizes verified meta/build-driven price surge attribution.
+type MetaSpikeInfo struct {
+	IsSpiking    bool              `json:"isSpiking"`
+	Change7dPct  float64           `json:"change7dPct,omitempty"`
+	Cause        string            `json:"cause,omitempty"`
+	TimingAdvice string            `json:"timingAdvice,omitempty"`
+	Sources      []MetaSpikeSource `json:"sources,omitempty"`
 }
 
 // SelectedMod is a key mod the agent judged as a value driver.

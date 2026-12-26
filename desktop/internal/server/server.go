@@ -13,6 +13,7 @@ import (
 	"poe2-price-checker/internal/ai"
 	"poe2-price-checker/internal/config"
 	"poe2-price-checker/internal/experience"
+	"poe2-price-checker/internal/meta"
 	"poe2-price-checker/internal/trade"
 	"poe2-price-checker/internal/version"
 	"poe2-price-checker/web"
@@ -22,7 +23,8 @@ import (
 type Server struct {
 	Client   *trade.Client
 	AIClient *ai.Client
-	ExpStore *experience.Store
+	ExpStore       *experience.Store
+	MetaResearcher *meta.Researcher
 	ln       net.Listener
 	srv      *http.Server
 	addr     string
@@ -54,7 +56,8 @@ func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
 	s := &Server{
 		Client:   client,
 		AIClient: ai.NewClient(),
-		ExpStore: experience.NewStore(config.Dir()),
+		ExpStore:       experience.NewStore(config.Dir()),
+		MetaResearcher: meta.NewResearcher(),
 		ln:       ln,
 		addr:     ln.Addr().String(),
 	}
@@ -403,7 +406,10 @@ func (s *Server) handleAIEvaluate(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(req.ExperienceContext) == "" {
 		req.ExperienceContext = s.expStore().BuildPromptContext(req.League, req.Item.ItemClass, req.Item.BaseType)
 	}
-	s.maybeAutoRefreshExperience(req.League)
+	if s.Client != nil {
+		done := s.Client.BeginForeground()
+		defer done()
+	}
 	adv, err := s.AIClient.EvaluateAgent(r.Context(), ai.FromConfig(cfg), req, s)
 	if err == nil {
 		s.recordAgentObservation(req, adv)
@@ -467,6 +473,10 @@ func (s *Server) handleTradeProxy(w http.ResponseWriter, r *http.Request) {
 
 	pathWithQuery = normalizeTradeLeaguePath(pathWithQuery)
 
+	if s.Client != nil {
+		done := s.Client.BeginForeground()
+		defer done()
+	}
 	resp, err := s.Client.Do(r.Context(), r.Method, pathWithQuery, body)
 	if err != nil {
 		writeJSONErr(w, http.StatusBadGateway, "無法連線至國際服市集："+err.Error(), false)

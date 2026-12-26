@@ -19,7 +19,7 @@ func TestStaticAssetsAreNotCached(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer srv.Close()
-	for _, p := range []string{"/", "/overlay.css", "/overlay.css?v=2.7.2", "/app.js", "/icon.png"} {
+	for _, p := range []string{"/", "/overlay.css", "/overlay.css?v=2.8.0", "/app.js", "/icon.png"} {
 		resp, err := http.Get(srv.URL() + p)
 		if err != nil {
 			t.Fatal(err)

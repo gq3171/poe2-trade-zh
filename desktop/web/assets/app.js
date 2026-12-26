@@ -59,7 +59,7 @@
     aiError: null,
     settingsOpen: false,
     reqSeq: 0,
-    appVersion: '2.7.2',
+    appVersion: '2.8.0',
     fbVerdict: '',
     fbActualPrice: '',
     fbSaving: false,
@@ -432,6 +432,42 @@
     );
   }
 
+  function metaSourceLabel(src) {
+    switch (String(src || '').toLowerCase()) {
+      case 'bilibili': return 'B站';
+      case 'caimogu': return '踩蘑菇';
+      case 'bing': return 'Bing';
+      case 'youtube': return 'YT';
+      default: return src || '來源';
+    }
+  }
+
+  function renderMetaSpikeBlock(adv) {
+    const ms = adv && adv.metaSpike;
+    if (!ms || (!ms.isSpiking && !ms.cause && !(Array.isArray(ms.sources) && ms.sources.length))) return null;
+    const pct = Number(ms.change7dPct || 0);
+    const pctText = pct ? ((pct > 0 ? '+' : '') + Math.round(pct) + '% (7d)') : '';
+    const timing = String(ms.timingAdvice || '').trim();
+    const timingCls = timing.includes('快出') ? 'fast' : (timing.includes('耐心') || timing.includes('剛需') ? 'hold' : 'watch');
+    const srcs = Array.isArray(ms.sources) ? ms.sources.slice(0, 3) : [];
+    return h('div', { class: 'ai-spike', id: 'ai-meta-spike' },
+      h('div', { class: 'ai-spike-head' },
+        h('span', { class: 'ai-spike-title' }, '🔥 異動溯源'),
+        pctText ? h('span', { class: 'ai-spike-pct' }, pctText) : null,
+        timing ? h('span', { class: 'ai-spike-timing ' + timingCls }, timing) : null,
+      ),
+      ms.cause ? h('div', { class: 'ai-spike-cause' }, ms.cause) : null,
+      srcs.length ? h('div', { class: 'ai-spike-sources' },
+        srcs.map((s) => h('button', {
+          class: 'ai-spike-link',
+          type: 'button',
+          title: s.title || s.url,
+          onclick: () => openExternal(s.url),
+        }, '↗ [' + metaSourceLabel(s.source) + '] ' + (s.title || s.url))),
+      ) : null,
+    );
+  }
+
   function renderAICard() {
     if (state.aiBusy) {
       return h('div', { class: 'status-line' }, '🤖 Agent 正在自主分析裝備並檢索市集…（最多 4 輪）');
@@ -456,6 +492,7 @@
           h('div', { class: 'agent-step-main' },
             h('span', { class: 'agent-round' }, '第 ' + st.round + ' 輪'),
             st.kind === 'compare_tiers' ? h('span', { class: 'agent-kind-compare' }, '🔍 逆向歸因') : null,
+            st.kind === 'research_meta_spike' ? h('span', { class: 'agent-kind-spike' }, '🔥 異動溯源') : null,
             h('span', { class: 'agent-strategy' }, st.strategy || '自主市集檢索'),
           ),
           st.diffSummary ? h('div', { class: 'agent-diff-summary' }, st.diffSummary) : null,
@@ -492,6 +529,7 @@
       adv.buyerDriver ? h('div', { class: 'ai-driver' }, '💡 買家溢價關鍵：' + adv.buyerDriver) : null,
       adv.priceFixerWarning ? h('div', { class: 'ai-warn' }, '⚠️ ' + adv.priceFixerWarning) : null,
       adv.summary ? h('div', { class: 'ai-summary' }, adv.summary) : null,
+      renderMetaSpikeBlock(adv),
       renderEconomicsRow(adv),
       renderFeedbackBar(adv),
       trace,
@@ -1134,6 +1172,7 @@
         item: {
           rawText: item.rawText || '',
           name: item.twName || item.name || '',
+          enName: item.enName || '',
           baseType: item.twBaseType || item.baseType || '',
           enBaseType: item.enBaseType || '',
           rarity: item.rarity || '',

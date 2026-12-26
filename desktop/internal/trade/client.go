@@ -8,16 +8,45 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 const (
-	DefaultBaseURL   = "https://www.pathofexile.com"
-	DefaultUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 PoE2PriceChecker/1.0"
+	DefaultBaseURL        = "https://www.pathofexile.com"
+	DefaultUserAgent      = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 PoE2PriceChecker/1.0"
+	DefaultFgSpacing      = 1200 * time.Millisecond
+	DefaultBgSpacing      = 3500 * time.Millisecond
+	DefaultFgYieldWindow  = 30 * time.Second
+	DefaultMaxRetryAfter  = 5 * time.Second
 )
+
+// ErrBackgroundYielded is returned when a background Trade2 scan yields to foreground activity.
+var ErrBackgroundYielded = errors.New("background trade scan yielded to foreground price check")
+
+type bgContextKey struct{}
+
+// WithBackground marks a context as belonging to a background scan (e.g. market experience refresh)
+// so the Trade2 client enforces slower pacing and yields immediately to foreground requests.
+func WithBackground(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, bgContextKey{}, true)
+}
+
+// IsBackground reports whether ctx was tagged by WithBackground.
+func IsBackground(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(bgContextKey{}).(bool)
+	return v
+}
 
 // BridgeFunc executes a trade2 API call inside the authenticated WebView2 session
 // (sharing Chromium's TLS fingerprint, User-Agent, and HttpOnly cf_clearance/POESESSID cookies).
@@ -31,7 +60,8 @@ type Response struct {
 	CloudflareRequired bool
 }
 
-// Client handles PoE2 trade2 API requests with rate-limit compliance and optional WebView2 fallback.
+// Client handles PoE2 trade2 API requests with shared pacing, 429 Retry-After backoff,
+// foreground-over-background priority, and optional WebView2/extension bridge fallback.
 type Client struct {
 	lastVia string
 
@@ -39,11 +69,22 @@ type Client struct {
 	UserAgent  string
 	HTTPClient *http.Client
 
-	mu           sync.Mutex
-	extBridge    BridgeFunc
-	extConnected func() bool
-	bridge       BridgeFunc
-	blockedUntil time.Time
+	// Configurable rate-limit and pacing knobs (defaults set in NewClient).
+	MinForegroundSpacing  time.Duration
+	MinBackgroundSpacing  time.Duration
+	ForegroundYieldWindow time.Duration
+	MaxRetryAfterWait     time.Duration
+
+	mu               sync.Mutex
+	extBridge        BridgeFunc
+	extConnected     func() bool
+	bridge           BridgeFunc
+	blockedUntil     time.Time
+	lastForegroundAt time.Time
+	foregroundActive atomic.Int32
+
+	paceMu       sync.Mutex
+	lastSearchAt time.Time
 }
 
 // NewClient constructs a Client targeting the official international PoE2 trade2 API.
@@ -54,7 +95,47 @@ func NewClient() *Client {
 		HTTPClient: &http.Client{
 			Timeout: 15 * time.Second,
 		},
+		MinForegroundSpacing:  DefaultFgSpacing,
+		MinBackgroundSpacing:  DefaultBgSpacing,
+		ForegroundYieldWindow: DefaultFgYieldWindow,
+		MaxRetryAfterWait:     DefaultMaxRetryAfter,
 	}
+}
+
+// BeginForeground marks a foreground user price check or AI Agent run as active.
+// Callers MUST invoke the returned release function (typically via defer).
+func (c *Client) BeginForeground() func() {
+	c.foregroundActive.Add(1)
+	c.touchForeground()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			c.touchForeground()
+			c.foregroundActive.Add(-1)
+		})
+	}
+}
+
+func (c *Client) touchForeground() {
+	c.mu.Lock()
+	c.lastForegroundAt = time.Now()
+	c.mu.Unlock()
+}
+
+// IsForegroundBusy reports whether a foreground price check/Agent run is currently active
+// or completed within ForegroundYieldWindow (default 30s).
+func (c *Client) IsForegroundBusy() bool {
+	if c.foregroundActive.Load() > 0 {
+		return true
+	}
+	win := c.ForegroundYieldWindow
+	if win <= 0 {
+		win = DefaultFgYieldWindow
+	}
+	c.mu.Lock()
+	last := c.lastForegroundAt
+	c.mu.Unlock()
+	return !last.IsZero() && time.Since(last) < win
 }
 
 // SetExtensionBridge registers the local browser-extension WebSocket fetch bridge (highest priority).
@@ -79,7 +160,7 @@ func (c *Client) HasBridge() bool {
 	return c.bridge != nil
 }
 
-// Mode returns the currently active transport channel: "extension", "webview", or "direct".
+// LastVia returns the transport channel used by the most recent request.
 func (c *Client) LastVia() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -111,6 +192,9 @@ func (c *Client) Mode() string {
 }
 
 // Do executes a GET or POST request against /api/trade2/*.
+// Foreground requests enforce MinForegroundSpacing on /search and retry once after HTTP 429
+// using Retry-After / X-Rate-Limit-Ip-State backoff (capped at MaxRetryAfterWait).
+// Background requests enforce MinBackgroundSpacing and yield immediately when foreground is busy.
 func (c *Client) Do(ctx context.Context, method, pathWithQuery string, body []byte) (*Response, error) {
 	if !strings.HasPrefix(pathWithQuery, "/api/trade2/") {
 		return nil, errors.New("only /api/trade2/ endpoints are allowed")
@@ -119,14 +203,115 @@ func (c *Client) Do(ctx context.Context, method, pathWithQuery string, body []by
 		return nil, fmt.Errorf("unsupported method: %s", method)
 	}
 
-	if err := c.waitRateLimit(ctx); err != nil {
-		return &Response{
-			Status:      http.StatusTooManyRequests,
-			ContentType: "application/json; charset=utf-8",
-			Body:        mustJSONError("查詢太頻繁，請稍候幾秒再試（HTTP 429）", false),
-		}, nil
+	bg := IsBackground(ctx)
+	if bg {
+		if c.IsForegroundBusy() {
+			return nil, ErrBackgroundYielded
+		}
+	} else {
+		c.touchForeground()
 	}
 
+	maxAttempts := 2
+	if bg {
+		maxAttempts = 1
+	}
+
+	var resp *Response
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if bg && c.IsForegroundBusy() {
+			return nil, ErrBackgroundYielded
+		}
+		if err := c.waitRateLimit(ctx); err != nil {
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return nil, err
+			}
+			return &Response{
+				Status:      http.StatusTooManyRequests,
+				ContentType: "application/json; charset=utf-8",
+				Body:        mustJSONError("查詢太頻繁，請稍候幾秒再試（HTTP 429）", false),
+			}, nil
+		}
+		if strings.Contains(pathWithQuery, "/api/trade2/search/") {
+			if err := c.paceSearch(ctx, bg); err != nil {
+				return nil, err
+			}
+		}
+
+		var err error
+		var retryWait time.Duration
+		resp, retryWait, err = c.doOnce(ctx, method, pathWithQuery, body)
+		if err != nil {
+			return nil, err
+		}
+		if resp == nil || resp.Status != http.StatusTooManyRequests || attempt+1 >= maxAttempts {
+			return resp, nil
+		}
+
+		// Automatic single backoff + retry on HTTP 429 for foreground calls.
+		wait := retryWait
+		if wait <= 0 {
+			wait = parse429BodyWait(resp.Body)
+		}
+		if wait <= 0 {
+			wait = 2 * time.Second
+		}
+		capWait := c.MaxRetryAfterWait
+		if capWait <= 0 {
+			capWait = DefaultMaxRetryAfter
+		}
+		if wait > capWait {
+			wait = capWait
+		}
+		c.setBlockedUntil(time.Now().Add(wait))
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+	}
+	return resp, nil
+}
+
+func (c *Client) paceSearch(ctx context.Context, bg bool) error {
+	spacing := c.MinForegroundSpacing
+	if spacing <= 0 {
+		spacing = DefaultFgSpacing
+	}
+	if bg {
+		spacing = c.MinBackgroundSpacing
+		if spacing <= 0 {
+			spacing = DefaultBgSpacing
+		}
+	}
+
+	c.paceMu.Lock()
+	defer c.paceMu.Unlock()
+
+	if bg && c.IsForegroundBusy() {
+		return ErrBackgroundYielded
+	}
+	if !c.lastSearchAt.IsZero() {
+		if wait := spacing - time.Since(c.lastSearchAt); wait > 0 {
+			timer := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+			}
+		}
+	}
+	if bg && c.IsForegroundBusy() {
+		return ErrBackgroundYielded
+	}
+	c.lastSearchAt = time.Now()
+	return nil
+}
+
+func (c *Client) doOnce(ctx context.Context, method, pathWithQuery string, body []byte) (*Response, time.Duration, error) {
 	c.mu.Lock()
 	extBridge := c.extBridge
 	extConn := c.extConnected
@@ -138,7 +323,15 @@ func (c *Client) Do(ctx context.Context, method, pathWithQuery string, body []by
 		status, ct, respBody, err := extBridge(ctx, method, pathWithQuery, body)
 		if err == nil && status > 0 {
 			c.setVia("bridge")
-			return c.normalizeResponse(status, ct, respBody, ""), nil
+			var retryWait time.Duration
+			if status == http.StatusTooManyRequests {
+				retryWait = parse429BodyWait(respBody)
+				if retryWait <= 0 {
+					retryWait = 2 * time.Second
+				}
+				c.setBlockedUntil(time.Now().Add(retryWait))
+			}
+			return c.normalizeResponse(status, ct, respBody, ""), retryWait, nil
 		}
 	}
 
@@ -147,15 +340,23 @@ func (c *Client) Do(ctx context.Context, method, pathWithQuery string, body []by
 		status, ct, respBody, err := bridge(ctx, method, pathWithQuery, body)
 		if err == nil && status > 0 {
 			c.setVia("webview")
-			return c.normalizeResponse(status, ct, respBody, ""), nil
+			var retryWait time.Duration
+			if status == http.StatusTooManyRequests {
+				retryWait = parse429BodyWait(respBody)
+				if retryWait <= 0 {
+					retryWait = 2 * time.Second
+				}
+				c.setBlockedUntil(time.Now().Add(retryWait))
+			}
+			return c.normalizeResponse(status, ct, respBody, ""), retryWait, nil
 		}
 	}
 
 	c.setVia("direct")
-	return c.doDirect(ctx, method, pathWithQuery, body)
+	return c.doDirectWithBackoff(ctx, method, pathWithQuery, body)
 }
 
-func (c *Client) doDirect(ctx context.Context, method, pathWithQuery string, body []byte) (*Response, error) {
+func (c *Client) doDirectWithBackoff(ctx context.Context, method, pathWithQuery string, body []byte) (*Response, time.Duration, error) {
 	base := strings.TrimRight(c.BaseURL, "/")
 	if base == "" {
 		base = DefaultBaseURL
@@ -166,7 +367,7 @@ func (c *Client) doDirect(ctx context.Context, method, pathWithQuery string, bod
 	}
 	req, err := http.NewRequestWithContext(ctx, method, base+pathWithQuery, bodyReader)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 
 	ua := c.UserAgent
@@ -188,17 +389,17 @@ func (c *Client) doDirect(ctx context.Context, method, pathWithQuery string, bod
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer resp.Body.Close()
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 
-	c.updateRateLimit(resp.StatusCode, resp.Header)
-	return c.normalizeResponse(resp.StatusCode, resp.Header.Get("Content-Type"), respBody, resp.Header.Get("cf-mitigated")), nil
+	backoff := c.updateRateLimit(resp.StatusCode, resp.Header, respBody)
+	return c.normalizeResponse(resp.StatusCode, resp.Header.Get("Content-Type"), respBody, resp.Header.Get("cf-mitigated")), backoff, nil
 }
 
 func (c *Client) normalizeResponse(status int, contentType string, body []byte, cfMitigated string) *Response {
@@ -242,6 +443,14 @@ func isCloudflareChallenge(status int, contentType string, body []byte, cfMitiga
 	return false
 }
 
+func (c *Client) setBlockedUntil(until time.Time) {
+	c.mu.Lock()
+	if until.After(c.blockedUntil) {
+		c.blockedUntil = until
+	}
+	c.mu.Unlock()
+}
+
 func (c *Client) waitRateLimit(ctx context.Context) error {
 	c.mu.Lock()
 	until := c.blockedUntil
@@ -251,7 +460,11 @@ func (c *Client) waitRateLimit(ctx context.Context) error {
 	if wait <= 0 {
 		return nil
 	}
-	if wait > 4*time.Second {
+	capWait := c.MaxRetryAfterWait
+	if capWait <= 0 {
+		capWait = DefaultMaxRetryAfter
+	}
+	if wait > capWait {
 		return errors.New("rate limited")
 	}
 	timer := time.NewTimer(wait)
@@ -264,30 +477,45 @@ func (c *Client) waitRateLimit(ctx context.Context) error {
 	}
 }
 
+var bodyWaitSecsRE = regexp.MustCompile(`(?i)wait\s+([0-9]+)\s*second`)
+
+func parse429BodyWait(body []byte) time.Duration {
+	if len(body) == 0 {
+		return 0
+	}
+	m := bodyWaitSecsRE.FindSubmatch(body)
+	if len(m) >= 2 {
+		if secs, err := strconv.Atoi(string(m[1])); err == nil && secs > 0 {
+			return time.Duration(secs) * time.Second
+		}
+	}
+	return 0
+}
+
 // updateRateLimit inspects Retry-After and GGG's X-Rate-Limit-Ip / X-Rate-Limit-Ip-State headers.
-func (c *Client) updateRateLimit(status int, h http.Header) {
+func (c *Client) updateRateLimit(status int, h http.Header, body []byte) time.Duration {
 	var backoff time.Duration
 
 	if ra := strings.TrimSpace(h.Get("Retry-After")); ra != "" {
 		if secs, err := strconv.Atoi(ra); err == nil && secs > 0 {
 			backoff = time.Duration(secs) * time.Second
 		}
-	} else if status == http.StatusTooManyRequests {
-		backoff = 5 * time.Second
 	}
-
 	if d := parseRateLimitBackoff(h.Get("X-Rate-Limit-Ip"), h.Get("X-Rate-Limit-Ip-State")); d > backoff {
 		backoff = d
 	}
+	if status == http.StatusTooManyRequests && backoff == 0 {
+		if d := parse429BodyWait(body); d > 0 {
+			backoff = d
+		} else {
+			backoff = 2 * time.Second
+		}
+	}
 
 	if backoff > 0 {
-		until := time.Now().Add(backoff)
-		c.mu.Lock()
-		if until.After(c.blockedUntil) {
-			c.blockedUntil = until
-		}
-		c.mu.Unlock()
+		c.setBlockedUntil(time.Now().Add(backoff))
 	}
+	return backoff
 }
 
 // parseRateLimitBackoff parses GGG's "max:period:timeout,..." and "cur:period:activeTimeout,..." headers.
@@ -336,5 +564,6 @@ func mustJSONError(msg string, cf bool) []byte {
 // DoDirect bypasses the extension and WebView bridges.
 func (c *Client) DoDirect(ctx context.Context, method, pathWithQuery string, body []byte) (*Response, error) {
 	c.setVia("direct")
-	return c.doDirect(ctx, method, pathWithQuery, body)
+	resp, _, err := c.doDirectWithBackoff(ctx, method, pathWithQuery, body)
+	return resp, err
 }

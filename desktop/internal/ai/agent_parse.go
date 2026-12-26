@@ -272,6 +272,40 @@ func parseAgentAction(content string) (agentAction, bool) {
 	act.PatientPrice = asString(first(obj, "patientPrice", "patient_price"))
 	act.Liquidity = asString(first(obj, "liquidity", "liquidityLevel", "liquidity_level"))
 	act.SellStrategy = asString(first(obj, "sellStrategy", "sell_strategy"))
+	act.ItemNameEN = asString(first(obj, "item_name_en", "itemNameEn", "itemNameEN"))
+	act.ItemNameCN = asString(first(obj, "item_name_cn", "itemNameCn", "itemNameCN"))
+	act.ItemNameTW = asString(first(obj, "item_name_tw", "itemNameTw", "itemNameTW"))
+	act.Reason = asString(first(obj, "reason"))
+	if rawSpike, ok := mapGet(obj, "metaSpike", "meta_spike"); ok {
+		if sm, ok := rawSpike.(map[string]any); ok {
+			ms := &MetaSpikeInfo{
+				IsSpiking:    asBool(first(sm, "isSpiking", "is_spiking")),
+				Change7dPct:  asFloat(first(sm, "change7dPct", "change_7d_pct", "change_pct")),
+				Cause:        asString(first(sm, "cause")),
+				TimingAdvice: asString(first(sm, "timingAdvice", "timing_advice")),
+			}
+			if rawSrcs, ok := mapGet(sm, "sources"); ok {
+				if arr, ok := rawSrcs.([]any); ok {
+					for _, it := range arr {
+						if len(ms.Sources) >= 3 {
+							break
+						}
+						if m, ok := it.(map[string]any); ok {
+							title := asString(first(m, "title"))
+							u := asString(first(m, "url"))
+							src := asString(first(m, "source"))
+							if title != "" && u != "" {
+								ms.Sources = append(ms.Sources, MetaSpikeSource{Title: title, URL: u, Source: src})
+							}
+						}
+					}
+				}
+			}
+			if ms.IsSpiking || ms.Cause != "" || ms.TimingAdvice != "" || len(ms.Sources) > 0 {
+				act.MetaSpike = ms
+			}
+		}
+	}
 	if rawPseudo, ok := mapGet(obj, "pseudoStats", "pseudo_stats"); ok {
 		if arr, ok := rawPseudo.([]any); ok {
 			for _, item := range arr {
@@ -360,6 +394,8 @@ func parseAgentAction(content string) (agentAction, bool) {
 		act.Action = "search_market"
 	case "compare_tiers", "compare", "tier_compare", "contrast":
 		act.Action = "compare_tiers"
+	case "research_meta_spike", "meta_spike", "research_spike":
+		act.Action = "research_meta_spike"
 	case "final_verdict", "verdict", "final", "price":
 		act.Action = "final_verdict"
 	case "":
@@ -373,7 +409,7 @@ func parseAgentAction(content string) (agentAction, bool) {
 			act.Action = "final_verdict"
 		}
 	}
-	if act.Action != "search_market" && act.Action != "compare_tiers" && act.Action != "final_verdict" {
+	if act.Action != "search_market" && act.Action != "compare_tiers" && act.Action != "research_meta_spike" && act.Action != "final_verdict" {
 		return act, false
 	}
 	return act, true

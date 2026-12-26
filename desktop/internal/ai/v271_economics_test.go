@@ -123,8 +123,8 @@ func TestEconomicsVerdictParsingAndFallback(t *testing.T) {
 }
 
 func TestVersionConsistency(t *testing.T) {
-	if version.AppVersion != "2.7.2" {
-		t.Fatalf("AppVersion = %q, want 2.7.2", version.AppVersion)
+	if version.AppVersion != "2.8.0" {
+		t.Fatalf("AppVersion = %q, want 2.8.0", version.AppVersion)
 	}
 	stale := regexp.MustCompile(`v?2\.(5\.[0-9]+|6\.[0-9]+|7\.0)`)
 	for _, name := range []string{"index.html", "app.js"} {
@@ -135,8 +135,8 @@ func TestVersionConsistency(t *testing.T) {
 		if m := stale.FindAllString(string(b), -1); len(m) > 0 {
 			t.Errorf("%s contains stale version strings: %v", name, m)
 		}
-		if !strings.Contains(string(b), "2.7.2") {
-			t.Errorf("%s missing v2.7.2 fallback", name)
+		if !strings.Contains(string(b), "2.8.0") {
+			t.Errorf("%s missing v2.8.0 fallback", name)
 		}
 	}
 	srv, err := os.ReadFile(filepath.Join("..", "server", "server.go"))

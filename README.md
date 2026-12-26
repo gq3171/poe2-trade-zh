@@ -5,7 +5,7 @@
 | 目錄 | 內容 | 版本 |
 | --- | --- | --- |
 | [`extension/`](extension/) | PoE2 國際服市集繁中漢化與橋接瀏覽器擴充（Chrome / Edge，Manifest V3） | v1.2.1 |
-| [`desktop/`](desktop/) | 流亡估價師 — PoE2 智能查價 Windows 桌面懸浮窗，含 AI Agent 自主估價與垃圾裝判定 | v2.7.2 |
+| [`desktop/`](desktop/) | 流亡估價師 — PoE2 智能查價 Windows 桌面懸浮窗，含 AI Agent 自主估價與垃圾裝判定 | v2.8.0 |
 
 ## extension/ — 市集繁中漢化與橋接擴充 v1.2.1
 
@@ -25,7 +25,7 @@
 
 更多說明見 [`extension/README.txt`](extension/README.txt)。
 
-## desktop/ — 流亡估價師 v2.7.2
+## desktop/ — 流亡估價師 v2.8.0
 
 純 Go（`CGO_ENABLED=0`）+ Windows 內建 WebView2 的單檔 Windows x64 程式。
 
@@ -33,6 +33,7 @@
 - 顯示最低價、中位數、去極值均價與價格分布，並偵測底部壓價釣魚單。
 - ✨ AI 判定最佳掛價，支援 DeepSeek、OpenAI、Grok (xAI)、Gemini、通義千問、智譜 GLM、OpenRouter、本地 Ollama 與自訂 OpenAI 相容接口。
 - 🤖 AI Agent 自主查價：可比掛單不足時自動放寬非核心詞綴、改查全線上或含離線，最多 4 輪，並列出查價軌跡；查不到可比樣本時不憑空報價。
+- 🔥 流派異動溯源（`research_meta_spike`）：當裝備出現 24h 新單暴漲或異常高價時，按需併發查證 poe2scout／poe.ninja 7 日漲幅與 B 站／踩蘑菇／Bing RSS（外網 YouTube 自動讀取 Windows 系統代理並靜默降級），呈現漲價原因、趁熱快出／剛需可掛耐心價建議與來源連結。
 - 🔍 實時高低價逆向歸因（`compare_tiers`）與週期性賽季市場經驗包、賣貨實戰回饋學習閉環。
 - 🗑️ 垃圾裝判定：AI 判斷裝備為垃圾裝或底價不到 1 崇高石的過渡裝時，提示「建議直接丟商店／分解」。
 - 查詢降級重試：市集回 `Invalid query` 時自動放寬條件重試，HTTP 400 的請求與回應會寫入 `debug.log`。

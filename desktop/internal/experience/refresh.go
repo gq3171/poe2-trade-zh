@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"poe2-price-checker/internal/ai"
+	"poe2-price-checker/internal/trade"
 )
 
 var (
@@ -71,7 +72,7 @@ func sampleCategoryHighTier(ctx context.Context, searcher ai.MarketSearcher, lea
 	if err != nil {
 		return nil
 	}
-	st, resp, err := searcher.TradeDo(catCtx, "POST", "/api/trade2/search/poe2/"+url.PathEscape(league), body)
+	st, resp, err := searcher.TradeDo(trade.WithBackground(catCtx), "POST", "/api/trade2/search/poe2/"+url.PathEscape(league), body)
 	if err != nil || st < 200 || st >= 300 {
 		return nil
 	}
@@ -87,7 +88,7 @@ func sampleCategoryHighTier(ctx context.Context, searcher ai.MarketSearcher, lea
 		ids = ids[:5]
 	}
 	path := "/api/trade2/fetch/" + strings.Join(ids, ",") + "?query=" + url.QueryEscape(sr.ID) + "&realm=poe2"
-	fst, fb, err := searcher.TradeDo(catCtx, "GET", path, nil)
+	fst, fb, err := searcher.TradeDo(trade.WithBackground(catCtx), "GET", path, nil)
 	if err != nil || fst < 200 || fst >= 300 {
 		return nil
 	}

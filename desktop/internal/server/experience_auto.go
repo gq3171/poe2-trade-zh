@@ -142,6 +142,9 @@ func (s *Server) maybeAutoRefreshExperience(league string) {
 	if !s.tradeReachable() {
 		return
 	}
+	if s.Client != nil && s.Client.IsForegroundBusy() {
+		return
+	}
 	st := s.autoState()
 	st.mu.Lock()
 	if st.inFlight[league] || time.Since(st.lastAttempt[league]) < autoRetryInterval {
@@ -234,6 +237,24 @@ func (s *Server) autoDistillFeedback(league string) {
 func (s *Server) recordAgentObservation(req ai.EvaluateRequest, adv *ai.Advice) {
 	if adv == nil || adv.NoComps || adv.VendorTrash {
 		return
+	}
+	// Auto-persist verified meta-spike findings so future valuations remember the hot build.
+	if adv.MetaSpike != nil && adv.MetaSpike.IsSpiking && strings.TrimSpace(adv.MetaSpike.Cause) != "" {
+		itemName := strings.TrimSpace(req.Item.Name)
+		if itemName == "" {
+			itemName = strings.TrimSpace(req.Item.BaseType)
+		}
+		spikeText := strings.TrimSpace(adv.MetaSpike.Cause)
+		if itemName != "" && !strings.Contains(spikeText, itemName) {
+			spikeText = "【" + itemName + "】" + spikeText
+		}
+		if adv.MetaSpike.TimingAdvice != "" {
+			spikeText += "（" + adv.MetaSpike.TimingAdvice + "）"
+		}
+		spikeText = "[" + time.Now().Format("01/02") + "] " + spikeText
+		if _, _, err := s.expStore().AddAgentObservation(req.League, spikeText, "異動溯源"); err != nil && s.Logf != nil {
+			s.Logf("record meta spike observation failed: %v", err)
+		}
 	}
 	driver := strings.TrimSpace(adv.BuyerDriver)
 	if len([]rune(driver)) < 6 {

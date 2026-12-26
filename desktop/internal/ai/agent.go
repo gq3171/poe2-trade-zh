@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"poe2-price-checker/internal/meta"
 )
 
 // RoundDelay is the polite pause between autonomous market-search rounds.
@@ -25,6 +27,11 @@ const (
 // MarketSearcher executes Trade2 calls through the same transport as the overlay.
 type MarketSearcher interface {
 	TradeDo(ctx context.Context, method, path string, body []byte) (status int, respBody []byte, err error)
+}
+
+// MetaResearcher is an optional capability on MarketSearcher for investigating price/meta spikes.
+type MetaResearcher interface {
+	ResearchMetaSpike(ctx context.Context, req meta.Request) (*meta.Result, error)
 }
 
 // SearchStep is one autonomous market query recorded for the UI trace.
@@ -131,6 +138,11 @@ type agentAction struct {
 	Summary           string          `json:"summary"`
 	KeyMods           []SelectedMod   `json:"-"`
 	VendorTrash       bool            `json:"vendorTrash,omitempty"`
+	ItemNameEN        string          `json:"item_name_en,omitempty"`
+	ItemNameCN        string          `json:"item_name_cn,omitempty"`
+	ItemNameTW        string          `json:"item_name_tw,omitempty"`
+	Reason            string          `json:"reason,omitempty"`
+	MetaSpike         *MetaSpikeInfo  `json:"metaSpike,omitempty"`
 }
 
 type currencyCacheEntry struct {
@@ -777,7 +789,10 @@ func agentSystemPrompt() string {
 	return strings.Join([]string{
 		"你是《流亡黯道 2》(Path of Exile 2) 國際服 1.0 的自主估價 Agent。你必須根據真實市集掛單報價，禁止憑空捏造價格。",
 		"詞綴階級：在 PoE2 中 T1 是最高／最好的階級（數字越小越好）。T1–T2 是高價值頂階，T5 以上是低階填充。估價與 vendorTrash 判斷要考慮詞綴階級，以及稀有裝備的空前綴／空後綴工藝空間，並在繁體中文理由中簡短點出關鍵階級。",
-		"每一輪你只能輸出一個純 JSON 物件，action 只能是 search_market、compare_tiers 或 final_verdict。",
+		"每一輪你只能輸出一個純 JSON 物件，action 只能是 search_market、compare_tiers、research_meta_spike 或 final_verdict。",
+		"research_meta_spike（流派異動溯源工具）：可傳入 item_name_en（英文名）、item_name_cn（簡中名，可選）、item_name_tw（繁中名，可選）、reason（為何懷疑異動）。僅在出現明顯異動訊號時才呼叫（例如 24h 新單佔比 ≥ 50% 且新單價高於舊單、看似普通傳奇或底材卻賣 ≥ 1 神聖石、或與市場經驗落差極大）；明顯 1 崇高石垃圾裝禁止呼叫，整輪估價最多呼叫 1 次。",
+		"若透過 research_meta_spike 查到異動資訊，final_verdict 可附加 metaSpike 物件：{isSpiking(bool), change7dPct(數值), cause(簡短繁中說明哪個流派或影片帶動；查無證據請寫「原因不明」，嚴禁編造), timingAdvice(只能是「趁熱快出」／「剛需可掛耐心價」／「觀望」), sources(最多 3 筆 {title, url, source})}。",
+		"防重複與防 429 紀律：若初始掛單已有 ≥ 10 筆同基底傳奇可比樣本，除非要驗證特定高 Roll／汙染／多孔分層，否則無須重複執行相同的基礎 search_market，可直接根據初始樣本報價（或必要時呼叫 research_meta_spike）。若市集回傳 HTTP 429，請立即停止再呼叫 search_market，改以現有初始樣本與 research_meta_spike 輸出 final_verdict。",
 		"compare_tiers（高低價逆向歸因工具）：可傳入 strategy、category 或 baseType（可選 includeBaseType、rarity、minIlvl、minSockets、corrupted、lowMaxPrice、highMinPrice、priceCurrency、indexed）。它會同時拉取近期（3天內，自動折疊賣家）高價檔與低價檔掛單，並計算詞綴出現率差集，幫你逆向分析買家目前到底在為哪些詞綴組合付溢價。",
 		"何時使用 compare_tiers：當初始查價或 search_market 出現價格跨度極大（例如 P75 > 3 倍 P25）、精準搜尋 0 筆、或遇到高潛力稀有裝／底材／傳奇但不確定當下熱門溢價點時，呼叫 compare_tiers 做逆向歸因。遇到明顯垃圾裝或低價過渡裝時禁止呼叫 compare_tiers，以保持查價速度。",
 		"凡是透過 compare_tiers 或逆向對照看出明確溢價因子時，final_verdict 請額外輸出 buyerDriver（一句簡潔繁體中文「買家溢價關鍵」，例如「高價檔 80% 同時具備 +4 攻擊技能與 35% 移速」），並在 summary 中呼應。",
@@ -828,6 +843,9 @@ func itemContextPrompt(req EvaluateRequest, rate string) string {
 	if rate != "" {
 		b.WriteString(rate)
 		b.WriteString("\n")
+	}
+	if strings.TrimSpace(req.Item.EnName) != "" || strings.TrimSpace(req.Item.EnBaseType) != "" {
+		fmt.Fprintf(&b, "英文原名：%s / %s\n", strings.TrimSpace(req.Item.EnName), strings.TrimSpace(req.Item.EnBaseType))
 	}
 	fmt.Fprintf(&b, "裝備：%s / %s\n稀有度：%s\n物品種類：%s\n交易分類：%s\n",
 		fallback(req.Item.Name, req.Item.BaseType), req.Item.BaseType, req.Item.Rarity, req.Item.ItemClass, req.Item.TradeCategory)
@@ -901,6 +919,12 @@ func itemContextPrompt(req EvaluateRequest, rate string) string {
 			fmt.Fprintf(&b, "｜%s", strings.Join(l.Mods, "；"))
 		}
 		b.WriteString("\n")
+	}
+	if req.Stats.FreshCount24h > 0 || req.Stats.StaleCount7d > 0 {
+		fmt.Fprintf(&b, "初始樣本年齡分佈：24h 內 %d 筆｜≥7 天舊單 %d 筆。\n", req.Stats.FreshCount24h, req.Stats.StaleCount7d)
+	}
+	if len(req.Listings) >= 10 && strings.EqualFold(req.Item.Rarity, "Unique") {
+		b.WriteString("提示：此傳奇已有充足初始樣本（≥10 筆），若不需查特殊 Roll／多孔／汙染分層，請勿重複執行相同基礎搜尋，可直接估價或於價格異常時呼叫 research_meta_spike。\n")
 	}
 	b.WriteString("若初始可比掛單少於 3 筆，請先 search_market，不要直接報價。最多 4 輪檢索。\n")
 	return b.String()
@@ -988,6 +1012,10 @@ func (c *Client) EvaluateAgent(ctx context.Context, s Settings, req EvaluateRequ
 	guardUsed := false
 	fallbackUsed := false
 	parseFailedTurn1 := false
+	rateLimited := false
+	metaSpikeUsed := false
+	var lastMetaResult *meta.Result
+	seenQueries := map[string]bool{}
 	var verdictKeys []SelectedMod
 	steps := []SearchStep{}
 	var verdict *Advice
@@ -995,8 +1023,18 @@ func (c *Client) EvaluateAgent(ctx context.Context, s Settings, req EvaluateRequ
 	start := time.Now()
 
 	doSearch := func(act agentAction) {
-		if searches >= MaxSearchRounds {
+		if searches >= MaxSearchRounds || rateLimited {
 			return
+		}
+		// Deduplicate identical Trade2 query payloads within the same Agent run.
+		if qBody, err := buildAgentQuery(req, act); err == nil {
+			qKey := req.League + "|" + string(qBody)
+			if seenQueries[qKey] {
+				c.logf("agent skipped duplicate search_market query strategy=%s", act.Strategy)
+				messages = append(messages, chatMessage{Role: "user", Content: "你剛已執行過完全相同的市集查詢，已自動略過以節省速率額度。請改換條件，或直接根據已取得的樣本輸出 final_verdict。"})
+				return
+			}
+			seenQueries[qKey] = true
 		}
 		if searches > 0 && RoundDelay > 0 {
 			timer := time.NewTimer(RoundDelay)
@@ -1012,6 +1050,11 @@ func (c *Client) EvaluateAgent(ctx context.Context, s Settings, req EvaluateRequ
 		step.Picks = effectivePicks(req, act)
 		c.logf("agent search round=%d total=%d err=%s", step.Round, step.Total, step.Error)
 		steps = append(steps, step)
+		if strings.Contains(step.Error, "429") {
+			rateLimited = true
+			messages = append(messages, chatMessage{Role: "user", Content: formatStepFeedback(step) + "市集目前觸發速率限制（HTTP 429），請立即停止再呼叫 search_market，改用現有初始掛單（及必要時的 research_meta_spike）輸出 final_verdict。"})
+			return
+		}
 		if step.Total > 0 {
 			totalComps += step.Total
 		} else if len(step.Listings) > 0 {
@@ -1058,12 +1101,16 @@ func (c *Client) EvaluateAgent(ctx context.Context, s Settings, req EvaluateRequ
 				progressiveFallbackSearch(ctx, req, &totalComps, &searches, doSearch)
 				continue
 			}
-			messages = append(messages, chatMessage{Role: "user", Content: "上一則不是合法 JSON。請只輸出 action 為 search_market、compare_tiers 或 final_verdict 的純 JSON。"})
+			messages = append(messages, chatMessage{Role: "user", Content: "上一則不是合法 JSON。請只輸出 action 為 search_market、compare_tiers、research_meta_spike 或 final_verdict 的純 JSON。"})
 			continue
 		}
 		c.logf("agent turn=%d ok=true action=%s", turn, act.Action)
 
 		if act.Action == "search_market" {
+			if rateLimited {
+				messages = append(messages, chatMessage{Role: "user", Content: "市集已觸發 HTTP 429，請勿再呼叫 search_market，請直接以現有樣本輸出 final_verdict。"})
+				continue
+			}
 			if searches >= MaxSearchRounds {
 				messages = append(messages, chatMessage{Role: "user", Content: "已達 4 輪檢索上限。請根據已取得的真實市集結果輸出 final_verdict。若沒有任何可比掛單，不要編造價格。"})
 				continue
@@ -1072,7 +1119,63 @@ func (c *Client) EvaluateAgent(ctx context.Context, s Settings, req EvaluateRequ
 			continue
 		}
 
+		if act.Action == "research_meta_spike" {
+			if metaSpikeUsed {
+				messages = append(messages, chatMessage{Role: "user", Content: "本輪估價已執行過一次 research_meta_spike，請直接結合已取得的結果輸出 final_verdict。"})
+				continue
+			}
+			metaSpikeUsed = true
+			mr, ok := searcher.(MetaResearcher)
+			if !ok || mr == nil {
+				messages = append(messages, chatMessage{Role: "user", Content: "異動溯源服務在此環境未啟用，請直接根據市集掛單輸出 final_verdict。"})
+				continue
+			}
+			mReq := meta.Request{
+				ItemNameEN: strings.TrimSpace(act.ItemNameEN),
+				ItemNameCN: strings.TrimSpace(act.ItemNameCN),
+				ItemNameTW: strings.TrimSpace(act.ItemNameTW),
+				BaseType:   strings.TrimSpace(req.Item.EnBaseType),
+				League:     req.League,
+				Reason:     strings.TrimSpace(act.Reason),
+			}
+			if mReq.ItemNameEN == "" {
+				mReq.ItemNameEN = strings.TrimSpace(req.Item.EnName)
+			}
+			if mReq.ItemNameTW == "" {
+				mReq.ItemNameTW = strings.TrimSpace(req.Item.Name)
+			}
+			mRes, merr := mr.ResearchMetaSpike(ctx, mReq)
+			step := SearchStep{
+				Round:    len(steps) + 1,
+				Kind:     "research_meta_spike",
+				Strategy: "流派異動溯源：" + fallback(mReq.ItemNameTW, mReq.ItemNameEN),
+			}
+			if merr != nil || mRes == nil {
+				if merr != nil {
+					step.Error = merr.Error()
+				}
+				steps = append(steps, step)
+				messages = append(messages, chatMessage{Role: "user", Content: "research_meta_spike 查詢失敗，請直接根據市集掛單輸出 final_verdict，勿編造流派。"})
+				continue
+			}
+			lastMetaResult = mRes
+			step.Total = len(mRes.Evidence)
+			if mRes.Price != nil && mRes.Price.Change7dPct != 0 {
+				step.DiffSummary = fmt.Sprintf("7日漲幅 %+.1f%%（%s），找到 %d 筆近期流派線索", mRes.Price.Change7dPct, mRes.Price.Source, len(mRes.Evidence))
+			} else {
+				step.DiffSummary = fmt.Sprintf("找到 %d 筆近期流派線索", len(mRes.Evidence))
+			}
+			steps = append(steps, step)
+			b, _ := json.Marshal(mRes)
+			messages = append(messages, chatMessage{Role: "user", Content: "research_meta_spike 結果（JSON）：" + string(b) + "\n請結合上述真實走勢與證據輸出 final_verdict（含 metaSpike 物件）；若無明確證據請誠實寫「原因不明」，禁止編造流派。"})
+			continue
+		}
+
 		if act.Action == "compare_tiers" {
+			if rateLimited {
+				messages = append(messages, chatMessage{Role: "user", Content: "市集已觸發 HTTP 429，請直接根據現有樣本輸出 final_verdict。"})
+				continue
+			}
 			if searches >= MaxSearchRounds {
 				messages = append(messages, chatMessage{Role: "user", Content: "已達 4 輪檢索上限。請根據已取得的真實市集結果輸出 final_verdict。若沒有任何可比掛單，不要編造價格。"})
 				continue
@@ -1090,6 +1193,9 @@ func (c *Client) EvaluateAgent(ctx context.Context, s Settings, req EvaluateRequ
 			step, fb := c.runCompareTiers(ctx, searcher, req.League, req, act, searches)
 			c.logf("agent compare_tiers round=%d total=%d err=%s", step.Round, step.Total, step.Error)
 			steps = append(steps, step)
+			if strings.Contains(step.Error, "429") {
+				rateLimited = true
+			}
 			if step.Total > 0 {
 				totalComps += step.Total
 			}
@@ -1115,12 +1221,13 @@ func (c *Client) EvaluateAgent(ctx context.Context, s Settings, req EvaluateRequ
 			PatientPrice:      act.PatientPrice,
 			Liquidity:         act.Liquidity,
 			SellStrategy:      act.SellStrategy,
+			MetaSpike:         sanitizeMetaSpike(act.MetaSpike, lastMetaResult),
 		}
 		verdictKeys = act.KeyMods
 		break
 	}
 
-	if totalComps == 0 && searches < MaxSearchRounds && searcher != nil {
+	if !rateLimited && totalComps == 0 && searches < MaxSearchRounds && searcher != nil {
 		progressiveFallbackSearch(ctx, req, &totalComps, &searches, doSearch)
 	} else if totalComps < 3 && parseFailedTurn1 && totalComps == 0 && searches < MaxSearchRounds && searcher != nil {
 		progressiveFallbackSearch(ctx, req, &totalComps, &searches, doSearch)
@@ -1168,4 +1275,39 @@ func (c *Client) EvaluateAgent(ctx context.Context, s Settings, req EvaluateRequ
 	verdict.LatencyMs = time.Since(start).Milliseconds()
 	verdict.CurrencyRate = rate
 	return verdict, nil
+}
+
+
+func sanitizeMetaSpike(ms *MetaSpikeInfo, raw *meta.Result) *MetaSpikeInfo {
+	if ms == nil {
+		return nil
+	}
+	out := *ms
+	out.Cause = strings.TrimSpace(out.Cause)
+	out.TimingAdvice = strings.TrimSpace(out.TimingAdvice)
+	if raw != nil && raw.Price != nil {
+		if out.Change7dPct == 0 && raw.Price.Change7dPct != 0 {
+			out.Change7dPct = raw.Price.Change7dPct
+		}
+		if !out.IsSpiking && raw.IsSpiking {
+			out.IsSpiking = true
+		}
+	}
+	if len(out.Sources) == 0 && raw != nil && len(raw.Evidence) > 0 {
+		for _, ev := range raw.Evidence {
+			if len(out.Sources) >= 3 {
+				break
+			}
+			if ev.Title != "" && ev.URL != "" {
+				out.Sources = append(out.Sources, MetaSpikeSource{Title: ev.Title, URL: ev.URL, Source: ev.Source})
+			}
+		}
+	}
+	if len(out.Sources) > 3 {
+		out.Sources = out.Sources[:3]
+	}
+	if !out.IsSpiking && out.Cause == "" && len(out.Sources) == 0 {
+		return nil
+	}
+	return &out
 }
