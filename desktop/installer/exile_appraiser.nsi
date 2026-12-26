@@ -1,0 +1,92 @@
+Unicode True
+SetCompressor /SOLID lzma
+
+!include "MUI2.nsh"
+
+Name "流亡估價師"
+OutFile "../流亡估價師-Setup-v2.5.1.exe"
+InstallDir "$PROGRAMFILES64\流亡估價師"
+InstallDirRegKey HKLM "Software\ExileAppraiser" "InstallDir"
+RequestExecutionLevel admin
+
+!define MUI_ICON "..\cmd\poe2-price-checker\icon.ico"
+!define MUI_UNICON "..\cmd\poe2-price-checker\icon.ico"
+!define MUI_FINISHPAGE_RUN "$INSTDIR\流亡估價師.exe"
+!define MUI_FINISHPAGE_RUN_TEXT "立即啟動 流亡估價師"
+!define MUI_ABORTWARNING
+
+VIProductVersion "2.5.1.0"
+VIAddVersionKey "ProductName" "流亡估價師"
+VIAddVersionKey "CompanyName" "ORIZCC"
+VIAddVersionKey "FileDescription" "流亡估價師 (PoE2 智能查價) 安裝程式"
+VIAddVersionKey "FileVersion" "2.5.1.0"
+VIAddVersionKey "ProductVersion" "2.5.1.0"
+VIAddVersionKey "LegalCopyright" "ORIZCC"
+
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+
+!insertmacro MUI_LANGUAGE "TradChinese"
+
+Function .onInit
+  nsExec::ExecToLog 'taskkill /F /IM "流亡估價師.exe"'
+  Pop $0
+FunctionEnd
+
+Function un.onInit
+  nsExec::ExecToLog 'taskkill /F /IM "流亡估價師.exe"'
+  Pop $0
+FunctionEnd
+
+Section "Install"
+  SetRegView 64
+  SetOutPath "$INSTDIR"
+  File "..\流亡估價師.exe"
+  File "..\使用說明.txt"
+  File "..\README.md"
+  File "..\cmd\poe2-price-checker\icon.ico"
+
+  WriteUninstaller "$INSTDIR\Uninstall.exe"
+
+  CreateDirectory "$SMPROGRAMS\流亡估價師"
+  CreateShortcut "$DESKTOP\流亡估價師.lnk" "$INSTDIR\流亡估價師.exe" "" "$INSTDIR\icon.ico" 0
+  CreateShortcut "$SMPROGRAMS\流亡估價師\流亡估價師.lnk" "$INSTDIR\流亡估價師.exe" "" "$INSTDIR\icon.ico" 0
+  CreateShortcut "$SMPROGRAMS\流亡估價師\解除安裝 流亡估價師.lnk" "$INSTDIR\Uninstall.exe" "" "$INSTDIR\icon.ico" 0
+
+  WriteRegStr HKLM "Software\ExileAppraiser" "InstallDir" "$INSTDIR"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\ExileAppraiser" "DisplayName" "流亡估價師"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\ExileAppraiser" "DisplayVersion" "2.5.1"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\ExileAppraiser" "Publisher" "ORIZCC"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\ExileAppraiser" "DisplayIcon" "$INSTDIR\icon.ico"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\ExileAppraiser" "UninstallString" "$INSTDIR\Uninstall.exe"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\ExileAppraiser" "InstallLocation" "$INSTDIR"
+  WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\ExileAppraiser" "NoModify" 1
+  WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\ExileAppraiser" "NoRepair" 1
+  WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\ExileAppraiser" "EstimatedSize" 11100
+SectionEnd
+
+Section "Uninstall"
+  SetRegView 64
+  nsExec::ExecToLog 'taskkill /F /IM "流亡估價師.exe"'
+  Pop $0
+
+  Delete "$INSTDIR\流亡估價師.exe"
+  Delete "$INSTDIR\使用說明.txt"
+  Delete "$INSTDIR\README.md"
+  Delete "$INSTDIR\icon.ico"
+  Delete "$INSTDIR\Uninstall.exe"
+
+  Delete "$DESKTOP\流亡估價師.lnk"
+  Delete "$SMPROGRAMS\流亡估價師\流亡估價師.lnk"
+  Delete "$SMPROGRAMS\流亡估價師\解除安裝 流亡估價師.lnk"
+  RMDir "$SMPROGRAMS\流亡估價師"
+  RMDir "$INSTDIR"
+
+  DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\ExileAppraiser"
+  DeleteRegKey HKLM "Software\ExileAppraiser"
+SectionEnd

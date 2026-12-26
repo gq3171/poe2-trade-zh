@@ -14,3 +14,12 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-H=windowsgui -s -w" 
 go test -v ./...
 node tests/test_parser.mjs
 ```
+
+## 安裝程式
+
+在已安裝 NSIS 的環境中，先編譯流亡估價師.exe，再執行：
+
+    cd installer
+    makensis exile_appraiser.nsi
+
+輸出為上一層目錄的流亡估價師-Setup-v2.5.1.exe。安裝程式會安裝到 Program Files 下的流亡估價師資料夾，建立桌面與開始功能表捷徑，並寫入解除安裝資訊。
