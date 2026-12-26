@@ -107,6 +107,12 @@ func currencyTW(id string) string {
 		return "混沌石"
 	case "regal", "regal orb":
 		return "富豪石"
+	case "alch", "alchemy", "orb of alchemy":
+		return "點金石"
+	case "vaal", "vaal orb":
+		return "瓦爾寶珠"
+	case "waystone":
+		return "換界石"
 	default:
 		if id == "" {
 			return ""
@@ -591,9 +597,9 @@ func agentSystemPrompt() string {
 		"4. 若直購 securable 為 0 筆，改試 status online（全線上）或 any（含離線），再判斷是否真的沒有可比樣本。",
 		"5. 最終結論必須引用具體輪次與真實掛單數字，例如：根據第 2 輪檢索共 14 筆直購，最低 5 崇高、中位數 10 崇高。",
 		"6. 若所有檢索都沒有可比掛單，不要編造數字，應說明查過哪些條件。",
-		"7. quickSell、recommended、highBall 必須包含繁體中文通貨單位，例如「8 崇高石」「2 神聖石」，禁止只輸出裸數字。",
+		"7. quickSell、recommended、highBall 必須包含繁體中文通貨單位，例如「8 崇高石」「2 神聖石」，禁止只輸出裸數字。這三個價格必須是精簡單行，例如「1 神聖石」「1.5 神聖石」「25 崇高石」，禁止附加括號換算如「（約 320 崇高石）」，因為匯率已顯示在上方。",
 		"8. priceFixerWarning 必須是一句繁體中文提醒，或空字串 \"\"，禁止輸出布林值 true/false。",
-		"9. 全部使用繁體中文與 PoE2 繁中術語（崇高石、神聖石、混沌石、已汙染）。",
+		"9. 全部使用繁體中文與 PoE2 繁中術語（崇高石、神聖石、混沌石、已汙染）。所有通貨與物品名稱都必須寫繁體中文：waystone → 換界石，divine → 神聖石，exalted → 崇高石，chaos → 混沌石，alch → 點金石，regal → 富豪石，vaal → 瓦爾寶珠。禁止在回覆中留下英文通貨名。",
 		"10. 若裝備詞綴偏弱或只是填充（沒有值錢的核心組合、數值偏低，例如普通／魔法／稀有的商店貨），且／或市集同類底價氾濫（≤ 1 崇高石，或 ≤ 1 蛻變石／增幅石／富豪石）且很難賣出，請設 vendorTrash 為 true，並輸出 quickSell「丟商店／分解」、recommended「不建議掛市集」、highBall「1 崇高石（清倉）」，在 summary 用白話說明原因，例如「缺乏高價核心詞綴且市集同類底價僅 1 崇高石，直接賣商店／分解更省時間」。",
 		"11. 若有可比掛單，丟商店結論必須以這些低價掛單為依據；若沒有掛單，只有在詞綴本身明顯是低階填充時才可標 vendorTrash。若裝備有真正高階稀有詞綴、只是暫時 0 筆可比，禁止標 vendorTrash。",
 	}, "\n")

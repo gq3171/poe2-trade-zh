@@ -1267,3 +1267,40 @@ body { font-size: 15px; color: #f5f1e8; }
 .affix-badge.t3 { color: #cbd5e1; border-color: #7d8796; background: rgba(203, 213, 225, 0.08); }
 .affix-badge.t4 { color: #8b92a1; border-color: #5c6370; background: rgba(139, 146, 161, 0.08); }
 .badge.affix-sum { color: #e8d7a8; border-color: #8a7340; }
+
+.ai-tiers { align-items: stretch; }
+.ai-tier {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  min-height: 78px;
+  padding: 10px 8px;
+  gap: 4px;
+}
+.ai-tier-val {
+  margin-top: 0;
+  font-size: 18px;
+  font-weight: 700;
+  color: #f3f4f6;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.ai-tier.featured {
+  background: rgba(246, 201, 94, 0.16);
+  border-color: #c9a24a;
+  box-shadow: 0 0 14px rgba(246, 201, 94, 0.22), inset 0 0 12px rgba(246, 201, 94, 0.12);
+}
+.ai-tier.featured .ai-tier-val {
+  font-size: 22px;
+  font-weight: 700;
+  color: #f6c95e;
+  line-height: 1.25;
+}
+.ai-tier-note {
+  font-size: 11px;
+  line-height: 1.2;
+  color: #9aa3b2;
+  font-weight: 500;
+}

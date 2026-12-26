@@ -152,11 +152,11 @@
     if (hkEl) hkEl.textContent = '熱鍵 ' + (state.hotkey || 'Ctrl+3');
     if (modeEl) {
       if (extConnected) {
-        modeEl.textContent = 'v2.4.1 · 擴充連動';
+        modeEl.textContent = 'v2.4.2 · 擴充連動';
       } else if (state.verifyReady || state.mode === 'webview') {
-        modeEl.textContent = 'v2.4.1 · 驗證已連線';
+        modeEl.textContent = 'v2.4.2 · 驗證已連線';
       } else {
-        modeEl.textContent = 'v2.4.1';
+        modeEl.textContent = 'v2.4.2';
       }
     }
   }
@@ -433,23 +433,30 @@
       ),
       adv.currencyRate ? h('div', { class: 'agent-rate' }, adv.currencyRate) : null,
       h('div', { class: 'ai-tiers' },
-        h('div', { class: 'ai-tier' },
-          h('div', { class: 'ai-tier-label' }, '⚡ 快出價'),
-          h('div', { class: 'ai-tier-val' }, adv.quickSell || '—'),
-        ),
-        h('div', { class: 'ai-tier featured' },
-          h('div', { class: 'ai-tier-label' }, '★ 建議掛價'),
-          h('div', { class: 'ai-tier-val' }, adv.recommended || '—'),
-        ),
-        h('div', { class: 'ai-tier' },
-          h('div', { class: 'ai-tier-label' }, '🎯 偏高試探'),
-          h('div', { class: 'ai-tier-val' }, adv.highBall || '—'),
-        ),
+        priceTierCard('⚡ 快出價', adv.quickSell || '—', false),
+        priceTierCard('★ 建議掛價', adv.recommended || '—', true),
+        priceTierCard('🎯 偏高試探', adv.highBall || '—', false),
       ),
       adv.vendorTrash ? h('div', { class: 'vendor-trash-banner' }, '🗑️ 建議直接丟商店／分解（不值得佔倉庫掛市集）') : null,
       adv.priceFixerWarning ? h('div', { class: 'ai-warn' }, '⚠️ ' + adv.priceFixerWarning) : null,
       adv.summary ? h('div', { class: 'ai-summary' }, adv.summary) : null,
       trace,
+    );
+  }
+
+  function splitPriceNote(price) {
+    const s = String(price == null ? '' : price).trim();
+    const m = /^(.*?)\s*[（(]([^（）()]*)[)）]\s*$/.exec(s);
+    if (!m || !m[1].trim()) return { main: s || '—', note: '' };
+    return { main: m[1].trim(), note: m[2].trim() };
+  }
+
+  function priceTierCard(label, price, featured) {
+    const parts = splitPriceNote(price);
+    return h('div', { class: 'ai-tier' + (featured ? ' featured' : '') },
+      h('div', { class: 'ai-tier-label' }, label),
+      h('div', { class: 'ai-tier-val' }, parts.main),
+      parts.note ? h('div', { class: 'ai-tier-note' }, parts.note) : null,
     );
   }
 

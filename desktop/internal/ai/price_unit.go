@@ -87,6 +87,51 @@ func currencyFromPriceText(price string) string {
 	return ""
 }
 
+var conversionNoteRe = regexp.MustCompile(`\s*[（(]\s*(?:約|約為|大約|about|approx\.?)[^）)]*[）)]\s*`)
+
+var englishCurrencyNames = []struct {
+	en string
+	tw string
+}{
+	{"waystones", "換界石"},
+	{"waystone", "換界石"},
+	{"divine orbs", "神聖石"},
+	{"divine orb", "神聖石"},
+	{"divine", "神聖石"},
+	{"exalted orbs", "崇高石"},
+	{"exalted orb", "崇高石"},
+	{"exalted", "崇高石"},
+	{"chaos orbs", "混沌石"},
+	{"chaos orb", "混沌石"},
+	{"chaos", "混沌石"},
+	{"alchemy", "點金石"},
+	{"alch", "點金石"},
+	{"regal orbs", "富豪石"},
+	{"regal orb", "富豪石"},
+	{"regal", "富豪石"},
+	{"vaal orbs", "瓦爾寶珠"},
+	{"vaal orb", "瓦爾寶珠"},
+	{"vaal", "瓦爾寶珠"},
+}
+
+func stripPriceConversion(price string) string {
+	return strings.TrimSpace(conversionNoteRe.ReplaceAllString(price, ""))
+}
+
+func traditionalizeCurrencyNames(text string) string {
+	out := text
+	lower := strings.ToLower(out)
+	for _, pair := range englishCurrencyNames {
+		if !strings.Contains(lower, pair.en) {
+			continue
+		}
+		re := regexp.MustCompile("(?i)" + regexp.QuoteMeta(pair.en))
+		out = re.ReplaceAllString(out, pair.tw)
+		lower = strings.ToLower(out)
+	}
+	return out
+}
+
 func normalizeVerdictPrices(adv *Advice, req EvaluateRequest, steps []SearchStep) {
 	if adv == nil || adv.NoComps {
 		if adv != nil {
@@ -95,8 +140,10 @@ func normalizeVerdictPrices(adv *Advice, req EvaluateRequest, steps []SearchStep
 		return
 	}
 	cur := dominantCurrency(req, steps)
-	adv.QuickSell = ensurePriceUnit(adv.QuickSell, cur)
-	adv.Recommended = ensurePriceUnit(adv.Recommended, cur)
-	adv.HighBall = ensurePriceUnit(adv.HighBall, cur)
+	adv.QuickSell = ensurePriceUnit(traditionalizeCurrencyNames(stripPriceConversion(adv.QuickSell)), cur)
+	adv.Recommended = ensurePriceUnit(traditionalizeCurrencyNames(stripPriceConversion(adv.Recommended)), cur)
+	adv.HighBall = ensurePriceUnit(traditionalizeCurrencyNames(stripPriceConversion(adv.HighBall)), cur)
+	adv.Summary = traditionalizeCurrencyNames(adv.Summary)
+	adv.PriceFixerWarning = traditionalizeCurrencyNames(adv.PriceFixerWarning)
 	adv.PriceFixerWarning = normalizePriceFixerWarning(adv.PriceFixerWarning)
 }
