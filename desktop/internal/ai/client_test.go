@@ -277,8 +277,9 @@ func TestCurrencyRateCache(t *testing.T) {
 	if first != second {
 		t.Fatalf("cache mismatch %q vs %q", first, second)
 	}
-	if market.divineCalls != 1 {
-		t.Fatalf("expected one divine search, got %d", market.divineCalls)
+	// First call queries Divine->Exalted and Divine->Chaos (2 Divine searches); second call hits cache (0 extra).
+	if market.divineCalls != 2 {
+		t.Fatalf("expected two divine searches (exalted + chaos) cached across both calls, got %d", market.divineCalls)
 	}
 }
 

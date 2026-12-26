@@ -221,6 +221,64 @@ func parseAgentAction(content string) (agentAction, bool) {
 	act.MinSpirit = asFloat(first(obj, "minSpirit", "min_spirit"))
 	act.MaxSpirit = asFloat(first(obj, "maxSpirit", "max_spirit"))
 	act.UseType = asBool(first(obj, "useType", "use_type"))
+	act.MinQuality = asFloat(first(obj, "minQuality", "min_quality"))
+	act.MinAugmentSockets = int(asFloat(first(obj, "minAugmentSockets", "min_augment_sockets")))
+	if v, ok := mapGet(obj, "fractured", "fractured_item", "fracturedItem"); ok {
+		act.Fractured = corruptedString(v)
+	}
+	if v, ok := mapGet(obj, "sanctified"); ok {
+		act.Sanctified = corruptedString(v)
+	}
+	if v, ok := mapGet(obj, "twiceCorrupted", "twice_corrupted"); ok {
+		act.TwiceCorrupted = corruptedString(v)
+	}
+	if v, ok := mapGet(obj, "desecrated"); ok {
+		act.Desecrated = corruptedString(v)
+	}
+	if v, ok := mapGet(obj, "mirrored"); ok {
+		act.Mirrored = corruptedString(v)
+	}
+	if v, ok := mapGet(obj, "identified"); ok {
+		act.Identified = corruptedString(v)
+	}
+	if v, ok := mapGet(obj, "mutated"); ok {
+		act.Mutated = corruptedString(v)
+	}
+	act.MinGemLevel = int(asFloat(first(obj, "minGemLevel", "min_gem_level", "gemLevel", "gem_level")))
+	act.MinGemSockets = int(asFloat(first(obj, "minGemSockets", "min_gem_sockets", "gemSockets", "gem_sockets")))
+	act.MinWaystoneTier = int(asFloat(first(obj, "minWaystoneTier", "min_waystone_tier", "mapTier", "map_tier")))
+	act.MinMapPackSize = int(asFloat(first(obj, "minMapPackSize", "min_map_packsize", "minMapPacksize")))
+	act.MinMapIIR = int(asFloat(first(obj, "minMapIIR", "min_map_iir")))
+	act.MinMapRareMonsters = int(asFloat(first(obj, "minMapRareMonsters", "min_map_rare_monsters")))
+	act.MinMapRevives = int(asFloat(first(obj, "minMapRevives", "min_map_revives")))
+	act.MinMapBonus = int(asFloat(first(obj, "minMapBonus", "min_map_bonus")))
+	if v, ok := mapGet(obj, "collapse"); ok {
+		b := asBool(v)
+		act.Collapse = &b
+	}
+	act.Indexed = asString(first(obj, "indexed"))
+	if rawPseudo, ok := mapGet(obj, "pseudoStats", "pseudo_stats"); ok {
+		if arr, ok := rawPseudo.([]any); ok {
+			for _, item := range arr {
+				mm, ok := item.(map[string]any)
+				if !ok {
+					continue
+				}
+				id := asString(first(mm, "id", "statId", "stat_id"))
+				if id == "" {
+					continue
+				}
+				pick := pseudoStatPick{ID: id}
+				if v, ok := mapGet(mm, "min"); ok {
+					pick.Min = asFloatPtr(v)
+				}
+				if v, ok := mapGet(mm, "max"); ok {
+					pick.Max = asFloatPtr(v)
+				}
+				act.PseudoStats = append(act.PseudoStats, pick)
+			}
+		}
+	}
 	act.QuickSell = asString(first(obj, "quickSell", "quick_sell"))
 	act.Recommended = asString(first(obj, "recommended"))
 	act.HighBall = asString(first(obj, "highBall", "high_ball"))

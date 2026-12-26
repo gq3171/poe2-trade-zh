@@ -504,11 +504,21 @@
       h('span', { class: 'badge', style: 'color:' + color + ';border-color:' + color + '55' }, P.RARITY_TW[item.rarity] || item.rarity || '未知'),
       item.ilvl != null ? h('span', { class: 'badge' }, 'iLv ' + item.ilvl) : null,
       item.reqLevel != null ? h('span', { class: 'badge' }, '需 Lv ' + item.reqLevel) : null,
-      item.quality ? h('span', { class: 'badge' }, '品質 +' + item.quality + '%') : null,
-      item.corrupted ? h('span', { class: 'badge corr' }, '已汙染') : null,
+      item.gemLevel != null ? h('span', { class: 'badge state-gem' }, 'Lv ' + item.gemLevel) : null,
+      item.gemSockets > 0 ? h('span', { class: 'badge socket-badge' + (item.gemSockets >= 4 ? ' socket-high' : '') }, item.gemSockets + ' 孔') : null,
+      item.waystoneTier != null ? h('span', { class: 'badge state-map' }, 'T' + item.waystoneTier) : null,
+      item.tabletUses != null ? h('span', { class: 'badge state-map' }, '剩餘 ' + item.tabletUses + ' 次') : null,
+      item.charmSlots != null ? h('span', { class: 'badge state-charm' }, item.charmSlots + ' 護符欄') : null,
+      item.quality ? h('span', { class: 'badge' }, (item.qualityType ? ('+' + item.quality + '% ' + item.qualityType) : ('品質 +' + item.quality + '%'))) : null,
+      item.twiceCorrupted ? h('span', { class: 'badge corr' }, '雙瓦') : (item.corrupted ? h('span', { class: 'badge corr' }, '已汙染') : null),
+      item.fractured ? h('span', { class: 'badge state-frac' }, '破裂') : null,
+      item.sanctified ? h('span', { class: 'badge state-sanc' }, '聖化') : null,
+      item.desecrated ? h('span', { class: 'badge state-desec' }, '褻瀆') : null,
+      item.mutated ? h('span', { class: 'badge state-mut' }, '突變') : null,
+      item.mirrored ? h('span', { class: 'badge state-mir' }, '已複製') : null,
       item.unidentified ? h('span', { class: 'badge' }, '未鑑定') : null,
       affixSummaryBadge(item),
-      item.sockets > 0 ? h('span', { class: 'badge socket-badge' + (item.sockets >= 3 ? ' socket-high' : '') }, item.sockets + ' 孔') : null,
+      item.sockets > 0 && item.gemSockets === 0 ? h('span', { class: 'badge socket-badge' + (item.sockets >= 3 ? ' socket-high' : '') }, item.sockets + ' 孔') : null,
       ...(item.properties || []).slice(0, 4).map((p) => h('span', { class: 'badge prop' }, p.label + ' ' + p.value)),
     ];
 
@@ -830,7 +840,7 @@
     render();
 
     try {
-      const payload = P.buildQuery(state.item, { status: state.status, corruptedOnly: state.corruptedOnly, minSockets: state.minSocketsOn ? (state.item.sockets || 0) : 0, minIlvl: state.ilvlFilterOn ? Number(state.ilvlMin || 0) : 0 });
+      const payload = P.buildQuery(state.item, { status: state.status, corruptedOnly: state.corruptedOnly, minSockets: state.minSocketsOn ? (state.item.sockets || 0) : 0, minIlvl: state.ilvlFilterOn ? Number(state.ilvlMin || 0) : 0, gemLevel: state.item.gemLevel || 0, gemSockets: state.item.gemSockets || 0, waystoneTier: state.item.waystoneTier || 0, collapse: true });
       let searchRes;
       try {
         searchRes = await apiJson('/api/trade2/search/poe2/' + encodeURIComponent(state.league), {
@@ -841,7 +851,7 @@
       } catch (err) {
         const msg = String(err && err.message || '');
         if (!/Invalid query/i.test(msg) || !P.buildFallbackQuery) throw err;
-        const fallback = P.buildFallbackQuery(state.item, { status: state.status, corruptedOnly: state.corruptedOnly, minSockets: state.minSocketsOn ? (state.item.sockets || 0) : 0, minIlvl: state.ilvlFilterOn ? Number(state.ilvlMin || 0) : 0 });
+        const fallback = P.buildFallbackQuery(state.item, { status: state.status, corruptedOnly: state.corruptedOnly, minSockets: state.minSocketsOn ? (state.item.sockets || 0) : 0, minIlvl: state.ilvlFilterOn ? Number(state.ilvlMin || 0) : 0, gemLevel: state.item.gemLevel || 0, gemSockets: state.item.gemSockets || 0, waystoneTier: state.item.waystoneTier || 0, collapse: true });
         try {
           searchRes = await apiJson('/api/trade2/search/poe2/' + encodeURIComponent(state.league), {
             method: 'POST',
@@ -851,7 +861,7 @@
         } catch (err2) {
           const msg2 = String(err2 && err2.message || '');
           if (!/Invalid query/i.test(msg2) || !P.buildLooseQuery) throw err2;
-          const loose = P.buildLooseQuery(state.item, { status: state.status, corruptedOnly: state.corruptedOnly, minSockets: state.minSocketsOn ? (state.item.sockets || 0) : 0, minIlvl: state.ilvlFilterOn ? Number(state.ilvlMin || 0) : 0 });
+          const loose = P.buildLooseQuery(state.item, { status: state.status, corruptedOnly: state.corruptedOnly, minSockets: state.minSocketsOn ? (state.item.sockets || 0) : 0, minIlvl: state.ilvlFilterOn ? Number(state.ilvlMin || 0) : 0, gemLevel: state.item.gemLevel || 0, gemSockets: state.item.gemSockets || 0, waystoneTier: state.item.waystoneTier || 0, collapse: true });
           searchRes = await apiJson('/api/trade2/search/poe2/' + encodeURIComponent(state.league), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
@@ -944,6 +954,11 @@
     if (item.energyShield != null) out.es = item.energyShield;
     if (item.block != null) out.block = item.block;
     if (item.spirit != null) out.spirit = item.spirit;
+    if (item.pdpsAt20 != null) out.pdpsAt20 = item.pdpsAt20;
+    if (item.dpsAt20 != null) out.dpsAt20 = item.dpsAt20;
+    if (item.armourAt20 != null) out.armourAt20 = item.armourAt20;
+    if (item.evasionAt20 != null) out.evasionAt20 = item.evasionAt20;
+    if (item.esAt20 != null) out.esAt20 = item.esAt20;
     return out;
   }
 
@@ -1035,6 +1050,30 @@
           hasAffixInfo: !!item.hasAffixInfo,
           sockets: item.sockets || 0,
           reqLevel: item.reqLevel,
+          qualityType: item.qualityType || '',
+          fractured: !!item.fractured,
+          sanctified: !!item.sanctified,
+          twiceCorrupted: !!item.twiceCorrupted,
+          desecrated: !!item.desecrated,
+          mirrored: !!item.mirrored,
+          unidentified: !!item.unidentified,
+          mutated: !!item.mutated,
+          grantedSkill: item.grantedSkill || '',
+          grantedSkillLevel: item.grantedSkillLevel,
+          grantedSkillStatId: item.grantedSkillStatId || '',
+          runeMods: item.runeMods || [],
+          socketedCount: item.socketedCount || 0,
+          gemLevel: item.gemLevel,
+          gemSockets: item.gemSockets || 0,
+          waystoneTier: item.waystoneTier,
+          mapPackSize: item.mapPackSize,
+          mapIIR: item.mapIIR,
+          mapRareMonsters: item.mapRareMonsters,
+          mapRevives: item.mapRevives,
+          mapBonus: item.mapBonus,
+          tabletUses: item.tabletUses,
+          charmSlots: item.charmSlots,
+          pseudo: item.pseudo || null,
           properties: item.properties || [],
           metrics: buildItemMetrics(item),
           unmappedMods: (item.mods || []).filter((m) => !m.statId).map((m) => m.twText || m.text || m.rawText || ''),
@@ -1048,6 +1087,10 @@
             value: typeof m.value === 'number' ? m.value : null,
             min: m.min != null ? String(m.min) : '',
             max: m.max != null ? String(m.max) : '',
+            affixType: m.affixType || '',
+            tier: m.tier != null ? m.tier : 0,
+            rollRange: m.rollRange || '',
+            tags: m.tags || [],
           })),
         },
         stats: {
@@ -1127,6 +1170,30 @@
         hasAffixInfo: !!item.hasAffixInfo,
         sockets: item.sockets || 0,
           reqLevel: item.reqLevel,
+          qualityType: item.qualityType || '',
+          fractured: !!item.fractured,
+          sanctified: !!item.sanctified,
+          twiceCorrupted: !!item.twiceCorrupted,
+          desecrated: !!item.desecrated,
+          mirrored: !!item.mirrored,
+          unidentified: !!item.unidentified,
+          mutated: !!item.mutated,
+          grantedSkill: item.grantedSkill || '',
+          grantedSkillLevel: item.grantedSkillLevel,
+          grantedSkillStatId: item.grantedSkillStatId || '',
+          runeMods: item.runeMods || [],
+          socketedCount: item.socketedCount || 0,
+          gemLevel: item.gemLevel,
+          gemSockets: item.gemSockets || 0,
+          waystoneTier: item.waystoneTier,
+          mapPackSize: item.mapPackSize,
+          mapIIR: item.mapIIR,
+          mapRareMonsters: item.mapRareMonsters,
+          mapRevives: item.mapRevives,
+          mapBonus: item.mapBonus,
+          tabletUses: item.tabletUses,
+          charmSlots: item.charmSlots,
+          pseudo: item.pseudo || null,
         properties: item.properties || [],
         metrics: buildItemMetrics(item),
         mods: (item.mods || []).map((m, index) => ({

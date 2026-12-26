@@ -8,9 +8,9 @@ Name "流亡估价师"
   !ifndef EXTENSION_DIR
     !define EXTENSION_DIR "..\..\extension"
   !endif
-  OutFile "../ExileAppraiser-Setup-Full-v2.5.2.exe"
+  OutFile "../ExileAppraiser-Setup-Full-v2.6.0.exe"
 !else
-  OutFile "../ExileAppraiser-Setup-v2.5.2.exe"
+  OutFile "../ExileAppraiser-Setup-v2.6.0.exe"
 !endif
 InstallDir "$PROGRAMFILES64\流亡估價師"
 InstallDirRegKey HKLM "Software\ExileAppraiser" "InstallDir"
@@ -28,12 +28,12 @@ RequestExecutionLevel admin
 !define MUI_HEADERIMAGE_BITMAP "header.bmp"
 !define MUI_HEADERIMAGE_UNBITMAP "header.bmp"
 
-VIProductVersion "2.5.2.0"
+VIProductVersion "2.6.0.0"
 VIAddVersionKey "ProductName" "流亡估价师"
 VIAddVersionKey "CompanyName" "ORIZCC"
 VIAddVersionKey "FileDescription" "流亡估价师 (PoE2 智能查价) 安装程序"
-VIAddVersionKey "FileVersion" "2.5.2.0"
-VIAddVersionKey "ProductVersion" "2.5.2.0"
+VIAddVersionKey "FileVersion" "2.6.0.0"
+VIAddVersionKey "ProductVersion" "2.6.0.0"
 VIAddVersionKey "LegalCopyright" "ORIZCC"
 
 !insertmacro MUI_PAGE_WELCOME
@@ -84,7 +84,7 @@ Section "Install"
 
   WriteRegStr HKLM "Software\ExileAppraiser" "InstallDir" "$INSTDIR"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\ExileAppraiser" "DisplayName" "流亡估价师"
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\ExileAppraiser" "DisplayVersion" "2.5.2"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\ExileAppraiser" "DisplayVersion" "2.6.0"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\ExileAppraiser" "Publisher" "ORIZCC"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\ExileAppraiser" "DisplayIcon" "$INSTDIR\icon.ico"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\ExileAppraiser" "UninstallString" "$INSTDIR\Uninstall.exe"

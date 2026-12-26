@@ -3,9 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 
-const HERE = path.dirname(new URL(import.meta.url).pathname);
-const ASSETS = path.join(HERE, '..', 'web', 'assets');
-const FIXTURES = path.join(HERE, 'fixtures');
+const ASSETS = '/workspace/poe2_price_checker_desktop/web/assets';
+const FIXTURES = '/workspace/poe2_trade_cn_ext/fixtures';
 
 const ctx = {
   console,
@@ -441,16 +440,18 @@ console.log('ALL PARSER TESTS PASSED');
     '+11(8-11)%混沌抗性',
   ].join('\n');
   const item = P.parsePoe2ItemText(text);
-  assert.equal(item.mods.length, 6);
-  assert.equal(item.mods.map((m) => m.tier).join(','), '1,1,2,2,2,5');
-  assert.equal(item.mods.map((m) => m.affixType).join(','), 'prefix,prefix,prefix,prefix,suffix,suffix');
+  const explicitMods = item.mods.filter((m) => m.group !== 'skill');
+  assert.equal(explicitMods.length, 6);
+  assert.equal(item.grantedSkill, '舉盾');
+  assert.equal(item.grantedSkillStatId, 'skill.shield_block');
+  assert.equal(explicitMods.map((m) => m.tier).join(','), '1,1,2,2,2,5');
+  assert.equal(explicitMods.map((m) => m.affixType).join(','), 'prefix,prefix,prefix,prefix,suffix,suffix');
   assert.equal(item.prefixCount, 2);
   assert.equal(item.suffixCount, 2);
   assert.equal(item.openPrefixes, 1);
   assert.equal(item.openSuffixes, 1);
-  assert.equal(item.mods.some((m) => String(m.rawText || m.text || '').includes('賦予技能') || String(m.rawText || '').includes('舉盾')), false);
   assert.equal(item.mods.every((m) => !!m.statId), true);
-  const rolls = item.mods.map((m) => m.rollRange || '');
+  const rolls = explicitMods.map((m) => m.rollRange || '');
   assert.equal(rolls[0], '39-42');
   assert.equal(rolls[1], '95-136');
   assert.equal(rolls[2], '103-127');
@@ -460,9 +461,9 @@ console.log('ALL PARSER TESTS PASSED');
     const shown = m.twText || m.text || '';
     assert.equal(/\(\s*-?\d/.test(shown), false, shown);
   }
-  assert.equal(item.mods[0].modName, '守望的');
-  assert.equal(item.mods[2].modName, '神祭的');
-  assert.equal((item.mods[2].tags || []).join(','), '護甲,能量護盾');
+  assert.equal(explicitMods[0].modName, '守望的');
+  assert.equal(explicitMods[2].modName, '神祭的');
+  assert.equal((explicitMods[2].tags || []).join(','), '護甲,能量護盾');
   console.log('PASS omen_crest_shield_tier_header');
 }
 
@@ -596,4 +597,194 @@ console.log('ALL PARSER TESTS PASSED');
   assert.equal(q2.query.filters.type_filters.filters.ilvl.min, 80);
   assert.ok(q2.query.filters.type_filters.filters.category);
   console.log('PASS ilvl_filter_merge');
+}
+
+
+// --- v2.6.0 P0/P1/P2 valuation tests ---
+{
+  // Quality type + 20% normalization + rune separation + full item states + pseudo totals
+  const raw = [
+    '物品種類: 弓',
+    '稀有度: 稀有',
+    '測試長弓',
+    '雙弦弓',
+    '--------',
+    '品質 (物理詞綴): +10% (augmented)',
+    '物理傷害: 100-200 (augmented)',
+    '每秒攻擊次數: 1.50',
+    '--------',
+    '插槽: S S',
+    '--------',
+    '物品等級: 82',
+    '--------',
+    '增加 20% 物理傷害 (rune)',
+    '--------',
+    '+90 最大生命',
+    '+40% 火焰抗性',
+    '+35% 冰冷抗性',
+    '+20% 混沌抗性',
+    '+30 力量',
+    '--------',
+    '破裂之物',
+    '聖化的',
+    '雙重已汙染',
+    '褻瀆',
+    '突變',
+    '已複製',
+  ].join('\n');
+  const it = P.parsePoe2ItemText(raw);
+  assert.equal(it.ok, true);
+  assert.equal(it.quality, 10);
+  assert.equal(it.qualityType, '物理詞綴');
+  assert.equal(it.pdps, 225);
+  assert.ok(it.pdpsAt20 > 245 && it.pdpsAt20 < 246, 'pdpsAt20=' + it.pdpsAt20);
+  assert.equal(it.runeMods.length, 1);
+  assert.equal(it.socketedCount, 1);
+  assert.equal(it.fractured, true);
+  assert.equal(it.sanctified, true);
+  assert.equal(it.twiceCorrupted, true);
+  assert.equal(it.corrupted, true);
+  assert.equal(it.desecrated, true);
+  assert.equal(it.mutated, true);
+  assert.equal(it.mirrored, true);
+  assert.equal(it.pseudo.totalEleRes, 75);
+  assert.equal(it.pseudo.totalChaosRes, 20);
+  assert.equal(it.pseudo.totalRes, 95);
+  assert.equal(it.pseudo.totalLife, 90);
+  assert.equal(it.pseudo.totalAttributes, 30);
+  const q = P.buildQuery(it, {
+    minQuality: 10,
+    collapse: true,
+    indexed: '3days',
+    pseudoFilters: [{ id: 'pseudo.pseudo_total_elemental_resistance', min: 70 }],
+  });
+  assert.equal(q.query.filters.type_filters.filters.quality.min, 10);
+  assert.equal(q.query.filters.trade_filters.filters.collapse.option, 'true');
+  assert.equal(q.query.filters.trade_filters.filters.indexed.option, '3days');
+  assert.ok(q.query.stats[0].filters.some((f) => f.id === 'pseudo.pseudo_total_elemental_resistance' && f.value.min === 70));
+  console.log('PASS v26_quality_runes_states_pseudo');
+}
+
+{
+  // Granted skill with level
+  const raw = [
+    '物品種類: 法杖',
+    '稀有度: 稀有',
+    '測試法杖',
+    '枯萎法杖',
+    '--------',
+    '物品等級: 80',
+    '--------',
+    '賦予技能: 等級 18 火彈',
+  ].join('\n');
+  const it = P.parsePoe2ItemText(raw);
+  assert.equal(it.grantedSkill, '火彈');
+  assert.equal(it.grantedSkillLevel, 18);
+  assert.equal(it.grantedSkillStatId, 'skill.firebolt');
+  assert.ok(it.mods.some((m) => m.statId === 'skill.firebolt' && m.value === 18));
+  console.log('PASS v26_granted_skill');
+}
+
+{
+  // Skill gem (level + sockets + category)
+  const raw = [
+    '物品種類: 技能寶石',
+    '稀有度: 寶石',
+    '閃電箭矢',
+    '--------',
+    '等級: 20',
+    '輔助寶石插槽: 5',
+    '品質: +20%',
+    '--------',
+    '需求:',
+    '等級: 90',
+  ].join('\n');
+  const it = P.parsePoe2ItemText(raw);
+  assert.equal(P.tradeCategoryFor(it.itemClass), 'gem.activegem');
+  assert.equal(it.gemLevel, 20);
+  assert.equal(it.gemSockets, 5);
+  assert.equal(it.reqLevel, 90);
+  const q = P.buildQuery(it, { gemLevel: it.gemLevel, gemSockets: it.gemSockets });
+  assert.equal(q.query.filters.misc_filters.filters.gem_level.min, 20);
+  assert.equal(q.query.filters.misc_filters.filters.gem_sockets.min, 5);
+  console.log('PASS v26_skill_gem');
+}
+
+{
+  // Waystone + Tablet + Belt Charm Slots + Category mappings
+  assert.equal(P.tradeCategoryFor('珠寶'), 'jewel');
+  assert.equal(P.tradeCategoryFor('換界石'), 'map.waystone');
+  assert.equal(P.tradeCategoryFor('先驅者碑牌'), 'map.tablet');
+  assert.equal(P.tradeCategoryFor('護符'), 'flask.charm');
+  assert.equal(P.tradeCategoryFor('聖物'), 'sanctum.relic');
+
+  const wsRaw = [
+    '物品種類: 換界石',
+    '稀有度: 稀有',
+    '恐怖界域',
+    '換界石 (階級 15)',
+    '--------',
+    '換界石階級: 15',
+    '怪物群大小: +28%',
+    '物品稀有度: +85%',
+    '稀有怪物: +40%',
+    '復活次數: 2',
+    '換界石掉落機率: +160%',
+  ].join('\n');
+  const ws = P.parsePoe2ItemText(wsRaw);
+  assert.equal(ws.waystoneTier, 15);
+  assert.equal(ws.mapPackSize, 28);
+  assert.equal(ws.mapIIR, 85);
+  assert.equal(ws.mapRareMonsters, 40);
+  assert.equal(ws.mapRevives, 2);
+  assert.equal(ws.mapBonus, 160);
+  const wq = P.buildQuery(ws, { waystoneTier: ws.waystoneTier });
+  assert.equal(wq.query.filters.map_filters.filters.map_tier.min, 15);
+
+  const tabRaw = [
+    '物品種類: 先驅者碑牌',
+    '稀有度: 魔法',
+    '裂痕先驅者碑牌',
+    '--------',
+    '剩餘次數: 10',
+  ].join('\n');
+  const tab = P.parsePoe2ItemText(tabRaw);
+  assert.equal(tab.tabletUses, 10);
+
+  const beltRaw = [
+    '物品種類: 腰帶',
+    '稀有度: 稀有',
+    '測試腰帶',
+    '重革腰帶',
+    '--------',
+    '護符欄位: 3',
+  ].join('\n');
+  const belt = P.parsePoe2ItemText(beltRaw);
+  assert.equal(belt.charmSlots, 3);
+  console.log('PASS v26_waystone_tablet_belt_categories');
+}
+
+{
+  // Strength-aware summarize()
+  const nowIso = new Date(Date.now() - 5 * 3600 * 1000).toISOString();
+  const weakList = [
+    { listing: { price: { amount: 5, currency: 'exalted' }, indexed: nowIso }, item: { extended: { dps: 180 } } },
+    { listing: { price: { amount: 20, currency: 'exalted' }, indexed: nowIso }, item: { extended: { dps: 410 } } },
+    { listing: { price: { amount: 22, currency: 'exalted' }, indexed: nowIso }, item: { extended: { dps: 420 } } },
+    { listing: { price: { amount: 25, currency: 'exalted' }, indexed: nowIso }, item: { extended: { dps: 430 } } },
+  ];
+  const sWeak = P.summarize(weakList, 4);
+  assert.equal(sWeak.priceFixerSuspected, false);
+  assert.equal(sWeak.weakLowOutlier, true);
+
+  const fixerList = [
+    { listing: { price: { amount: 5, currency: 'exalted' }, indexed: nowIso }, item: { extended: { dps: 430 } } },
+    { listing: { price: { amount: 20, currency: 'exalted' }, indexed: nowIso }, item: { extended: { dps: 410 } } },
+    { listing: { price: { amount: 22, currency: 'exalted' }, indexed: nowIso }, item: { extended: { dps: 420 } } },
+    { listing: { price: { amount: 25, currency: 'exalted' }, indexed: nowIso }, item: { extended: { dps: 430 } } },
+  ];
+  const sFixer = P.summarize(fixerList, 4);
+  assert.equal(sFixer.priceFixerSuspected, true);
+  assert.equal(sFixer.weakLowOutlier, false);
+  console.log('PASS v26_strength_aware_fixer');
 }

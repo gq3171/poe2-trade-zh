@@ -450,10 +450,31 @@
     '鞋子': 'armour.boots', 'boots': 'armour.boots',
     '箭袋': 'armour.quiver', 'quivers': 'armour.quiver',
     '盾牌': 'armour.shield', 'shields': 'armour.shield',
+    '紋章盾': 'armour.crestshield', 'crest shields': 'armour.crestshield',
+    '塔盾': 'armour.towershield', 'tower shields': 'armour.towershield',
+    '輕盾': 'armour.buckler', 'bucklers': 'armour.buckler',
+    '圓盾': 'armour.targe', 'targes': 'armour.targe',
     '法器': 'armour.focus', 'foci': 'armour.focus',
     '項鍊': 'accessory.amulet', '護身符': 'accessory.amulet', 'amulets': 'accessory.amulet',
     '腰帶': 'accessory.belt', 'belts': 'accessory.belt',
     '戒指': 'accessory.ring', 'rings': 'accessory.ring',
+    '技能寶石': 'gem.activegem', 'skill gems': 'gem.activegem', 'active skill gems': 'gem.activegem',
+    '輔助寶石': 'gem.supportgem', 'support gems': 'gem.supportgem',
+    '精魂寶石': 'gem.metagem', 'spirit gems': 'gem.metagem', 'meta gems': 'gem.metagem',
+    '寶石': 'gem', 'gems': 'gem',
+    '珠寶': 'jewel', 'jewels': 'jewel',
+    '換界石': 'map.waystone', 'waystones': 'map.waystone',
+    '碑牌': 'map.tablet', '先驅者碑牌': 'map.tablet', 'tablets': 'map.tablet', 'precursor tablets': 'map.tablet',
+    '護符': 'flask.charm', 'charms': 'flask.charm',
+    '生命藥劑': 'flask.life', 'life flasks': 'flask.life',
+    '魔力藥劑': 'flask.mana', 'mana flasks': 'flask.mana',
+    '藥劑': 'flask', 'flasks': 'flask',
+    '聖物': 'sanctum.relic', 'relics': 'sanctum.relic',
+    '巨靈巴雅': 'map.barya', 'barya': 'map.barya', 'djinn barya': 'map.barya',
+    '銘刻試煉': 'map.ultimatum', 'inscribed ultimatum': 'map.ultimatum',
+    '探險日誌': 'map.logbook', 'expedition logbooks': 'map.logbook',
+    '裂痕石': 'map.breachstone', 'breachstones': 'map.breachstone',
+    '地圖碎片': 'map.fragment', 'map fragments': 'map.fragment',
   };
 
   function tradeCategoryFor(itemClass) {
@@ -536,6 +557,87 @@
     if (es != null) res.energyShield = es;
     if (block != null) res.block = block;
     if (spirit != null) res.spirit = spirit;
+
+    // 20%-quality normalized projections when quality < 20
+    const q = res.quality != null ? res.quality : 0;
+    if (q >= 0 && q < 20) {
+      const qFactor = 1.2 / (1 + q / 100);
+      if (res.pdps != null && res.pdps > 0) {
+        res.pdpsAt20 = round1(res.pdps * qFactor);
+        res.dpsAt20 = round1(res.pdpsAt20 + (res.edps || 0) + (res.chaosDps || 0));
+      }
+      if (res.armour != null && res.armour > 0) res.armourAt20 = Math.round(res.armour * qFactor);
+      if (res.evasion != null && res.evasion > 0) res.evasionAt20 = Math.round(res.evasion * qFactor);
+      if (res.energyShield != null && res.energyShield > 0) res.esAt20 = Math.round(res.energyShield * qFactor);
+    }
+
+    // Aggregate pseudo totals from non-rune mods
+    let fire = 0, cold = 0, light = 0, chaosRes = 0, life = 0, str = 0, dex = 0, intel = 0;
+    for (const m of res.mods || []) {
+      if (m.group === 'rune' || m.tagGroup === 'rune' || m.group === 'skill') continue;
+      const v = typeof m.value === 'number' ? m.value : null;
+      if (v == null || v <= 0) continue;
+      const t = (m.twText || m.text || '');
+      if (/全部元素抗性|all Elemental Resistances/i.test(t)) { fire += v; cold += v; light += v; }
+      else {
+        if (/火焰抗性|Fire Resistance/i.test(t) && !/最大|maximum/i.test(t)) fire += v;
+        if (/冰冷抗性|Cold Resistance/i.test(t) && !/最大|maximum/i.test(t)) cold += v;
+        if (/閃電抗性|Lightning Resistance/i.test(t) && !/最大|maximum/i.test(t)) light += v;
+      }
+      if (/混沌抗性|Chaos Resistance/i.test(t) && !/最大|maximum/i.test(t)) chaosRes += v;
+      if (/最大生命|maximum Life/i.test(t) && !/%/.test(t)) life += v;
+      if (/全部能力值|all Attributes/i.test(t)) { str += v; dex += v; intel += v; }
+      else {
+        if (/(?:力量|Strength)(?!需求| Requirement)/i.test(t) && !/%/.test(t)) str += v;
+        if (/(?:敏捷|Dexterity)(?!需求| Requirement)/i.test(t) && !/%/.test(t)) dex += v;
+        if (/(?:智慧|Intelligence)(?!需求| Requirement)/i.test(t) && !/%/.test(t)) intel += v;
+      }
+    }
+    const totalEleRes = Math.round(fire + cold + light);
+    const totalRes = Math.round(totalEleRes + chaosRes);
+    const totalAttributes = Math.round(str + dex + intel);
+    res.pseudo = {
+      totalEleRes,
+      totalChaosRes: Math.round(chaosRes),
+      totalRes,
+      totalLife: Math.round(life),
+      totalAttributes,
+      openPrefixes: res.openPrefixes,
+      openSuffixes: res.openSuffixes,
+    };
+  }
+
+  function resolveGrantedSkill(line) {
+    const raw = String(line || '').trim();
+    let r = resolveMod(raw, 'skill');
+    const body = raw.replace(/^(?:賦予技能|Grants Skill)\s*[:：]\s*/i, '').trim();
+    let level = null;
+    let skillName = body;
+    const lvM = /^(?:等級|Level)\s*(\d+)\s+(.+)$/i.exec(body);
+    if (lvM) {
+      level = parseInt(lvM[1], 10);
+      skillName = lvM[2].trim();
+    }
+    if (!r && skillName) {
+      const synthetic = (hasCJK(skillName) ? '賦予技能: 等級 ' + (level || 1) + ' ' : 'Grants Skill: Level ' + (level || 1) + ' ') + skillName;
+      r = resolveMod(synthetic, 'skill');
+    }
+    if (!r && skillName) {
+      const D = dict();
+      const byId = (D && D.stats && D.stats.byId) || {};
+      const enById = (D && D.stats && D.stats.enById) || {};
+      const target = s2t(skillName).toLowerCase();
+      for (const id of Object.keys(byId)) {
+        if (!id.startsWith('skill.')) continue;
+        const tw = String(byId[id] || '').replace(/^賦予技能\s*[:：]\s*(?:等級\s*#\s*)?/i, '').trim().toLowerCase();
+        const en = String(enById[id] || '').replace(/^Grants Skill\s*[:：]\s*(?:Level\s*#\s*)?/i, '').trim().toLowerCase();
+        if (tw === target || en === target) {
+          r = { statId: id, group: 'skill', values: level != null ? [level] : [], template: byId[id] };
+          break;
+        }
+      }
+    }
+    return { r, skillName, level };
   }
 
   function parsePoe2ItemText(input) {
@@ -549,7 +651,11 @@
     const res = {
       ok: false, lang: hasCJK(text) ? 'tw' : 'en', itemClass: '', rarity: '', name: '', baseType: '',
       enName: '', enBaseType: '', twName: '', twBaseType: '', ilvl: null, quality: null,
-      corrupted: false, unidentified: false, mirrored: false, properties: [], mods: [], warnings: [], rawText: text,
+      corrupted: false, unidentified: false, mirrored: false, fractured: false, sanctified: false, twiceCorrupted: false, desecrated: false, mutated: false,
+      qualityType: '', grantedSkill: '', grantedSkillLevel: null, grantedSkillStatId: '',
+      gemLevel: null, gemSockets: 0, waystoneTier: null, mapPackSize: null, mapIIR: null, mapRareMonsters: null, mapRevives: null, mapBonus: null,
+      tabletUses: null, charmSlots: null, runeMods: [], socketedCount: 0, pseudo: null,
+      properties: [], mods: [], warnings: [], rawText: text,
       prefixCount: 0, suffixCount: 0, openPrefixes: null, openSuffixes: null, hasAffixInfo: false, sockets: 0, reqLevel: null,
     };
     if (!looksLikeItem(text)) { res.warnings.push('不是 PoE2 裝備文字'); return res; }
@@ -586,11 +692,38 @@
         if (letters.length) res.sockets = letters.length;
         else if (/^\d+$/.test(sock[1].trim())) res.sockets = parseInt(sock[1].trim(), 10);
       }
-      m = /^(?:品質|Quality)\s*(?:\([^)]*\))?\s*[:：]\s*\+?(\d+)/i.exec(l);
-      if (m) res.quality = parseInt(m[1], 10);
+      m = /^(?:品質|Quality)(?:\s*[（(]([^)）]+)[)）])?\s*[:：]\s*\+?(\d+)%?(?:\s*[（(]([^)）]+)[)）])?/i.exec(l);
+      if (m) {
+        res.quality = parseInt(m[2], 10);
+        const qt = (m[1] || m[3] || '').trim();
+        if (qt && !/^(augmented|已強化|已增幅)$/i.test(qt)) res.qualityType = qt;
+      }
       if (/^(已汙染|已污染|已腐化|Corrupted)$/i.test(l)) res.corrupted = true;
       if (/^(未鑑定|Unidentified)$/i.test(l)) res.unidentified = true;
       if (/^(已複製|Mirrored)$/i.test(l)) res.mirrored = true;
+      if (/^(破裂之物|已破裂|已分裂|Fractured Item|Fractured)$/i.test(l)) res.fractured = true;
+      if (/^(聖化的|已聖化|Sanctified)$/i.test(l)) res.sanctified = true;
+      if (/^(雙重已汙染|雙重已污染|Twice Corrupted)$/i.test(l)) { res.twiceCorrupted = true; res.corrupted = true; }
+      if (/^(褻瀆|已褻瀆|Desecrated)$/i.test(l)) res.desecrated = true;
+      if (/^(突變|已突變|Cultivated|Mutated)$/i.test(l)) res.mutated = true;
+      m = /^(?:換界石階級|地圖階級|Waystone Tier|Map Tier)\s*[:：]\s*(\d+)/i.exec(l);
+      if (m) res.waystoneTier = parseInt(m[1], 10);
+      m = /^(?:怪物群大小|Monster Pack Size)\s*[:：]\s*\+?(\d+)/i.exec(l);
+      if (m) res.mapPackSize = parseInt(m[1], 10);
+      m = /^(?:物品稀有度|Item Rarity)\s*[:：]\s*\+?(\d+)/i.exec(l);
+      if (m) res.mapIIR = parseInt(m[1], 10);
+      m = /^(?:稀有怪物|Rare Monsters)\s*[:：]\s*\+?(\d+)/i.exec(l);
+      if (m) res.mapRareMonsters = parseInt(m[1], 10);
+      m = /^(?:復活次數|Revives Available)\s*[:：]\s*(\d+)/i.exec(l);
+      if (m) res.mapRevives = parseInt(m[1], 10);
+      m = /^(?:換界石掉落機率|Waystone Drop Chance)\s*[:：]\s*\+?(\d+)/i.exec(l);
+      if (m) res.mapBonus = parseInt(m[1], 10);
+      m = /^(?:剩餘(?:使用)?次數|Uses Remaining)\s*[:：]\s*(\d+)/i.exec(l) || /^(\d+)\s*次(?:剩餘)?使用(?:次數)?$/i.exec(l);
+      if (m) res.tabletUses = parseInt(m[1], 10);
+      m = /^(?:護符欄位|Charm Slots?)\s*[:：]\s*(\d+)/i.exec(l);
+      if (m) res.charmSlots = parseInt(m[1], 10);
+      m = /^(?:輔助寶石插槽|寶石插槽|Support Gem Sockets|Gem Sockets)\s*[:：]\s*(\d+)/i.exec(l);
+      if (m) res.gemSockets = parseInt(m[1], 10);
       const pm = PROP_EXTRACT_RE.exec(l);
       if (pm) {
         const key = pm[1].trim().toLowerCase();
@@ -644,9 +777,15 @@
         }
         if (FLAG_LINES.test(l)) continue;
         if (/^(賦予技能|Grants Skill)\s*[:：]/i.test(l)) {
-          const r = resolveMod(l, 'skill');
-          if (r) res.mods.push(makeMod(l, l, r, 'skill'));
-          else res.grantedSkill = l.replace(/^(賦予技能|Grants Skill)\s*[:：]\s*/i, '').trim();
+          const gs = resolveGrantedSkill(l);
+          res.grantedSkill = gs.skillName || l.replace(/^(賦予技能|Grants Skill)\s*[:：]\s*/i, '').trim();
+          res.grantedSkillLevel = gs.level;
+          if (gs.r) {
+            res.grantedSkillStatId = gs.r.statId;
+            const mod = makeMod(l, l, gs.r, 'skill');
+            if (gs.level != null) { mod.value = gs.level; mod.exact = true; mod.min = gs.level; mod.suggestedMin = gs.level; }
+            res.mods.push(mod);
+          }
           continue;
         }
         if (META_PREFIX.test(l)) continue;
@@ -715,9 +854,14 @@
 
     for (const sec of sections) {
       let inReq = false;
+      const isGemItem = res.rarity === 'Gem' || /寶石|Gem/i.test(res.itemClass);
       for (const raw of sec) {
         const l = raw.trim();
         if (/^(?:需求|Requirements)\s*[:：]\s*$/i.test(l)) { inReq = true; continue; }
+        if (isGemItem && !inReq && res.gemLevel == null) {
+          const gm = /^(?:等級|Level)\s*[:：]\s*(\d+)/i.exec(l);
+          if (gm) res.gemLevel = parseInt(gm[1], 10);
+        }
         if (inReq) {
           const lm = /^(?:等級|Level)\s*[:：]?\s*(\d+)/i.exec(l);
           if (lm && res.reqLevel == null) res.reqLevel = parseInt(lm[1], 10);
@@ -727,6 +871,18 @@
         }
       }
     }
+    if ((res.rarity === 'Gem' || /寶石|Gem/i.test(res.itemClass)) && res.gemSockets === 0 && res.sockets > 0) {
+      res.gemSockets = res.sockets;
+    }
+    for (const m of res.mods) {
+      if (m.group === 'rune' || m.tagGroup === 'rune') {
+        res.runeMods.push(m.twText || m.text);
+      }
+      if (m.group === 'fractured' || m.affixType === 'fractured') res.fractured = true;
+      if (m.group === 'desecrated' || m.affixType === 'desecrated') res.desecrated = true;
+    }
+    res.socketedCount = res.runeMods.length;
+    if (res.sockets > 0 && res.socketedCount > res.sockets) res.socketedCount = res.sockets;
     computeItemStats(res);
     res.ok = !!(res.rarity || res.baseType);
     return res;
@@ -807,6 +963,42 @@
       q.filters.type_filters = q.filters.type_filters || { filters: {} };
       q.filters.type_filters.filters = q.filters.type_filters.filters || {};
       q.filters.type_filters.filters.ilvl = { min: Number(opts.minIlvl) };
+    }
+    if (opts.minQuality > 0) {
+      q.filters = q.filters || {};
+      q.filters.type_filters = q.filters.type_filters || { filters: {} };
+      q.filters.type_filters.filters = q.filters.type_filters.filters || {};
+      q.filters.type_filters.filters.quality = { min: Number(opts.minQuality) };
+    }
+    if (opts.gemLevel > 0 || opts.gemSockets > 0) {
+      q.filters = q.filters || {};
+      q.filters.misc_filters = q.filters.misc_filters || { filters: {} };
+      q.filters.misc_filters.filters = q.filters.misc_filters.filters || {};
+      if (opts.gemLevel > 0) q.filters.misc_filters.filters.gem_level = { min: Number(opts.gemLevel) };
+      if (opts.gemSockets > 0) q.filters.misc_filters.filters.gem_sockets = { min: Number(opts.gemSockets) };
+    }
+    if (opts.waystoneTier > 0) {
+      q.filters = q.filters || {};
+      q.filters.map_filters = q.filters.map_filters || { filters: {} };
+      q.filters.map_filters.filters = q.filters.map_filters.filters || {};
+      q.filters.map_filters.filters.map_tier = { min: Number(opts.waystoneTier) };
+    }
+    if (Array.isArray(opts.pseudoFilters)) {
+      for (const pf of opts.pseudoFilters) {
+        const pid = safeStatId(pf && pf.id);
+        if (!pid || seen.has(pid)) continue;
+        seen.add(pid);
+        const f = { id: pid, disabled: false };
+        if (pf.min != null && Number.isFinite(Number(pf.min))) f.value = { min: Number(pf.min) };
+        q.stats[0].filters.push(f);
+      }
+    }
+    if (opts.collapse !== false || opts.indexed) {
+      q.filters = q.filters || {};
+      q.filters.trade_filters = q.filters.trade_filters || { filters: {} };
+      q.filters.trade_filters.filters = q.filters.trade_filters.filters || {};
+      if (opts.collapse !== false) q.filters.trade_filters.filters.collapse = { option: 'true' };
+      if (opts.indexed) q.filters.trade_filters.filters.indexed = { option: String(opts.indexed) };
     }
     return { query: q, sort: { price: 'asc' } };
   }
@@ -900,10 +1092,15 @@
         const ts = Date.parse(lst.indexed);
         if (!Number.isNaN(ts)) ageHours = Math.max(0, (now - ts) / 3600000);
       }
-      groups.get(cur).push({ amount: Number(p.amount), ageHours });
+      const it = r.item || {};
+      const ext = it.extended || {};
+      const power = Number(ext.dps || ext.es || ext.ev || ext.ar || 0);
+      const sockets = Array.isArray(it.sockets) ? it.sockets.length : 0;
+      groups.get(cur).push({ amount: Number(p.amount), ageHours, power, sockets, corrupted: !!it.corrupted });
     }
     const out = [];
     let priceFixerSuspected = false;
+    let weakLowOutlier = false;
     for (const [cur, items] of groups.entries()) {
       items.sort((a, b) => a.amount - b.amount);
       const arr = items.map((x) => x.amount);
@@ -917,7 +1114,13 @@
       const sum = trimmedArr.reduce((acc, v) => acc + v, 0);
       const trimmedMean = Math.round((sum / Math.max(1, trimmedArr.length)) * 100) / 100;
 
+      const powers = items.map((x) => x.power).filter((v) => v > 0).sort((a, b) => a - b);
+      const medianPower = powers.length >= 3 ? powers[Math.floor(powers.length / 2)] : 0;
+      const sockList = items.map((x) => x.sockets).filter((v) => v > 0).sort((a, b) => a - b);
+      const medianSockets = sockList.length >= 3 ? sockList[Math.floor(sockList.length / 2)] : 0;
+
       let fixer = false;
+      let weakLow = false;
       if (arr.length >= 4 && median > 0) {
         const lowCount = Math.min(2, arr.length);
         const lowItems = items.slice(0, lowCount);
@@ -925,8 +1128,16 @@
         const oldLow = lowItems.some((x) => x.amount < median * 0.55 && x.ageHours >= 2);
         const sharpGap = arr[0] < median * 0.55 && arr[Math.min(2, arr.length - 1)] >= median * 0.8;
         if (veryLow && (oldLow || sharpGap)) {
-          fixer = true;
-          priceFixerSuspected = true;
+          const cheapest = items[0];
+          const weakerPower = medianPower > 0 && cheapest.power > 0 && cheapest.power < medianPower * 0.85;
+          const weakerSockets = medianSockets >= 2 && cheapest.sockets > 0 && cheapest.sockets < medianSockets;
+          if (weakerPower || weakerSockets) {
+            weakLow = true;
+            weakLowOutlier = true;
+          } else {
+            fixer = true;
+            priceFixerSuspected = true;
+          }
         }
       }
 
@@ -939,10 +1150,11 @@
         trimmedMean,
         buckets: buildBuckets(arr),
         priceFixerSuspected: fixer,
+        weakLowOutlier: weakLow,
       });
     }
     out.sort((a, b) => b.count - a.count);
-    return { total, groups: out, priceFixerSuspected };
+    return { total, groups: out, priceFixerSuspected, weakLowOutlier };
   }
 
   root.PoE2Parser = {

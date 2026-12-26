@@ -60,8 +60,23 @@ type ItemMetrics struct {
 	Evasion  *float64 `json:"evasion,omitempty"`
 	ES       *float64 `json:"es,omitempty"`
 	ChaosDps *float64 `json:"chaosDps,omitempty"`
-	Block    *float64 `json:"block,omitempty"`
-	Spirit   *float64 `json:"spirit,omitempty"`
+	Block      *float64 `json:"block,omitempty"`
+	Spirit     *float64 `json:"spirit,omitempty"`
+	PdpsAt20   *float64 `json:"pdpsAt20,omitempty"`
+	DpsAt20    *float64 `json:"dpsAt20,omitempty"`
+	ArmourAt20 *float64 `json:"armourAt20,omitempty"`
+	EvasionAt20 *float64 `json:"evasionAt20,omitempty"`
+	ESAt20     *float64 `json:"esAt20,omitempty"`
+}
+
+type PseudoSummary struct {
+	TotalEleRes     int  `json:"totalEleRes,omitempty"`
+	TotalChaosRes   int  `json:"totalChaosRes,omitempty"`
+	TotalRes        int  `json:"totalRes,omitempty"`
+	TotalLife       int  `json:"totalLife,omitempty"`
+	TotalAttributes int  `json:"totalAttributes,omitempty"`
+	OpenPrefixes    *int `json:"openPrefixes,omitempty"`
+	OpenSuffixes    *int `json:"openSuffixes,omitempty"`
 }
 
 type ItemPayload struct {
@@ -84,8 +99,32 @@ type ItemPayload struct {
 	SuffixCount   int               `json:"suffixCount,omitempty"`
 	OpenPrefixes  *int              `json:"openPrefixes,omitempty"`
 	OpenSuffixes  *int              `json:"openSuffixes,omitempty"`
-	HasAffixInfo  bool              `json:"hasAffixInfo,omitempty"`
-	Sockets       int               `json:"sockets,omitempty"`
+	HasAffixInfo       bool           `json:"hasAffixInfo,omitempty"`
+	Sockets            int            `json:"sockets,omitempty"`
+	QualityType        string         `json:"qualityType,omitempty"`
+	Fractured          bool           `json:"fractured,omitempty"`
+	Sanctified         bool           `json:"sanctified,omitempty"`
+	TwiceCorrupted     bool           `json:"twiceCorrupted,omitempty"`
+	Desecrated         bool           `json:"desecrated,omitempty"`
+	Mirrored           bool           `json:"mirrored,omitempty"`
+	Unidentified       bool           `json:"unidentified,omitempty"`
+	Mutated            bool           `json:"mutated,omitempty"`
+	GrantedSkill       string         `json:"grantedSkill,omitempty"`
+	GrantedSkillLevel  *int           `json:"grantedSkillLevel,omitempty"`
+	GrantedSkillStatID string         `json:"grantedSkillStatId,omitempty"`
+	RuneMods           []string       `json:"runeMods,omitempty"`
+	SocketedCount      int            `json:"socketedCount,omitempty"`
+	GemLevel           *int           `json:"gemLevel,omitempty"`
+	GemSockets         int            `json:"gemSockets,omitempty"`
+	WaystoneTier       *int           `json:"waystoneTier,omitempty"`
+	MapPackSize        *int           `json:"mapPackSize,omitempty"`
+	MapIIR             *int           `json:"mapIIR,omitempty"`
+	MapRareMonsters    *int           `json:"mapRareMonsters,omitempty"`
+	MapRevives         *int           `json:"mapRevives,omitempty"`
+	MapBonus           *int           `json:"mapBonus,omitempty"`
+	TabletUses         *int           `json:"tabletUses,omitempty"`
+	CharmSlots         *int           `json:"charmSlots,omitempty"`
+	Pseudo             *PseudoSummary `json:"pseudo,omitempty"`
 }
 
 type PropertyPayload struct {

@@ -49,6 +49,12 @@ type searchModPick struct {
 	Max   *float64 `json:"max"`
 }
 
+type pseudoStatPick struct {
+	ID  string   `json:"id"`
+	Min *float64 `json:"min"`
+	Max *float64 `json:"max"`
+}
+
 type agentAction struct {
 	Action            string          `json:"action"`
 	Strategy          string          `json:"strategy"`
@@ -74,8 +80,28 @@ type agentAction struct {
 	MaxEs             float64         `json:"maxEs"`
 	MinSpirit         float64         `json:"minSpirit"`
 	MaxSpirit         float64         `json:"maxSpirit"`
-	UseType           bool            `json:"useType"`
-	QuickSell         string          `json:"quickSell"`
+	UseType           bool             `json:"useType"`
+	MinQuality        float64          `json:"minQuality"`
+	MinAugmentSockets int              `json:"minAugmentSockets"`
+	Fractured         string           `json:"fractured"`
+	Sanctified        string           `json:"sanctified"`
+	TwiceCorrupted    string           `json:"twiceCorrupted"`
+	Desecrated        string           `json:"desecrated"`
+	Mirrored          string           `json:"mirrored"`
+	Identified        string           `json:"identified"`
+	Mutated           string           `json:"mutated"`
+	MinGemLevel       int              `json:"minGemLevel"`
+	MinGemSockets     int              `json:"minGemSockets"`
+	MinWaystoneTier   int              `json:"minWaystoneTier"`
+	MinMapPackSize    int              `json:"minMapPackSize"`
+	MinMapIIR         int              `json:"minMapIIR"`
+	MinMapRareMonsters int             `json:"minMapRareMonsters"`
+	MinMapRevives     int              `json:"minMapRevives"`
+	MinMapBonus       int              `json:"minMapBonus"`
+	PseudoStats       []pseudoStatPick `json:"pseudoStats"`
+	Collapse          *bool            `json:"collapse"`
+	Indexed           string           `json:"indexed"`
+	QuickSell         string           `json:"quickSell"`
 	Recommended       string          `json:"recommended"`
 	HighBall          string          `json:"highBall"`
 	Confidence        string          `json:"confidence"`
@@ -106,6 +132,12 @@ var knownCategories = map[string]bool{
 	"armour.quiver": true, "armour.shield": true, "armour.towershield": true, "armour.targe": true,
 	"armour.crestshield": true, "armour.focus": true, "armour.buckler": true,
 	"accessory": true, "accessory.amulet": true, "accessory.belt": true, "accessory.ring": true,
+	"gem": true, "gem.activegem": true, "gem.supportgem": true, "gem.metagem": true,
+	"jewel": true,
+	"map.waystone": true, "map.tablet": true, "map.barya": true, "map.ultimatum": true,
+	"map.logbook": true, "map.breachstone": true, "map.fragment": true, "map.bosskey": true,
+	"flask": true, "flask.life": true, "flask.mana": true, "flask.charm": true,
+	"sanctum.relic": true,
 }
 
 func currencyTW(id string) string {
@@ -349,7 +381,42 @@ func summarizeFetched(rows []fetchedListing) (lowest, median, trimmed float64, c
 	median = medianFloat(vals)
 	trimmed = trimmedMeanFloat(vals)
 	if len(vals) >= 4 && median > 0 && vals[0] < median*0.55 {
-		fixer = true
+		// Strength-aware price-fixer check: do NOT flag if cheapest item is clearly weaker than median comps
+		powers := []float64{}
+		sockets := []float64{}
+		for _, it := range items {
+			p := it.DPS
+			if p <= 0 {
+				p = it.ES
+			}
+			if p <= 0 {
+				p = it.Evasion
+			}
+			if p <= 0 {
+				p = it.Armour
+			}
+			if p > 0 {
+				powers = append(powers, p)
+			}
+			if it.Sockets > 0 {
+				sockets = append(sockets, float64(it.Sockets))
+			}
+		}
+		cheapestPower := items[0].DPS
+		if cheapestPower <= 0 {
+			cheapestPower = items[0].ES
+		}
+		if cheapestPower <= 0 {
+			cheapestPower = items[0].Evasion
+		}
+		if cheapestPower <= 0 {
+			cheapestPower = items[0].Armour
+		}
+		weakerPower := len(powers) >= 3 && cheapestPower > 0 && cheapestPower < medianFloat(powers)*0.85
+		weakerSockets := len(sockets) >= 3 && items[0].Sockets > 0 && float64(items[0].Sockets) < medianFloat(sockets)
+		if !weakerPower && !weakerSockets {
+			fixer = true
+		}
 	}
 	return lowest, median, trimmed, currencyTW(best), fixer
 }
@@ -376,15 +443,15 @@ func (c *Client) FetchCurrencyRates(ctx context.Context, searcher MarketSearcher
 	return text
 }
 
-func fetchDivineRate(ctx context.Context, searcher MarketSearcher, league string) string {
+func fetchPairRate(ctx context.Context, searcher MarketSearcher, league, itemType, priceCurrency string) float64 {
 	payload := map[string]any{
 		"query": map[string]any{
 			"status": map[string]any{"option": "online"},
-			"type":   "Divine Orb",
+			"type":   itemType,
 			"filters": map[string]any{
 				"trade_filters": map[string]any{
 					"filters": map[string]any{
-						"price": map[string]any{"option": "exalted"},
+						"price": map[string]any{"option": priceCurrency},
 					},
 				},
 			},
@@ -394,14 +461,14 @@ func fetchDivineRate(ctx context.Context, searcher MarketSearcher, league string
 	body, _ := json.Marshal(payload)
 	status, resp, err := searcher.TradeDo(ctx, "POST", "/api/trade2/search/poe2/"+url.PathEscape(league), body)
 	if err != nil || status < 200 || status >= 300 {
-		return ""
+		return 0
 	}
 	var sr struct {
 		ID     string   `json:"id"`
 		Result []string `json:"result"`
 	}
 	if json.Unmarshal(resp, &sr) != nil || len(sr.Result) == 0 {
-		return ""
+		return 0
 	}
 	ids := sr.Result
 	if len(ids) > 10 {
@@ -410,20 +477,39 @@ func fetchDivineRate(ctx context.Context, searcher MarketSearcher, league string
 	path := "/api/trade2/fetch/" + strings.Join(ids, ",") + "?query=" + url.QueryEscape(sr.ID) + "&realm=poe2"
 	st, fb, err := searcher.TradeDo(ctx, "GET", path, nil)
 	if err != nil || st < 200 || st >= 300 {
-		return ""
+		return 0
 	}
 	rows := parseFetchListings(fb)
 	vals := []float64{}
 	for _, r := range rows {
-		if r.Amount > 0 && (r.Currency == "exalted" || r.Currency == "") {
+		if r.Amount > 0 && (r.Currency == priceCurrency || r.Currency == "") {
 			vals = append(vals, r.Amount)
 		}
 	}
 	if len(vals) == 0 {
+		return 0
+	}
+	return medianFloat(vals)
+}
+
+func fetchDivineRate(ctx context.Context, searcher MarketSearcher, league string) string {
+	divEx := fetchPairRate(ctx, searcher, league, "Divine Orb", "exalted")
+	divChaos := fetchPairRate(ctx, searcher, league, "Divine Orb", "chaos")
+	chaosEx := fetchPairRate(ctx, searcher, league, "Chaos Orb", "exalted")
+	parts := []string{}
+	if divEx > 0 {
+		parts = append(parts, fmt.Sprintf("1 神聖石 ≈ %g 崇高石", divEx))
+	}
+	if divChaos > 0 {
+		parts = append(parts, fmt.Sprintf("1 神聖石 ≈ %g 混沌石", divChaos))
+	}
+	if chaosEx > 0 {
+		parts = append(parts, fmt.Sprintf("1 混沌石 ≈ %g 崇高石", chaosEx))
+	}
+	if len(parts) == 0 {
 		return ""
 	}
-	med := medianFloat(vals)
-	return fmt.Sprintf("當前賽季即時匯率：1 神聖石 ≈ %g 崇高石", med)
+	return "當前賽季即時匯率：" + strings.Join(parts, " ｜ ")
 }
 
 func validStatus(s string) string {
@@ -432,6 +518,15 @@ func validStatus(s string) string {
 		return s
 	default:
 		return "securable"
+	}
+}
+
+func validIndexed(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "1hour", "3hours", "12hours", "1day", "3days", "1week", "2weeks", "1month", "2months":
+		return strings.ToLower(strings.TrimSpace(s))
+	default:
+		return ""
 	}
 }
 
@@ -487,8 +582,35 @@ func buildAgentQuery(req EvaluateRequest, act agentAction) ([]byte, error) {
 	if act.UseCategory && knownCategories[req.Item.TradeCategory] {
 		typeFilters["category"] = map[string]any{"option": req.Item.TradeCategory}
 	}
+	for _, ps := range act.PseudoStats {
+		id := strings.TrimSpace(ps.ID)
+		if id == "" || seen[id] {
+			continue
+		}
+		if !strings.HasPrefix(id, "pseudo.") && !strings.HasPrefix(id, "skill.") && id != "implicit.stat_1416292992" && id != "explicit.stat_1416292992" {
+			continue
+		}
+		seen[id] = true
+		f := map[string]any{"id": id, "disabled": false}
+		val := map[string]any{}
+		if ps.Min != nil {
+			val["min"] = *ps.Min
+		}
+		if ps.Max != nil {
+			val["max"] = *ps.Max
+		}
+		if len(val) > 0 {
+			f["value"] = val
+		}
+		filters = append(filters, f)
+	}
+	query["stats"] = []any{map[string]any{"type": "and", "filters": filters}}
+
 	if act.MinIlvl > 0 {
 		typeFilters["ilvl"] = map[string]any{"min": act.MinIlvl}
+	}
+	if act.MinQuality > 0 {
+		typeFilters["quality"] = map[string]any{"min": act.MinQuality}
 	}
 	qfilters := map[string]any{}
 	if len(typeFilters) > 0 {
@@ -522,14 +644,69 @@ func buildAgentQuery(req EvaluateRequest, act agentAction) ([]byte, error) {
 	if act.MinSockets > 0 {
 		eq["rune_sockets"] = map[string]any{"min": act.MinSockets}
 	}
+	if act.MinAugmentSockets > 0 {
+		eq["total_augment_sockets"] = map[string]any{"min": act.MinAugmentSockets}
+	}
 	if len(eq) > 0 {
 		qfilters["equipment_filters"] = map[string]any{"filters": eq}
 	}
-	switch strings.ToLower(strings.TrimSpace(act.Corrupted)) {
-	case "true", "yes", "corrupted":
-		qfilters["misc_filters"] = map[string]any{"filters": map[string]any{"corrupted": map[string]any{"option": "true"}}}
-	case "false", "no":
-		qfilters["misc_filters"] = map[string]any{"filters": map[string]any{"corrupted": map[string]any{"option": "false"}}}
+	misc := map[string]any{}
+	putTriBool := func(key, raw string) {
+		switch strings.ToLower(strings.TrimSpace(raw)) {
+		case "true", "yes", "corrupted":
+			misc[key] = map[string]any{"option": "true"}
+		case "false", "no":
+			misc[key] = map[string]any{"option": "false"}
+		}
+	}
+	putTriBool("corrupted", act.Corrupted)
+	putTriBool("fractured_item", act.Fractured)
+	putTriBool("sanctified", act.Sanctified)
+	putTriBool("twice_corrupted", act.TwiceCorrupted)
+	putTriBool("desecrated", act.Desecrated)
+	putTriBool("mirrored", act.Mirrored)
+	putTriBool("identified", act.Identified)
+	putTriBool("mutated", act.Mutated)
+	if act.MinGemLevel > 0 {
+		misc["gem_level"] = map[string]any{"min": act.MinGemLevel}
+	}
+	if act.MinGemSockets > 0 {
+		misc["gem_sockets"] = map[string]any{"min": act.MinGemSockets}
+	}
+	if len(misc) > 0 {
+		qfilters["misc_filters"] = map[string]any{"filters": misc}
+	}
+	mf := map[string]any{}
+	if act.MinWaystoneTier > 0 {
+		mf["map_tier"] = map[string]any{"min": act.MinWaystoneTier}
+	}
+	if act.MinMapPackSize > 0 {
+		mf["map_packsize"] = map[string]any{"min": act.MinMapPackSize}
+	}
+	if act.MinMapIIR > 0 {
+		mf["map_iir"] = map[string]any{"min": act.MinMapIIR}
+	}
+	if act.MinMapRareMonsters > 0 {
+		mf["map_rare_monsters"] = map[string]any{"min": act.MinMapRareMonsters}
+	}
+	if act.MinMapRevives > 0 {
+		mf["map_revives"] = map[string]any{"min": act.MinMapRevives}
+	}
+	if act.MinMapBonus > 0 {
+		mf["map_bonus"] = map[string]any{"min": act.MinMapBonus}
+	}
+	if len(mf) > 0 {
+		qfilters["map_filters"] = map[string]any{"filters": mf}
+	}
+	tf := map[string]any{}
+	if act.Collapse == nil || *act.Collapse {
+		tf["collapse"] = map[string]any{"option": "true"}
+	}
+	if validIndexed(act.Indexed) != "" {
+		tf["indexed"] = map[string]any{"option": validIndexed(act.Indexed)}
+	}
+	if len(tf) > 0 {
+		qfilters["trade_filters"] = map[string]any{"filters": tf}
 	}
 	if len(qfilters) > 0 {
 		query["filters"] = qfilters
@@ -667,6 +844,11 @@ func agentSystemPrompt() string {
 		"高物等做裝底材：普通／魔法的高物等底材，或高物等且基底、插槽、品質都不錯的稀有裝，不可只因為詞綴少或弱就判定 vendorTrash。必須先用 search_market，以 baseType 加上 minIlvl 查做裝底材的真實底價；若插槽 >= 2，再加上 minSockets，並視情況加上稀有度或未汙染條件。",
 		"稀有終局裝（尤其 iLvl 79–82 以上）比較樣本時可使用 minIlvl，避免低物等便宜掛單拉低估價。高物等且仍有空前綴／空後綴時，要考慮做裝價值；低物等則會限制上限。",
 		"需求等級：用需求等級區分低等過渡裝與終局裝，不要把低需求的過渡裝當成終局裝來估。",
+		"品質與催化劑：若裝備品質低於 20%，請參考系統換算的 20% 品質 DPS/防禦潛力；注意 Trade2 防具篩選 (ar/ev/es) 預設已按滿品質評估。飾品品質類型（生命／抗性／攻擊／防禦等催化劑）與 minQuality 會影響市集價格。",
+		"符文／靈魂核心膨脹：已鑲嵌符文或靈魂核心會直接拉高面板 DPS、防禦與抗性；比價時必須扣除符文膨脹、看裸裝底力，並留意市集樣本是否因鑲嵌昂貴靈魂核心而墊高掛價。search_market 可用 minSockets (rune_sockets) 或 minAugmentSockets (total_augment_sockets)。",
+		"賦予技能與 PoE2 特殊狀態：若有賦予技能（如法杖／長杖／盾牌），請評估技能本身與等級價值。若為破裂之物 (fractured)、聖化的 (sanctified)、雙重已汙染 (twiceCorrupted)、褻瀆 (desecrated)、突變 (mutated)、已複製 (mirrored) 或未鑑定 (unidentified)，務必納入估價並在 search_market 使用對應布林篩選。",
+		"寶石／換界石／碑牌／腰帶護符：技能寶石看 minGemLevel 與 minGemSockets（5 孔高溢價）；換界石看 minWaystoneTier、minMapPackSize、minMapIIR、minMapRareMonsters、minMapRevives、minMapBonus；碑牌看剩餘使用次數 (pseudo.pseudo_number_of_uses_remaining)；腰帶看護符欄位（3 欄極高溢價）。",
+		"Pseudo 彙總詞綴與市場過濾：單詞綴太窄時，search_market 可用 pseudoStats 傳入官方驗證 ID：pseudo.pseudo_total_elemental_resistance（總元抗）、pseudo.pseudo_total_resistance（總抗）、pseudo.pseudo_total_life（總生命）、pseudo.pseudo_total_attributes（總能力值）、pseudo.pseudo_number_of_empty_prefix_mods（空前綴）、pseudo.pseudo_number_of_empty_suffix_mods（空後綴）、pseudo.pseudo_number_of_uses_remaining（碑牌次數）。預設已開啟 collapse 合併同賣家刷屏，並可用 indexed（如 3days / 1week）過濾過期殭屍單。",
 	}, "\n")
 }
 
@@ -708,6 +890,9 @@ func itemContextPrompt(req EvaluateRequest, rate string) string {
 	}
 	if line := socketSummaryLine(req.Item); line != "" {
 		b.WriteString(line)
+	}
+	if extra := itemExtraContextLines(req.Item); extra != "" {
+		b.WriteString(extra)
 	}
 	b.WriteString("詞綴（index 從 0 開始）：\n")
 	for i, mod := range req.Item.Mods {
