@@ -72,6 +72,13 @@ type ItemMetrics struct {
 	EvasionAt0  *float64 `json:"evasionAt0,omitempty"`
 	ESAt0       *float64 `json:"esAt0,omitempty"`
 	OverQuality bool     `json:"overQuality,omitempty"`
+	PdpsBare    *float64 `json:"pdpsBare,omitempty"`
+	EdpsBare    *float64 `json:"edpsBare,omitempty"`
+	DpsBare     *float64 `json:"dpsBare,omitempty"`
+	ChaosDpsBare *float64 `json:"chaosDpsBare,omitempty"`
+	ArmourBare  *float64 `json:"armourBare,omitempty"`
+	EvasionBare *float64 `json:"evasionBare,omitempty"`
+	ESBare      *float64 `json:"esBare,omitempty"`
 }
 
 type PseudoSummary struct {
@@ -135,6 +142,8 @@ type ItemPayload struct {
 	UniqueRollPct       *int           `json:"uniqueRollPct,omitempty"`
 	WaystoneDeliriumPct *int           `json:"waystoneDeliriumPct,omitempty"`
 	WaystoneBrickMods   []string       `json:"waystoneBrickMods,omitempty"`
+	AnointNotable       string         `json:"anointNotable,omitempty"`
+	AnointSummary       string         `json:"anointSummary,omitempty"`
 }
 
 type PropertyPayload struct {

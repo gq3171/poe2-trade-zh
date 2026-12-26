@@ -944,6 +944,7 @@ func (c *Client) EvaluateAgent(ctx context.Context, s Settings, req EvaluateRequ
 		defer cancel()
 	}
 
+	c.attachAnointSummary(ctx, searcher, req.League, &req.Item)
 	rate := c.FetchCurrencyRates(ctx, searcher, req.League)
 	messages := []chatMessage{
 		{Role: "system", Content: agentSystemPrompt()},

@@ -56,6 +56,7 @@ func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/status", s.handleStatus)
 	mux.HandleFunc("/api/rates", s.handleRates)
+	mux.HandleFunc("/api/anoint", s.handleAnoint)
 	mux.HandleFunc("/api/config", s.handleConfig)
 	mux.HandleFunc("/api/window/opacity", s.handleWindowOpacity)
 	mux.HandleFunc("/api/window/", s.handleWindowAction)
@@ -407,7 +408,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"mode":               mode,
 		"extensionConnected": mode == "extension",
 		"verifyReady":        s.Client.HasBridge(),
-		"version":            "2.6.1",
+		"version":            "2.6.2",
 		"hotkey":             cfg.Hotkey,
 		"opacity":            cfg.Opacity,
 		"aiConfigured":       cfg.IsAIConfigured(),
@@ -557,4 +558,20 @@ func (s *Server) handleRates(w http.ResponseWriter, r *http.Request) {
 		"chaosToExalted":  rates.ChaosToExalted,
 		"text":            rates.Text,
 	})
+}
+
+func (s *Server) handleAnoint(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	league := strings.TrimSpace(r.URL.Query().Get("league"))
+	if league == "" {
+		league = "Conquerors of Wraeclast"
+	}
+	notable := strings.TrimSpace(r.URL.Query().Get("notable"))
+	info := s.AIClient.ResolveAnoint(r.Context(), s, league, notable)
+	_ = json.NewEncoder(w).Encode(info)
 }

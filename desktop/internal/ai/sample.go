@@ -86,6 +86,32 @@ func exactStatsLine(m ItemMetrics) string {
 	return b.String()
 }
 
+func bareStatsLine(m ItemMetrics) string {
+	parts := []string{}
+	if m.PdpsBare != nil {
+		parts = append(parts, fmt.Sprintf("裸裝物理DPS（扣除已鑲嵌符文）：%g", *m.PdpsBare))
+	}
+	if m.EdpsBare != nil {
+		parts = append(parts, fmt.Sprintf("裸裝元素DPS（扣除已鑲嵌符文）：%g", *m.EdpsBare))
+	}
+	if m.DpsBare != nil {
+		parts = append(parts, fmt.Sprintf("裸裝總DPS（扣除已鑲嵌符文）：%g", *m.DpsBare))
+	}
+	if m.ArmourBare != nil {
+		parts = append(parts, fmt.Sprintf("裸裝護甲（扣除已鑲嵌符文）：%g", *m.ArmourBare))
+	}
+	if m.EvasionBare != nil {
+		parts = append(parts, fmt.Sprintf("裸裝閃避（扣除已鑲嵌符文）：%g", *m.EvasionBare))
+	}
+	if m.ESBare != nil {
+		parts = append(parts, fmt.Sprintf("裸裝能量護盾（扣除已鑲嵌符文）：%g", *m.ESBare))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, "；") + "\n"
+}
+
 func derefFloat(p *float64) float64 {
 	if p == nil {
 		return 0
@@ -95,6 +121,19 @@ func derefFloat(p *float64) float64 {
 
 func itemExtraContextLines(it ItemPayload) string {
 	var b strings.Builder
+	b.WriteString(bareStatsLine(it.Metrics))
+	if it.AnointSummary != "" {
+		b.WriteString(it.AnointSummary)
+		b.WriteString("\n")
+	} else if it.AnointNotable != "" {
+		info := LookupAnoint(it.AnointNotable)
+		if info.Summary != "" {
+			b.WriteString(info.Summary)
+			b.WriteString("\n")
+		} else {
+			fmt.Fprintf(&b, "塗油：%s\n", it.AnointNotable)
+		}
+	}
 	if it.Quality != nil && *it.Quality > 0 {
 		if it.QualityType != "" {
 			fmt.Fprintf(&b, "品質: +%d%%（催化劑類型：%s）\n", *it.Quality, it.QualityType)

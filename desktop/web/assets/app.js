@@ -508,6 +508,12 @@
       item.gemLevel != null ? h('span', { class: 'badge state-gem' }, 'Lv ' + item.gemLevel) : null,
       item.gemSockets > 0 ? h('span', { class: 'badge socket-badge' + (item.gemSockets >= 4 ? ' socket-high' : '') }, item.gemSockets + ' 孔') : null,
       item.uniqueRollPct != null ? h('span', { class: 'badge state-roll' }, 'Roll ' + item.uniqueRollPct + '%') : null,
+      item.pdpsBare != null ? h('span', { class: 'badge state-bare' }, '裸裝 pDPS ' + item.pdpsBare) : null,
+      item.dpsBare != null && item.pdpsBare == null ? h('span', { class: 'badge state-bare' }, '裸裝 DPS ' + item.dpsBare) : null,
+      item.armourBare != null ? h('span', { class: 'badge state-bare' }, '裸裝護甲 ' + item.armourBare) : null,
+      item.esBare != null ? h('span', { class: 'badge state-bare' }, '裸裝能量護盾 ' + item.esBare) : null,
+      item.evasionBare != null ? h('span', { class: 'badge state-bare' }, '裸裝閃避 ' + item.evasionBare) : null,
+      item.anointNotable ? h('span', { class: 'badge state-anoint', id: 'anoint-badge' }, '塗油：' + item.anointNotable) : null,
       item.waystoneTier != null ? h('span', { class: 'badge state-map' }, 'T' + item.waystoneTier) : null,
       item.waystoneDeliriumPct != null ? h('span', { class: 'badge state-map' }, '譫妄 ' + item.waystoneDeliriumPct + '%') : null,
       item.waystoneBrickMods && item.waystoneBrickMods.length ? h('span', { class: 'badge state-brick' }, '毒詞 ' + item.waystoneBrickMods.length + ' 條') : null,
@@ -992,6 +998,13 @@
     if (item.evasionAt0 != null) out.evasionAt0 = item.evasionAt0;
     if (item.esAt0 != null) out.esAt0 = item.esAt0;
     if (item.overQuality) out.overQuality = true;
+    if (item.pdpsBare != null) out.pdpsBare = item.pdpsBare;
+    if (item.edpsBare != null) out.edpsBare = item.edpsBare;
+    if (item.chaosDpsBare != null) out.chaosDpsBare = item.chaosDpsBare;
+    if (item.dpsBare != null) out.dpsBare = item.dpsBare;
+    if (item.armourBare != null) out.armourBare = item.armourBare;
+    if (item.evasionBare != null) out.evasionBare = item.evasionBare;
+    if (item.esBare != null) out.esBare = item.esBare;
     return out;
   }
 
@@ -1112,6 +1125,8 @@
           uniqueRollPct: item.uniqueRollPct,
           waystoneDeliriumPct: item.waystoneDeliriumPct,
           waystoneBrickMods: item.waystoneBrickMods || [],
+          anointNotable: item.anointNotable || '',
+          anointSummary: item.anointSummary || '',
           properties: item.properties || [],
           metrics: buildItemMetrics(item),
           unmappedMods: (item.mods || []).filter((m) => !m.statId).map((m) => m.twText || m.text || m.rawText || ''),
@@ -1245,6 +1260,8 @@
           uniqueRollPct: item.uniqueRollPct,
           waystoneDeliriumPct: item.waystoneDeliriumPct,
           waystoneBrickMods: item.waystoneBrickMods || [],
+          anointNotable: item.anointNotable || '',
+          anointSummary: item.anointSummary || '',
         properties: item.properties || [],
         metrics: buildItemMetrics(item),
         mods: (item.mods || []).map((m, index) => ({
@@ -1305,6 +1322,18 @@
     doSearch();
   }
 
+  async function refreshAnointBadge(item) {
+    if (!item || !item.anointNotable) return;
+    try {
+      const resp = await fetch('/api/anoint?league=' + encodeURIComponent(state.league || '') + '&notable=' + encodeURIComponent(item.anointNotable));
+      const data = await resp.json().catch(() => null);
+      if (!data || !data.ok || state.item !== item) return;
+      item.anointSummary = data.summary || '';
+      const badge = document.getElementById('anoint-badge');
+      if (badge && data.summary) badge.textContent = data.summary;
+    } catch (_) { /* offline fallback keeps the notable name */ }
+  }
+
   function loadItemText(text, autoSearch) {
     closeSettingsDrawer();
     const parsed = P.parsePoe2ItemText(text);
@@ -1341,6 +1370,7 @@
     state.aiSelectReason = '';
     state.aiError = null;
     render();
+    if (parsed.anointNotable) refreshAnointBadge(parsed);
     if (autoSearch !== false) preselectThenSearch(selectToken);
   }
 

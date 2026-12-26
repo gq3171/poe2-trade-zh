@@ -657,6 +657,194 @@
     if (brickMods.length > 0) res.waystoneBrickMods = brickMods;
   }
 
+  function modLine(m) {
+    return String((m && (m.twText || m.text || m.rawText)) || '');
+  }
+  function isRuneMod(m) {
+    return m && (m.group === 'rune' || m.tagGroup === 'rune');
+  }
+  function pctIncreased(text, kind) {
+    const t = String(text || '');
+    const patterns = {
+      phys: [
+        /增加\s*(\d+(?:\.\d+)?)\s*%\s*物理傷害/,
+        /(\d+(?:\.\d+)?)\s*%\s*increased\s+Physical Damage/i,
+      ],
+      aps: [
+        /增加\s*(\d+(?:\.\d+)?)\s*%\s*攻擊速度/,
+        /(\d+(?:\.\d+)?)\s*%\s*increased\s+Attack Speed/i,
+      ],
+    };
+    for (const re of patterns[kind] || []) {
+      const m = re.exec(t);
+      if (m) return Number(m[1]);
+    }
+    return 0;
+  }
+  function flatAdded(text) {
+    const t = String(text || '');
+    const m = /(?:附加|Adds)\s*(\d+(?:\.\d+)?)\s*(?:至|to)\s*(\d+(?:\.\d+)?)\s*(物理|火焰|冰冷|閃電|混沌|Physical|Fire|Cold|Lightning|Chaos)/i.exec(t);
+    if (!m) return null;
+    const avg = (Number(m[1]) + Number(m[2])) / 2;
+    const kind = m[3].toLowerCase();
+    if (/物理|physical/.test(kind)) return { kind: 'phys', avg };
+    if (/混沌|chaos/.test(kind)) return { kind: 'chaos', avg };
+    if (/火焰|冰冷|閃電|fire|cold|lightning/.test(kind)) return { kind: 'elem', avg };
+    return null;
+  }
+  function defencePct(text) {
+    const t = String(text || '');
+    if (/抗性|Resistance/i.test(t)) return null;
+    const zh = /增加\s*(\d+(?:\.\d+)?)\s*%\s*(.+)/.exec(t);
+    const en = /(\d+(?:\.\d+)?)\s*%\s*increased\s+(.+)/i.exec(t);
+    const m = zh || en;
+    if (!m) return null;
+    const pct = Number(m[1]);
+    const tail = m[2];
+    const armour = /護甲|Armou?r/i.test(tail);
+    const evasion = /閃避|Evasion/i.test(tail);
+    const es = /能量護盾|Energy Shield/i.test(tail);
+    if (!armour && !evasion && !es) return null;
+    return { pct, armour, evasion, es };
+  }
+  function flatDefence(text) {
+    const t = String(text || '').trim();
+    const m = /^\+?\s*(\d+(?:\.\d+)?)\s*(?:最大)?\s*(護甲值?|閃避值?|能量護盾)/.exec(t)
+      || /^\+?\s*(\d+(?:\.\d+)?)\s*(?:to\s+)?(?:maximum\s+)?(Armou?r|Evasion(?: Rating)?|Energy Shield)/i.exec(t);
+    if (!m) return null;
+    const n = Number(m[1]);
+    const k = m[2];
+    if (/護甲|Armou?r/i.test(k)) return { kind: 'armour', n };
+    if (/閃避|Evasion/i.test(k)) return { kind: 'evasion', n };
+    if (/能量護盾|Energy Shield/i.test(k)) return { kind: 'es', n };
+    return null;
+  }
+
+  function computeBareStats(res) {
+    const mods = res.mods || [];
+    if (!mods.some(isRuneMod)) return;
+    let explicitIncPhys = 0, runeIncPhys = 0;
+    let explicitIncAps = 0, runeIncAps = 0;
+    let runeFlatPhys = 0, runeFlatElem = 0, runeFlatChaos = 0;
+    const def = {
+      armour: { explicitInc: 0, runeInc: 0, runeFlat: 0 },
+      evasion: { explicitInc: 0, runeInc: 0, runeFlat: 0 },
+      es: { explicitInc: 0, runeInc: 0, runeFlat: 0 },
+    };
+    for (const m of mods) {
+      const text = modLine(m);
+      const rune = isRuneMod(m);
+      const grp = String(m.group || '');
+      if (grp === 'skill') continue;
+      const ip = pctIncreased(text, 'phys');
+      if (ip) {
+        if (rune) runeIncPhys += ip;
+        else explicitIncPhys += ip;
+      }
+      const ia = pctIncreased(text, 'aps');
+      if (ia) {
+        if (rune) runeIncAps += ia;
+        else explicitIncAps += ia;
+      }
+      if (rune) {
+        const fl = flatAdded(text);
+        if (fl) {
+          if (fl.kind === 'phys') runeFlatPhys += fl.avg;
+          else if (fl.kind === 'elem') runeFlatElem += fl.avg;
+          else if (fl.kind === 'chaos') runeFlatChaos += fl.avg;
+        }
+        const fd = flatDefence(text);
+        if (fd) def[fd.kind].runeFlat += fd.n;
+      }
+      const dp = defencePct(text);
+      if (dp) {
+        for (const k of ['armour', 'evasion', 'es']) {
+          if (!dp[k]) continue;
+          if (rune) def[k].runeInc += dp.pct;
+          else def[k].explicitInc += dp.pct;
+        }
+      }
+    }
+
+    const q = res.quality != null ? res.quality : 0;
+    const qMul = 1 + q / 100;
+    const aps = res.aps;
+    let apsRatio = 1;
+    if (runeIncAps > 0 && aps != null) {
+      apsRatio = (1 + explicitIncAps / 100) / (1 + (explicitIncAps + runeIncAps) / 100);
+      res.apsBare = round1(aps * apsRatio);
+    }
+
+    if (res.pdps != null && (runeIncPhys > 0 || runeFlatPhys > 0 || (runeIncAps > 0 && res.pdps > 0))) {
+      let bare = res.pdps;
+      if (runeFlatPhys > 0 && aps != null) {
+        const flatDps = runeFlatPhys * aps * (1 + (explicitIncPhys + runeIncPhys) / 100) * qMul;
+        bare -= flatDps;
+      }
+      if (runeIncPhys > 0) {
+        bare = bare * (1 + explicitIncPhys / 100) / (1 + (explicitIncPhys + runeIncPhys) / 100);
+      }
+      bare *= apsRatio;
+      res.pdpsBare = round1(Math.max(0, bare));
+    }
+    if (res.edps != null && (runeFlatElem > 0 || (runeIncAps > 0 && res.edps > 0))) {
+      let bare = res.edps;
+      if (runeFlatElem > 0 && aps != null) bare -= runeFlatElem * aps;
+      bare *= apsRatio;
+      res.edpsBare = round1(Math.max(0, bare));
+    }
+    if (res.chaosDps != null && (runeFlatChaos > 0 || (runeIncAps > 0 && res.chaosDps > 0))) {
+      let bare = res.chaosDps;
+      if (runeFlatChaos > 0 && aps != null) bare -= runeFlatChaos * aps;
+      bare *= apsRatio;
+      res.chaosDpsBare = round1(Math.max(0, bare));
+    }
+    if (res.pdpsBare != null || res.edpsBare != null || res.chaosDpsBare != null) {
+      const p = res.pdpsBare != null ? res.pdpsBare : (res.pdps || 0);
+      const e = res.edpsBare != null ? res.edpsBare : (res.edps || 0);
+      const c = res.chaosDpsBare != null ? res.chaosDpsBare : (res.chaosDps || 0);
+      res.dpsBare = round1(p + e + c);
+    }
+
+    const stripDef = (displayed, bucket) => {
+      if (displayed == null) return null;
+      if (!(bucket.runeInc > 0 || bucket.runeFlat > 0)) return null;
+      let bare = displayed;
+      if (bucket.runeFlat > 0) {
+        bare -= bucket.runeFlat * (1 + (bucket.explicitInc + bucket.runeInc) / 100) * qMul;
+      }
+      if (bucket.runeInc > 0) {
+        bare = bare * (1 + bucket.explicitInc / 100) / (1 + (bucket.explicitInc + bucket.runeInc) / 100);
+      }
+      return Math.max(0, Math.round(bare));
+    };
+    const ab = stripDef(res.armour, def.armour);
+    const eb = stripDef(res.evasion, def.evasion);
+    const sb = stripDef(res.energyShield, def.es);
+    if (ab != null) res.armourBare = ab;
+    if (eb != null) res.evasionBare = eb;
+    if (sb != null) res.esBare = sb;
+  }
+
+  function extractAnointNotable(res) {
+    const tryLine = (line) => {
+      const t = String(line || '').replace(/\s*[（(]\s*(?:enchant|附魔)\s*[)）]\s*$/i, '').trim();
+      const m = /^(?:配置|Allocates)\s+(.+)$/i.exec(t);
+      if (!m) return '';
+      return m[1].replace(/\s*[（(]\s*(?:enchant|附魔)\s*[)）]\s*$/i, '').trim();
+    };
+    for (const m of res.mods || []) {
+      const name = tryLine(m.text) || tryLine(m.twText) || tryLine(m.rawText);
+      if (name) return name;
+    }
+    for (const line of String(res.rawText || '').split('\n')) {
+      const name = tryLine(line.trim());
+      if (name) return name;
+    }
+    return '';
+  }
+
+
   function resolveGrantedSkill(line) {
     const raw = String(line || '').trim();
     let r = resolveMod(raw, 'skill');
@@ -705,7 +893,7 @@
       qualityType: '', grantedSkill: '', grantedSkillLevel: null, grantedSkillStatId: '',
       gemLevel: null, gemSockets: 0, waystoneTier: null, mapPackSize: null, mapIIR: null, mapRareMonsters: null, mapRevives: null, mapBonus: null,
       tabletUses: null, charmSlots: null, runeMods: [], socketedCount: 0, pseudo: null,
-      overQuality: false, fracturableModCount: 0, canFracture: false, uniqueRollPct: null, waystoneDeliriumPct: null, waystoneBrickMods: [],
+      overQuality: false, fracturableModCount: 0, canFracture: false, uniqueRollPct: null, waystoneDeliriumPct: null, waystoneBrickMods: [], anointNotable: '',
       properties: [], mods: [], warnings: [], rawText: text,
       prefixCount: 0, suffixCount: 0, openPrefixes: null, openSuffixes: null, hasAffixInfo: false, sockets: 0, reqLevel: null,
     };
@@ -937,6 +1125,8 @@
     res.socketedCount = res.runeMods.length;
     if (res.sockets > 0 && res.socketedCount > res.sockets) res.socketedCount = res.sockets;
     computeItemStats(res);
+    computeBareStats(res);
+    res.anointNotable = extractAnointNotable(res);
     res.ok = !!(res.rarity || res.baseType);
     return res;
   }

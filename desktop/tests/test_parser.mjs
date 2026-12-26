@@ -917,3 +917,91 @@ console.log('ALL PARSER TESTS PASSED');
   assert.ok(ws.waystoneBrickMods.length >= 2, 'brick mods: ' + JSON.stringify(ws.waystoneBrickMods));
   console.log('PASS v261_waystone_delirium_and_bricks');
 }
+
+
+// --- v2.6.2 bare rune stripping & anoint ---
+{
+  const raw = [
+    '物品種類: 弓',
+    '稀有度: 稀有',
+    '測試弓',
+    '雙弦弓',
+    '--------',
+    '品質: +20% (augmented)',
+    '物理傷害: 100-200 (augmented)',
+    '每秒攻擊次數: 1.50',
+    '--------',
+    '物品等級: 82',
+    '--------',
+    '增加 20% 物理傷害 (rune)',
+    '增加 20% 物理傷害 (rune)',
+    '--------',
+    '增加 80% 物理傷害',
+  ].join('\n');
+  const it = P.parsePoe2ItemText(raw);
+  assert.equal(it.pdps, 225);
+  assert.equal(it.pdpsBare, 184.1);
+  console.log('PASS v262_bare_phys_runes');
+}
+{
+  const raw = [
+    '物品種類: 弓',
+    '稀有度: 稀有',
+    '測試弓',
+    '雙弦弓',
+    '--------',
+    '物理傷害: 10-20',
+    '閃電傷害: 1-20',
+    '每秒攻擊次數: 1.50',
+    '--------',
+    '附加 1 至 20 閃電傷害 (rune)',
+  ].join('\n');
+  const it = P.parsePoe2ItemText(raw);
+  assert.equal(it.edps, 15.8);
+  assert.equal(it.edpsBare, 0.1);
+  assert.equal(it.dpsBare, 22.6);
+  console.log('PASS v262_bare_flat_elemental_rune');
+}
+{
+  const raw = [
+    '物品種類: 胸甲',
+    '稀有度: 稀有',
+    '測試甲',
+    '輝煌背心',
+    '--------',
+    '品質: +20% (augmented)',
+    '護甲: 240 (augmented)',
+    '能量護盾: 120 (augmented)',
+    '--------',
+    '增加 20% 護甲、閃避與能量護盾 (rune)',
+    '--------',
+    '增加 50% 護甲',
+  ].join('\n');
+  const it = P.parsePoe2ItemText(raw);
+  assert.equal(it.armour, 240);
+  assert.equal(it.armourBare, 212);
+  assert.equal(it.energyShield, 120);
+  assert.equal(it.esBare, 100);
+  console.log('PASS v262_bare_armour_rune');
+}
+{
+  const tw = P.parsePoe2ItemText([
+    '物品種類: 項鍊',
+    '稀有度: 稀有',
+    '測試項鍊',
+    '星辰項鍊',
+    '--------',
+    '配置 絕緣步伐 (enchant)',
+  ].join('\n'));
+  assert.equal(tw.anointNotable, '絕緣步伐');
+  const en = P.parsePoe2ItemText([
+    'Item Class: Amulets',
+    'Rarity: Rare',
+    'Test',
+    'Stellar Amulet',
+    '--------',
+    'Allocates Insulated Treads (enchant)',
+  ].join('\n'));
+  assert.equal(en.anointNotable, 'Insulated Treads');
+  console.log('PASS v262_anoint_notable');
+}
