@@ -4,7 +4,14 @@ SetCompressor /SOLID lzma
 !include "MUI2.nsh"
 
 Name "流亡估價師"
-OutFile "../流亡估價師-Setup-v2.5.1.exe"
+!ifdef INCLUDE_EXTENSION
+  !ifndef EXTENSION_DIR
+    !define EXTENSION_DIR "..\..\extension"
+  !endif
+  OutFile "../流亡估價師-Setup-Full-v2.5.1.exe"
+!else
+  OutFile "../流亡估價師-Setup-v2.5.1.exe"
+!endif
 InstallDir "$PROGRAMFILES64\流亡估價師"
 InstallDirRegKey HKLM "Software\ExileAppraiser" "InstallDir"
 RequestExecutionLevel admin
@@ -57,6 +64,13 @@ Section "Install"
   CreateShortcut "$DESKTOP\流亡估價師.lnk" "$INSTDIR\流亡估價師.exe" "" "$INSTDIR\icon.ico" 0
   CreateShortcut "$SMPROGRAMS\流亡估價師\流亡估價師.lnk" "$INSTDIR\流亡估價師.exe" "" "$INSTDIR\icon.ico" 0
   CreateShortcut "$SMPROGRAMS\流亡估價師\解除安裝 流亡估價師.lnk" "$INSTDIR\Uninstall.exe" "" "$INSTDIR\icon.ico" 0
+!ifdef INCLUDE_EXTENSION
+  SetOutPath "$INSTDIR\browser-extension"
+  File /r /x .DS_Store /x .git /x "*.tmp" "${EXTENSION_DIR}\*.*"
+  File "瀏覽器插件安裝說明.txt"
+  CreateShortcut "$SMPROGRAMS\流亡估價師\開啟瀏覽器插件資料夾.lnk" "$WINDIR\explorer.exe" "$INSTDIR\browser-extension" "$INSTDIR\icon.ico" 0
+  SetOutPath "$INSTDIR"
+!endif
 
   WriteRegStr HKLM "Software\ExileAppraiser" "InstallDir" "$INSTDIR"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\ExileAppraiser" "DisplayName" "流亡估價師"
@@ -80,6 +94,10 @@ Section "Uninstall"
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\icon.ico"
   Delete "$INSTDIR\Uninstall.exe"
+!ifdef INCLUDE_EXTENSION
+  RMDir /r "$INSTDIR\browser-extension"
+  Delete "$SMPROGRAMS\流亡估價師\開啟瀏覽器插件資料夾.lnk"
+!endif
 
   Delete "$DESKTOP\流亡估價師.lnk"
   Delete "$SMPROGRAMS\流亡估價師\流亡估價師.lnk"
