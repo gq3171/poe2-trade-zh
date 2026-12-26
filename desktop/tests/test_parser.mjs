@@ -411,3 +411,57 @@ console.log('ALL PARSER TESTS PASSED');
   assert.equal(dec.rollRange, '1.2-1.5');
   console.log('PASS negative_and_decimal_ranges');
 }
+
+{
+  const text = [
+    '物品種類: 紋章盾',
+    '稀有度: 稀有',
+    '野獸 軍衛',
+    '預兆紋章盾',
+    '--------',
+    '格擋機率: 25%',
+    '護甲值: 267 (augmented)',
+    '能量護盾: 72 (augmented)',
+    '--------',
+    '需求: 等級 60',
+    '--------',
+    '物品等級: 78',
+    '--------',
+    '賦予技能: 舉盾',
+    '--------',
+    '{ 前綴 "守望的"(階層：1) }',
+    '增加39(39-42)%護甲值和能量護盾',
+    '暈眩門檻+133(95-136)',
+    '{ 前綴 "神祭的"(階層：2) — 護甲,能量護盾 }',
+    '+126(103-127)護甲值',
+    '+32(30-36)最大能量護盾',
+    '{ 後綴 "熔火之心之"(階層：2) — 元素,火焰,抗性 }',
+    '+2%最大火焰抗性',
+    '{ 後綴 "放逐之"(階層：5) — 混沌,抗性 }',
+    '+11(8-11)%混沌抗性',
+  ].join('\n');
+  const item = P.parsePoe2ItemText(text);
+  assert.equal(item.mods.length, 6);
+  assert.equal(item.mods.map((m) => m.tier).join(','), '1,1,2,2,2,5');
+  assert.equal(item.mods.map((m) => m.affixType).join(','), 'prefix,prefix,prefix,prefix,suffix,suffix');
+  assert.equal(item.prefixCount, 2);
+  assert.equal(item.suffixCount, 2);
+  assert.equal(item.openPrefixes, 1);
+  assert.equal(item.openSuffixes, 1);
+  assert.equal(item.mods.some((m) => String(m.rawText || m.text || '').includes('賦予技能') || String(m.rawText || '').includes('舉盾')), false);
+  assert.equal(item.mods.every((m) => !!m.statId), true);
+  const rolls = item.mods.map((m) => m.rollRange || '');
+  assert.equal(rolls[0], '39-42');
+  assert.equal(rolls[1], '95-136');
+  assert.equal(rolls[2], '103-127');
+  assert.equal(rolls[3], '30-36');
+  assert.equal(rolls[5], '8-11');
+  for (const m of item.mods) {
+    const shown = m.twText || m.text || '';
+    assert.equal(/\(\s*-?\d/.test(shown), false, shown);
+  }
+  assert.equal(item.mods[0].modName, '守望的');
+  assert.equal(item.mods[2].modName, '神祭的');
+  assert.equal((item.mods[2].tags || []).join(','), '護甲,能量護盾');
+  console.log('PASS omen_crest_shield_tier_header');
+}

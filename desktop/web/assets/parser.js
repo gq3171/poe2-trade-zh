@@ -274,7 +274,7 @@
     else if (/符文|增幅|rune|augment/i.test(inner)) affixType = 'rune';
     else if (/破裂|fractured/i.test(inner)) affixType = 'fractured';
     else if (/褻瀆|desecrated/i.test(inner)) affixType = 'desecrated';
-    const tierM = /(?:階級|Tier)\s*[:：]\s*(\d+)/i.exec(inner);
+    const tierM = /(?:階層|阶层|階級|阶级|等階|等阶|層級|层级|Tier)\s*[:：]?\s*(\d+)/i.exec(inner) || /\(\s*T(\d+)\s*\)/i.exec(inner);
     const tier = tierM ? parseInt(tierM[1], 10) : null;
     let modName = '';
     const nameM = /[「"]([^」"]+)[」"]/.exec(inner);
@@ -567,7 +567,8 @@
         if (FLAG_LINES.test(l)) continue;
         if (/^(賦予技能|Grants Skill)\s*[:：]/i.test(l)) {
           const r = resolveMod(l, 'skill');
-          res.mods.push(makeMod(l, l, r, 'skill'));
+          if (r) res.mods.push(makeMod(l, l, r, 'skill'));
+          else res.grantedSkill = l.replace(/^(賦予技能|Grants Skill)\s*[:：]\s*/i, '').trim();
           continue;
         }
         if (META_PREFIX.test(l)) continue;
