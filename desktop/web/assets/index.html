@@ -3,17 +3,17 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>流亡估價師 v2.7.1</title>
+  <title>流亡估價師 v2.7.2</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%2312100e' stroke='%23c8a45d' stroke-width='3'/><polygon points='16,7 24,16 16,25 8,16' fill='%23c8a45d'/></svg>" />
-  <link rel="stylesheet" href="/overlay.css" />
+  <link rel="stylesheet" href="/overlay.css?v=2.7.2" />
 </head>
 <body>
   <div class="shell" id="app-shell">
     <div class="topbar" id="drag-header" title="拖曳此標題列可移動浮窗位置">
       <div class="topbar-left">
-        <img class="app-icon" src="/icon.png" alt="流亡估價師">
+        <img class="app-icon" src="/icon.png?v=2.7.2" alt="流亡估價師" width="22" height="22">
         <span class="brand-title">流亡估價師</span>
-        <span class="ver-pill">v2.7.1</span>
+        <span class="ver-pill">v2.7.2</span>
       </div>
       <div class="topbar-actions" id="header-actions">
         <button class="icon-btn" id="btn-settings" type="button" title="設定（快捷鍵 / 透明度 / AI 模型）">⚙️</button>
@@ -111,19 +111,23 @@
             <span class="section-label">📚 市場經驗（本賽季記憶）</span>
             <span id="exp-league-badge" class="field-note"></span>
           </div>
+          <div class="exp-agent-badge">🤖 由 AI Agent 自動維護</div>
           <div id="exp-meta" class="field-note">讀取中…</div>
           <div id="exp-trend" class="exp-trend" style="display:none;"></div>
-          <div class="exp-actions">
-            <button id="btn-exp-refresh" class="btn tiny-btn" type="button">🔄 刷新賽季市場經驗</button>
-            <button id="btn-exp-distill" class="btn tiny-btn" type="button">🧠 立即提煉賣貨經驗</button>
-            <button id="btn-exp-clear" class="btn tiny-btn danger-btn" type="button">🗑️ 清空經驗</button>
-          </div>
-          <div class="exp-add-row">
-            <input id="exp-manual-input" type="text" class="input-ctrl" placeholder="自訂規則，例：本週雷霆大跳熱門，高物等高暴擊戰杖溢價高" autocomplete="off" />
-            <button id="btn-exp-add" class="btn tiny-btn" type="button">＋ 新增</button>
-          </div>
-          <div id="exp-status" class="settings-status" style="display:none;"></div>
           <div id="exp-lessons-list" class="exp-lessons-list"></div>
+          <div id="exp-status" class="settings-status" style="display:none;"></div>
+          <details class="exp-advanced">
+            <summary>手動覆寫／進階管理</summary>
+            <div class="exp-actions">
+              <button id="btn-exp-refresh" class="btn tiny-btn" type="button">🔄 立即重掃</button>
+              <button id="btn-exp-distill" class="btn tiny-btn" type="button">🧠 重新提煉實戰回饋</button>
+              <button id="btn-exp-clear" class="btn tiny-btn danger-btn" type="button">🗑️ 清空經驗</button>
+            </div>
+            <div class="exp-add-row">
+              <input id="exp-manual-input" type="text" class="input-ctrl" placeholder="手動補充規則，例：本週雷霆大跳熱門，高物等高暴擊戰杖溢價高" autocomplete="off" />
+              <button id="btn-exp-add" class="btn tiny-btn" type="button">＋ 新增</button>
+            </div>
+          </details>
         </section>
       </div>
     </aside>
@@ -131,13 +135,13 @@
     <div class="footer">
       <span id="footer-hint">按 Esc 返回遊戲 · 拖曳頂欄移動</span>
       <span id="footer-hotkey" class="footer-hk">熱鍵 Ctrl+3</span>
-      <span id="footer-mode">v2.7.1</span>
+      <span id="footer-mode">v2.7.2</span>
     </div>
   </div>
 
-  <script src="/dict_bundle.js"></script>
-  <script src="/s2t_map.js"></script>
-  <script src="/parser.js"></script>
-  <script src="/app.js"></script>
+  <script src="/dict_bundle.js?v=2.7.2"></script>
+  <script src="/s2t_map.js?v=2.7.2"></script>
+  <script src="/parser.js?v=2.7.2"></script>
+  <script src="/app.js?v=2.7.2"></script>
 </body>
 </html>

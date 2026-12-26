@@ -1,0 +1,314 @@
+package server
+
+import (
+	"context"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"poe2-price-checker/internal/ai"
+	"poe2-price-checker/internal/config"
+	"poe2-price-checker/internal/experience"
+)
+
+const (
+	// autoRetryInterval bounds how often a failed / empty automatic market scan is retried.
+	autoRetryInterval = 10 * time.Minute
+	autoWatchInterval = 30 * time.Second
+	defaultLeague     = "Conquerors of Wraeclast"
+)
+
+// autoExpState tracks background market-experience automation (guarded by autoMu).
+type autoExpState struct {
+	mu          sync.Mutex
+	league      string
+	lastAttempt map[string]time.Time
+	inFlight    map[string]bool
+	reachable   bool
+	watchOnce   sync.Once
+	stop        chan struct{}
+}
+
+func (s *Server) autoState() *autoExpState {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.autoExp == nil {
+		s.autoExp = &autoExpState{
+			league:      defaultLeague,
+			lastAttempt: map[string]time.Time{},
+			inFlight:    map[string]bool{},
+			stop:        make(chan struct{}),
+		}
+	}
+	return s.autoExp
+}
+
+func (s *Server) rememberLeague(league string) {
+	league = strings.TrimSpace(league)
+	if league == "" {
+		return
+	}
+	st := s.autoState()
+	st.mu.Lock()
+	st.league = league
+	st.mu.Unlock()
+}
+
+func (s *Server) currentLeague() string {
+	st := s.autoState()
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.league == "" {
+		return defaultLeague
+	}
+	return st.league
+}
+
+// tradeReachable reports whether Trade2 can plausibly be queried right now:
+// the browser extension bridge is connected, the verify WebView bridge is ready,
+// or a Trade2 request already succeeded in this session.
+func (s *Server) tradeReachable() bool {
+	st := s.autoState()
+	st.mu.Lock()
+	seen := st.reachable
+	st.mu.Unlock()
+	if seen {
+		return true
+	}
+	if s.Client == nil {
+		return false
+	}
+	m := s.Client.Mode()
+	return m == "extension" || m == "webview"
+}
+
+func (s *Server) autoSyncing(league string) bool {
+	st := s.autoState()
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.inFlight[league]
+}
+
+// noteTradeReachable records that Trade2 answered successfully and kicks off a
+// background market-experience refresh when the league has never been scanned
+// successfully or the last successful scan is older than 48h.
+func (s *Server) noteTradeReachable(league string) {
+	st := s.autoState()
+	st.mu.Lock()
+	st.reachable = true
+	st.mu.Unlock()
+	if strings.TrimSpace(league) != "" {
+		s.rememberLeague(league)
+	}
+	s.maybeAutoRefreshExperience(s.currentLeague())
+}
+
+// leagueFromTradePath extracts the league segment from /api/trade2/search/poe2/<league>.
+func leagueFromTradePath(p string) string {
+	const marker = "/api/trade2/search/"
+	i := strings.Index(p, marker)
+	if i < 0 {
+		return ""
+	}
+	rest := p[i+len(marker):]
+	if q := strings.IndexAny(rest, "?#"); q >= 0 {
+		rest = rest[:q]
+	}
+	parts := strings.Split(strings.Trim(rest, "/"), "/")
+	if len(parts) == 0 {
+		return ""
+	}
+	lg := parts[len(parts)-1]
+	if dec, err := url.PathUnescape(lg); err == nil {
+		lg = dec
+	}
+	return strings.TrimSpace(lg)
+}
+
+// maybeAutoRefreshExperience schedules a non-blocking background market scan when
+// the league is stale (>48h since last success) and Trade2 is reachable. Failed
+// attempts are retried at most once every 10 minutes.
+func (s *Server) maybeAutoRefreshExperience(league string) {
+	league = strings.TrimSpace(league)
+	if league == "" {
+		league = s.currentLeague()
+	}
+	s.rememberLeague(league)
+	store := s.expStore()
+	if !store.NeedsMarketRefresh(league, experience.DefaultRefreshMaxAge) {
+		return
+	}
+	if !s.tradeReachable() {
+		return
+	}
+	st := s.autoState()
+	st.mu.Lock()
+	if st.inFlight[league] || time.Since(st.lastAttempt[league]) < autoRetryInterval {
+		st.mu.Unlock()
+		return
+	}
+	st.inFlight[league] = true
+	st.lastAttempt[league] = time.Now()
+	st.mu.Unlock()
+
+	go func(lg string) {
+		defer func() {
+			st.mu.Lock()
+			delete(st.inFlight, lg)
+			st.mu.Unlock()
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		cfg := config.LoadConfig()
+		// RefreshMarket distills with the LLM automatically when an API key is configured
+		// and real high-value samples were collected.
+		exp, err := experience.RefreshMarket(ctx, store, s.AIClient, ai.FromConfig(cfg), cfg.IsAIConfigured(), s, lg)
+		if err != nil {
+			if s.Logf != nil {
+				s.Logf("auto experience refresh failed league=%s err=%v", lg, err)
+			}
+			return
+		}
+		if s.Logf != nil && exp != nil {
+			s.Logf("auto experience refresh league=%s lastSuccess=%s lessons=%d", lg, exp.LastMarketRefresh.Format(time.RFC3339), len(exp.MarketLessons))
+		}
+	}(league)
+}
+
+// startExperienceAutoWatch periodically checks whether the extension / verify bridge
+// became ready (it usually connects after startup) and triggers the automatic refresh.
+func (s *Server) startExperienceAutoWatch() {
+	st := s.autoState()
+	st.watchOnce.Do(func() {
+		go func() {
+			t := time.NewTicker(autoWatchInterval)
+			defer t.Stop()
+			for {
+				select {
+				case <-st.stop:
+					return
+				case <-t.C:
+					if s.tradeReachable() {
+						s.maybeAutoRefreshExperience(s.currentLeague())
+					}
+				}
+			}
+		}()
+	})
+}
+
+func (s *Server) stopExperienceAutoWatch() {
+	s.mu.Lock()
+	st := s.autoExp
+	s.mu.Unlock()
+	if st == nil {
+		return
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	select {
+	case <-st.stop:
+	default:
+		close(st.stop)
+	}
+}
+
+// autoDistillFeedback runs feedback distillation in the background. With an LLM key it
+// asks the model; without one it falls back to deterministic local statistics.
+func (s *Server) autoDistillFeedback(league string) {
+	store := s.expStore()
+	go func(lg string) {
+		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+		defer cancel()
+		cfg := config.LoadConfig()
+		if _, err := experience.DistillFeedback(ctx, store, s.AIClient, ai.FromConfig(cfg), cfg.IsAIConfigured(), lg); err != nil && s.Logf != nil {
+			s.Logf("auto feedback distill failed league=%s err=%v", lg, err)
+		}
+	}(league)
+}
+
+// recordAgentObservation lets the experience store learn from a normal AI price check
+// when the Agent reported a concrete buyer premium driver backed by >= 3 real comps
+// priced at >= 1 Divine.
+func (s *Server) recordAgentObservation(req ai.EvaluateRequest, adv *ai.Advice) {
+	if adv == nil || adv.NoComps || adv.VendorTrash {
+		return
+	}
+	driver := strings.TrimSpace(adv.BuyerDriver)
+	if len([]rune(driver)) < 6 {
+		return
+	}
+	for _, generic := range []string{"無明顯", "不明確", "無法判斷", "沒有明確", "無可比"} {
+		if strings.Contains(driver, generic) {
+			return
+		}
+	}
+	rates := s.storedRates(req.League)
+	high := 0
+	count := func(ls []ai.ListingPayload) {
+		for _, l := range ls {
+			if v, ok := listingDivineValue(l, rates); ok && v >= 1 {
+				high++
+			}
+		}
+	}
+	count(req.Listings)
+	for _, step := range adv.Steps {
+		count(step.Listings)
+	}
+	if high < 3 {
+		return
+	}
+	name := strings.TrimSpace(req.Item.BaseType)
+	if name == "" {
+		name = strings.TrimSpace(req.Item.ItemClass)
+	}
+	text := driver
+	if name != "" && !strings.Contains(driver, name) {
+		text = "【" + name + "】" + driver
+	}
+	text = "[" + time.Now().Format("01/02") + "] " + text
+	if _, _, err := s.expStore().AddAgentObservation(req.League, text, "查價觀察"); err != nil && s.Logf != nil {
+		s.Logf("record agent observation failed: %v", err)
+	}
+}
+
+func (s *Server) storedRates(league string) ai.CurrencyRates {
+	var rates ai.CurrencyRates
+	exp, err := s.expStore().Load(league)
+	if err != nil || exp == nil {
+		return rates
+	}
+	for i := len(exp.CurrencySnapshot) - 1; i >= 0; i-- {
+		pt := exp.CurrencySnapshot[i]
+		if pt.DivineToExalted > 0 || pt.DivineToChaos > 0 {
+			rates.DivineToExalted = pt.DivineToExalted
+			rates.DivineToChaos = pt.DivineToChaos
+			break
+		}
+	}
+	return rates
+}
+
+func listingDivineValue(l ai.ListingPayload, rates ai.CurrencyRates) (float64, bool) {
+	if l.Amount <= 0 {
+		return 0, false
+	}
+	switch strings.ToLower(strings.TrimSpace(l.Currency)) {
+	case "divine":
+		return l.Amount, true
+	case "exalted", "exalted_orb":
+		if rates.DivineToExalted > 0 {
+			return l.Amount / rates.DivineToExalted, true
+		}
+	case "chaos":
+		if rates.DivineToChaos > 0 {
+			return l.Amount / rates.DivineToChaos, true
+		}
+	}
+	if strings.Contains(l.Price, "神聖石") && l.Amount > 0 {
+		return l.Amount, true
+	}
+	return 0, false
+}

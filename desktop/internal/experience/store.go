@@ -20,11 +20,13 @@ const (
 	SourceMarketSnapshot = "market_snapshot"
 	SourceUserFeedback   = "user_feedback"
 	SourceManual         = "manual"
+	SourceAgentObserve   = "agent_observation"
 
 	DefaultRefreshMaxAge = 48 * time.Hour
 	MaxFeedbackEntries   = 200
 	MaxCurrencyPoints    = 30
-	AutoDistillThreshold = 5
+	AutoDistillThreshold = 2
+	MaxAgentObservations = 12
 	MaxPromptLessons     = 10
 	MaxPromptCases       = 3
 	MaxPromptRunes       = 1600
@@ -154,6 +156,12 @@ func (s *Store) loadLocked(league string) (*LeagueExperience, error) {
 	}
 	if exp.MarketLessons == nil {
 		exp.MarketLessons = []Lesson{}
+	}
+	// v2.7.2: drop legacy placeholder lessons ("尚未取得足夠高價樣本…") that older
+	// versions persisted when a market scan returned no high-value samples.
+	if pruned, changed := pruneStubLessons(exp.MarketLessons); changed {
+		exp.MarketLessons = pruned
+		_ = s.saveLocked(&exp)
 	}
 	return &exp, nil
 }

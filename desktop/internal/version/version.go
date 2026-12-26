@@ -2,4 +2,4 @@
 package version
 
 // AppVersion is the current desktop app version.
-const AppVersion = "2.7.1"
+const AppVersion = "2.7.2"

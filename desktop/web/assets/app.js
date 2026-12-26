@@ -59,7 +59,7 @@
     aiError: null,
     settingsOpen: false,
     reqSeq: 0,
-    appVersion: '2.7.1',
+    appVersion: '2.7.2',
     fbVerdict: '',
     fbActualPrice: '',
     fbSaving: false,
@@ -1566,14 +1566,21 @@
 
     const exp = state.expData;
     if (badge) badge.textContent = state.league || '';
-    if (!exp) {
-      meta.textContent = '尚無本賽季經驗紀錄。';
-      listEl.innerHTML = '';
-      return;
+    const lessons = exp && Array.isArray(exp.marketLessons)
+      ? exp.marketLessons.filter((l) => !(l && typeof l.text === 'string' && l.text.includes('尚未取得足夠高價樣本')))
+      : [];
+    const fbCount = exp && Array.isArray(exp.feedbackLog) ? exp.feedbackLog.length : 0;
+    const refreshed = exp && exp.lastMarketRefresh && !String(exp.lastMarketRefresh).startsWith('0001-');
+    const auto = state.expAuto || {};
+    if (auto.syncing) {
+      meta.textContent = '自動同步中…';
+    } else if (refreshed) {
+      meta.textContent = '上次同步 ' + fmtTimeShort(exp.lastMarketRefresh) + ' · 已累積 ' + lessons.length + ' 條經驗 · 實戰回饋 ' + fbCount + ' 筆';
+    } else if (lessons.length || fbCount) {
+      meta.textContent = '已累積 ' + lessons.length + ' 條經驗 · 實戰回饋 ' + fbCount + ' 筆 · 等待市集連線後自動同步';
+    } else {
+      meta.textContent = '等待擴充連線或首次查價後自動學習';
     }
-    const fbCount = Array.isArray(exp.feedbackLog) ? exp.feedbackLog.length : 0;
-    const pending = exp.pendingFeedbackCount || 0;
-    meta.textContent = '上次市場刷新：' + fmtTimeShort(exp.lastMarketRefresh) + ' · 實戰回饋 ' + fbCount + ' 筆' + (pending > 0 ? '（待提煉 ' + pending + '）' : '');
 
     if (trendEl) {
       if (state.expTrend) {
@@ -1584,15 +1591,15 @@
       }
     }
 
-    const lessons = Array.isArray(exp.marketLessons) ? exp.marketLessons : [];
     listEl.innerHTML = '';
     if (!lessons.length) {
-      listEl.appendChild(h('div', { class: 'field-note' }, '尚未累積經驗條目，可點擊上方「刷新賽季市場經驗」或在估價後記錄實戰回饋。'));
+      listEl.appendChild(h('div', { class: 'exp-empty-note' }, '尚未累積賽季經驗，開始查價或連線市集後將由 Agent 自動歸納'));
       return;
     }
     const srcTag = (src) => {
       if (src === 'manual') return { text: '自訂', cls: 'exp-tag manual' };
       if (src === 'user_feedback') return { text: '實戰', cls: 'exp-tag feedback' };
+      if (src === 'agent_observation') return { text: '查價觀察', cls: 'exp-tag market' };
       return { text: '市場', cls: 'exp-tag market' };
     };
     for (const l of lessons) {
@@ -1605,7 +1612,7 @@
           class: 'exp-del-btn',
           title: '刪除此條經驗',
           onclick: () => deleteExperienceLesson(l.id),
-        }, '✕'),
+        }, '×'),
       ));
     }
   }
@@ -1617,6 +1624,7 @@
       if (data && data.ok) {
         state.expData = data.experience;
         state.expTrend = data.currencyTrend || '';
+        state.expAuto = { syncing: !!data.autoSyncing, tradeReachable: !!data.tradeReachable };
         renderExperiencePanel();
       }
     } catch (_) { /* ignore */ }
@@ -1813,7 +1821,7 @@
         setExpStatus('刷新失敗：' + err.message, true);
       } finally {
         expRefreshBtn.disabled = false;
-        expRefreshBtn.textContent = '🔄 刷新賽季市場經驗';
+        expRefreshBtn.textContent = '🔄 立即重掃';
       }
     });
 
@@ -1833,7 +1841,7 @@
         setExpStatus('提煉失敗：' + err.message, true);
       } finally {
         expDistillBtn.disabled = false;
-        expDistillBtn.textContent = '🧠 立即提煉賣貨經驗';
+        expDistillBtn.textContent = '🧠 重新提煉實戰回饋';
       }
     });
 

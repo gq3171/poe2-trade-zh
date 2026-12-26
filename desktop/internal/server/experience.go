@@ -1,12 +1,10 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
-	"time"
 
 	"poe2-price-checker/internal/ai"
 	"poe2-price-checker/internal/config"
@@ -20,22 +18,6 @@ func (s *Server) expStore() *experience.Store {
 	return experience.NewStore(config.Dir())
 }
 
-func (s *Server) maybeAutoRefreshExperience(league string) {
-	store := s.expStore()
-	if !store.NeedsMarketRefresh(league, experience.DefaultRefreshMaxAge) {
-		return
-	}
-	go func(lg string) {
-		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
-		defer cancel()
-		cfg := config.LoadConfig()
-		_, err := experience.RefreshMarket(ctx, store, s.AIClient, ai.FromConfig(cfg), cfg.IsAIConfigured(), s, lg)
-		if err != nil && s.Logf != nil {
-			s.Logf("auto experience refresh failed league=%s err=%v", lg, err)
-		}
-	}(league)
-}
-
 func (s *Server) handleExperience(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
@@ -47,16 +29,23 @@ func (s *Server) handleExperience(w http.ResponseWriter, r *http.Request) {
 
 	switch r.Method {
 	case http.MethodGet:
+		s.rememberLeague(league)
+		if s.tradeReachable() {
+			s.maybeAutoRefreshExperience(league)
+		}
 		exp, err := store.Load(league)
 		if err != nil {
 			writeJSONErr(w, http.StatusInternalServerError, "無法讀取市場經驗", false)
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":            true,
-			"experience":    exp,
-			"needsRefresh":  store.NeedsMarketRefresh(league, experience.DefaultRefreshMaxAge),
-			"currencyTrend": experience.CurrencyTrendText(exp),
+			"ok":             true,
+			"experience":     exp,
+			"needsRefresh":   store.NeedsMarketRefresh(league, experience.DefaultRefreshMaxAge),
+			"currencyTrend":  experience.CurrencyTrendText(exp),
+			"autoSyncing":    s.autoSyncing(league),
+			"tradeReachable": s.tradeReachable(),
+			"agentManaged":   true,
 		})
 	case http.MethodDelete:
 		if err := store.Clear(league); err != nil {
@@ -134,14 +123,12 @@ func (s *Server) handleExperienceFeedback(w http.ResponseWriter, r *http.Request
 	}
 
 	autoDistilling := false
-	cfg := config.LoadConfig()
-	if exp.PendingFeedbackCount >= experience.AutoDistillThreshold && cfg.IsAIConfigured() {
+	// v2.7.2: the Agent distills feedback automatically in the background, so no
+	// manual button click is required. Each new feedback triggers a lightweight
+	// update (LLM when a key is configured, otherwise deterministic statistics).
+	if exp.PendingFeedbackCount >= 1 {
 		autoDistilling = true
-		go func(lg string, c config.Config) {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			_, _ = experience.DistillFeedback(ctx, store, s.AIClient, ai.FromConfig(c), c.IsAIConfigured(), lg)
-		}(league, cfg)
+		s.autoDistillFeedback(league)
 	}
 
 	_ = json.NewEncoder(w).Encode(map[string]any{

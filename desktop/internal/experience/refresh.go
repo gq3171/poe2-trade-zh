@@ -278,15 +278,7 @@ func deterministicMarketLessons(dateTag string, rates ai.CurrencyRates, trend st
 		}
 		out = append(out, Lesson{ID: newID("mkt"), Text: txt, Category: catLabels[cat], UpdatedAt: now, Source: SourceMarketSnapshot})
 	}
-	if len(out) == 0 {
-		out = append(out, Lesson{
-			ID:        newID("mkt"),
-			Text:      fmt.Sprintf("[%s] 尚未取得足夠高價樣本，估價時請以即時 Trade2 市集掛單與 P10–P25 區間為準。", dateTag),
-			Category:  "市場概況",
-			UpdatedAt: now,
-			Source:    SourceMarketSnapshot,
-		})
-	}
+	// v2.7.2: never persist a "no samples" placeholder lesson.
 	return out
 }
 
@@ -364,6 +356,21 @@ func RefreshMarket(ctx context.Context, store *Store, aiClient *ai.Client, aiSet
 		if err == nil && strings.TrimSpace(raw) != "" {
 			lessons = parseLessonsFromLLM(raw, "賽季行情", SourceMarketSnapshot, 12)
 		}
+	}
+	// Drop any placeholder the model might echo back.
+	filtered := lessons[:0]
+	for _, l := range lessons {
+		if !IsStubLesson(l) {
+			filtered = append(filtered, l)
+		}
+	}
+	lessons = filtered
+
+	if len(samples) == 0 {
+		// No real high-value samples (Trade2 unreachable, bridge not connected yet, or
+		// nothing matched). Keep existing lessons untouched, never store a stub, and do
+		// not mark the scan successful so the background agent retries later.
+		return store.Load(league)
 	}
 	if len(lessons) == 0 {
 		lessons = deterministicMarketLessons(dateTag, rates, trend, samples)

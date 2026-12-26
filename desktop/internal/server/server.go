@@ -32,6 +32,8 @@ type Server struct {
 	onHotkey  func(hotkey string)
 	onOpacity func(opacity int)
 	Logf      func(format string, args ...any)
+
+	autoExp *autoExpState
 }
 
 // Start binds an ephemeral localhost TCP port and starts serving in a background goroutine.
@@ -73,7 +75,7 @@ func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
 	mux.HandleFunc("/api/experience/distill", s.handleExperienceDistill)
 	mux.HandleFunc("/api/experience/lesson", s.handleExperienceLesson)
 	mux.HandleFunc("/api/trade2/", s.handleTradeProxy)
-	mux.Handle("/", http.FileServer(http.FS(web.Assets())))
+	mux.Handle("/", noStoreStatic(http.FileServer(http.FS(web.Assets()))))
 
 	s.srv = &http.Server{
 		Handler:           mux,
@@ -83,6 +85,7 @@ func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
 	go func() {
 		_ = s.srv.Serve(ln)
 	}()
+	s.startExperienceAutoWatch()
 
 	return s, nil
 }
@@ -94,6 +97,7 @@ func (s *Server) URL() string {
 
 // Close shuts down the local HTTP server.
 func (s *Server) Close() error {
+	s.stopExperienceAutoWatch()
 	if s.srv != nil {
 		return s.srv.Close()
 	}
@@ -401,6 +405,9 @@ func (s *Server) handleAIEvaluate(w http.ResponseWriter, r *http.Request) {
 	}
 	s.maybeAutoRefreshExperience(req.League)
 	adv, err := s.AIClient.EvaluateAgent(r.Context(), ai.FromConfig(cfg), req, s)
+	if err == nil {
+		s.recordAgentObservation(req, adv)
+	}
 	if err != nil {
 		w.WriteHeader(http.StatusBadGateway)
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -464,6 +471,11 @@ func (s *Server) handleTradeProxy(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeJSONErr(w, http.StatusBadGateway, "無法連線至國際服市集："+err.Error(), false)
 		return
+	}
+	if resp != nil && resp.Status >= 200 && resp.Status < 300 && strings.Contains(pathWithQuery, "/api/trade2/") {
+		// First successful Trade2 call: the market is reachable, so let the Agent
+		// refresh stale seasonal market experience in the background.
+		go s.noteTradeReachable(leagueFromTradePath(pathWithQuery))
 	}
 	if resp != nil && strings.Contains(pathWithQuery, "/api/trade2/search/") && resp.Status == http.StatusBadRequest && strings.Contains(string(resp.Body), "Invalid query") {
 		if fixed := rewriteUnknownLeague(pathWithQuery); fixed != pathWithQuery {
@@ -591,4 +603,16 @@ func (s *Server) handleAnoint(w http.ResponseWriter, r *http.Request) {
 	notable := strings.TrimSpace(r.URL.Query().Get("notable"))
 	info := s.AIClient.ResolveAnoint(r.Context(), s, league, notable)
 	_ = json.NewEncoder(w).Encode(info)
+}
+
+// noStoreStatic wraps the embedded static file handler so WebView2's persistent
+// disk cache never serves a stale overlay.css / app.js after an upgrade
+// (embed.FS files have a zero modification time, so conditional caching is unreliable).
+func noStoreStatic(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+		w.Header().Set("Pragma", "no-cache")
+		w.Header().Set("Expires", "0")
+		next.ServeHTTP(w, r)
+	})
 }

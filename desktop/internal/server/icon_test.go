@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"strings"
 	"testing"
 
 	"poe2-price-checker/internal/trade"
@@ -28,7 +29,7 @@ func TestOverlayIconIsServed(t *testing.T) {
 		t.Fatal("index.html has no app-icon img")
 	}
 	src := string(m[1])
-	if src != "/icon.png" {
+	if src != "/icon.png" && !strings.HasPrefix(src, "/icon.png?") {
 		t.Fatalf("app icon src = %q, want /icon.png", src)
 	}
 
