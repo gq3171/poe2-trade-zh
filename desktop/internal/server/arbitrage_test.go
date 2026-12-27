@@ -112,3 +112,48 @@ func TestArbitrageEndpoints(t *testing.T) {
 		t.Fatalf("expected 0 entries after delete, got %d", len(delOut.Entries))
 	}
 }
+
+func TestArbitrageKlineEndpoint(t *testing.T) {
+	t.Setenv("POE2_CONFIG_DIR", t.TempDir())
+	srv, err := Start(trade.NewClient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	srv.Arbitrage.KlineOverride = func(ctx context.Context, league, item, quote, tf string) (*arbitrage.KlineResponse, error) {
+		return &arbitrage.KlineResponse{
+			OK:              true,
+			ItemID:          item,
+			ItemNameZH:      "浮誇精髓",
+			Quote:           quote,
+			QuoteNameZH:     arbitrage.CurrencyNameTW(quote),
+			Timeframe:       tf,
+			AvailableQuotes: []string{"exalted", "chaos", "divine"},
+			Candles: []arbitrage.KlineCandle{
+				{TS: 1798300800, TimeLabel: "12-26 10:00", Open: 150, High: 162, Low: 145, Close: 158, Volume: 120, Stock: 400},
+				{TS: 1798304400, TimeLabel: "12-26 11:00", Open: 158, High: 171, Low: 154, Close: 166, Volume: 185, Stock: 430},
+			},
+			LastPrice:  166,
+			ChangePct:  10.67,
+			High24h:    171,
+			Low24h:     145,
+			Volume24h:  305,
+			Source:     "GGG 官方交易所小時級歷史",
+			Disclaimer: arbitrage.KlineDisclaimer1hTW,
+		}, nil
+	}
+
+	resp, err := http.Get(srv.URL() + "/api/arbitrage/kline?item=essence-of-hysteria&quote=exalted&tf=1h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out arbitrage.KlineResponse
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if !out.OK || len(out.Candles) != 2 || out.LastPrice != 166 || len(out.AvailableQuotes) != 3 {
+		t.Fatalf("unexpected kline response: %+v", out)
+	}
+}

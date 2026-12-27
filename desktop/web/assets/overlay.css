@@ -2387,3 +2387,173 @@ html, body {
   border: 1px dashed var(--border);
   border-radius: var(--radius);
 }
+
+
+/* v3.1.0 Exchange-Grade K-Line Terminal */
+.kline-terminal {
+  background: #0d1016;
+  border: 1px solid var(--border-gold);
+  border-radius: var(--radius);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.kline-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 9px 11px;
+  background: linear-gradient(180deg, #161b24 0%, #10141c 100%);
+  border-bottom: 1px solid rgba(200, 164, 93, 0.22);
+}
+
+.kline-head-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.kline-pair-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--gold-bright);
+  white-space: nowrap;
+}
+
+.kline-last-price {
+  font-size: 16px;
+  font-weight: 800;
+  font-family: "JetBrains Mono", "Consolas", monospace;
+  color: #f5f1e8;
+}
+
+.kline-last-price.up {
+  color: #0ecb81;
+}
+
+.kline-last-price.down {
+  color: #f6465d;
+}
+
+.kline-kpi-strip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: #96a0b0;
+}
+
+.kline-kpi-strip b {
+  color: #e4e8f0;
+  font-family: "JetBrains Mono", "Consolas", monospace;
+  font-weight: 600;
+}
+
+.kline-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 6px 11px;
+  background: #11151d;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.kline-ctrl-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.kline-chip {
+  appearance: none;
+  border: 1px solid #262e3d;
+  background: #171c26;
+  color: #9ca7b8;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.12s;
+}
+
+.kline-chip:hover {
+  border-color: rgba(200, 164, 93, 0.5);
+  color: #f5f1e8;
+}
+
+.kline-chip.active {
+  background: rgba(200, 164, 93, 0.2);
+  border-color: var(--gold);
+  color: var(--gold-bright);
+}
+
+.kline-chip:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.kline-hud {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 5px 11px;
+  background: #0d1016;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.045);
+  font-size: 11px;
+  font-family: "JetBrains Mono", "Consolas", monospace;
+  color: #8b95a5;
+}
+
+.kline-hud-item b {
+  color: #eaecef;
+  font-weight: 600;
+}
+
+.kline-hud-item b.up {
+  color: #0ecb81;
+}
+
+.kline-hud-item b.down {
+  color: #f6465d;
+}
+
+.kline-canvas-wrap {
+  position: relative;
+  width: 100%;
+  height: 290px;
+  background: #0d1016;
+}
+
+.kline-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+}
+
+.kline-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 5px 11px;
+  background: #10141c;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 10.5px;
+  color: #8b95a5;
+}

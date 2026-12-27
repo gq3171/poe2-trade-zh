@@ -95,6 +95,7 @@ func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
 	mux.HandleFunc("/api/experience/distill", s.handleExperienceDistill)
 	mux.HandleFunc("/api/experience/lesson", s.handleExperienceLesson)
 	mux.HandleFunc("/api/arbitrage/snapshot", s.handleArbitrageSnapshot)
+	mux.HandleFunc("/api/arbitrage/kline", s.handleArbitrageKline)
 	mux.HandleFunc("/api/arbitrage/calc", s.handleArbitrageCalc)
 	mux.HandleFunc("/api/arbitrage/radar/explain", s.handleArbitrageRadarExplain)
 	mux.HandleFunc("/api/arbitrage/ledger", s.handleArbitrageLedger)

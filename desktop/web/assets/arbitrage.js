@@ -16,6 +16,21 @@
     radarCategory: 'all',
     radarSort: 'change', // 'change' | 'volume'
     radarExplain: {}, // key -> { loading, error, result }
+    kline: {
+      open: false,
+      loading: false,
+      error: null,
+      itemId: '',
+      itemNameTw: '',
+      quote: 'exalted',
+      tf: '1h',
+      showMA: true,
+      paletteKey: (typeof window.PoE2KlineGetPalette === 'function' ? window.PoE2KlineGetPalette() : 'green-up'),
+      data: null,
+      hoverCandle: null,
+      hoverPrev: null,
+      sourceRoute: null,
+    },
     calc: {
       itemNameTw: '浮誇精髓',
       buyCurrency: 'exalted',
@@ -335,6 +350,212 @@
     renderArbitrage();
   }
 
+  let activeKlineChart = null;
+  let klineResizeObs = null;
+
+  async function openKline({ itemId, itemNameTw, quote, tf, sourceRoute }) {
+    const k = arbState.kline;
+    k.open = true;
+    k.loading = true;
+    k.error = null;
+    if (itemId) k.itemId = itemId;
+    if (itemNameTw) k.itemNameTw = itemNameTw;
+    if (quote) k.quote = quote;
+    if (tf) k.tf = tf;
+    if (sourceRoute !== undefined) k.sourceRoute = sourceRoute;
+    k.hoverCandle = null;
+    k.hoverPrev = null;
+    renderArbitrage();
+
+    try {
+      const qs = new URLSearchParams({
+        league: currentLeague(),
+        item: k.itemId,
+        quote: k.quote,
+        tf: k.tf,
+      });
+      const resp = await fetch('/api/arbitrage/kline?' + qs.toString(), { cache: 'no-store' });
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+      k.data = data;
+      k.quote = data.quote || k.quote;
+      k.tf = data.timeframe || k.tf;
+      if (data.item_name_zh) k.itemNameTw = data.item_name_zh;
+    } catch (err) {
+      k.error = err.message || '載入 K 線失敗';
+    } finally {
+      k.loading = false;
+      renderArbitrage();
+    }
+  }
+
+  function closeKline() {
+    arbState.kline.open = false;
+    activeKlineChart = null;
+    if (klineResizeObs) {
+      klineResizeObs.disconnect();
+      klineResizeObs = null;
+    }
+    renderArbitrage();
+  }
+
+  function updateKlineHud(hudEl, candle, prevCandle) {
+    if (!hudEl) return;
+    const k = arbState.kline;
+    const candles = (k.data && Array.isArray(k.data.candles)) ? k.data.candles : [];
+    const bar = candle || (candles.length ? candles[candles.length - 1] : null);
+    if (!bar) {
+      hudEl.textContent = '尚無 K 線數據';
+      return;
+    }
+    const base = (prevCandle && prevCandle.close > 0) ? prevCandle.close : bar.open;
+    const chg = base > 0 ? ((bar.close - base) / base) * 100 : 0;
+    const isUp = bar.close >= bar.open;
+    const upDownClass = k.paletteKey === 'red-up' ? (isUp ? 'down' : 'up') : (isUp ? 'up' : 'down');
+
+    hudEl.innerHTML = '';
+    const mk = (lbl, val, cls) => h('span', { className: 'kline-hud-item' }, lbl + ' ', h('b', cls ? { className: cls } : null, val));
+    hudEl.appendChild(mk('時間', bar.time_label || '-'));
+    hudEl.appendChild(mk('開', fmtNum(bar.open, 3)));
+    hudEl.appendChild(mk('高', fmtNum(bar.high, 3)));
+    hudEl.appendChild(mk('低', fmtNum(bar.low, 3)));
+    hudEl.appendChild(mk('收', fmtNum(bar.close, 3), upDownClass));
+    hudEl.appendChild(mk('漲跌', fmtSignedPct(chg), upDownClass));
+    hudEl.appendChild(mk('量', fmtNum(bar.volume, 0)));
+    if (bar.stock > 0) {
+      hudEl.appendChild(mk('庫存', fmtNum(bar.stock, 0)));
+    }
+  }
+
+  function renderKlineTerminal() {
+    const k = arbState.kline;
+    if (!k.open) return null;
+    const d = k.data;
+    const avail = (d && Array.isArray(d.available_quotes)) ? d.available_quotes : ['exalted', 'chaos', 'divine'];
+    const chgPct = d ? Number(d.change_pct || 0) : 0;
+    const isUp = chgPct >= 0;
+    const dirCls = k.paletteKey === 'red-up' ? (isUp ? 'down' : 'up') : (isUp ? 'up' : 'down');
+    const qShort = CURRENCY_SHORT[k.quote] || k.quote;
+
+    const hudEl = h('div', { className: 'kline-hud', id: 'kline-hud' });
+    updateKlineHud(hudEl, k.hoverCandle, k.hoverPrev);
+
+    const canvasEl = h('canvas', { className: 'kline-canvas', id: 'kline-canvas' });
+    const canvasWrap = h('div', { className: 'kline-canvas-wrap' }, canvasEl);
+
+    const quotes = [
+      { id: 'exalted', label: '對崇高' },
+      { id: 'chaos', label: '對混沌' },
+      { id: 'divine', label: '對神聖' },
+    ];
+
+    const panel = h('div', { className: 'kline-terminal', id: 'kline-terminal' },
+      h('div', { className: 'kline-topbar' },
+        h('div', { className: 'kline-head-left' },
+          h('span', { className: 'kline-pair-title' }, '📊 ' + (k.itemNameTw || k.itemId) + ' / ' + (CURRENCY_TW[k.quote] || k.quote)),
+          d ? h('span', { className: 'kline-last-price ' + dirCls }, fmtNum(d.last_price, 3)) : null,
+          d ? h('span', { className: 'arb-badge ' + (isUp ? 'good' : 'risk') }, fmtSignedPct(chgPct)) : null,
+          d ? h('div', { className: 'kline-kpi-strip' },
+            h('span', null, '24H高 ', h('b', null, fmtNum(d.high_24h, 3))),
+            h('span', null, '24H低 ', h('b', null, fmtNum(d.low_24h, 3))),
+            h('span', null, '量 ', h('b', null, fmtNum(d.volume_24h, 0))),
+          ) : null,
+        ),
+        h('div', { className: 'kline-ctrl-group' },
+          k.sourceRoute ? h('button', {
+            className: 'kline-chip',
+            type: 'button',
+            onClick: () => fillCalcFromRoute(k.sourceRoute, true),
+          }, '🧮 帶入計算器') : null,
+          h('button', {
+            className: 'kline-chip',
+            type: 'button',
+            title: '關閉 K 線終端',
+            onClick: () => closeKline(),
+          }, '✕ 關閉'),
+        ),
+      ),
+      h('div', { className: 'kline-toolbar' },
+        h('div', { className: 'kline-ctrl-group' },
+          quotes.map((q) => h('button', {
+            className: 'kline-chip' + (k.quote === q.id ? ' active' : ''),
+            type: 'button',
+            disabled: d && avail.length > 0 && !avail.includes(q.id),
+            onClick: () => openKline({ quote: q.id }),
+          }, q.label)),
+          h('button', {
+            className: 'kline-chip' + (k.tf === '1h' ? ' active' : ''),
+            type: 'button',
+            onClick: () => openKline({ tf: '1h' }),
+          }, '24H 小時線'),
+          h('button', {
+            className: 'kline-chip' + (k.tf === '1d' ? ' active' : ''),
+            type: 'button',
+            onClick: () => openKline({ tf: '1d' }),
+          }, '7D 日線'),
+        ),
+        h('div', { className: 'kline-ctrl-group' },
+          h('button', {
+            className: 'kline-chip' + (k.showMA ? ' active' : ''),
+            type: 'button',
+            onClick: () => {
+              k.showMA = !k.showMA;
+              if (activeKlineChart) activeKlineChart.setOptions({ showMA: k.showMA });
+              renderArbitrage();
+            },
+          }, 'MA 均線'),
+          h('button', {
+            className: 'kline-chip',
+            type: 'button',
+            title: '切換綠漲紅跌 / 紅漲綠跌',
+            onClick: () => {
+              k.paletteKey = k.paletteKey === 'green-up' ? 'red-up' : 'green-up';
+              if (activeKlineChart) activeKlineChart.setOptions({ paletteKey: k.paletteKey });
+              renderArbitrage();
+            },
+          }, k.paletteKey === 'green-up' ? '🟢 綠漲紅跌' : '🔴 紅漲綠跌'),
+        ),
+      ),
+      hudEl,
+      k.loading
+        ? h('div', { className: 'arb-empty', style: 'border:none;border-radius:0;' }, '⏳ 正在載入 ' + (k.itemNameTw || '') + '（對' + qShort + '）K 線資料…')
+        : (k.error
+          ? h('div', { className: 'arb-empty', style: 'border:none;border-radius:0;' }, '❌ ' + k.error)
+          : canvasWrap),
+      h('div', { className: 'kline-footer' },
+        h('span', null, 'ℹ️ ' + ((d && d.disclaimer) || '小時級成交區間（非逐筆盤口）')),
+        h('span', null, '滑鼠懸停檢視十字準星 · 滾輪縮放 · 拖曳平移'),
+      ),
+    );
+
+    if (!k.loading && !k.error && d && typeof window.PoE2KlineChart === 'function') {
+      requestAnimationFrame(() => {
+        const cv = document.getElementById('kline-canvas');
+        const hd = document.getElementById('kline-hud');
+        if (!cv) return;
+        const chart = new window.PoE2KlineChart(cv, {
+          showMA: k.showMA,
+          paletteKey: k.paletteKey,
+          onHover: (bar, prev) => {
+            k.hoverCandle = bar;
+            k.hoverPrev = prev;
+            updateKlineHud(hd, bar, prev);
+          },
+        });
+        chart.setData(d.candles || [], d.timeframe || k.tf);
+        activeKlineChart = chart;
+        window.__POE2_KLINE_CHART__ = chart;
+        if (klineResizeObs) klineResizeObs.disconnect();
+        if (typeof ResizeObserver === 'function' && cv.parentElement) {
+          klineResizeObs = new ResizeObserver(() => chart.draw());
+          klineResizeObs.observe(cv.parentElement);
+        }
+      });
+    }
+
+    return panel;
+  }
+
   async function explainRadarItem(item) {
     const key = item.itemBaseId || item.itemApiId || item.itemNameTw;
     arbState.radarExplain[key] = { loading: true, error: null, result: null };
@@ -502,6 +723,17 @@
             h('span', { className: 'arb-badge ' + liqClass }, '流動性 ' + (r.liquidityGrade || '中')),
           ),
           h('div', { className: 'arb-card-actions' },
+            h('button', {
+              className: 'arb-btn',
+              type: 'button',
+              onClick: () => openKline({
+                itemId: r.itemBaseId || r.itemApiId,
+                itemNameTw: r.itemNameTw || r.itemNameEn,
+                quote: r.buyCurrency || 'exalted',
+                tf: '1h',
+                sourceRoute: r,
+              }),
+            }, '📊 K線'),
             h('button', {
               className: 'arb-btn',
               type: 'button',
@@ -771,12 +1003,25 @@
               ? h('span', { className: 'arb-badge' }, '7日 ' + fmtSignedPct(it.change7dPct))
               : null,
           ),
-          h('button', {
-            className: 'arb-btn',
-            type: 'button',
-            disabled: !!(exp && exp.loading),
-            onClick: () => explainRadarItem(it),
-          }, (exp && exp.loading) ? '溯源中…' : '🔎 查暴漲原因'),
+          h('div', { className: 'arb-card-actions' },
+            h('button', {
+              className: 'arb-btn',
+              type: 'button',
+              onClick: () => openKline({
+                itemId: it.itemBaseId || it.itemApiId,
+                itemNameTw: it.itemNameTw || it.itemNameEn,
+                quote: it.refCurrency || 'divine',
+                tf: '1h',
+                sourceRoute: null,
+              }),
+            }, '📊 K線'),
+            h('button', {
+              className: 'arb-btn',
+              type: 'button',
+              disabled: !!(exp && exp.loading),
+              onClick: () => explainRadarItem(it),
+            }, (exp && exp.loading) ? '溯源中…' : '🔎 查暴漲原因'),
+          ),
         ),
         h('div', { className: 'arb-radar-stats' },
           h('span', { className: 'arb-foot-note' }, '主配對：' + fmtNum(it.pricePrev, 2) + ' → ' + fmtNum(it.priceNow, 2) + ' ' + refShort),
@@ -982,6 +1227,8 @@
     container.innerHTML = '';
     container.appendChild(renderHeader());
     container.appendChild(renderSubtabs());
+    const klineNode = renderKlineTerminal();
+    if (klineNode) container.appendChild(klineNode);
 
     let contentNodes = [];
     if (arbState.subtab === 'routes') contentNodes = renderRoutesTab();
@@ -1011,6 +1258,7 @@
       }
     });
     window.__POE2_SWITCH_MODE__ = switchMode;
+    window.__POE2_OPEN_KLINE__ = openKline;
     window.__POE2_ARB_SUBTAB__ = (tab) => {
       arbState.subtab = tab;
       if (tab === 'calc' && !arbState.calc.result) runCalc();

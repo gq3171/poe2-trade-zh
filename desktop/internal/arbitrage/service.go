@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	defaultUserAgent = "ExileAppraiser/3.0.0 (+https://github.com/gq3171/poe2-trade-zh)"
+	defaultUserAgent = "ExileAppraiser/3.1.0 (+https://github.com/gq3171/poe2-trade-zh)"
 	maxBodyBytes     = 16 * 1024 * 1024
 )
 
@@ -37,12 +37,18 @@ type Service struct {
 	CacheTTL     time.Duration
 	Dict         *DictResolver
 
-	// Optional test hook to override remote fetching cleanly.
+	// Optional test hooks to override remote fetching cleanly.
 	FetchOverride func(ctx context.Context, league string) (*SnapshotResponse, error)
+	KlineOverride func(ctx context.Context, league, item, quote, tf string) (*KlineResponse, error)
 
-	mu        sync.Mutex
-	cache     map[string]cacheEntry
-	hourCache map[string]HourSnapshot // key: league|epoch (immutable historical hours)
+	mu           sync.Mutex
+	cache        map[string]cacheEntry
+	hourCache    map[string]HourSnapshot // key: league|epoch (immutable historical hours)
+	klineCache   map[string]klineCacheEntry
+	metaByBase   map[string]ItemMeta
+	metaByAPI    map[string]ItemMeta
+	ninjaDetails map[string]ninjaDetailsMeta
+	latestEpoch  int64
 }
 
 // NewService creates a Service with automatic system proxy detection.
@@ -77,6 +83,10 @@ func NewService() *Service {
 		Dict:         DefaultDict(),
 		cache:        map[string]cacheEntry{},
 		hourCache:    map[string]HourSnapshot{},
+		klineCache:   map[string]klineCacheEntry{},
+		metaByBase:   map[string]ItemMeta{},
+		metaByAPI:    map[string]ItemMeta{},
+		ninjaDetails: map[string]ninjaDetailsMeta{},
 	}
 }
 
@@ -191,6 +201,21 @@ func (s *Service) fetchLive(ctx context.Context, league string) (*SnapshotRespon
 	wg.Wait()
 
 	metaMap := buildMetaFromScout(scoutPairs, s.dict())
+	if len(metaMap) > 0 {
+		apiIdx := make(map[string]ItemMeta, len(metaMap))
+		for _, m := range metaMap {
+			if m.APIID != "" {
+				apiIdx[strings.ToLower(m.APIID)] = m
+			}
+		}
+		s.mu.Lock()
+		s.metaByBase = metaMap
+		s.metaByAPI = apiIdx
+		if latestEpoch > 0 {
+			s.latestEpoch = latestEpoch
+		}
+		s.mu.Unlock()
+	}
 
 	// If scout epoch failed, estimate latest completed UTC hour.
 	if latestEpoch <= 0 {
@@ -378,8 +403,9 @@ func (s *Service) fetchSingleGGGHour(ctx context.Context, league string, epoch i
 
 type ninjaOverviewPayload struct {
 	Items []struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
+		ID        string `json:"id"`
+		Name      string `json:"name"`
+		DetailsID string `json:"detailsId"`
 	} `json:"items"`
 	Lines []struct {
 		ID        string `json:"id"`
@@ -418,9 +444,23 @@ func (s *Service) fetchNinjaSparklines(ctx context.Context, league string) map[s
 				return
 			}
 			nameByID := make(map[string]string, len(ov.Items))
+			s.mu.Lock()
+			if s.ninjaDetails == nil {
+				s.ninjaDetails = map[string]ninjaDetailsMeta{}
+			}
 			for _, it := range ov.Items {
 				nameByID[it.ID] = it.Name
+				detID := it.DetailsID
+				if detID == "" {
+					detID = it.ID
+				}
+				dm := ninjaDetailsMeta{NinjaType: typ, DetailsID: detID, NameEN: it.Name}
+				s.ninjaDetails[strings.ToLower(it.ID)] = dm
+				if it.Name != "" {
+					s.ninjaDetails[strings.ToLower(it.Name)] = dm
+				}
 			}
+			s.mu.Unlock()
 			mu.Lock()
 			for _, ln := range ov.Lines {
 				info := NinjaSparkInfo{

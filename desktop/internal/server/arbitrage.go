@@ -167,3 +167,31 @@ func (s *Server) handleArbitrageLedger(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
 }
+
+func (s *Server) handleArbitrageKline(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	q := r.URL.Query()
+	league := strings.TrimSpace(q.Get("league"))
+	item := strings.TrimSpace(q.Get("item"))
+	quote := strings.TrimSpace(q.Get("quote"))
+	tf := strings.TrimSpace(q.Get("tf"))
+	if item == "" {
+		writeJSONErr(w, http.StatusBadRequest, "缺少 item 參數", false)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 28*time.Second)
+	defer cancel()
+
+	resp, err := s.arbitrageSvc().Kline(ctx, league, item, quote, tf)
+	if err != nil {
+		writeJSONErr(w, http.StatusBadGateway, "無法載入 K 線資料："+err.Error(), false)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(resp)
+}
