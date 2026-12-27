@@ -65,10 +65,11 @@ type Server struct {
 	// RequireToken, when non-empty, requires the extension hello handshake to include this shared token.
 	RequireToken string
 
-	connMu     sync.Mutex
-	writeMu    sync.Mutex
-	conn       *websocket.Conn
-	connOrigin string
+	connMu            sync.Mutex
+	writeMu           sync.Mutex
+	conn              *websocket.Conn
+	connOrigin        string
+	connAuthenticated bool
 
 	pendingMu sync.Mutex
 	seq       atomic.Uint64
@@ -125,6 +126,7 @@ func (s *Server) Close() error {
 	c := s.conn
 	s.conn = nil
 	s.connOrigin = ""
+	s.connAuthenticated = false
 	s.connMu.Unlock()
 	if c != nil {
 		_ = c.Close()
@@ -225,6 +227,45 @@ func IsAllowedTrade2Path(method, rawPath string) bool {
 	}
 }
 
+// canReplaceLocked reports whether an incoming connection may replace the active one.
+// Caller must hold connMu.
+//
+// Rules:
+//   - no active connection, or the same extension origin reconnecting: allow
+//   - the official Edge Store extension may replace a non-official active connection
+//   - an official-store active connection is never replaced by a different origin
+//   - an authenticated (v1.3.0+ hello) active connection is never replaced by a different origin
+//   - an authenticated incoming connection may replace an unauthenticated legacy connection
+//   - otherwise an unauthenticated legacy connection may be replaced (pre-v3.1.2 reconnect behavior)
+func (s *Server) canReplaceLocked(origin string, authenticated bool) bool {
+	if s.conn == nil || s.connOrigin == origin {
+		return true
+	}
+	incomingOfficial := isOfficialEdgeExtension(origin)
+	oldOfficial := isOfficialEdgeExtension(s.connOrigin)
+	if oldOfficial {
+		return false
+	}
+	if incomingOfficial {
+		return true
+	}
+	if s.connAuthenticated {
+		return false
+	}
+	if authenticated {
+		return true
+	}
+	return true
+}
+
+func (s *Server) promoteLocked(conn *websocket.Conn, origin string, authenticated bool) *websocket.Conn {
+	old := s.conn
+	s.conn = conn
+	s.connOrigin = origin
+	s.connAuthenticated = authenticated
+	return old
+}
+
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	origin := strings.ToLower(strings.TrimSpace(r.Header.Get("Origin")))
 	if !s.isAllowedOrigin(origin) {
@@ -242,47 +283,57 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	}
 	conn.SetReadLimit(8 << 20)
 
-	// Require an authenticated hello handshake from poe2-trade-zh-ext before promoting this socket.
-	_ = conn.SetReadDeadline(time.Now().Add(handshakeTimeout))
-	_, firstMsg, err := conn.ReadMessage()
-	if err != nil {
-		_ = conn.Close()
-		return
-	}
-	var hello wsHello
-	if err := json.Unmarshal(firstMsg, &hello); err != nil ||
-		hello.Type != "hello" ||
-		hello.Client != ExpectedClientID {
-		_ = conn.Close()
-		return
-	}
-	if s.RequireToken != "" && subtle.ConstantTimeCompare([]byte(hello.Token), []byte(s.RequireToken)) != 1 {
-		_ = conn.Close()
-		return
-	}
-	_ = conn.SetReadDeadline(time.Time{})
+	promoted := false
 
-	// Prevent an unrelated extension from hijacking an already active authenticated bridge session.
-	s.connMu.Lock()
-	old := s.conn
-	oldOrigin := s.connOrigin
-	if old != nil && oldOrigin != origin && !isOfficialEdgeExtension(origin) {
+	if s.RequireToken != "" {
+		// Strict mode: require hello + matching client + token before promoting.
+		_ = conn.SetReadDeadline(time.Now().Add(handshakeTimeout))
+		_, firstMsg, err := conn.ReadMessage()
+		if err != nil {
+			_ = conn.Close()
+			return
+		}
+		var hello wsHello
+		if err := json.Unmarshal(firstMsg, &hello); err != nil ||
+			hello.Type != "hello" ||
+			hello.Client != ExpectedClientID ||
+			subtle.ConstantTimeCompare([]byte(hello.Token), []byte(s.RequireToken)) != 1 {
+			_ = conn.Close()
+			return
+		}
+		_ = conn.SetReadDeadline(time.Time{})
+
+		s.connMu.Lock()
+		if !s.canReplaceLocked(origin, true) {
+			s.connMu.Unlock()
+			_ = conn.Close()
+			return
+		}
+		old := s.promoteLocked(conn, origin, true)
 		s.connMu.Unlock()
-		_ = conn.Close()
-		return
-	}
-	if old != nil && isOfficialEdgeExtension(oldOrigin) && oldOrigin != origin {
+		if old != nil && old != conn {
+			_ = old.Close()
+		}
+		promoted = true
+	} else {
+		// Default mode: accept legacy extensions (v1.2.1 sends {type:"hello", version:"1.2.1"}
+		// with no client id, and may otherwise sit idle) as soon as the origin is allowed,
+		// unless a different origin already holds an authenticated or official-store session.
+		s.connMu.Lock()
+		if !s.canReplaceLocked(origin, false) {
+			s.connMu.Unlock()
+			_ = conn.Close()
+			return
+		}
+		old := s.promoteLocked(conn, origin, false)
 		s.connMu.Unlock()
-		_ = conn.Close()
-		return
+		if old != nil && old != conn {
+			_ = old.Close()
+		}
+		promoted = true
 	}
-	s.conn = conn
-	s.connOrigin = origin
-	s.connMu.Unlock()
-	if old != nil {
-		_ = old.Close()
-	}
-	if s.onStatus != nil {
+
+	if promoted && s.onStatus != nil {
 		s.onStatus(true)
 	}
 
@@ -297,6 +348,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		if s.conn == conn {
 			s.conn = nil
 			s.connOrigin = ""
+			s.connAuthenticated = false
 			changed = true
 		}
 		s.connMu.Unlock()
@@ -317,7 +369,52 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		if err := json.Unmarshal(data, &resp); err != nil {
 			continue
 		}
-		if resp.Type == "pong" || resp.Type == "hello" {
+		switch resp.Type {
+		case "ping":
+			s.writeMu.Lock()
+			_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+			_ = conn.WriteJSON(wsRequest{Type: "pong"})
+			s.writeMu.Unlock()
+			continue
+		case "pong":
+			continue
+		case "hello":
+			var hello wsHello
+			if err := json.Unmarshal(data, &hello); err != nil {
+				continue
+			}
+			client := strings.TrimSpace(hello.Client)
+			// Legacy v1.1.0–v1.2.2 hello has no client id. Keep the connection, but do not mark it authenticated.
+			if client == "" {
+				continue
+			}
+			if client != ExpectedClientID {
+				return
+			}
+			if s.RequireToken != "" && subtle.ConstantTimeCompare([]byte(hello.Token), []byte(s.RequireToken)) != 1 {
+				return
+			}
+
+			s.connMu.Lock()
+			if s.conn == conn {
+				s.connAuthenticated = true
+				s.connMu.Unlock()
+				continue
+			}
+			// This socket was not active. An authenticated v1.3.0+ client may replace
+			// an unauthenticated legacy connection from another origin.
+			if !s.canReplaceLocked(origin, true) {
+				s.connMu.Unlock()
+				return
+			}
+			old := s.promoteLocked(conn, origin, true)
+			s.connMu.Unlock()
+			if old != nil && old != conn {
+				_ = old.Close()
+			}
+			if s.onStatus != nil {
+				s.onStatus(true)
+			}
 			continue
 		}
 		if resp.ID == "" {
