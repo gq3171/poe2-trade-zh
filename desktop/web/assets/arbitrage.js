@@ -148,6 +148,13 @@
       tabArb.setAttribute('aria-selected', String(arbState.mode === 'arbitrage'));
     }
 
+    if (arbState.mode === 'price' && arbState.kline) {
+      arbState.kline.open = false;
+      activeKlineChart = null;
+      const arbBody = document.getElementById('arbitrage-body');
+      if (arbBody) arbBody.replaceChildren();
+    }
+
     if (arbState.mode === 'arbitrage') {
       renderArbitrage();
       if (!arbState.snapshot && !arbState.loading) {

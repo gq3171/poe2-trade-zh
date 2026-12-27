@@ -60,7 +60,7 @@
     aiError: null,
     settingsOpen: false,
     reqSeq: 0,
-    appVersion: '3.1.0',
+    appVersion: '3.1.1',
     fbVerdict: '',
     fbActualPrice: '',
     fbSaving: false,
@@ -1456,7 +1456,12 @@
     } catch (_) { /* offline fallback keeps the notable name */ }
   }
 
+  function switchToAppraisalFromHost() {
+    window.dispatchEvent(new CustomEvent('poe2:switch-mode', { detail: { mode: 'price' } }));
+  }
+
   function loadItemText(text, autoSearch) {
+    switchToAppraisalFromHost();
     closeSettingsDrawer();
     const parsed = P.parsePoe2ItemText(text);
     if (!parsed.ok) {
@@ -1497,7 +1502,17 @@
   }
 
   // Host hooks exposed to Go WebView2 Eval()
+  window.__poe2DesktopSwitchToAppraisal = () => switchToAppraisalFromHost();
   window.__poe2DesktopLoadItem = (text) => loadItemText(text, true);
+  window.__poe2DesktopShowWelcome = (msg) => {
+    switchToAppraisalFromHost();
+    const text = String(msg || '').trim();
+    if (!text) return;
+    state.item = null;
+    state.result = null;
+    state.error = text;
+    render();
+  };
   window.__poe2DesktopSetHotkey = (name) => applyHotkeyLabel(String(name || 'Ctrl+3'));
   window.__poe2DesktopToast = (msg, isErr) => showOverlayToast(String(msg || ''), !!isErr);
   window.__poe2DesktopExtensionStatus = (connected) => {

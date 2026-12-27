@@ -454,6 +454,7 @@ func (a *desktopApp) loadItemInOverlay(text string, nearCursor bool) {
 		}
 	}
 	if a.overlayWV != nil {
+		a.overlayWV.Eval("window.__poe2DesktopSwitchToAppraisal && window.__poe2DesktopSwitchToAppraisal();")
 		encoded, _ := json.Marshal(text)
 		a.overlayWV.Eval(fmt.Sprintf("window.__poe2DesktopLoadItem && window.__poe2DesktopLoadItem(%s);", string(encoded)))
 	}
@@ -558,6 +559,9 @@ func (a *desktopApp) handleCtrlDHotkey() {
 	}
 
 	debugLog("Ctrl+D start fg=%#x targetPoE2=%#x needRefocus=%v", fg, targetPoE2, needRefocus)
+	if a.overlayWV != nil {
+		a.overlayWV.Eval("window.__poe2DesktopSwitchToAppraisal && window.__poe2DesktopSwitchToAppraisal();")
+	}
 	if needRefocus {
 		procSetForegroundWindow.Call(targetPoE2)
 	}

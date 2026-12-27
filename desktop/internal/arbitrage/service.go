@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	defaultUserAgent = "ExileAppraiser/3.1.0 (+https://github.com/gq3171/poe2-trade-zh)"
+	defaultUserAgent = "ExileAppraiser/3.1.1 (+https://github.com/gq3171/poe2-trade-zh)"
 	maxBodyBytes     = 16 * 1024 * 1024
 )
 
