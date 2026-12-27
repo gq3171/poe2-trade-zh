@@ -60,7 +60,7 @@
     aiError: null,
     settingsOpen: false,
     reqSeq: 0,
-    appVersion: '2.9.0',
+    appVersion: '3.0.0',
     fbVerdict: '',
     fbActualPrice: '',
     fbSaving: false,
@@ -1984,6 +1984,7 @@
     });
   }
 
+  window.__POE2_GET_LEAGUE__ = () => state.league || P.DEFAULT_LEAGUE;
   bindChromeEvents();
   render();
   loadConfig();

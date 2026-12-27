@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"poe2-price-checker/internal/ai"
+	"poe2-price-checker/internal/arbitrage"
 	"poe2-price-checker/internal/config"
 	"poe2-price-checker/internal/experience"
 	"poe2-price-checker/internal/meta"
@@ -27,7 +28,9 @@ type Server struct {
 	Client   *trade.Client
 	AIClient *ai.Client
 	ExpStore       *experience.Store
-	MetaResearcher *meta.Researcher
+	MetaResearcher  *meta.Researcher
+	Arbitrage       *arbitrage.Service
+	ArbitrageLedger *arbitrage.LedgerStore
 	ln       net.Listener
 	srv      *http.Server
 	addr     string
@@ -69,7 +72,9 @@ func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
 		Client:   client,
 		AIClient: ai.NewClient(),
 		ExpStore:       experience.NewStore(config.Dir()),
-		MetaResearcher: meta.NewResearcher(),
+		MetaResearcher:  meta.NewResearcher(),
+		Arbitrage:       arbitrage.NewService(),
+		ArbitrageLedger: arbitrage.NewLedgerStore(config.Dir()),
 		ln:       ln,
 		addr:     ln.Addr().String(),
 	}
@@ -89,6 +94,10 @@ func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
 	mux.HandleFunc("/api/experience/feedback", s.handleExperienceFeedback)
 	mux.HandleFunc("/api/experience/distill", s.handleExperienceDistill)
 	mux.HandleFunc("/api/experience/lesson", s.handleExperienceLesson)
+	mux.HandleFunc("/api/arbitrage/snapshot", s.handleArbitrageSnapshot)
+	mux.HandleFunc("/api/arbitrage/calc", s.handleArbitrageCalc)
+	mux.HandleFunc("/api/arbitrage/radar/explain", s.handleArbitrageRadarExplain)
+	mux.HandleFunc("/api/arbitrage/ledger", s.handleArbitrageLedger)
 	mux.HandleFunc("/api/trade2/", s.handleTradeProxy)
 	mux.Handle("/", noStoreStatic(http.FileServer(http.FS(web.Assets()))))
 
