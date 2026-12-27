@@ -171,7 +171,9 @@ const mockListings = [
 ];
 const sumRes = P.summarize(mockListings, 6);
 assert.equal(sumRes.priceFixerSuspected, true, 'should flag 5ex old listing vs 23ex median');
-assert.equal(sumRes.groups[0].trimmedMean, 22.75, 'trimmedMean drops 5 and 99');
+assert.equal(sumRes.filteredBaitCount, 1, 'should filter 5ex bait listing vs 23ex median');
+assert.equal(sumRes.groups[0].lowest, 20, 'clean lowest excludes 5ex bait');
+assert.equal(sumRes.groups[0].trimmedMean, 23.67, 'clean trimmedMean drops 20 and 99 after filtering 5');
 assert.ok(sumRes.groups[0].buckets.length > 0, 'buckets generated');
 console.log('PASS exact_value_and_summarize');
 // RUNE_NOT_AUTOCHECKED
@@ -186,6 +188,56 @@ assert.equal(P.tradeCategoryFor('雙手錘'), 'weapon.twomace');
 assert.equal(P.tradeCategoryFor('法杖'), 'weapon.wand');
 assert.equal(P.tradeCategoryFor('未知種類'), '');
 console.log('PASS rune_not_autochecked');
+
+// v2.9.0 Anti-bait, Potential & Crafting tests
+{
+  const baitWall = [
+    { listing: { price: { amount: 1, currency: 'exalted' }, account: { name: 'fixer1' } }, item: { extended: { dps: 420 } } },
+    { listing: { price: { amount: 1, currency: 'exalted' }, account: { name: 'fixer2' } }, item: { extended: { dps: 425 } } },
+    { listing: { price: { amount: 1, currency: 'exalted' }, account: { name: 'fixer3' } }, item: { extended: { dps: 418 } } },
+    { listing: { price: { amount: 18, currency: 'exalted' }, account: { name: 'real1' } }, item: { extended: { dps: 415 } } },
+    { listing: { price: { amount: 20, currency: 'exalted' }, account: { name: 'real2' } }, item: { extended: { dps: 420 } } },
+    { listing: { price: { amount: 22, currency: 'exalted' }, account: { name: 'real3' } }, item: { extended: { dps: 430 } } },
+    { listing: { price: { amount: 25, currency: 'exalted' }, account: { name: 'real4' } }, item: { extended: { dps: 435 } } },
+  ];
+  const sBait = P.summarize(baitWall, 7, { divineToExalted: 100 });
+  assert.equal(sBait.filteredBaitCount, 3, '1E wall should filter 3 bait listings');
+  assert.equal(sBait.groups[0].lowest, 18, 'clean lowest should be 18E');
+  assert.equal(sBait.baitFlags[0].isBait, true, 'row 0 marked isBait');
+  assert.equal(sBait.baitFlags[3].isBait, false, 'row 3 not marked isBait');
+
+  const legitCheap = [1, 1, 1, 2, 2, 3].map((amt, i) => ({
+    listing: { price: { amount: amt, currency: 'exalted' }, account: { name: 'u' + i } },
+  }));
+  const sLegit = P.summarize(legitCheap, 6, { divineToExalted: 100 });
+  assert.equal(sLegit.filteredBaitCount, 0, 'all-legit 1E-3E items must not be flagged');
+
+  const potWep = P.computeItemPotential({
+    rarity: 'Rare', itemClass: '雙手錘', quality: 0, sockets: 2, socketedCount: 0,
+    pdps: 400, edps: 50, dps: 450, mods: [{ text: '增加 100% 物理傷害', group: 'explicit' }],
+  });
+  assert.equal(potWep.show, true);
+  assert.ok(potWep.headline.includes('滿 20% 品 ~530'), 'weapon 20% quality projection: ' + potWep.headline);
+  assert.ok(potWep.details[0].includes('鐵符文'), 'weapon iron rune potential: ' + potWep.details[0]);
+
+  const potCorr = P.computeItemPotential({
+    rarity: 'Rare', itemClass: '雙手錘', quality: 0, sockets: 2, corrupted: true,
+    pdps: 400, dps: 400, mods: [],
+  });
+  assert.ok(potCorr.corruptedNote.includes('已汙染'), 'corrupted weapon must note lock');
+  assert.ok(!potCorr.headline.includes('滿 20% 品'), 'corrupted weapon must not project quality upgrade');
+
+  const craftWep = P.computeCraftingSuggestions({
+    rarity: 'Rare', itemClass: '雙手錘', quality: 0, sockets: 2, socketedCount: 1,
+    pdps: 400, dps: 400, mods: [{ group: 'explicit' }, { group: 'explicit' }, { group: 'explicit' }, { group: 'explicit' }],
+  });
+  assert.equal(craftWep.show, true);
+  assert.ok(craftWep.tips.length >= 3, 'expected >= 3 crafting tips');
+
+  const potCurr = P.computeItemPotential({ rarity: 'Currency', itemClass: '通貨' });
+  assert.equal(potCurr.show, false, 'currency must not show potential');
+  console.log('PASS v290_bait_potential_crafting');
+}
 console.log('ALL PARSER TESTS PASSED');
 
 {

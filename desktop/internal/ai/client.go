@@ -175,6 +175,8 @@ type StatsPayload struct {
 	Total               int                  `json:"total"`
 	PriceFixerSuspected bool                 `json:"priceFixerSuspected,omitempty"`
 	WeakLowOutlier      bool                 `json:"weakLowOutlier,omitempty"`
+	FilteredBaitCount   int                  `json:"filteredBaitCount,omitempty"`
+	FilteredBaitReason  string               `json:"filteredBaitReason,omitempty"`
 	P10                 float64              `json:"p10,omitempty"`
 	P25                 float64              `json:"p25,omitempty"`
 	P75                 float64              `json:"p75,omitempty"`
@@ -201,8 +203,10 @@ type ListingPayload struct {
 	Account  string   `json:"account,omitempty"`
 	Online   bool     `json:"online"`
 	Instant  bool     `json:"instant"`
-	Mods     []string `json:"mods,omitempty"`
-	Summary  string   `json:"summary,omitempty"`
+	Mods       []string `json:"mods,omitempty"`
+	Summary    string   `json:"summary,omitempty"`
+	IsBait     bool     `json:"isBait,omitempty"`
+	BaitReason string   `json:"baitReason,omitempty"`
 }
 
 // Advice is the structured Traditional Chinese pricing recommendation returned to the UI.
@@ -225,8 +229,11 @@ type Advice struct {
 	QuickSellPrice    string        `json:"quickSellPrice,omitempty"`
 	PatientPrice      string        `json:"patientPrice,omitempty"`
 	Liquidity         string        `json:"liquidity,omitempty"`
-	SellStrategy      string         `json:"sellStrategy,omitempty"`
-	MetaSpike         *MetaSpikeInfo `json:"metaSpike,omitempty"`
+	SellStrategy       string         `json:"sellStrategy,omitempty"`
+	MetaSpike          *MetaSpikeInfo `json:"metaSpike,omitempty"`
+	FilteredBaitCount  int            `json:"filteredBaitCount,omitempty"`
+	FilteredBaitReason string         `json:"filteredBaitReason,omitempty"`
+	CraftingAdvice     string         `json:"craftingAdvice,omitempty"`
 }
 
 // MetaSpikeSource is a clickable evidence link returned in MetaSpikeInfo.

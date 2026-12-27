@@ -1439,13 +1439,314 @@
     return classifyLiquidity(count, sample, fresh24h, stale7d);
   }
 
+  function detectBaitListings(entries) {
+    const n = entries.length;
+    const flagsByOrigIdx = new Map();
+    if (n < 5) {
+      return { filteredCount: 0, reason: '', flagsByOrigIdx, cleanEntries: entries };
+    }
+    const sorted = entries.slice().sort((a, b) => a.amount - b.amount);
+    const vals = sorted.map((x) => x.amount);
+    const powers = sorted.map((x) => x.power).filter((v) => v > 0).sort((a, b) => a - b);
+    const medianPower = powers.length >= 3 ? powers[Math.floor(powers.length / 2)] : 0;
+    const sockList = sorted.map((x) => x.sockets).filter((v) => v > 0).sort((a, b) => a - b);
+    const medianSockets = sockList.length >= 3 ? sockList[Math.floor(sockList.length / 2)] : 0;
+    const isWeaker = (e) => {
+      if (medianPower > 0 && e.power > 0 && e.power < medianPower * 0.85) return true;
+      if (medianSockets >= 2 && e.sockets > 0 && e.sockets < medianSockets) return true;
+      return false;
+    };
+
+    const rawMedian = percentile(vals, 0.50);
+    let skip = Math.floor(n * 0.3);
+    if (n - skip < 3) skip = Math.max(0, n - 3);
+    const bodyMedian = percentile(vals.slice(skip), 0.50);
+    let refMedian = rawMedian;
+    if (bodyMedian > refMedian && skip > 0 && sorted[skip - 1].amount > 0 && sorted[skip].amount >= sorted[skip - 1].amount * 2.5) {
+      refMedian = bodyMedian;
+    }
+    if (!(refMedian > 0)) {
+      return { filteredCount: 0, reason: '', flagsByOrigIdx, cleanEntries: entries };
+    }
+
+    const maxRemovable = n - 3;
+    const flagged = new Array(n).fill(false);
+    const reasons = new Array(n).fill('');
+    let flaggedCount = 0;
+
+    // Pass 1: Repeated identical ultra-low prices from same seller
+    const spMap = new Map();
+    for (let i = 0; i < n; i++) {
+      const acc = String(sorted[i].account || '').trim().toLowerCase();
+      if (!acc) continue;
+      if (sorted[i].amount <= refMedian * 0.45) {
+        const key = acc + '|' + Math.round(sorted[i].amount * 100);
+        if (!spMap.has(key)) spMap.set(key, []);
+        spMap.get(key).push(i);
+      }
+    }
+    for (const idxs of spMap.values()) {
+      if (idxs.length < 2) continue;
+      const lowVal = sorted[idxs[0]].amount;
+      if (refMedian < lowVal * 2.0) continue;
+      for (const si of idxs) {
+        if (flaggedCount >= maxRemovable) break;
+        if (isWeaker(sorted[si])) continue;
+        if (!flagged[si]) {
+          flagged[si] = true;
+          reasons[si] = '同賣家重複超低價';
+          flaggedCount++;
+        }
+      }
+    }
+
+    // Pass 2: Extreme low front wall (1E bait or <= 25% median with >= 2.5x gap)
+    let candEnd = 0;
+    for (let i = 0; i < n && i < maxRemovable; i++) {
+      const v = sorted[i].amount;
+      const isOneEx = v <= 1.01 && String(sorted[i].rawCurrency || '').toLowerCase().includes('exalt');
+      if (v <= refMedian * 0.25 || (isOneEx && refMedian >= 4.0)) {
+        candEnd = i + 1;
+      } else {
+        break;
+      }
+    }
+    if (candEnd > 0 && candEnd < n) {
+      const maxCand = sorted[candEnd - 1].amount;
+      const firstClean = sorted[candEnd].amount;
+      if (maxCand > 0 && firstClean / maxCand >= 2.5) {
+        for (let i = 0; i < candEnd; i++) {
+          if (flagged[i]) continue;
+          if (flaggedCount >= maxRemovable) break;
+          if (isWeaker(sorted[i])) continue;
+          flagged[i] = true;
+          const isOneEx = sorted[i].amount <= 1.01 && String(sorted[i].rawCurrency || '').toLowerCase().includes('exalt');
+          reasons[i] = isOneEx ? '1 崇高石疑似釣魚單' : '低於市價 25% 且斷層明顯';
+          flaggedCount++;
+        }
+      }
+    }
+
+    if (flaggedCount === 0 || n - flaggedCount < 3) {
+      return { filteredCount: 0, reason: '', flagsByOrigIdx, cleanEntries: entries };
+    }
+
+    const cleanEntries = [];
+    let oneExCount = 0;
+    let sameSellerCount = 0;
+    for (let i = 0; i < n; i++) {
+      if (flagged[i]) {
+        flagsByOrigIdx.set(sorted[i].origIdx, { isBait: true, baitReason: reasons[i] });
+        if (reasons[i].includes('1 崇高石')) oneExCount++;
+        else if (reasons[i].includes('同賣家')) sameSellerCount++;
+      } else {
+        cleanEntries.push(sorted[i]);
+      }
+    }
+    let reason = '已自動剔除 ' + flaggedCount + ' 筆極端低價疑似釣魚單';
+    if (oneExCount === flaggedCount) reason = '已自動剔除 ' + flaggedCount + ' 筆 1 崇高石疑似釣魚單';
+    else if (sameSellerCount === flaggedCount) reason = '已自動剔除 ' + flaggedCount + ' 筆同賣家重複超低價單';
+
+    return { filteredCount: flaggedCount, reason, flagsByOrigIdx, cleanEntries };
+  }
+
+  function isNonEquipmentLocal(it) {
+    if (!it) return true;
+    const cls = String(it.itemClass || '').toLowerCase();
+    const cat = String(tradeCategoryFor(it.itemClass || '') || '').toLowerCase();
+    const rarity = String(it.rarity || '').toLowerCase();
+    if (rarity === 'currency' || rarity === 'gem') return true;
+    const kws = ['currency', '通貨', 'gem', '寶石', 'waystone', '換界石', 'tablet', '碑牌', 'relic', '聖物', 'flask', '藥劑', 'charm', '護符', 'omen', '預兆', 'rune', '符文', 'soul core', '靈魂核心', 'catalyst', '催化劑'];
+    if (kws.some((k) => cls.includes(k) || cat.includes(k))) return true;
+    if (it.waystoneTier != null || it.tabletUses != null || it.gemLevel != null) return true;
+    return false;
+  }
+
+  function isLockedLocal(it) {
+    if (!it) return { locked: false, msg: '' };
+    if (it.twiceCorrupted) return { locked: true, msg: '裝備為雙重已汙染，品質與插槽已鎖定無法再加工' };
+    if (it.corrupted) return { locked: true, msg: '裝備已汙染，品質與插槽已鎖定無法再加工' };
+    if (it.mirrored) return { locked: true, msg: '裝備已複製（Mirrored），無法再打品質、開槽或加工' };
+    if (it.sanctified) return { locked: true, msg: '裝備已聖化（Sanctified），詞綴與品質已鎖定無法再改造' };
+    return { locked: false, msg: '' };
+  }
+
+  function parseExistingIncPhysLocal(it) {
+    let total = 0;
+    for (const m of (it.mods || [])) {
+      if (m.group === 'rune' || m.tagGroup === 'rune') continue;
+      const t = String(m.twText || m.text || '');
+      const mTw = t.match(/增加\s*([0-9]+(?:\.[0-9]+)?)%\s*物理傷害/);
+      const mEn = !mTw ? t.match(/([0-9]+(?:\.[0-9]+)?)%\s*increased\s+Physical\s+Damage/i) : null;
+      const hit = mTw || mEn;
+      if (hit) total += Number(hit[1]) || 0;
+    }
+    return total;
+  }
+
+  function computeItemPotential(it) {
+    if (!it || isNonEquipmentLocal(it)) return { show: false };
+    const { locked, msg: lockedMsg } = isLockedLocal(it);
+    const q = it.quality != null && it.quality > 0 ? it.quality : 0;
+    const emptySockets = Math.max(0, (it.sockets || 0) - (it.socketedCount || 0));
+    const cat = String(tradeCategoryFor(it.itemClass || '') || '').toLowerCase();
+    const isWeapon = (it.dps != null && it.dps > 0) || (it.pdps != null && it.pdps > 0) || cat.startsWith('weapon');
+    const isArmour = (it.armour != null && it.armour > 0) || (it.evasion != null && it.evasion > 0) || (it.energyShield != null && it.energyShield > 0) || cat.startsWith('armour');
+    const isJewellery = /項鍊|amulet|戒指|ring|腰帶|belt|珠寶|jewel/i.test((it.itemClass || '') + ' ' + cat);
+
+    if (isWeapon && ((it.dps != null && it.dps > 0) || (it.pdps != null && it.pdps > 0))) {
+      const curPdps = it.pdps || 0;
+      const curEdps = it.edps || 0;
+      const curChaos = it.chaosDps || 0;
+      const curDps = it.dps != null && it.dps > 0 ? it.dps : round1(curPdps + curEdps + curChaos);
+      const out = { show: true, category: 'weapon', headline: '', details: [], corruptedNote: '' };
+      if (locked) {
+        out.headline = '當前 DPS ' + round1(curDps) + '（物 ' + round1(curPdps) + ' / 元 ' + round1(curEdps) + '）';
+        out.corruptedNote = lockedMsg;
+        return out;
+      }
+      let pdps20 = curPdps;
+      let dps20 = curDps;
+      if (q < 20 && curPdps > 0) {
+        pdps20 = it.pdpsAt20 != null ? it.pdpsAt20 : round1(curPdps * (1.2 / (1 + q / 100)));
+        dps20 = it.dpsAt20 != null ? it.dpsAt20 : round1(pdps20 + curEdps + curChaos);
+      }
+      if (q < 20 && dps20 > curDps + 0.5) {
+        const gainPct = Math.round((dps20 / curDps - 1) * 100);
+        out.headline = '當前 DPS ' + round1(curDps) + ' → 滿 20% 品 ~' + round1(dps20) + ' (+' + gainPct + '%)';
+      } else {
+        out.headline = '當前 DPS ' + round1(curDps) + '（物 ' + round1(curPdps) + ' / 元 ' + round1(curEdps) + ' · 品質 +' + q + '%）';
+      }
+      if (curPdps > 0 && emptySockets > 0) {
+        const existingInc = parseExistingIncPhysLocal(it);
+        const mult = (100 + existingInc + emptySockets * 20) / (100 + existingInc);
+        const pdpsWithRunes = round1(pdps20 * mult);
+        const dpsWithRunes = round1(pdpsWithRunes + curEdps + curChaos);
+        out.details.push('空 ' + emptySockets + ' 符文槽（補滿鐵符文理論 DPS ~' + dpsWithRunes + '）');
+      }
+      return out;
+    }
+
+    if (isArmour) {
+      const out = { show: true, category: 'armour', headline: '', details: [], corruptedNote: '' };
+      const qFactor = (!locked && q < 20) ? (1.2 / (1 + q / 100)) : 1;
+      const defParts = [];
+      const addDef = (label, cur, at20) => {
+        if (!(cur > 0)) return;
+        const cVal = Math.round(cur);
+        if (!locked && q < 20) {
+          const p20 = at20 > 0 ? Math.round(at20) : Math.round(cVal * qFactor);
+          if (p20 > cVal) {
+            defParts.push(label + ' ' + cVal + ' → 滿品 ~' + p20);
+            return;
+          }
+        }
+        defParts.push(label + ' ' + cVal);
+      };
+      addDef('護甲', it.armour, it.armourAt20);
+      addDef('閃避', it.evasion, it.evasionAt20);
+      addDef('護盾', it.energyShield, it.esAt20);
+      if (defParts.length) out.headline = defParts.join(' ｜ ');
+
+      const resParts = [];
+      if (it.pseudo) {
+        if (it.pseudo.totalEleRes > 0) resParts.push('總元素抗性 +' + it.pseudo.totalEleRes + '%');
+        if (it.pseudo.totalChaosRes > 0) resParts.push('混沌抗性 +' + it.pseudo.totalChaosRes + '%');
+        if (it.pseudo.totalLife > 0) resParts.push('最大生命 +' + it.pseudo.totalLife);
+      }
+      if (resParts.length) out.details.push(resParts.join(' · '));
+      if (locked) out.corruptedNote = lockedMsg;
+      else if (emptySockets > 0) out.details.push('空 ' + emptySockets + ' 符文槽（可補抗性／防禦符文）');
+
+      if (!out.headline && out.details.length) {
+        out.headline = out.details.shift();
+      }
+      out.show = !!(out.headline || out.details.length || out.corruptedNote);
+      return out;
+    }
+
+    if (isJewellery && it.pseudo) {
+      const parts = [];
+      if (it.pseudo.totalEleRes > 0) parts.push('總元素抗性 +' + it.pseudo.totalEleRes + '%');
+      if (it.pseudo.totalChaosRes > 0) parts.push('混沌抗性 +' + it.pseudo.totalChaosRes + '%');
+      if (it.pseudo.totalLife > 0) parts.push('最大生命 +' + it.pseudo.totalLife);
+      if (parts.length) {
+        return { show: true, category: 'jewellery', headline: parts.join(' · '), details: [], corruptedNote: locked ? lockedMsg : '' };
+      }
+    }
+    return { show: false };
+  }
+
+  function computeCraftingSuggestions(it) {
+    if (!it || isNonEquipmentLocal(it)) return { show: false, tips: [] };
+    const rarity = String(it.rarity || '').toLowerCase();
+    if (rarity === 'normal' && !(it.ilvl >= 80)) return { show: false, tips: [] };
+    const { locked, msg: lockedMsg } = isLockedLocal(it);
+    if (locked) return { show: true, tips: [lockedMsg] };
+
+    const tips = [];
+    const q = it.quality != null && it.quality > 0 ? it.quality : 0;
+    const cat = String(tradeCategoryFor(it.itemClass || '') || '').toLowerCase();
+    const isWeapon = (it.dps != null && it.dps > 0) || (it.pdps != null && it.pdps > 0) || cat.startsWith('weapon');
+    const isArmour = (it.armour != null && it.armour > 0) || (it.evasion != null && it.evasion > 0) || (it.energyShield != null && it.energyShield > 0) || cat.startsWith('armour');
+    const isJewellery = /項鍊|amulet|戒指|ring|腰帶|belt|珠寶|jewel/i.test((it.itemClass || '') + ' ' + cat);
+    const isAmulet = /項鍊|amulet/i.test((it.itemClass || '') + ' ' + cat);
+
+    if (q < 20 && (isWeapon || isArmour)) {
+      const gainPct = Math.round((1.2 / (1 + q / 100) - 1) * 100);
+      if (isWeapon && it.pdps > 0) {
+        tips.push('尚未打滿 20% 品質（目前 +' + q + '%），補滿磨刀石後物理 DPS 約可再升 +' + gainPct + '%');
+      } else if (isArmour && (it.armour > 0 || it.evasion > 0 || it.energyShield > 0)) {
+        tips.push('尚未打滿 20% 品質（目前 +' + q + '%），補滿護甲片後基礎防禦約可再升 +' + gainPct + '%');
+      }
+    }
+
+    const emptySockets = Math.max(0, (it.sockets || 0) - (it.socketedCount || 0));
+    if (emptySockets > 0) {
+      tips.push(isWeapon
+        ? ('尚有 ' + emptySockets + ' 個空符文插槽，可補鐵符文或元素傷害符文直接提升面板與賣相')
+        : ('尚有 ' + emptySockets + ' 個空符文插槽，可補元素抗性或防禦符文提升賣相'));
+    } else if ((it.sockets || 0) === 0 && (isWeapon || isArmour) && !isJewellery) {
+      tips.push('尚未開啟符文插槽，可用工匠石開孔後補核心符文提升成交率');
+    }
+
+    if (rarity === 'rare') {
+      if (it.hasAffixInfo) {
+        const openP = it.openPrefixes || 0;
+        const openS = it.openSuffixes || 0;
+        if (openP > 0 || openS > 0) {
+          const openParts = [];
+          if (openP > 0) openParts.push(openP + ' 空前綴');
+          if (openS > 0) openParts.push(openS + ' 空後綴');
+          tips.push('目前 ' + (it.prefixCount || 0) + ' 前 ' + (it.suffixCount || 0) + ' 後（尚有 ' + openParts.join('、') + '），可考慮崇高石補詞或留作做裝胚子');
+        }
+      } else {
+        const nonExp = new Set(['implicit', 'enchant', 'rune', 'skill']);
+        const expCount = (it.mods || []).filter((m) => !nonExp.has(String(m.group || 'explicit').toLowerCase()) && !nonExp.has(String(m.affixType || '').toLowerCase())).length;
+        if (expCount > 0 && expCount < 6) {
+          tips.push('目前僅 ' + expCount + ' 條顯性詞綴（預估尚有 ' + (6 - expCount) + ' 個詞綴空位），可考慮崇高石補詞或直接出胚子');
+        }
+      }
+      if (it.canFracture && tips.length < 4) {
+        tips.push('具備破裂胚子潛力（' + (it.fracturableModCount || 0) + ' 條可破裂詞綴），若含 T1 核心詞綴可優先當胚子定價');
+      }
+    }
+
+    if (isAmulet && !it.anointNotable && tips.length < 4) {
+      tips.push('項鍊尚未塗油，若具高價值可考慮依熱門流派補上精煉情感塗油提升賣相');
+    }
+
+    return { show: tips.length > 0, tips: tips.slice(0, 4) };
+  }
+
   function summarize(listings, total, rawRates) {
     const rates = normalizeRates(rawRates);
     const groups = new Map();
     const convertible = [];
     const distinctCurs = new Set();
     const now = Date.now();
-    for (const r of listings) {
+    for (let idx = 0; idx < listings.length; idx++) {
+      const r = listings[idx];
       const lst = r.listing || {};
       const p = lst.price;
       if (!p || p.amount == null) continue;
@@ -1462,9 +1763,11 @@
       }
       const it = r.item || {};
       const ext = it.extended || {};
+      const acc = lst.account || {};
+      const account = acc.lastCharacterName || acc.name || '';
       const power = Number(ext.dps || ext.es || ext.ev || ext.ar || 0);
       const sockets = Array.isArray(it.sockets) ? it.sockets.length : 0;
-      const entry = { amount: amt, ageHours, hasAge, power, sockets, corrupted: !!it.corrupted };
+      const entry = { origIdx: idx, amount: amt, rawCurrency: cur, account, ageHours, hasAge, power, sockets, corrupted: !!it.corrupted };
       groups.get(cur).push(entry);
       const exVal = toExalted(amt, cur, rates);
       if (exVal != null) convertible.push(Object.assign({}, entry, { amount: exVal }));
@@ -1474,15 +1777,28 @@
     let priceFixerSuspected = false;
     let weakLowOutlier = false;
     let unified = null;
+    let filteredBaitCount = 0;
+    let filteredBaitReason = '';
+    const baitFlags = listings.map(() => ({ isBait: false, baitReason: '' }));
 
     if (rates && convertible.length > 0 && distinctCurs.size > 1) {
-      convertible.sort((a, b) => a.amount - b.amount);
-      const medEx = percentile(convertible.map((x) => x.amount), 0.50);
+      const baitRes = detectBaitListings(convertible);
+      const usedConv = baitRes.filteredCount > 0 ? baitRes.cleanEntries : convertible;
+      if (baitRes.filteredCount > 0) {
+        filteredBaitCount = baitRes.filteredCount;
+        filteredBaitReason = baitRes.reason;
+        priceFixerSuspected = true;
+        for (const [oi, fl] of baitRes.flagsByOrigIdx.entries()) {
+          if (oi >= 0 && oi < baitFlags.length) baitFlags[oi] = fl;
+        }
+      }
+      usedConv.sort((a, b) => a.amount - b.amount);
+      const medEx = percentile(usedConv.map((x) => x.amount), 0.50);
       const useDiv = rates.divineToExalted > 0 && medEx >= rates.divineToExalted;
       unified = computeGroupStats(
         useDiv ? 'divine' : 'exalted',
         useDiv ? '神聖石' : '崇高石',
-        convertible,
+        usedConv,
         useDiv ? rates.divineToExalted : 1,
       );
       unified.normalized = true;
@@ -1491,9 +1807,24 @@
       out.push(unified);
     }
 
+    const rawEntriesSorted = Array.from(groups.entries()).sort((a, b) => b[1].length - a[1].length);
     const rawGroups = [];
-    for (const [cur, items] of groups.entries()) {
-      const g = computeGroupStats(cur, currencyName(cur), items, 1);
+    for (let gi = 0; gi < rawEntriesSorted.length; gi++) {
+      const [cur, items] = rawEntriesSorted[gi];
+      let usedItems = items;
+      if (!unified && gi === 0) {
+        const baitRes = detectBaitListings(items);
+        if (baitRes.filteredCount > 0) {
+          usedItems = baitRes.cleanEntries;
+          filteredBaitCount = baitRes.filteredCount;
+          filteredBaitReason = baitRes.reason;
+          priceFixerSuspected = true;
+          for (const [oi, fl] of baitRes.flagsByOrigIdx.entries()) {
+            if (oi >= 0 && oi < baitFlags.length) baitFlags[oi] = fl;
+          }
+        }
+      }
+      const g = computeGroupStats(cur, currencyName(cur), usedItems, 1);
       if (!unified) {
         if (g.priceFixerSuspected) priceFixerSuspected = true;
         if (g.weakLowOutlier) weakLowOutlier = true;
@@ -1510,6 +1841,9 @@
       unified,
       priceFixerSuspected,
       weakLowOutlier,
+      filteredBaitCount,
+      filteredBaitReason,
+      baitFlags,
       p10: primary ? primary.p10 : 0,
       p25: primary ? primary.p25 : 0,
       p75: primary ? primary.p75 : 0,
@@ -1528,6 +1862,9 @@
     GROUP_TW,
     s2t,
     classifyLiquidity,
+    detectBaitListings,
+    computeItemPotential,
+    computeCraftingSuggestions,
     looksLikeItem,
     parsePoe2ItemText,
     buildQuery,

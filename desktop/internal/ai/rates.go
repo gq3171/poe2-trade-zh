@@ -37,6 +37,9 @@ type MarketDist struct {
 	StaleRatio7d        float64
 	LiquidityLevel      string
 	Normalized          bool
+	FilteredBaitCount   int
+	FilteredBaitReason  string
+	BaitFlags           []BaitFlag
 }
 
 func (r CurrencyRates) normalizeMissing() CurrencyRates {
@@ -131,6 +134,7 @@ func listingAgeHours(indexed string) (float64, bool) {
 }
 
 type pricedItem struct {
+	origIdx int
 	val     float64
 	listing fetchedListing
 }
@@ -144,13 +148,13 @@ func summarizeFetchedWithRates(rows []fetchedListing, rates CurrencyRates) Marke
 	// Try unified cross-currency conversion first so minority-currency listings are NOT dropped!
 	convertible := make([]pricedItem, 0, len(rows))
 	distinctCurs := map[string]bool{}
-	for _, r := range rows {
+	for idx, r := range rows {
 		if r.Amount <= 0 {
 			continue
 		}
 		distinctCurs[strings.ToLower(strings.TrimSpace(r.Currency))] = true
 		if ex, ok := ToExalted(r.Amount, r.Currency, rates); ok {
-			convertible = append(convertible, pricedItem{val: ex, listing: r})
+			convertible = append(convertible, pricedItem{origIdx: idx, val: ex, listing: r})
 		}
 	}
 
@@ -166,11 +170,11 @@ func summarizeFetchedWithRates(rows []fetchedListing, rates CurrencyRates) Marke
 	} else {
 		// Fallback to largest currency group when no exchange rates apply (e.g. alch/regal/vaal only)
 		groups := map[string][]pricedItem{}
-		for _, r := range rows {
+		for idx, r := range rows {
 			if r.Amount <= 0 {
 				continue
 			}
-			groups[r.Currency] = append(groups[r.Currency], pricedItem{val: r.Amount, listing: r})
+			groups[r.Currency] = append(groups[r.Currency], pricedItem{origIdx: idx, val: r.Amount, listing: r})
 		}
 		best := ""
 		for cur, items := range groups {
@@ -185,6 +189,23 @@ func summarizeFetchedWithRates(rows []fetchedListing, rates CurrencyRates) Marke
 	if len(chosen) == 0 {
 		return MarketDist{}
 	}
+
+	// v2.9.0: deterministic anti-bait filtering on already-fetched listings (zero extra requests).
+	baitRes := DetectBaitListings(chosen)
+	baitFlags := make([]BaitFlag, len(rows))
+	if baitRes.FilteredCount > 0 {
+		for ci, fl := range baitRes.Flags {
+			if fl.IsBait && chosen[ci].origIdx >= 0 && chosen[ci].origIdx < len(baitFlags) {
+				baitFlags[chosen[ci].origIdx] = fl
+			}
+		}
+		cleanChosen := make([]pricedItem, 0, len(baitRes.CleanIndices))
+		for _, ci := range baitRes.CleanIndices {
+			cleanChosen = append(cleanChosen, chosen[ci])
+		}
+		chosen = cleanChosen
+	}
+
 	sort.Slice(chosen, func(i, j int) bool { return chosen[i].val < chosen[j].val })
 
 	vals := make([]float64, len(chosen))
@@ -246,6 +267,9 @@ func summarizeFetchedWithRates(rows []fetchedListing, rates CurrencyRates) Marke
 
 	liqLevel, freshRatio, staleRatio := ClassifyLiquidity(len(chosen), len(chosen), fresh24h, stale7d)
 
+	if baitRes.FilteredCount > 0 {
+		fixer = true
+	}
 	return MarketDist{
 		FreshRatio24h:       freshRatio,
 		StaleRatio7d:        staleRatio,
@@ -263,6 +287,9 @@ func summarizeFetchedWithRates(rows []fetchedListing, rates CurrencyRates) Marke
 		StaleCount7d:        stale7d,
 		FreshCount24h:       fresh24h,
 		Normalized:          normalized,
+		FilteredBaitCount:   baitRes.FilteredCount,
+		FilteredBaitReason:  baitRes.Reason,
+		BaitFlags:           baitFlags,
 	}
 }
 

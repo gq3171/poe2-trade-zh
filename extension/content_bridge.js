@@ -42,4 +42,25 @@
 
   wakeDesktopBridge();
   setInterval(wakeDesktopBridge, 12000);
+  // v1.3.0: storage proxy for MAIN-world helpers (search presets + badge settings).
+  const STORE_REQ = '__poe2zhStore';
+  const STORE_KEYS = new Set(['v130Presets', 'v130Settings']);
+  window.addEventListener('message', (e) => {
+    if (e.source !== window || !e.data || e.data[STORE_REQ] !== 'req') return;
+    const { id, op } = e.data;
+    const reply = (data) => { try { window.postMessage({ [STORE_REQ]: 'res', id, data: data || null }, location.origin); } catch (_) { /* ignore */ } };
+    if (!chrome.storage || !chrome.storage.local) { reply(null); return; }
+    if (op === 'get') {
+      const keys = (Array.isArray(e.data.keys) ? e.data.keys : []).filter((k) => STORE_KEYS.has(k));
+      chrome.storage.local.get(keys, (data) => { void chrome.runtime.lastError; reply(data || {}); });
+    } else if (op === 'set' && e.data.data && typeof e.data.data === 'object') {
+      const next = {};
+      for (const [k, v] of Object.entries(e.data.data)) if (STORE_KEYS.has(k)) next[k] = v;
+      try { if (JSON.stringify(next).length > 4 * 1024 * 1024) { reply({ ok: false }); return; } } catch (_) { reply({ ok: false }); return; }
+      chrome.storage.local.set(next, () => { void chrome.runtime.lastError; reply({ ok: true }); });
+    } else {
+      reply(null);
+    }
+  });
+
 })();

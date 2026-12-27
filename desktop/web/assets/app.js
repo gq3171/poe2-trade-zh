@@ -60,7 +60,7 @@
     aiError: null,
     settingsOpen: false,
     reqSeq: 0,
-    appVersion: '2.8.2',
+    appVersion: '2.9.0',
     fbVerdict: '',
     fbActualPrice: '',
     fbSaving: false,
@@ -537,7 +537,9 @@
         priceTierCard('🎯 偏高試探', adv.highBall || '—', false),
       ),
       adv.vendorTrash ? h('div', { class: 'vendor-trash-banner' }, '🗑️ 建議直接丟商店／分解（不值得佔倉庫掛市集）') : null,
+      adv.filteredBaitCount > 0 ? h('div', { class: 'bait-filtered-badge ai-bait-pill', title: adv.filteredBaitReason || '' }, '🛡️ 已剔除 ' + adv.filteredBaitCount + ' 筆疑似釣魚低價單') : null,
       adv.buyerDriver ? h('div', { class: 'ai-driver' }, '💡 買家溢價關鍵：' + adv.buyerDriver) : null,
+      adv.craftingAdvice ? h('div', { class: 'ai-craft-advice' }, '🛠️ AI 加工判斷：' + adv.craftingAdvice) : null,
       adv.priceFixerWarning ? h('div', { class: 'ai-warn' }, '⚠️ ' + adv.priceFixerWarning) : null,
       adv.summary ? h('div', { class: 'ai-summary' }, adv.summary) : null,
       renderMetaSpikeBlock(adv),
@@ -823,7 +825,9 @@
       const marketChildren = [
         h('div', { class: 'market-head' },
           h('div', { class: 'market-total' }, '共 ', h('b', {}, res.total.toLocaleString('zh-Hant')), ' 筆符合（樣本 ' + res.listings.length + ' 筆）'),
-          res.summary.priceFixerSuspected ? h('span', { class: 'fixer-badge' }, '⚠️ 底部疑有壓價釣魚單') : (res.summary.weakLowOutlier ? h('span', { class: 'weak-low-pill' }, 'ℹ️ 低價為弱勢貨') : null),
+          res.summary.filteredBaitCount > 0
+            ? h('span', { class: 'bait-filtered-badge', title: res.summary.filteredBaitReason || '' }, '🛡️ 已剔除 ' + res.summary.filteredBaitCount + ' 筆疑似釣魚低價單')
+            : (res.summary.priceFixerSuspected ? h('span', { class: 'fixer-badge' }, '⚠️ 底部疑有壓價釣魚單') : (res.summary.weakLowOutlier ? h('span', { class: 'weak-low-pill' }, 'ℹ️ 低價為弱勢貨') : null)),
           tradeUrl ? h('button', { class: 'chip-btn', type: 'button', onclick: () => openExternal(tradeUrl) }, '🌐 開啟市集') : null,
         ),
       ];
@@ -885,10 +889,43 @@
 
       nodes.push(h('div', { class: 'market-box' }, marketChildren));
 
+      // v2.9.0: Max-Quality & Rune Potential Strip (100% local, equipment only)
+      const pot = P.computeItemPotential ? P.computeItemPotential(item) : null;
+      if (pot && pot.show) {
+        nodes.push(h('div', { class: 'potential-strip', id: 'potential-strip' },
+          h('div', { class: 'potential-head' },
+            h('span', { class: 'potential-title' }, '📈 潛力預估'),
+            h('span', { class: 'potential-headline' }, pot.headline),
+          ),
+          pot.details && pot.details.length ? h('div', { class: 'potential-details' },
+            pot.details.map((d) => h('span', { class: 'potential-chip' }, d)),
+          ) : null,
+          pot.corruptedNote ? h('div', { class: 'potential-locked' }, '🔒 ' + pot.corruptedNote) : null,
+        ));
+      }
+
+      // v2.9.0: Actionable Crafting Suggestions (100% local + AI-aware)
+      const craft = P.computeCraftingSuggestions ? P.computeCraftingSuggestions(item) : null;
+      const aiCraftText = state.aiAdvice && state.aiAdvice.craftingAdvice ? state.aiAdvice.craftingAdvice : '';
+      if ((craft && craft.show && craft.tips.length) || aiCraftText) {
+        const tipCount = (craft && craft.tips ? craft.tips.length : 0) + (aiCraftText ? 1 : 0);
+        nodes.push(h('details', { class: 'craft-box', id: 'craft-suggestions', open: true },
+          h('summary', { class: 'craft-summary' }, '🛠️ 做裝與加工建議（' + tipCount + ' 項）'),
+          h('div', { class: 'craft-body' },
+            aiCraftText ? h('div', { class: 'craft-tip craft-ai-tip' }, '✨ AI 綜合判斷：' + aiCraftText) : null,
+            ...(craft && craft.tips ? craft.tips.map((tip) => h('div', { class: 'craft-tip' }, '• ' + tip)) : []),
+          ),
+        ));
+      }
+
       // Listings
       if (res.listings.length) {
         const listEl = h('div', { class: 'listings' });
-        for (const r of res.listings) {
+        const baitFlags = (res.summary && res.summary.baitFlags) || [];
+        for (let idx = 0; idx < res.listings.length; idx++) {
+          const r = res.listings[idx];
+          const bait = baitFlags[idx] || null;
+          const isBait = !!(bait && bait.isBait);
           const lst = r.listing || {};
           const p = lst.price || {};
           const acc = lst.account || {};
@@ -902,9 +939,10 @@
               for (const line of arr) modLines.push(P.translateModLine(line));
             }
           }
-          listEl.append(h('div', { class: 'listing-row' },
+          listEl.append(h('div', { class: 'listing-row' + (isBait ? ' is-bait' : '') },
             h('div', { class: 'listing-top' },
               h('span', { class: 'price-pill' }, priceStr),
+              isBait ? h('span', { class: 'tag-bait', title: bait.baitReason || '極端低價疑似釣魚單，已自均價剔除' }, '疑似釣魚') : null,
               isInstant ? h('span', { class: 'tag-buyout' }, '直購') : null,
               h('span', { class: isOnline ? 'online' : 'offline' }, isOnline ? '● 線上' : '○ 離線'),
               h('span', { class: 'seller' }, acc.lastCharacterName || acc.name || ''),
@@ -1125,7 +1163,8 @@
     try {
       const item = state.item;
       const res = state.result;
-      const listingsPayload = (res.listings || []).slice(0, 20).map((r) => {
+      const baitFlagsForAI = (res.summary && res.summary.baitFlags) || [];
+      const listingsPayload = (res.listings || []).slice(0, 20).map((r, idx) => {
         const lst = r.listing || {};
         const p = lst.price || {};
         const acc = lst.account || {};
@@ -1146,6 +1185,8 @@
           online: !!acc.online,
           instant: !!(lst.fee || lst.method === 'psapi' || p.type === '~b/o'),
           mods: modLines.slice(0, 5),
+          isBait: !!(baitFlagsForAI[idx] && baitFlagsForAI[idx].isBait),
+          baitReason: (baitFlagsForAI[idx] && baitFlagsForAI[idx].baitReason) || '',
         };
       });
 
@@ -1226,6 +1267,8 @@
           total: res.total || 0,
           priceFixerSuspected: !!(res.summary && res.summary.priceFixerSuspected),
           weakLowOutlier: !!(res.summary && res.summary.weakLowOutlier),
+          filteredBaitCount: (res.summary && res.summary.filteredBaitCount) || 0,
+          filteredBaitReason: (res.summary && res.summary.filteredBaitReason) || '',
           p10: (res.summary && res.summary.p10) || 0,
           p25: (res.summary && res.summary.p25) || 0,
           p75: (res.summary && res.summary.p75) || 0,

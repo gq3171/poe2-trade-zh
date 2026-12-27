@@ -48,6 +48,8 @@ type SearchStep struct {
 	Currency            string           `json:"currency,omitempty"`
 	PriceFixerSuspected bool             `json:"priceFixerSuspected,omitempty"`
 	WeakLowOutlier      bool             `json:"weakLowOutlier,omitempty"`
+	FilteredBaitCount   int              `json:"filteredBaitCount,omitempty"`
+	FilteredBaitReason  string           `json:"filteredBaitReason,omitempty"`
 	StaleCount7d        int              `json:"staleCount7d,omitempty"`
 	FreshCount24h       int              `json:"freshCount24h,omitempty"`
 	FreshRatio24h       float64          `json:"freshRatio24h,omitempty"`
@@ -141,6 +143,7 @@ type agentAction struct {
 	ItemNameTW        string          `json:"item_name_tw,omitempty"`
 	Reason            string          `json:"reason,omitempty"`
 	MetaSpike         *MetaSpikeInfo  `json:"metaSpike,omitempty"`
+	CraftingAdvice    string          `json:"craftingAdvice,omitempty"`
 }
 
 var knownCategories = map[string]bool{
@@ -660,6 +663,14 @@ func (c *Client) runMarketSearch(ctx context.Context, searcher MarketSearcher, l
 	step.Currency = dist.Currency
 	step.PriceFixerSuspected = dist.PriceFixerSuspected
 	step.WeakLowOutlier = dist.WeakLowOutlier
+	step.FilteredBaitCount = dist.FilteredBaitCount
+	step.FilteredBaitReason = dist.FilteredBaitReason
+	for i := range step.Listings {
+		if i < len(dist.BaitFlags) && dist.BaitFlags[i].IsBait {
+			step.Listings[i].IsBait = true
+			step.Listings[i].BaitReason = dist.BaitFlags[i].Reason
+		}
+	}
 	step.StaleCount7d = dist.StaleCount7d
 	step.FreshCount24h = dist.FreshCount24h
 	step.FreshRatio24h = dist.FreshRatio24h
@@ -717,7 +728,7 @@ func agentSystemPrompt() string {
 		"工具 2 — compare_tiers：傳入 strategy、category 或 baseType（可選 includeBaseType/rarity/minIlvl/minSockets/corrupted/lowMaxPrice/highMinPrice/priceCurrency/indexed），拉取近期高低價檔並對照詞綴差集。僅在價格跨度大（P75 > 3 倍 P25）、精準搜尋 0 筆或高潛力裝不確定溢價點時使用；垃圾裝與低價過渡裝禁止使用。若有明確發現，final_verdict 須附 buyerDriver（一句繁中「買家溢價關鍵」）。",
 		"工具 3 — research_meta_spike：傳入 item_name_en、item_name_cn（可選）、item_name_tw（可選）、reason。僅在明顯異動訊號時呼叫（24h 新單 ≥ 50% 且新單高於舊單、普通傳奇／底材賣 ≥ 1 神聖石、或與市場經驗落差極大）；明顯 1 崇高石垃圾裝禁止呼叫，整輪最多 1 次。若查到結果，final_verdict 可附 metaSpike：{isSpiking, change7dPct, cause（無證據寫「原因不明」，嚴禁編造）, timingAdvice（「趁熱快出」／「剛需可掛耐心價」／「觀望」）, sources（最多 3 筆，只能使用工具回傳的真實網址）}。",
 		"防 429 紀律：初始掛單已有 ≥ 10 筆同基底傳奇可比樣本時，除非要查高 Roll／汙染／多孔分層，否則無須重複基礎查詢。一旦遇 HTTP 429 立即停止市集查詢，以現有樣本輸出 final_verdict。",
-		"final_verdict 欄位：quickSell、recommended、highBall、confidence、priceFixerWarning（繁中提醒或空字串 \"\"，禁止布林值）、summary（必須引用具體輪次與真實掛單數字；0 筆可比時說明查過條件勿編造）。非垃圾裝另須輸出 quickSellPrice（快出價，接近 P10–P20）、patientPrice（耐心價，接近 P40–P60）、liquidity（high／medium／low／illiquid，優先沿用回饋值）、sellStrategy（一句繁中策略）。",
+		"final_verdict 欄位：quickSell、recommended、highBall、confidence、priceFixerWarning（繁中提醒或空字串 \"\"，禁止布林值）、summary（必須引用具體輪次與真實掛單數字；0 筆可比時說明查過條件勿編造）、craftingAdvice（可選，一句繁中判斷「值不值得繼續打品／補詞加工或直接出胚子更划算」）。非垃圾裝另須輸出 quickSellPrice（快出價，接近 P10–P20）、patientPrice（耐心價，接近 P40–P60）、liquidity（high／medium／low／illiquid，優先沿用回饋值）、sellStrategy（一句繁中策略）。若系統提示已剔除疑似釣魚低價單，請以剔除後的乾淨分位數為準，切勿被 1 崇高石假單拉低報價。",
 		"價格格式：quickSell、recommended、highBall 必須是帶繁中通貨單位的精簡單行（如「8 崇高石」「1.5 神聖石」），禁止裸數字與括號換算。",
 		"經濟學與微結構：市集掛單是未售出庫存（倖存者偏差），P10–P25 接近實際成交區間，≥7 天舊單是價格天花板而非成交價。中階過渡裝每日貶值應偏 quickSellPrice；稀缺終局底材、已破裂 T1 核心詞綴與頂級傳奇具保值性可採 patientPrice 荷蘭式降價。只有低價掛單至少與其餘樣本一樣強時才算壓價釣魚。",
 		"丟商店（vendorTrash）規則：詞綴偏弱／填充且同類底價氾濫（≤ 1 崇高石）時設 vendorTrash: true，並輸出 quickSell「丟商店／分解」、recommended「不建議掛市集」、highBall「1 崇高石」。有可比掛單須以低價為據；有真正高階核心詞綴或高物等做裝底材（iLvl 81/82+ 或多孔，須先查底材價）暫時 0 筆時禁止標 vendorTrash。",
@@ -772,6 +783,9 @@ func itemContextPrompt(req EvaluateRequest, rate string) string {
 	if extra := itemExtraContextLines(req.Item); extra != "" {
 		b.WriteString(extra)
 	}
+	if potLine := FormatPotentialForPrompt(req.Item); potLine != "" {
+		b.WriteString(potLine)
+	}
 	if expCtx := strings.TrimSpace(req.ExperienceContext); expCtx != "" {
 		b.WriteString(expCtx)
 		b.WriteString("\n")
@@ -800,6 +814,13 @@ func itemContextPrompt(req EvaluateRequest, rate string) string {
 		b.WriteString("\n")
 	}
 	fmt.Fprintf(&b, "目前畫面初始查價結果：%d 筆，列出 %d 筆掛單。\n", req.Stats.Total, len(req.Listings))
+	if req.Stats.FilteredBaitCount > 0 {
+		reason := req.Stats.FilteredBaitReason
+		if reason == "" {
+			reason = fmt.Sprintf("已自動剔除 %d 筆疑似釣魚低價單", req.Stats.FilteredBaitCount)
+		}
+		fmt.Fprintf(&b, "反釣魚過濾：%s（請勿被已剔除的低價假單拉低估價）。\n", reason)
+	}
 	for i, l := range req.Listings {
 		if i >= 10 {
 			break
@@ -850,7 +871,9 @@ func formatStepFeedback(step SearchStep) string {
 			b.WriteString(liquidityLine(step.LiquidityLevel, step.FreshRatio24h, step.StaleRatio7d))
 		}
 	}
-	if step.PriceFixerSuspected {
+	if step.FilteredBaitCount > 0 {
+		fmt.Fprintf(&b, "反釣魚過濾：%s（上方分位數已排除釣魚單）。", fallback(step.FilteredBaitReason, fmt.Sprintf("已剔除 %d 筆疑似釣魚單", step.FilteredBaitCount)))
+	} else if step.PriceFixerSuspected {
 		b.WriteString("底部疑有壓價釣魚單。")
 	} else if step.WeakLowOutlier {
 		b.WriteString("最低價為數值／孔數明顯偏低的弱勢貨，非壓價假單。")
@@ -1125,6 +1148,7 @@ func (c *Client) EvaluateAgent(ctx context.Context, s Settings, req EvaluateRequ
 			Liquidity:         act.Liquidity,
 			SellStrategy:      act.SellStrategy,
 			MetaSpike:         sanitizeMetaSpike(act.MetaSpike, lastMetaResult),
+			CraftingAdvice:    strings.TrimSpace(act.CraftingAdvice),
 		}
 		verdictKeys = act.KeyMods
 		break
@@ -1184,6 +1208,17 @@ func (c *Client) EvaluateAgent(ctx context.Context, s Settings, req EvaluateRequ
 	applyVendorTrash(verdict)
 	applyEconomics(verdict, req, steps)
 
+	baitCount := req.Stats.FilteredBaitCount
+	baitReason := req.Stats.FilteredBaitReason
+	for i := len(steps) - 1; i >= 0; i-- {
+		if steps[i].FilteredBaitCount > 0 {
+			baitCount = steps[i].FilteredBaitCount
+			baitReason = steps[i].FilteredBaitReason
+			break
+		}
+	}
+	verdict.FilteredBaitCount = baitCount
+	verdict.FilteredBaitReason = baitReason
 	verdict.Steps = steps
 	verdict.SelectedMods = chooseSelectedMods(req, verdictKeys, steps)
 	verdict.Model = modelUsed

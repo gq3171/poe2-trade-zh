@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "__MSG_extName__",
-  "version": "1.2.2",
+  "version": "1.3.0",
   "description": "__MSG_extDesc__",
   "permissions": [
     "storage",
@@ -40,10 +40,14 @@
         "data/dict_bundle.js",
         "data/s2t_map.js",
         "injected_main.js",
-        "price_check.js"
+        "price_check.js",
+        "features_v130.js"
       ],
       "run_at": "document_start",
-      "world": "MAIN"
+      "world": "MAIN",
+      "css": [
+        "features_v130.css"
+      ]
     },
     {
       "matches": [

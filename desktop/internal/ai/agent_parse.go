@@ -272,6 +272,7 @@ func parseAgentAction(content string) (agentAction, bool) {
 	act.PatientPrice = asString(first(obj, "patientPrice", "patient_price"))
 	act.Liquidity = asString(first(obj, "liquidity", "liquidityLevel", "liquidity_level"))
 	act.SellStrategy = asString(first(obj, "sellStrategy", "sell_strategy"))
+	act.CraftingAdvice = asString(first(obj, "craftingAdvice", "crafting_advice"))
 	act.ItemNameEN = asString(first(obj, "item_name_en", "itemNameEn", "itemNameEN"))
 	act.ItemNameCN = asString(first(obj, "item_name_cn", "itemNameCn", "itemNameCN"))
 	act.ItemNameTW = asString(first(obj, "item_name_tw", "itemNameTw", "itemNameTW"))

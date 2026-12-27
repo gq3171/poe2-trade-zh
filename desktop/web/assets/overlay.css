@@ -1672,3 +1672,148 @@ html, body {
   color: #ffb36b;
   border: 1px solid rgba(235, 118, 42, 0.45);
 }
+
+/* v2.9.0 Anti-Bait Filtering, Potential Strip & Crafting Suggestions */
+.bait-filtered-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #f4d27a;
+  background: rgba(212, 168, 67, 0.16);
+  border: 1px solid rgba(212, 168, 67, 0.48);
+  white-space: nowrap;
+}
+
+.ai-bait-pill {
+  margin-top: 6px;
+}
+
+.ai-craft-advice {
+  margin-top: 6px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #d8eadc;
+  background: rgba(88, 178, 120, 0.12);
+  border: 1px solid rgba(88, 178, 120, 0.34);
+}
+
+.listing-row.is-bait {
+  opacity: 0.62;
+  background: rgba(212, 168, 67, 0.07);
+  border-left: 3px solid rgba(212, 168, 67, 0.7);
+}
+
+.listing-row.is-bait:hover {
+  opacity: 0.85;
+}
+
+.tag-bait {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #f0cc70;
+  background: rgba(212, 168, 67, 0.2);
+  border: 1px solid rgba(212, 168, 67, 0.48);
+  white-space: nowrap;
+}
+
+.potential-strip {
+  margin-top: 8px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: linear-gradient(135deg, rgba(72, 140, 210, 0.11) 0%, rgba(200, 164, 93, 0.07) 100%);
+  border: 1px solid rgba(110, 168, 224, 0.32);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.potential-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.potential-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #93c5fd;
+  white-space: nowrap;
+}
+
+.potential-headline {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--gold-bright);
+  line-height: 1.35;
+}
+
+.potential-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.potential-chip {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  color: #d7e7f7;
+  background: rgba(110, 168, 224, 0.14);
+  border: 1px solid rgba(110, 168, 224, 0.28);
+}
+
+.potential-locked {
+  font-size: 11px;
+  color: #f3a6a6;
+  line-height: 1.35;
+}
+
+.craft-box {
+  margin-top: 8px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(200, 164, 93, 0.28);
+}
+
+.craft-summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+  color: #e4c98b;
+  user-select: none;
+  list-style-position: inside;
+}
+
+.craft-summary:hover {
+  color: var(--gold-bright);
+}
+
+.craft-body {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.craft-tip {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-soft);
+}
+
+.craft-ai-tip {
+  color: #bfe8cb;
+  font-weight: 600;
+}

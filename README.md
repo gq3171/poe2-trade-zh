@@ -4,16 +4,17 @@
 
 | 目錄 | 內容 | 版本 |
 | --- | --- | --- |
-| [`extension/`](extension/) | PoE2 國際服市集繁中漢化與橋接瀏覽器擴充（Chrome / Edge，Manifest V3） | v1.2.1 |
-| [`desktop/`](desktop/) | 流亡估價師 — PoE2 智能查價 Windows 桌面懸浮窗，含 AI Agent 自主估價與垃圾裝判定 | v2.8.2 |
+| [`extension/`](extension/) | PoE2 國際服市集繁中漢化與橋接瀏覽器擴充（Chrome / Edge，Manifest V3） | v1.3.0 |
+| [`desktop/`](desktop/) | 流亡估價師 — PoE2 智能查價 Windows 桌面懸浮窗，含 AI Agent 自主估價與垃圾裝判定 | v2.9.0 |
 
-## extension/ — 市集繁中漢化與橋接擴充 v1.2.1
+## extension/ — 市集繁中漢化與橋接擴充 v1.3.0
 
 - 將 <https://www.pathofexile.com/trade2/> 的介面、物品卡片、詞綴與篩選器顯示為台服官方繁體中文，支援「官方繁中／中英對照／原文」顯示模式。
 - 搜尋框可輸入簡體，自動轉成繁體再篩選；物品的 `name` / `type` 送出時保持英文，翻譯只影響顯示。
 - 市集頁右下角提供「📋 裝備查價 (Ctrl+V)」：在遊戲中複製裝備文字後貼上即可解析並查價。
 - 橋接腳本（`content_bridge.js` / `background.js`）讓桌面查價器透過瀏覽器頁面查詢國際服市集，減少 Cloudflare 驗證造成的查詢失敗。
 - 可從 `pathofexile.tw` 的 trade2 data API 線上更新台服詞庫。
+- v1.3.0：搜尋預設可儲存、還原、匯入與匯出，並附 5 個內建範本；支援玩家俗稱與簡寫搜尋；結果頁零額外請求標出疑似 1E 釣魚單，並顯示總抗與滿品質潛力角標；附簡體中文語系（`_locales/zh_CN`）。
 
 ### 安裝（載入未封裝擴充）
 
@@ -25,12 +26,13 @@
 
 更多說明見 [`extension/README.txt`](extension/README.txt)。
 
-## desktop/ — 流亡估價師 v2.8.2
+## desktop/ — 流亡估價師 v2.9.0
 
 純 Go（`CGO_ENABLED=0`）+ Windows 內建 WebView2 的單檔 Windows x64 程式。
 
 - 遊戲中滑鼠指向裝備按熱鍵（預設 `Ctrl+3`），自動複製裝備並在滑鼠旁彈出查價浮窗；支援繁中／簡中／英文裝備文字。
 - 顯示最低價、中位數、去極值均價與價格分布，並偵測底部壓價釣魚單。
+- v2.9.0：明確標出「已剔除 N 筆疑似釣魚低價單」，並在同款列表以淡黃標記；本地估算武器／防具打滿 20% 品質與符文後的潛力；依品質、空符文槽與詞綴空位給出做裝加工建議，並可由 AI Agent 綜合判斷是否值得繼續加工。全程不額外增加市集請求。
 - ✨ AI 判定最佳掛價，支援 DeepSeek、OpenAI、Grok (xAI)、Gemini、通義千問、智譜 GLM、OpenRouter、本地 Ollama 與自訂 OpenAI 相容接口。
 - 🤖 AI Agent 自主查價：可比掛單不足時自動放寬非核心詞綴、改查全線上或含離線，最多 4 輪，並列出查價軌跡；查不到可比樣本時不憑空報價。
 - 🔥 流派異動溯源（`research_meta_spike`）：當裝備出現 24h 新單暴漲或異常高價時，按需併發查證 poe2scout／poe.ninja 7 日漲幅與 B 站／踩蘑菇／Bing RSS（外網 YouTube 自動讀取 Windows 系統代理並靜默降級），呈現漲價原因、趁熱快出／剛需可掛耐心價建議與來源連結。
