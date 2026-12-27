@@ -227,7 +227,7 @@ function connectDesktopBridge() {
     ws.onopen = () => {
       bridgeConnected = true;
       bridgeBackoffIdx = 0;
-      try { ws.send(JSON.stringify({ type: 'hello', version: '1.2.1' })); } catch (_) { /* ignore */ }
+      try { ws.send(JSON.stringify({ type: 'hello', version: '1.2.2' })); } catch (_) { /* ignore */ }
     };
 
     ws.onmessage = async (evt) => {
