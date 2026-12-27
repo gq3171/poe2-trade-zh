@@ -3,11 +3,13 @@ package arbitrage
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -16,9 +18,61 @@ import (
 )
 
 const (
-	defaultUserAgent = "ExileAppraiser/3.1.1 (+https://github.com/gq3171/poe2-trade-zh)"
-	maxBodyBytes     = 16 * 1024 * 1024
+	defaultUserAgent    = "ExileAppraiser/3.1.2 (+https://github.com/gq3171/poe2-trade-zh)"
+	maxBodyBytes        = 16 * 1024 * 1024
+	maxKlineCacheSize   = 64
+	max429RetryAfter    = 5 * time.Second
+	default429Backoff   = 1500 * time.Millisecond
 )
+
+type httpStatusError struct {
+	Status     int
+	RetryAfter time.Duration
+}
+
+func (e *httpStatusError) Error() string {
+	return fmt.Sprintf("HTTP %d", e.Status)
+}
+
+type sfCall struct {
+	done chan struct{}
+	val  any
+	err  error
+}
+
+type sfGroup struct {
+	mu    sync.Mutex
+	calls map[string]*sfCall
+}
+
+func (g *sfGroup) Do(ctx context.Context, key string, fn func() (any, error)) (any, error) {
+	g.mu.Lock()
+	if g.calls == nil {
+		g.calls = make(map[string]*sfCall)
+	}
+	if c, ok := g.calls[key]; ok {
+		g.mu.Unlock()
+		select {
+		case <-c.done:
+			return c.val, c.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	c := &sfCall{done: make(chan struct{})}
+	g.calls[key] = c
+	g.mu.Unlock()
+
+	defer func() {
+		g.mu.Lock()
+		delete(g.calls, key)
+		g.mu.Unlock()
+		close(c.done)
+	}()
+
+	c.val, c.err = fn()
+	return c.val, c.err
+}
 
 type cacheEntry struct {
 	fetchedAt time.Time
@@ -49,29 +103,21 @@ type Service struct {
 	metaByAPI    map[string]ItemMeta
 	ninjaDetails map[string]ninjaDetailsMeta
 	latestEpoch  int64
+
+	snapSF  sfGroup
+	klineSF sfGroup
 }
 
-// NewService creates a Service with automatic system proxy detection.
+// NewService creates a Service with dynamic system proxy detection.
 func NewService() *Service {
-	proxyURL := meta.DetectSystemProxy()
+	proxyURL := meta.CachedSystemProxy()
 	directTransport := &http.Transport{
 		Proxy:               nil,
 		MaxIdleConns:        16,
 		IdleConnTimeout:     60 * time.Second,
 		TLSHandshakeTimeout: 6 * time.Second,
 	}
-	var proxyFunc func(*http.Request) (*url.URL, error)
-	if proxyURL != nil {
-		proxyFunc = http.ProxyURL(proxyURL)
-	} else {
-		proxyFunc = http.ProxyFromEnvironment
-	}
-	proxyTransport := &http.Transport{
-		Proxy:               proxyFunc,
-		MaxIdleConns:        16,
-		IdleConnTimeout:     60 * time.Second,
-		TLSHandshakeTimeout: 6 * time.Second,
-	}
+	proxyTransport := meta.NewSystemProxyTransport(6 * time.Second)
 	return &Service{
 		DirectClient: &http.Client{Transport: directTransport, Timeout: 18 * time.Second},
 		ProxyClient:  &http.Client{Transport: proxyTransport, Timeout: 18 * time.Second},
@@ -118,14 +164,19 @@ func (s *Service) Snapshot(ctx context.Context, league string, forceRefresh bool
 		s.mu.Unlock()
 	}
 
-	var (
-		resp *SnapshotResponse
-		err  error
-	)
-	if s.FetchOverride != nil {
-		resp, err = s.FetchOverride(ctx, league)
-	} else {
-		resp, err = s.fetchLive(ctx, league)
+	sfKey := league
+	if forceRefresh {
+		sfKey = league + "|force"
+	}
+	val, err := s.snapSF.Do(ctx, sfKey, func() (any, error) {
+		if s.FetchOverride != nil {
+			return s.FetchOverride(ctx, league)
+		}
+		return s.fetchLive(ctx, league)
+	})
+	var resp *SnapshotResponse
+	if err == nil && val != nil {
+		resp = val.(*SnapshotResponse)
 	}
 
 	if err != nil {
@@ -538,8 +589,31 @@ func buildHourFromScoutPairs(epoch int64, pairs []ScoutSnapshotPair) HourSnapsho
 	return HourSnapshot{Epoch: epoch, Pairs: m}
 }
 
+func parseRetryAfterHeader(h string) time.Duration {
+	h = strings.TrimSpace(h)
+	if h == "" {
+		return 0
+	}
+	if secs, err := strconv.Atoi(h); err == nil && secs > 0 {
+		d := time.Duration(secs) * time.Second
+		if d > max429RetryAfter {
+			return max429RetryAfter
+		}
+		return d
+	}
+	if t, err := http.ParseTime(h); err == nil {
+		if d := time.Until(t); d > 0 {
+			if d > max429RetryAfter {
+				return max429RetryAfter
+			}
+			return d
+		}
+	}
+	return 0
+}
+
 func (s *Service) httpGet(ctx context.Context, rawURL string) ([]byte, error) {
-	do := func(client *http.Client) ([]byte, error) {
+	doOnce := func(client *http.Client) ([]byte, error) {
 		if client == nil {
 			client = http.DefaultClient
 		}
@@ -555,15 +629,50 @@ func (s *Service) httpGet(ctx context.Context, rawURL string) ([]byte, error) {
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+			// Drain bounded error body so HTTP/1.1 keep-alive connections can be reused.
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+			return nil, &httpStatusError{
+				Status:     resp.StatusCode,
+				RetryAfter: parseRetryAfterHeader(resp.Header.Get("Retry-After")),
+			}
 		}
 		return io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
 	}
 
-	if s.HasProxy && s.ProxyClient != nil {
-		if b, err := do(s.ProxyClient); err == nil {
+	doWith429Retry := func(client *http.Client) ([]byte, error) {
+		b, err := doOnce(client)
+		if err == nil {
 			return b, nil
 		}
+		var stErr *httpStatusError
+		if errors.As(err, &stErr) && stErr.Status == http.StatusTooManyRequests {
+			wait := stErr.RetryAfter
+			if wait <= 0 {
+				wait = default429Backoff
+			}
+			timer := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil, ctx.Err()
+			case <-timer.C:
+			}
+			return doOnce(client)
+		}
+		return nil, err
 	}
-	return do(s.DirectClient)
+
+	useProxy := (s.HasProxy || meta.CachedSystemProxy() != nil) && s.ProxyClient != nil
+	if useProxy {
+		b, err := doWith429Retry(s.ProxyClient)
+		if err == nil {
+			return b, nil
+		}
+		// Only fall back to DirectClient on transport/proxy errors, NOT when upstream returned a valid HTTP status (e.g. 404/429).
+		var stErr *httpStatusError
+		if errors.As(err, &stErr) {
+			return nil, err
+		}
+	}
+	return doWith429Retry(s.DirectClient)
 }

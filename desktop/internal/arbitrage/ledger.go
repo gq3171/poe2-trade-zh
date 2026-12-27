@@ -45,6 +45,9 @@ func (s *LedgerStore) loadLocked() ledgerDisk {
 	}
 	var d ledgerDisk
 	if err := json.Unmarshal(raw, &d); err != nil {
+		p := s.filePath()
+		backup := strings.TrimSuffix(p, ".json") + fmt.Sprintf(".corrupt-%d.json", s.now().Unix())
+		_ = os.Rename(p, backup)
 		return ledgerDisk{Version: 1, Entries: []LedgerEntry{}}
 	}
 	if d.Entries == nil {

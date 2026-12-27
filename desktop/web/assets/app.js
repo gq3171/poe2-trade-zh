@@ -60,7 +60,7 @@
     aiError: null,
     settingsOpen: false,
     reqSeq: 0,
-    appVersion: '3.1.1',
+    appVersion: '3.1.2',
     fbVerdict: '',
     fbActualPrice: '',
     fbSaving: false,
@@ -1522,9 +1522,20 @@
   };
   window.__poe2DesktopVerifyResult = (ok) => {
     state.verifyReady = !!ok;
-    if (ok) state.cloudflareRequired = false;
+    if (ok) {
+      state.cloudflareRequired = false;
+      state.mode = state.extensionConnected ? 'extension' : 'webview';
+    }
     updateStatusDot();
     if (ok && state.item) doSearch();
+  };
+  window.__poe2DesktopVerifyReady = (ok) => {
+    window.__poe2DesktopVerifyResult(ok);
+  };
+  window.__poe2DesktopVerifyOpened = (info) => {
+    const ok = !!(info && info.ok);
+    const msg = String((info && info.message) || '').trim();
+    if (msg) showOverlayToast(msg, !ok);
   };
 
 

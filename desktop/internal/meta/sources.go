@@ -54,7 +54,7 @@ func (r *Researcher) doGetTier1(ctx context.Context, rawURL string, headers map[
 	if err == nil && status >= 200 && status < 300 && !strings.Contains(strings.ToLower(ct), "text/html") {
 		return status, ct, body, nil
 	}
-	if r.HasProxy && r.ProxyClient != nil && r.ProxyClient != r.DirectClient {
+	if (r.HasProxy || CachedSystemProxy() != nil) && r.ProxyClient != nil && r.ProxyClient != r.DirectClient {
 		return r.doGet(ctx, r.proxyHTTP(), rawURL, headers, maxBytes)
 	}
 	return status, ct, body, err

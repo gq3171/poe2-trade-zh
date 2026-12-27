@@ -71,7 +71,20 @@ func (s *Server) handleArbitrageCalc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res := arbitrage.CalculateFlip(req)
-	_ = json.NewEncoder(w).Encode(res)
+	if !res.OK {
+		msg := res.Error
+		if msg == "" {
+			msg = "無效的艾瓦計算器數值"
+		}
+		writeJSONErr(w, http.StatusBadRequest, msg, false)
+		return
+	}
+	raw, err := json.Marshal(res)
+	if err != nil {
+		writeJSONErr(w, http.StatusInternalServerError, "計算結果序列化失敗", false)
+		return
+	}
+	_, _ = w.Write(raw)
 }
 
 func (s *Server) handleArbitrageRadarExplain(w http.ResponseWriter, r *http.Request) {

@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
 
 	"poe2-price-checker/internal/config"
+	"poe2-price-checker/internal/meta"
 )
 
 const RequestTimeout = 35 * time.Second
@@ -292,7 +294,10 @@ type Client struct {
 
 func NewClient() *Client {
 	return &Client{
-		HTTPClient: &http.Client{Timeout: RequestTimeout},
+		HTTPClient: &http.Client{
+			Timeout:   RequestTimeout,
+			Transport: meta.NewSystemProxyTransport(10 * time.Second),
+		},
 	}
 }
 
@@ -306,13 +311,26 @@ func isLocalEndpoint(provider, baseURL string) bool {
 		strings.HasPrefix(low, "http://[::1]")
 }
 
+func isLoopbackHostname(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	return h == "localhost" || h == "127.0.0.1" || h == "::1"
+}
+
 func buildEndpoint(baseURL string) (string, error) {
 	u := strings.TrimSpace(baseURL)
 	if u == "" {
 		return "", errors.New("請先在設定中填寫 AI Base URL")
 	}
-	if !strings.HasPrefix(strings.ToLower(u), "http://") && !strings.HasPrefix(strings.ToLower(u), "https://") {
+	parsed, err := url.Parse(u)
+	if err != nil || parsed.Host == "" {
+		return "", errors.New("Base URL 格式錯誤，請填寫完整網址")
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "http" && scheme != "https" {
 		return "", errors.New("Base URL 必須以 http:// 或 https:// 開頭")
+	}
+	if scheme == "http" && !isLoopbackHostname(parsed.Hostname()) {
+		return "", errors.New("基於憑證安全，非本機 AI 服務必須使用 https://（僅 localhost / 127.0.0.1 / ::1 允許 http://）")
 	}
 	u = strings.TrimRight(u, "/")
 	if strings.HasSuffix(strings.ToLower(u), "/chat/completions") {

@@ -13,7 +13,7 @@
     if (!out.enabled) out.mode = 'off';
     try { localStorage.setItem(CFG_KEY, JSON.stringify(out)); } catch (e) { /* ignore */ }
     try {
-      window.postMessage({ __poe2zh: 'cfg', override: override || null }, '*');
+      window.postMessage({ __poe2zh: 'cfg', override: override || null }, window.location.origin);
     } catch (e) { /* ignore */ }
   }
 

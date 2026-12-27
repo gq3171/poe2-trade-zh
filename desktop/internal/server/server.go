@@ -185,7 +185,7 @@ func (s *Server) handleWindowOpacity(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleWindowAction(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost && r.Method != http.MethodGet {
+	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
@@ -198,8 +198,8 @@ func (s *Server) handleWindowAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rawURL := r.URL.Query().Get("url")
-	if r.Method == http.MethodPost && r.Body != nil {
+	rawURL := ""
+	if r.Body != nil {
 		defer r.Body.Close()
 		body, _ := io.ReadAll(io.LimitReader(r.Body, 16<<10))
 		if len(body) > 0 {
@@ -445,6 +445,15 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(configResponseMap(cur, false))
 }
 
+func sameOriginBaseURL(a, b string) bool {
+	ua, errA := url.Parse(strings.TrimSpace(a))
+	ub, errB := url.Parse(strings.TrimSpace(b))
+	if errA != nil || errB != nil || ua.Host == "" || ub.Host == "" {
+		return false
+	}
+	return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Host, ub.Host)
+}
+
 func (s *Server) handleAITest(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
@@ -454,6 +463,7 @@ func (s *Server) handleAITest(w http.ResponseWriter, r *http.Request) {
 	}
 	defer r.Body.Close()
 	settings := ai.FromConfig(config.LoadConfig())
+	savedBaseURL := settings.BaseURL
 	var override struct {
 		Provider string `json:"provider"`
 		BaseURL  string `json:"baseURL"`
@@ -468,6 +478,9 @@ func (s *Server) handleAITest(w http.ResponseWriter, r *http.Request) {
 				settings.Provider = override.Provider
 			}
 			if override.BaseURL != "" {
+				if !sameOriginBaseURL(savedBaseURL, override.BaseURL) && strings.TrimSpace(override.APIKey) == "" {
+					settings.APIKey = ""
+				}
 				settings.BaseURL = override.BaseURL
 			}
 			if override.APIKey != "" || override.HasKey {

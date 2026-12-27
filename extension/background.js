@@ -216,6 +216,38 @@ function scheduleBridgeReconnect() {
   }, delay);
 }
 
+function isAllowedTrade2Path(method, rawPath) {
+  if (typeof rawPath !== 'string' || !rawPath || rawPath.length > 4096) return false;
+  if (!rawPath.startsWith('/api/trade2/')) return false;
+  if (/[\x00-\x1f\x7f]/.test(rawPath)) return false;
+  const low = rawPath.toLowerCase();
+  if (low.includes('..') || low.includes('%2e') || low.includes('%2f') || low.includes('%5c') ||
+      low.includes('\\') || low.includes('//') || low.includes('@') || low.includes('#')) {
+    return false;
+  }
+  let parsed;
+  try {
+    parsed = new URL(rawPath, 'https://www.pathofexile.com');
+  } catch (_) {
+    return false;
+  }
+  if (parsed.origin !== 'https://www.pathofexile.com') return false;
+  let decodedPath;
+  try {
+    decodedPath = decodeURIComponent(parsed.pathname);
+  } catch (_) {
+    return false;
+  }
+  if (decodedPath.includes('..') || decodedPath.includes('\\') || decodedPath.includes('//')) return false;
+  if (method === 'POST') {
+    return /^\/api\/trade2\/search\/[^/].*$/.test(decodedPath);
+  }
+  if (method === 'GET') {
+    return /^\/api\/trade2\/(search|fetch|data)\/[^/].*$/.test(decodedPath);
+  }
+  return false;
+}
+
 function connectDesktopBridge() {
   if (bridgeWS && (bridgeWS.readyState === WebSocket.OPEN || bridgeWS.readyState === WebSocket.CONNECTING)) {
     return;
@@ -227,7 +259,26 @@ function connectDesktopBridge() {
     ws.onopen = () => {
       bridgeConnected = true;
       bridgeBackoffIdx = 0;
-      try { ws.send(JSON.stringify({ type: 'hello', version: '1.3.0' })); } catch (_) { /* ignore */ }
+      const sendHello = (token) => {
+        try {
+          ws.send(JSON.stringify({
+            type: 'hello',
+            client: 'poe2-trade-zh-ext',
+            version: '1.3.0',
+            token: typeof token === 'string' ? token : '',
+          }));
+        } catch (_) { /* ignore */ }
+      };
+      if (chrome.storage && chrome.storage.local) {
+        try {
+          chrome.storage.local.get(['bridgeToken'], (data) => {
+            void chrome.runtime.lastError;
+            sendHello(data && data.bridgeToken);
+          });
+          return;
+        } catch (_) { /* fallback below */ }
+      }
+      sendHello('');
     };
 
     ws.onmessage = async (evt) => {
@@ -242,7 +293,7 @@ function connectDesktopBridge() {
 
       const method = (req.method === 'POST') ? 'POST' : 'GET';
       const path = String(req.path || '');
-      if (!path.startsWith('/api/trade2/') || path.includes('..')) {
+      if (!isAllowedTrade2Path(method, path)) {
         try { ws.send(JSON.stringify({ id: req.id, type: 'trade_result', error: 'invalid trade2 path' })); } catch (_) { /* ignore */ }
         return;
       }
@@ -265,6 +316,9 @@ function connectDesktopBridge() {
           status: resp.status,
           contentType: resp.headers.get('content-type') || 'application/json',
           body: text,
+          retryAfter: resp.headers.get('retry-after') || '',
+          rateLimit: resp.headers.get('x-rate-limit-ip') || '',
+          rateLimitState: resp.headers.get('x-rate-limit-ip-state') || '',
         }));
       } catch (e) {
         try {

@@ -177,9 +177,46 @@ func TopAlvaRatios(rate float64, maxDenom int, count int) []AlvaRatio {
 	return out
 }
 
+const (
+	maxAlvaRate     = 1e7
+	maxAlvaBudget   = 1e9
+	maxAlvaQty      = 1_000_000
+	maxAlvaGoldCost = 1_000_000_000
+)
+
+func isFinite(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
+func safeGoldCost(units float64, feePerUnit int) int {
+	if !isFinite(units) || units <= 0 || feePerUnit <= 0 {
+		return 0
+	}
+	raw := math.Round(units) * float64(feePerUnit)
+	if !isFinite(raw) || raw >= float64(maxAlvaGoldCost) {
+		return maxAlvaGoldCost
+	}
+	return int(raw)
+}
+
 // CalculateFlip computes optimal Alva posting ratios, gold fees, net profit, ROI %,
 // and profit per 1,000 gold for a custom or pre-filled flip setup.
 func CalculateFlip(req CalcRequest) CalcResponse {
+	if !isFinite(req.BuyRate) || !isFinite(req.SellRate) ||
+		!isFinite(req.ReturnRate) || !isFinite(req.Budget) ||
+		!isFinite(req.DivineToExalt) || !isFinite(req.ChaosToExalt) {
+		return CalcResponse{OK: false, Error: "輸入數值不可為 NaN 或無窮大"}
+	}
+	if req.BuyRate <= 0 || req.SellRate <= 0 || req.BuyRate > maxAlvaRate || req.SellRate > maxAlvaRate {
+		return CalcResponse{OK: false, Error: "買入與賣出匯率必須大於 0 且不超過 10,000,000"}
+	}
+	if req.Budget < 0 || req.Budget > maxAlvaBudget {
+		return CalcResponse{OK: false, Error: "預算必須介於 0 與 1,000,000,000 之間"}
+	}
+	if req.ReturnRate < 0 || req.ReturnRate > maxAlvaRate {
+		return CalcResponse{OK: false, Error: "回程匯率超出合理範圍"}
+	}
+
 	buyCur := normalizeRefCurrency(req.BuyCurrency, "exalted")
 	sellCur := normalizeRefCurrency(req.SellCurrency, "chaos")
 	maxDenom := req.MaxDenom
@@ -188,11 +225,11 @@ func CalculateFlip(req CalcRequest) CalcResponse {
 	}
 
 	d2e := req.DivineToExalt
-	if d2e <= 0 {
+	if d2e <= 0 || d2e > maxAlvaRate {
 		d2e = 370.0
 	}
 	c2e := req.ChaosToExalt
-	if c2e <= 0 {
+	if c2e <= 0 || c2e > maxAlvaRate {
 		c2e = 16.0
 	}
 
@@ -209,16 +246,23 @@ func CalculateFlip(req CalcRequest) CalcResponse {
 
 	retRate := req.ReturnRate
 	if retRate <= 0 {
-		// Default cross rate: how many buyCurrency per 1 sellCurrency.
 		retRate = toExalted(sellCur, 1.0) / toExalted(buyCur, 1.0)
 	}
 
 	qty := req.Quantity
 	if qty <= 0 && req.Budget > 0 && req.BuyRate > 0 {
-		qty = int(math.Floor(req.Budget / req.BuyRate))
+		rawQty := math.Floor(req.Budget / req.BuyRate)
+		if !isFinite(rawQty) || rawQty >= float64(maxAlvaQty) {
+			qty = maxAlvaQty
+		} else {
+			qty = int(rawQty)
+		}
 	}
 	if qty < 1 {
 		qty = 1
+	}
+	if qty > maxAlvaQty {
+		qty = maxAlvaQty
 	}
 
 	buyTotal := float64(qty) * req.BuyRate
@@ -239,11 +283,15 @@ func CalculateFlip(req CalcRequest) CalcResponse {
 
 	sellFeeUnit, _ := GoldFeePerUnit(sellCur)
 	buyFeeUnit, _ := GoldFeePerUnit(buyCur)
-	goldSell := int(math.Round(sellProceeds)) * sellFeeUnit
-	goldReturn := int(math.Round(returnProceeds)) * buyFeeUnit
+	goldSell := safeGoldCost(sellProceeds, sellFeeUnit)
+	goldReturn := safeGoldCost(returnProceeds, buyFeeUnit)
 	goldTotal := goldSell
 	if req.IncludeReturn {
-		goldTotal += goldReturn
+		if goldTotal > maxAlvaGoldCost-goldReturn {
+			goldTotal = maxAlvaGoldCost
+		} else {
+			goldTotal += goldReturn
+		}
 	}
 
 	profitPer1kStop := 0.0
@@ -311,6 +359,21 @@ func gcdInt(a, b int) int {
 	return a
 }
 
-func round2(v float64) float64 { return math.Round(v*100) / 100 }
-func round3(v float64) float64 { return math.Round(v*1000) / 1000 }
-func round4(v float64) float64 { return math.Round(v*10000) / 10000 }
+func round2(v float64) float64 {
+	if !isFinite(v) {
+		return 0
+	}
+	return math.Round(v*100) / 100
+}
+func round3(v float64) float64 {
+	if !isFinite(v) {
+		return 0
+	}
+	return math.Round(v*1000) / 1000
+}
+func round4(v float64) float64 {
+	if !isFinite(v) {
+		return 0
+	}
+	return math.Round(v*10000) / 10000
+}

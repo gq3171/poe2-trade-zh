@@ -286,33 +286,66 @@ func (s *Service) Kline(ctx context.Context, league, itemQuery, quote, tf string
 	}
 	s.mu.Unlock()
 
-	// Ensure metadata & latest epoch are available.
-	metaItem, latestEpoch := s.resolveItemAndEpoch(ctx, league, itemQuery)
+	val, err := s.klineSF.Do(ctx, cacheKey, func() (any, error) {
+		// Re-check cache in case a concurrent caller just populated it.
+		s.mu.Lock()
+		if ce, ok := s.klineCache[cacheKey]; ok && ce.resp != nil && time.Since(ce.fetchedAt) < KlineCacheTTL {
+			s.mu.Unlock()
+			return ce.resp, nil
+		}
+		s.mu.Unlock()
 
-	var (
-		resp *KlineResponse
-		err  error
-	)
-	if tf == "1d" {
-		resp, err = s.fetchDailyKline(ctx, league, metaItem, quote)
-		// Fallback to 1h GGG candles if daily details unavailable.
-		if err != nil || resp == nil || len(resp.Candles) == 0 {
+		metaItem, latestEpoch := s.resolveItemAndEpoch(ctx, league, itemQuery)
+
+		var (
+			resp *KlineResponse
+			err  error
+		)
+		if tf == "1d" {
+			resp, err = s.fetchDailyKline(ctx, league, metaItem, quote)
+			if err != nil || resp == nil || len(resp.Candles) == 0 {
+				resp, err = s.fetchHourlyKline(ctx, league, metaItem, quote, latestEpoch)
+			}
+		} else {
 			resp, err = s.fetchHourlyKline(ctx, league, metaItem, quote, latestEpoch)
 		}
-	} else {
-		resp, err = s.fetchHourlyKline(ctx, league, metaItem, quote, latestEpoch)
-	}
+		if err != nil {
+			return nil, err
+		}
+
+		s.mu.Lock()
+		if s.klineCache == nil {
+			s.klineCache = map[string]klineCacheEntry{}
+		}
+		now := time.Now()
+		// Evict expired entries first, then oldest if still above maxKlineCacheSize.
+		for k, v := range s.klineCache {
+			if now.Sub(v.fetchedAt) >= KlineCacheTTL {
+				delete(s.klineCache, k)
+			}
+		}
+		for len(s.klineCache) >= maxKlineCacheSize {
+			var oldestKey string
+			var oldestAt time.Time
+			for k, v := range s.klineCache {
+				if oldestKey == "" || v.fetchedAt.Before(oldestAt) {
+					oldestKey = k
+					oldestAt = v.fetchedAt
+				}
+			}
+			if oldestKey == "" {
+				break
+			}
+			delete(s.klineCache, oldestKey)
+		}
+		s.klineCache[cacheKey] = klineCacheEntry{fetchedAt: now, resp: resp}
+		s.mu.Unlock()
+		return resp, nil
+	})
 	if err != nil {
 		return nil, err
 	}
-
-	s.mu.Lock()
-	if s.klineCache == nil {
-		s.klineCache = map[string]klineCacheEntry{}
-	}
-	s.klineCache[cacheKey] = klineCacheEntry{fetchedAt: time.Now(), resp: resp}
-	s.mu.Unlock()
-
+	resp := val.(*KlineResponse)
 	cp := *resp
 	return &cp, nil
 }

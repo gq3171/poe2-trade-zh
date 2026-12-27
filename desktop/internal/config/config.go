@@ -2,10 +2,12 @@ package config
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
@@ -124,6 +126,9 @@ func loadLocked() Config {
 	}
 	var c Config
 	if json.Unmarshal(b, &c) != nil {
+		p := Path()
+		backup := strings.TrimSuffix(p, ".json") + fmt.Sprintf(".corrupt-%d.json", time.Now().Unix())
+		_ = os.Rename(p, backup)
 		return def
 	}
 	if c.AIProvider == "" && c.AIBaseURL == "" && c.AIModel == "" {
@@ -150,7 +155,12 @@ func saveLocked(c Config) error {
 		return err
 	}
 	b = append(b, '\n')
-	return os.WriteFile(Path(), b, 0o600)
+	p := Path()
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, p)
 }
 
 // Load returns the persisted hotkey name (legacy helper).

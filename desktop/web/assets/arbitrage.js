@@ -360,6 +360,20 @@
   let activeKlineChart = null;
   let klineResizeObs = null;
 
+  function destroyKlineChart() {
+    if (activeKlineChart) {
+      try {
+        if (typeof activeKlineChart.destroy === 'function') activeKlineChart.destroy();
+      } catch (_) {}
+      activeKlineChart = null;
+    }
+    window.__POE2_KLINE_CHART__ = null;
+    if (klineResizeObs) {
+      klineResizeObs.disconnect();
+      klineResizeObs = null;
+    }
+  }
+
   async function openKline({ itemId, itemNameTw, quote, tf, sourceRoute }) {
     const k = arbState.kline;
     k.open = true;
@@ -398,11 +412,7 @@
 
   function closeKline() {
     arbState.kline.open = false;
-    activeKlineChart = null;
-    if (klineResizeObs) {
-      klineResizeObs.disconnect();
-      klineResizeObs = null;
-    }
+    destroyKlineChart();
     renderArbitrage();
   }
 
@@ -537,6 +547,7 @@
 
     if (!k.loading && !k.error && d && typeof window.PoE2KlineChart === 'function') {
       requestAnimationFrame(() => {
+        destroyKlineChart();
         const cv = document.getElementById('kline-canvas');
         const hd = document.getElementById('kline-hud');
         if (!cv) return;
@@ -1231,6 +1242,7 @@
   function renderArbitrage() {
     const container = document.getElementById('arbitrage-body');
     if (!container || arbState.mode !== 'arbitrage') return;
+    destroyKlineChart();
     container.innerHTML = '';
     container.appendChild(renderHeader());
     container.appendChild(renderSubtabs());

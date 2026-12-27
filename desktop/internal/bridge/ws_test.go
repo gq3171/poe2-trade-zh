@@ -46,6 +46,10 @@ func TestExtensionTradeFetchRoundTrip(t *testing.T) {
 	}
 	defer conn.Close()
 
+	if err := conn.WriteJSON(wsHello{Type: "hello", Client: ExpectedClientID, Version: "1.3.0"}); err != nil {
+		t.Fatalf("hello failed: %v", err)
+	}
+
 	select {
 	case st := <-statusCh:
 		if !st {

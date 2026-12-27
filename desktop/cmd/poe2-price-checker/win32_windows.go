@@ -75,6 +75,8 @@ var (
 	procGetModuleHandleW           = modKernel32.NewProc("GetModuleHandleW")
 	procGlobalLock                 = modKernel32.NewProc("GlobalLock")
 	procGlobalUnlock               = modKernel32.NewProc("GlobalUnlock")
+	procGlobalSize                 = modKernel32.NewProc("GlobalSize")
+	procRtlMoveMemory              = modKernel32.NewProc("RtlMoveMemory")
 	procCreateMutexW               = modKernel32.NewProc("CreateMutexW")
 	procOpenProcess                = modKernel32.NewProc("OpenProcess")
 	procQueryFullProcessImageNameW = modKernel32.NewProc("QueryFullProcessImageNameW")
@@ -528,13 +530,24 @@ func readClipboardText() string {
 	if hData == 0 {
 		return ""
 	}
+	size, _, _ := procGlobalSize.Call(hData)
+	if size < 2 {
+		return ""
+	}
+	const maxClipboardBytes = 1 << 20 // 1 MiB safety cap
+	if size > maxClipboardBytes {
+		size = maxClipboardBytes
+	}
 	ptr, _, _ := procGlobalLock.Call(hData)
 	if ptr == 0 {
 		return ""
 	}
 	defer procGlobalUnlock.Call(hData)
 
-	return windows.UTF16PtrToString((*uint16)(unsafe.Pointer(ptr)))
+	n := int(size / 2)
+	buf := make([]uint16, n)
+	procRtlMoveMemory.Call(uintptr(unsafe.Pointer(&buf[0])), ptr, uintptr(n*2))
+	return windows.UTF16ToString(buf)
 }
 
 func computeOverlayPositionNearCursor(w, h int32) (int32, int32) {

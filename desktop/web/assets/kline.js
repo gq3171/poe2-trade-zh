@@ -123,8 +123,8 @@
 
     _bindEvents() {
       const c = this.canvas;
-      c.addEventListener('mousemove', (e) => {
-        if (!this.candles.length) return;
+      this._onMouseMove = (e) => {
+        if (this._destroyed || !this.candles.length) return;
         const rect = c.getBoundingClientRect();
         const x = e.clientX - rect.left;
         const y = e.clientY - rect.top;
@@ -148,40 +148,71 @@
         if (this.onHover && idx >= 0 && idx < this.candles.length) {
           this.onHover(this.candles[idx], idx > 0 ? this.candles[idx - 1] : null, idx);
         }
-      });
+      };
 
-      c.addEventListener('mouseleave', () => {
+      this._onMouseLeave = () => {
+        if (this._destroyed) return;
         this.dragging = false;
         this.hoverIdx = -1;
         this.hoverY = null;
         this.draw();
         if (this.onHover) this.onHover(null, null, -1);
-      });
+      };
 
-      c.addEventListener('mousedown', (e) => {
-        if (e.button !== 0 || this.candles.length <= 2) return;
+      this._onMouseDown = (e) => {
+        if (this._destroyed || e.button !== 0 || this.candles.length <= 2) return;
         const rect = c.getBoundingClientRect();
         this.dragging = true;
         this.dragStartX = e.clientX - rect.left;
         this.dragStartViewStart = this.viewStart;
-      });
+      };
 
-      window.addEventListener('mouseup', () => {
+      this._onWindowMouseUp = () => {
         this.dragging = false;
-      });
+      };
 
-      c.addEventListener('wheel', (e) => {
-        if (this.candles.length <= 6) return;
+      this._onWheel = (e) => {
+        if (this._destroyed || this.candles.length <= 6) return;
         e.preventDefault();
         const visCount = this.viewEnd - this.viewStart;
         const delta = e.deltaY > 0 ? 3 : -3;
-        const newCount = Math.max(8, Math.min(this.candles.length, visCount + delta));
+        const minBars = Math.min(8, this.candles.length);
+        const newCount = Math.max(minBars, Math.min(this.candles.length, visCount + delta));
         if (newCount === visCount) return;
         // Anchor zoom to right edge (latest candle)
         this.viewEnd = Math.min(this.candles.length, this.viewEnd);
         this.viewStart = Math.max(0, this.viewEnd - newCount);
         this.draw();
-      }, { passive: false });
+      };
+
+      c.addEventListener('mousemove', this._onMouseMove);
+      c.addEventListener('mouseleave', this._onMouseLeave);
+      c.addEventListener('mousedown', this._onMouseDown);
+      window.addEventListener('mouseup', this._onWindowMouseUp);
+      c.addEventListener('wheel', this._onWheel, { passive: false });
+    }
+
+    destroy() {
+      if (this._destroyed) return;
+      this._destroyed = true;
+      if (this._onWindowMouseUp) {
+        window.removeEventListener('mouseup', this._onWindowMouseUp);
+        this._onWindowMouseUp = null;
+      }
+      if (this.canvas) {
+        if (this._onMouseMove) this.canvas.removeEventListener('mousemove', this._onMouseMove);
+        if (this._onMouseLeave) this.canvas.removeEventListener('mouseleave', this._onMouseLeave);
+        if (this._onMouseDown) this.canvas.removeEventListener('mousedown', this._onMouseDown);
+        if (this._onWheel) this.canvas.removeEventListener('wheel', this._onWheel);
+      }
+      this._onMouseMove = null;
+      this._onMouseLeave = null;
+      this._onMouseDown = null;
+      this._onWheel = null;
+      this.onHover = null;
+      this.candles = [];
+      this.ctx = null;
+      this.canvas = null;
     }
 
     _xToIndex(x, width) {

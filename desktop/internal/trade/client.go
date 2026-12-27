@@ -14,6 +14,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"poe2-price-checker/internal/meta"
 )
 
 const (
@@ -52,6 +54,10 @@ func IsBackground(ctx context.Context) bool {
 // (sharing Chromium's TLS fingerprint, User-Agent, and HttpOnly cf_clearance/POESESSID cookies).
 type BridgeFunc func(ctx context.Context, method, pathWithQuery string, body []byte) (status int, contentType string, respBody []byte, err error)
 
+// BridgeWithHeadersFunc is like BridgeFunc but also forwards rate-limit headers
+// (Retry-After, X-Rate-Limit-Ip, X-Rate-Limit-Ip-State) from the browser/WebView2 session.
+type BridgeWithHeadersFunc func(ctx context.Context, method, pathWithQuery string, body []byte) (status int, contentType string, respBody []byte, headers http.Header, err error)
+
 // Response represents a normalized trade2 API response.
 type Response struct {
 	Status             int
@@ -77,8 +83,10 @@ type Client struct {
 
 	mu               sync.Mutex
 	extBridge        BridgeFunc
+	extBridgeHdr     BridgeWithHeadersFunc
 	extConnected     func() bool
 	bridge           BridgeFunc
+	bridgeHdr        BridgeWithHeadersFunc
 	blockedUntil     time.Time
 	lastForegroundAt time.Time
 	foregroundActive atomic.Int32
@@ -93,7 +101,8 @@ func NewClient() *Client {
 		BaseURL:   DefaultBaseURL,
 		UserAgent: DefaultUserAgent,
 		HTTPClient: &http.Client{
-			Timeout: 15 * time.Second,
+			Timeout:   15 * time.Second,
+			Transport: meta.NewSystemProxyTransport(8 * time.Second),
 		},
 		MinForegroundSpacing:  DefaultFgSpacing,
 		MinBackgroundSpacing:  DefaultBgSpacing,
@@ -151,6 +160,38 @@ func (c *Client) SetBridge(fn BridgeFunc) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.bridge = fn
+	c.bridgeHdr = nil
+}
+
+// SetBridgeWithHeaders attaches a WebView2 bridge that forwards rate-limit headers.
+func (c *Client) SetBridgeWithHeaders(fn BridgeWithHeadersFunc) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.bridgeHdr = fn
+	if fn == nil {
+		c.bridge = nil
+		return
+	}
+	c.bridge = func(ctx context.Context, method, pathWithQuery string, body []byte) (int, string, []byte, error) {
+		st, ct, b, _, err := fn(ctx, method, pathWithQuery, body)
+		return st, ct, b, err
+	}
+}
+
+// SetExtensionBridgeWithHeaders attaches a browser extension bridge that forwards rate-limit headers.
+func (c *Client) SetExtensionBridgeWithHeaders(fn BridgeWithHeadersFunc, connected func() bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.extBridgeHdr = fn
+	c.extConnected = connected
+	if fn == nil {
+		c.extBridge = nil
+		return
+	}
+	c.extBridge = func(ctx context.Context, method, pathWithQuery string, body []byte) (int, string, []byte, error) {
+		st, ct, b, _, err := fn(ctx, method, pathWithQuery, body)
+		return st, ct, b, err
+	}
 }
 
 // HasBridge reports whether a verified WebView2 bridge is currently active.
@@ -316,41 +357,57 @@ func (c *Client) paceSearch(ctx context.Context, bg bool) error {
 func (c *Client) doOnce(ctx context.Context, method, pathWithQuery string, body []byte) (*Response, time.Duration, error) {
 	c.mu.Lock()
 	extBridge := c.extBridge
+	extBridgeHdr := c.extBridgeHdr
 	extConn := c.extConnected
 	bridge := c.bridge
+	bridgeHdr := c.bridgeHdr
 	c.mu.Unlock()
 
 	// Priority 1: Browser Extension WebSocket Bridge (zero-login, shares Edge/Chrome session)
-	if extBridge != nil && (extConn == nil || extConn()) {
-		status, ct, respBody, err := extBridge(ctx, method, pathWithQuery, body)
+	if (extBridgeHdr != nil || extBridge != nil) && (extConn == nil || extConn()) {
+		var (
+			status   int
+			ct       string
+			respBody []byte
+			hdr      http.Header
+			err      error
+		)
+		if extBridgeHdr != nil {
+			status, ct, respBody, hdr, err = extBridgeHdr(ctx, method, pathWithQuery, body)
+		} else {
+			status, ct, respBody, err = extBridge(ctx, method, pathWithQuery, body)
+		}
 		if err == nil && status > 0 {
 			c.setVia("bridge")
-			var retryWait time.Duration
-			if status == http.StatusTooManyRequests {
-				retryWait = parse429BodyWait(respBody)
-				if retryWait <= 0 {
-					retryWait = 2 * time.Second
-				}
-				c.setBlockedUntil(time.Now().Add(retryWait))
+			if hdr == nil {
+				hdr = http.Header{}
 			}
-			return c.normalizeResponse(status, ct, respBody, ""), retryWait, nil
+			retryWait := c.updateRateLimit(status, hdr, respBody)
+			return c.normalizeResponse(status, ct, respBody, hdr.Get("cf-mitigated")), retryWait, nil
 		}
 	}
 
 	// Priority 2: Built-in WebView2 Auth Window Bridge
-	if bridge != nil {
-		status, ct, respBody, err := bridge(ctx, method, pathWithQuery, body)
+	if bridgeHdr != nil || bridge != nil {
+		var (
+			status   int
+			ct       string
+			respBody []byte
+			hdr      http.Header
+			err      error
+		)
+		if bridgeHdr != nil {
+			status, ct, respBody, hdr, err = bridgeHdr(ctx, method, pathWithQuery, body)
+		} else {
+			status, ct, respBody, err = bridge(ctx, method, pathWithQuery, body)
+		}
 		if err == nil && status > 0 {
 			c.setVia("webview")
-			var retryWait time.Duration
-			if status == http.StatusTooManyRequests {
-				retryWait = parse429BodyWait(respBody)
-				if retryWait <= 0 {
-					retryWait = 2 * time.Second
-				}
-				c.setBlockedUntil(time.Now().Add(retryWait))
+			if hdr == nil {
+				hdr = http.Header{}
 			}
-			return c.normalizeResponse(status, ct, respBody, ""), retryWait, nil
+			retryWait := c.updateRateLimit(status, hdr, respBody)
+			return c.normalizeResponse(status, ct, respBody, hdr.Get("cf-mitigated")), retryWait, nil
 		}
 	}
 

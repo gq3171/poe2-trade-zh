@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -127,27 +126,16 @@ type Researcher struct {
 	resultCache map[string]resultCacheEntry
 }
 
-// NewResearcher creates a Researcher with automatic Windows/env proxy detection.
+// NewResearcher creates a Researcher with dynamic Windows/env proxy detection.
 func NewResearcher() *Researcher {
-	proxyURL := DetectSystemProxy()
+	proxyURL := CachedSystemProxy()
 	directTransport := &http.Transport{
 		Proxy:               nil,
 		MaxIdleConns:        16,
 		IdleConnTimeout:     60 * time.Second,
 		TLSHandshakeTimeout: 4 * time.Second,
 	}
-	var proxyFunc func(*http.Request) (*url.URL, error)
-	if proxyURL != nil {
-		proxyFunc = http.ProxyURL(proxyURL)
-	} else {
-		proxyFunc = http.ProxyFromEnvironment
-	}
-	proxyTransport := &http.Transport{
-		Proxy:               proxyFunc,
-		MaxIdleConns:        16,
-		IdleConnTimeout:     60 * time.Second,
-		TLSHandshakeTimeout: 4 * time.Second,
-	}
+	proxyTransport := NewSystemProxyTransport(4 * time.Second)
 
 	return &Researcher{
 		DirectClient:       &http.Client{Transport: directTransport, Timeout: 6 * time.Second},

@@ -159,6 +159,7 @@ type CalcRequest struct {
 // CalcResponse is the output of POST /api/arbitrage/calc.
 type CalcResponse struct {
 	OK                  bool        `json:"ok"`
+	Error               string      `json:"error,omitempty"`
 	ItemNameTW          string      `json:"itemNameTw"`
 	BuyCurrency         string      `json:"buyCurrency"`
 	BuyCurrencyTW       string      `json:"buyCurrencyTw"`

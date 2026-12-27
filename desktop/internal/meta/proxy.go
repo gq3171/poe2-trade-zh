@@ -4,6 +4,18 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
+	"time"
+)
+
+const proxyCacheTTL = 30 * time.Second
+
+var (
+	proxyCacheMu        sync.Mutex
+	proxyCacheAt        time.Time
+	proxyCacheVal       *url.URL
+	proxyCachePopulated bool
+	platformProxyFn     = detectPlatformProxy
 )
 
 // DetectSystemProxy returns an explicit proxy URL from environment variables
@@ -15,7 +27,74 @@ func DetectSystemProxy() *url.URL {
 			return u
 		}
 	}
-	return detectPlatformProxy()
+	return platformProxyFn()
+}
+
+// CachedSystemProxy returns the current system proxy URL, refreshing from the
+// OS/environment at most once every 30 seconds so enabling Clash/v2rayN after
+// startup takes effect automatically without restarting the desktop app.
+func CachedSystemProxy() *url.URL {
+	proxyCacheMu.Lock()
+	defer proxyCacheMu.Unlock()
+	if proxyCachePopulated && time.Since(proxyCacheAt) < proxyCacheTTL {
+		return cloneProxyURL(proxyCacheVal)
+	}
+	u := DetectSystemProxy()
+	proxyCacheVal = cloneProxyURL(u)
+	proxyCacheAt = time.Now()
+	proxyCachePopulated = true
+	return cloneProxyURL(u)
+}
+
+// ResetProxyCacheForTest clears the cached system proxy (for unit tests).
+func ResetProxyCacheForTest() {
+	proxyCacheMu.Lock()
+	proxyCachePopulated = false
+	proxyCacheVal = nil
+	proxyCacheAt = time.Time{}
+	proxyCacheMu.Unlock()
+}
+
+// DynamicSystemProxyFunc returns an http.Transport.Proxy function that honors
+// HTTP_PROXY/HTTPS_PROXY/NO_PROXY first and falls back to the cached Windows
+// Internet Settings system proxy, while always bypassing loopback targets
+// (127.0.0.1 / localhost / ::1) so local services like Ollama and tests stay direct.
+func DynamicSystemProxyFunc() func(*http.Request) (*url.URL, error) {
+	return func(req *http.Request) (*url.URL, error) {
+		if req != nil && req.URL != nil && isLoopbackProxyHost(req.URL.Hostname()) {
+			return nil, nil
+		}
+		if u, err := http.ProxyFromEnvironment(req); err == nil && u != nil {
+			return u, nil
+		}
+		return CachedSystemProxy(), nil
+	}
+}
+
+// NewSystemProxyTransport builds an http.Transport wired to DynamicSystemProxyFunc.
+func NewSystemProxyTransport(tlsHandshakeTimeout time.Duration) *http.Transport {
+	if tlsHandshakeTimeout <= 0 {
+		tlsHandshakeTimeout = 8 * time.Second
+	}
+	return &http.Transport{
+		Proxy:               DynamicSystemProxyFunc(),
+		MaxIdleConns:        16,
+		IdleConnTimeout:     60 * time.Second,
+		TLSHandshakeTimeout: tlsHandshakeTimeout,
+	}
+}
+
+func isLoopbackProxyHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	return h == "localhost" || h == "127.0.0.1" || h == "::1"
+}
+
+func cloneProxyURL(u *url.URL) *url.URL {
+	if u == nil {
+		return nil
+	}
+	cp := *u
+	return &cp
 }
 
 // ParseWindowsProxyServer parses a Windows Internet Settings ProxyServer value.

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -46,11 +47,14 @@ const (
 )
 
 type bridgeResult struct {
-	ID          string `json:"id"`
-	Status      int    `json:"status"`
-	ContentType string `json:"contentType"`
-	Body        string `json:"body"`
-	Err         string `json:"err"`
+	ID             string `json:"id"`
+	Status         int    `json:"status"`
+	ContentType    string `json:"contentType"`
+	Body           string `json:"body"`
+	Err            string `json:"err"`
+	RetryAfter     string `json:"retryAfter,omitempty"`
+	RateLimit      string `json:"rateLimit,omitempty"`
+	RateLimitState string `json:"rateLimitState,omitempty"`
 }
 
 type desktopApp struct {
@@ -144,7 +148,7 @@ func runDesktopApp() {
 		debugLog("extension bridge disabled (port busy): %v", bErr)
 	} else {
 		defer extBridge.Close()
-		client.SetExtensionBridge(extBridge.Fetch, extBridge.Connected)
+		client.SetExtensionBridgeWithHeaders(extBridge.FetchWithHeaders, extBridge.Connected)
 		debugLog("extension bridge listening on %s", extBridge.Addr())
 	}
 
@@ -712,6 +716,9 @@ const verifyBridgeInitScript = `
         status: resp.status,
         contentType: resp.headers.get('content-type') || 'application/json',
         body: text,
+        retryAfter: resp.headers.get('retry-after') || '',
+        rateLimit: resp.headers.get('x-rate-limit-ip') || '',
+        rateLimitState: resp.headers.get('x-rate-limit-ip-state') || '',
       }));
     } catch (e) {
       window.chrome.webview.postMessage(JSON.stringify({
@@ -838,11 +845,10 @@ func (a *desktopApp) notifyVerifyResult(ok bool, msg string) {
 }
 
 func (a *desktopApp) activateVerifyBridge() {
-	if a.verifyReady {
-		return
+	if !a.verifyReady {
+		a.verifyReady = true
+		a.client.SetBridgeWithHeaders(a.executeViaVerifyWebViewWithHeaders)
 	}
-	a.verifyReady = true
-	a.client.SetBridge(a.executeViaVerifyWebView)
 	if a.overlayWV != nil {
 		a.overlayWV.Eval("window.__poe2DesktopVerifyReady && window.__poe2DesktopVerifyReady(true);")
 	}
@@ -850,12 +856,15 @@ func (a *desktopApp) activateVerifyBridge() {
 
 func (a *desktopApp) handleVerifyMessage(raw string) {
 	var payload struct {
-		Type        string `json:"type"`
-		ID          string `json:"id"`
-		Status      int    `json:"status"`
-		ContentType string `json:"contentType"`
-		Body        string `json:"body"`
-		Err         string `json:"err"`
+		Type           string `json:"type"`
+		ID             string `json:"id"`
+		Status         int    `json:"status"`
+		ContentType    string `json:"contentType"`
+		Body           string `json:"body"`
+		Err            string `json:"err"`
+		RetryAfter     string `json:"retryAfter"`
+		RateLimit      string `json:"rateLimit"`
+		RateLimitState string `json:"rateLimitState"`
 	}
 	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
 		return
@@ -871,18 +880,21 @@ func (a *desktopApp) handleVerifyMessage(raw string) {
 	a.bridgeMu.Unlock()
 	if ok {
 		ch <- bridgeResult{
-			ID:          payload.ID,
-			Status:      payload.Status,
-			ContentType: payload.ContentType,
-			Body:        payload.Body,
-			Err:         payload.Err,
+			ID:             payload.ID,
+			Status:         payload.Status,
+			ContentType:    payload.ContentType,
+			Body:           payload.Body,
+			Err:            payload.Err,
+			RetryAfter:     payload.RetryAfter,
+			RateLimit:      payload.RateLimit,
+			RateLimitState: payload.RateLimitState,
 		}
 	}
 }
 
-func (a *desktopApp) executeViaVerifyWebView(ctx context.Context, method, pathWithQuery string, body []byte) (int, string, []byte, error) {
+func (a *desktopApp) executeViaVerifyWebViewWithHeaders(ctx context.Context, method, pathWithQuery string, body []byte) (int, string, []byte, http.Header, error) {
 	if a.verifyWV == nil {
-		return 0, "", nil, errors.New("verify webview unavailable")
+		return 0, "", nil, nil, errors.New("verify webview unavailable")
 	}
 	reqID := fmt.Sprintf("r%d", a.bridgeSeq.Add(1))
 	ch := make(chan bridgeResult, 1)
@@ -912,13 +924,23 @@ func (a *desktopApp) executeViaVerifyWebView(ctx context.Context, method, pathWi
 	select {
 	case res := <-ch:
 		if res.Err != "" {
-			return 0, "", nil, errors.New(res.Err)
+			return 0, "", nil, nil, errors.New(res.Err)
 		}
-		return res.Status, res.ContentType, []byte(res.Body), nil
+		hdr := http.Header{}
+		if res.RetryAfter != "" {
+			hdr.Set("Retry-After", res.RetryAfter)
+		}
+		if res.RateLimit != "" {
+			hdr.Set("X-Rate-Limit-Ip", res.RateLimit)
+		}
+		if res.RateLimitState != "" {
+			hdr.Set("X-Rate-Limit-Ip-State", res.RateLimitState)
+		}
+		return res.Status, res.ContentType, []byte(res.Body), hdr, nil
 	case <-time.After(14 * time.Second):
-		return 0, "", nil, errors.New("verify webview fetch timeout")
+		return 0, "", nil, nil, errors.New("verify webview fetch timeout")
 	case <-ctx.Done():
-		return 0, "", nil, ctx.Err()
+		return 0, "", nil, nil, ctx.Err()
 	}
 }
 
@@ -933,9 +955,13 @@ func (a *desktopApp) addTrayIcon() {
 	nid.UCallbackMessage = wmAppTray
 	nid.HIcon = a.hIcon
 	nid.DwInfoFlags = niifInfo
-	copyUTF16(nid.SzTip[:], "流亡估價師（遊戲內按 Ctrl+3）")
+	hk := a.hotkeyName
+	if hk == "" {
+		hk = config.DefaultHotkey
+	}
+	copyUTF16(nid.SzTip[:], "流亡估價師（遊戲內按 "+hk+"）")
 	copyUTF16(nid.SzInfoTitle[:], "流亡估價師已啟動")
-	copyUTF16(nid.SzInfo[:], "已駐留系統托盤。請於《流亡黯道 2》無邊框視窗模式中按 Ctrl+3 查價。")
+	copyUTF16(nid.SzInfo[:], "已駐留系統托盤。請於《流亡黯道 2》無邊框視窗模式中按 "+hk+" 查價。")
 	procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&nid)))
 }
 
@@ -1065,6 +1091,10 @@ func overlayWndProc(hwnd uintptr, uMsg uint32, wParam, lParam uintptr) uintptr {
 				procUnregisterHotKey.Call(a.overlayHwnd, hotkeyCtrlD)
 				a.hotkeyActive = false
 			}
+			if a.escHotkeyActive {
+				procUnregisterHotKey.Call(a.overlayHwnd, hotkeyEsc)
+				a.escHotkeyActive = false
+			}
 			a.removeTrayIcon()
 			if a.verifyHwnd != 0 {
 				procDestroyWindow.Call(a.verifyHwnd)
@@ -1108,6 +1138,9 @@ func verifyWndProc(hwnd uintptr, uMsg uint32, wParam, lParam uintptr) uintptr {
 			_ = a.verifyWV.Hide()
 		}
 		procShowWindow.Call(hwnd, swHide)
+		if a.verifyWV != nil {
+			a.activateVerifyBridge()
+		}
 		return 0
 	}
 	r, _, _ := procDefWindowProcW.Call(hwnd, uintptr(uMsg), wParam, lParam)

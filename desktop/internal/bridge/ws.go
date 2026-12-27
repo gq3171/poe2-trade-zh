@@ -2,11 +2,13 @@ package bridge
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,9 +18,12 @@ import (
 )
 
 const (
-	DefaultAddr    = "127.0.0.1:47821"
-	heartbeatEvery = 20 * time.Second
-	fetchTimeout   = 15 * time.Second
+	DefaultAddr             = "127.0.0.1:47821"
+	OfficialEdgeExtensionID = "pghjledpbgckfelaoachdkekabfmajpi"
+	ExpectedClientID        = "poe2-trade-zh-ext"
+	heartbeatEvery          = 20 * time.Second
+	fetchTimeout            = 15 * time.Second
+	handshakeTimeout        = 3 * time.Second
 )
 
 type wsRequest struct {
@@ -29,25 +34,41 @@ type wsRequest struct {
 	Body   string `json:"body,omitempty"`
 }
 
+type wsHello struct {
+	Type    string `json:"type"`
+	Client  string `json:"client"`
+	Version string `json:"version"`
+	Token   string `json:"token,omitempty"`
+}
+
 type wsResponse struct {
-	ID          string `json:"id"`
-	Type        string `json:"type"`
-	Status      int    `json:"status"`
-	ContentType string `json:"contentType"`
-	Body        string `json:"body"`
-	Error       string `json:"error"`
+	ID             string `json:"id"`
+	Type           string `json:"type"`
+	Status         int    `json:"status"`
+	ContentType    string `json:"contentType"`
+	Body           string `json:"body"`
+	Error          string `json:"error"`
+	RetryAfter     string `json:"retryAfter,omitempty"`
+	RateLimit      string `json:"rateLimit,omitempty"`
+	RateLimitState string `json:"rateLimitState,omitempty"`
 }
 
 // Server accepts a local WebSocket connection from the PoE2 browser extension
-// and forwards /api/trade2/* fetches through the user's authenticated browser session.
+// and forwards read-only /api/trade2/* fetches through the user's authenticated browser session.
 type Server struct {
 	ln   net.Listener
 	srv  *http.Server
 	addr string
 
-	connMu  sync.Mutex
-	writeMu sync.Mutex
-	conn    *websocket.Conn
+	// AllowedExtensionIDs, when non-empty, restricts connections to those IDs plus OfficialEdgeExtensionID.
+	AllowedExtensionIDs []string
+	// RequireToken, when non-empty, requires the extension hello handshake to include this shared token.
+	RequireToken string
+
+	connMu     sync.Mutex
+	writeMu    sync.Mutex
+	conn       *websocket.Conn
+	connOrigin string
 
 	pendingMu sync.Mutex
 	seq       atomic.Uint64
@@ -91,7 +112,7 @@ func (s *Server) Addr() string {
 	return s.addr
 }
 
-// Connected reports whether an extension service worker is currently connected.
+// Connected reports whether an authenticated extension service worker is currently connected.
 func (s *Server) Connected() bool {
 	s.connMu.Lock()
 	defer s.connMu.Unlock()
@@ -103,6 +124,7 @@ func (s *Server) Close() error {
 	s.connMu.Lock()
 	c := s.conn
 	s.conn = nil
+	s.connOrigin = ""
 	s.connMu.Unlock()
 	if c != nil {
 		_ = c.Close()
@@ -113,19 +135,105 @@ func (s *Server) Close() error {
 	return nil
 }
 
-func isAllowedExtensionOrigin(origin string) bool {
+func extractExtensionID(origin string) (string, bool) {
 	o := strings.ToLower(strings.TrimSpace(origin))
-	return strings.HasPrefix(o, "chrome-extension://") || strings.HasPrefix(o, "extension://")
+	var rest string
+	switch {
+	case strings.HasPrefix(o, "chrome-extension://"):
+		rest = strings.TrimPrefix(o, "chrome-extension://")
+	case strings.HasPrefix(o, "extension://"):
+		rest = strings.TrimPrefix(o, "extension://")
+	default:
+		return "", false
+	}
+	if idx := strings.IndexAny(rest, "/:?#"); idx >= 0 {
+		rest = rest[:idx]
+	}
+	if rest == "" || len(rest) > 64 {
+		return "", false
+	}
+	for _, ch := range rest {
+		if !((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_') {
+			return "", false
+		}
+	}
+	return rest, true
+}
+
+func isOfficialEdgeExtension(origin string) bool {
+	id, ok := extractExtensionID(origin)
+	return ok && id == OfficialEdgeExtensionID
+}
+
+func (s *Server) isAllowedOrigin(origin string) bool {
+	id, ok := extractExtensionID(origin)
+	if !ok {
+		return false
+	}
+	if len(s.AllowedExtensionIDs) == 0 {
+		return true
+	}
+	if id == OfficialEdgeExtensionID {
+		return true
+	}
+	for _, allowed := range s.AllowedExtensionIDs {
+		if strings.EqualFold(strings.TrimSpace(allowed), id) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsAllowedTrade2Path validates that a proxied path targets ONLY read-only Trade2 API endpoints
+// (/api/trade2/search/*, /api/trade2/fetch/*, /api/trade2/data/*) and blocks traversal or /whisper.
+func IsAllowedTrade2Path(method, rawPath string) bool {
+	if rawPath == "" || len(rawPath) > 4096 {
+		return false
+	}
+	if !strings.HasPrefix(rawPath, "/api/trade2/") {
+		return false
+	}
+	for _, r := range rawPath {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	low := strings.ToLower(rawPath)
+	if strings.Contains(low, "..") || strings.Contains(low, "%2e") ||
+		strings.Contains(low, "%2f") || strings.Contains(low, "%5c") ||
+		strings.Contains(low, "\\") || strings.Contains(low, "//") ||
+		strings.Contains(low, "@") || strings.Contains(low, "#") {
+		return false
+	}
+	u, err := url.Parse(rawPath)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.Opaque != "" {
+		return false
+	}
+	p := u.Path
+	if strings.Contains(p, "..") || strings.Contains(p, "//") || strings.Contains(p, "\\") {
+		return false
+	}
+	switch method {
+	case http.MethodPost:
+		return strings.HasPrefix(p, "/api/trade2/search/") && len(p) > len("/api/trade2/search/")
+	case http.MethodGet:
+		return (strings.HasPrefix(p, "/api/trade2/search/") && len(p) > len("/api/trade2/search/")) ||
+			(strings.HasPrefix(p, "/api/trade2/fetch/") && len(p) > len("/api/trade2/fetch/")) ||
+			(strings.HasPrefix(p, "/api/trade2/data/") && len(p) > len("/api/trade2/data/"))
+	default:
+		return false
+	}
 }
 
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
-	if !isAllowedExtensionOrigin(r.Header.Get("Origin")) {
+	origin := strings.ToLower(strings.TrimSpace(r.Header.Get("Origin")))
+	if !s.isAllowedOrigin(origin) {
 		http.Error(w, "forbidden origin", http.StatusForbidden)
 		return
 	}
 	upgrader := websocket.Upgrader{
 		CheckOrigin: func(req *http.Request) bool {
-			return isAllowedExtensionOrigin(req.Header.Get("Origin"))
+			return s.isAllowedOrigin(req.Header.Get("Origin"))
 		},
 	}
 	conn, err := upgrader.Upgrade(w, r, nil)
@@ -134,9 +242,42 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	}
 	conn.SetReadLimit(8 << 20)
 
+	// Require an authenticated hello handshake from poe2-trade-zh-ext before promoting this socket.
+	_ = conn.SetReadDeadline(time.Now().Add(handshakeTimeout))
+	_, firstMsg, err := conn.ReadMessage()
+	if err != nil {
+		_ = conn.Close()
+		return
+	}
+	var hello wsHello
+	if err := json.Unmarshal(firstMsg, &hello); err != nil ||
+		hello.Type != "hello" ||
+		hello.Client != ExpectedClientID {
+		_ = conn.Close()
+		return
+	}
+	if s.RequireToken != "" && subtle.ConstantTimeCompare([]byte(hello.Token), []byte(s.RequireToken)) != 1 {
+		_ = conn.Close()
+		return
+	}
+	_ = conn.SetReadDeadline(time.Time{})
+
+	// Prevent an unrelated extension from hijacking an already active authenticated bridge session.
 	s.connMu.Lock()
 	old := s.conn
+	oldOrigin := s.connOrigin
+	if old != nil && oldOrigin != origin && !isOfficialEdgeExtension(origin) {
+		s.connMu.Unlock()
+		_ = conn.Close()
+		return
+	}
+	if old != nil && isOfficialEdgeExtension(oldOrigin) && oldOrigin != origin {
+		s.connMu.Unlock()
+		_ = conn.Close()
+		return
+	}
 	s.conn = conn
+	s.connOrigin = origin
 	s.connMu.Unlock()
 	if old != nil {
 		_ = old.Close()
@@ -155,6 +296,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		changed := false
 		if s.conn == conn {
 			s.conn = nil
+			s.connOrigin = ""
 			changed = true
 		}
 		s.connMu.Unlock()
@@ -222,16 +364,22 @@ func (s *Server) failAllPending(reason string) {
 	}
 }
 
-// Fetch forwards a /api/trade2/* request to the connected browser extension.
+// Fetch forwards a read-only /api/trade2/* request to the connected browser extension.
 func (s *Server) Fetch(ctx context.Context, method, pathWithQuery string, body []byte) (int, string, []byte, error) {
-	if !strings.HasPrefix(pathWithQuery, "/api/trade2/") {
-		return 0, "", nil, errors.New("invalid trade2 path")
+	st, ct, respBody, _, err := s.FetchWithHeaders(ctx, method, pathWithQuery, body)
+	return st, ct, respBody, err
+}
+
+// FetchWithHeaders forwards a read-only /api/trade2/* request and returns rate-limit headers.
+func (s *Server) FetchWithHeaders(ctx context.Context, method, pathWithQuery string, body []byte) (int, string, []byte, http.Header, error) {
+	if !IsAllowedTrade2Path(method, pathWithQuery) {
+		return 0, "", nil, nil, errors.New("invalid trade2 path")
 	}
 	s.connMu.Lock()
 	conn := s.conn
 	s.connMu.Unlock()
 	if conn == nil {
-		return 0, "", nil, errors.New("extension not connected")
+		return 0, "", nil, nil, errors.New("extension not connected")
 	}
 
 	id := fmt.Sprintf("ext_%d", s.seq.Add(1))
@@ -260,7 +408,7 @@ func (s *Server) Fetch(ctx context.Context, method, pathWithQuery string, body [
 	err := conn.WriteJSON(req)
 	s.writeMu.Unlock()
 	if err != nil {
-		return 0, "", nil, err
+		return 0, "", nil, nil, err
 	}
 
 	timer := time.NewTimer(fetchTimeout)
@@ -269,15 +417,25 @@ func (s *Server) Fetch(ctx context.Context, method, pathWithQuery string, body [
 	select {
 	case resp := <-ch:
 		if resp.Error != "" {
-			return 0, "", nil, errors.New(resp.Error)
+			return 0, "", nil, nil, errors.New(resp.Error)
 		}
 		if resp.Status <= 0 {
-			return 0, "", nil, errors.New("empty status from extension")
+			return 0, "", nil, nil, errors.New("empty status from extension")
 		}
-		return resp.Status, resp.ContentType, []byte(resp.Body), nil
+		hdr := http.Header{}
+		if resp.RetryAfter != "" {
+			hdr.Set("Retry-After", resp.RetryAfter)
+		}
+		if resp.RateLimit != "" {
+			hdr.Set("X-Rate-Limit-Ip", resp.RateLimit)
+		}
+		if resp.RateLimitState != "" {
+			hdr.Set("X-Rate-Limit-Ip-State", resp.RateLimitState)
+		}
+		return resp.Status, resp.ContentType, []byte(resp.Body), hdr, nil
 	case <-timer.C:
-		return 0, "", nil, errors.New("extension bridge timeout")
+		return 0, "", nil, nil, errors.New("extension bridge timeout")
 	case <-ctx.Done():
-		return 0, "", nil, ctx.Err()
+		return 0, "", nil, nil, ctx.Err()
 	}
 }
