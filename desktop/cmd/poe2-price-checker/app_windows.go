@@ -735,16 +735,91 @@ const verifyBridgeInitScript = `
     }
   };
 
+  const BANNER_ID = 'poe2pc-verify-banner';
+  const PAGE_CHALLENGE_RE = /just a moment|attention required|cf-browser-verification|checking your browser/i;
+  const RESPONSE_CHALLENGE_RE = /just a moment|attention required|cf-browser-verification|cloudflare/i;
+
+  function pageLooksChallenged() {
+    const html = String(document.title || '') + ' ' + String((document.body && (document.body.innerText || document.body.textContent)) || '').slice(0, 2500);
+    return PAGE_CHALLENGE_RE.test(html);
+  }
+
+  function responseLooksChallenged(status, text) {
+    if (status === 403 || status === 503) return true;
+    return RESPONSE_CHALLENGE_RE.test(String(text || ''));
+  }
+
+  function bannerStyle(state) {
+    const pos = 'position:fixed;top:0;left:0;right:0;z-index:2147483647;text-align:center;padding:12px 18px;font:15px/1.55 "Microsoft JhengHei",sans-serif;';
+    if (state === 'success') {
+      return pos + 'background:#16351f;color:#d8f5de;border-bottom:2px solid #5cb85c;';
+    }
+    return pos + 'background:#2a1f0d;color:#ffe6a3;border-bottom:1px solid #c79a44;';
+  }
+
+  function setVerifyBanner(state) {
+    if (!location.hostname.includes('pathofexile.com')) return;
+    let bar = document.getElementById(BANNER_ID);
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = BANNER_ID;
+      document.documentElement.appendChild(bar);
+    }
+    bar.setAttribute('data-state', state);
+    bar.style.cssText = bannerStyle(state);
+    while (bar.firstChild) bar.removeChild(bar.firstChild);
+    if (state === 'success') {
+      const title = document.createElement('div');
+      title.style.fontWeight = '700';
+      title.style.fontSize = '17px';
+      title.textContent = '✅ 驗證成功';
+      const hint = document.createElement('div');
+      hint.style.marginTop = '4px';
+      hint.textContent = '國際服市集連線已可用。請關閉此視窗，返回查價浮窗繼續查價。';
+      bar.appendChild(title);
+      bar.appendChild(hint);
+    } else if (state === 'challenged') {
+      bar.textContent = '尚未通過驗證：請在此視窗完成 Cloudflare 檢查或登入國際服帳號。通過後會顯示成功提示。';
+    } else {
+      bar.textContent = '正在確認國際服市集驗證狀態…完成 Cloudflare 驗證或登入後會顯示成功提示。';
+    }
+    window.__poe2pcBannerState = state;
+  }
+
+  function postProbe(payload) {
+    if (window.chrome && window.chrome.webview && window.chrome.webview.postMessage) {
+      window.chrome.webview.postMessage(JSON.stringify(payload));
+    }
+  }
+
+  function watchChallengeClear() {
+    if (window.__poe2pcChallengeObs || typeof MutationObserver === 'undefined') return;
+    const obs = new MutationObserver(function() {
+      if (window.__poe2pcBannerState === 'success') {
+        obs.disconnect();
+        window.__poe2pcChallengeObs = null;
+        return;
+      }
+      if (!pageLooksChallenged()) {
+        obs.disconnect();
+        window.__poe2pcChallengeObs = null;
+        if (window.__poe2pcProbe) window.__poe2pcProbe();
+      }
+    });
+    obs.observe(document.documentElement, { subtree: true, childList: true, characterData: true });
+    window.__poe2pcChallengeObs = obs;
+  }
+
+  window.__poe2pcPageLooksChallenged = pageLooksChallenged;
+  window.__poe2pcResponseLooksChallenged = responseLooksChallenged;
+  window.__poe2pcSetVerifyBanner = setVerifyBanner;
+
   window.__poe2pcProbe = async function() {
     try {
-      const html = String(document.title || '') + ' ' + String((document.body && (document.body.innerText || document.body.textContent)) || '').slice(0, 2500);
-      if (/just a moment|attention required|cf-browser-verification|checking your browser/i.test(html)) {
-        window.chrome.webview.postMessage(JSON.stringify({
-          type: 'sessionProbe',
-          ok: false,
-          challenged: true,
-          status: 403,
-        }));
+      if (pageLooksChallenged()) {
+        setVerifyBanner('challenged');
+        postProbe({ type: 'sessionProbe', ok: false, challenged: true, status: 403 });
+        watchChallengeClear();
         return;
       }
       const resp = await fetch('https://www.pathofexile.com/api/trade2/data/leagues', {
@@ -756,30 +831,28 @@ const verifyBridgeInitScript = `
         },
       });
       const text = await resp.text();
-      const challenged = resp.status === 403 || resp.status === 503 || /just a moment|attention required|cf-browser-verification|cloudflare/i.test(text);
-      window.chrome.webview.postMessage(JSON.stringify({
-        type: 'sessionProbe',
-        ok: resp.ok && !challenged,
-        challenged: challenged,
-        status: resp.status,
-      }));
+      const challenged = responseLooksChallenged(resp.status, text);
+      const ok = !!(resp.ok && !challenged);
+      if (ok) setVerifyBanner('success');
+      else if (challenged) setVerifyBanner('challenged');
+      else setVerifyBanner('pending');
+      postProbe({ type: 'sessionProbe', ok: ok, challenged: challenged, status: resp.status });
+      if (challenged) watchChallengeClear();
     } catch (e) {
-      window.chrome.webview.postMessage(JSON.stringify({
-        type: 'sessionProbe',
-        ok: false,
-        err: String(e && e.message || e),
-      }));
+      setVerifyBanner('pending');
+      postProbe({ type: 'sessionProbe', ok: false, err: String(e && e.message || e) });
     }
   };
 
   function injectBanner() {
     if (!location.hostname.includes('pathofexile.com')) return;
-    if (document.getElementById('poe2pc-verify-banner')) return;
-    const bar = document.createElement('div');
-    bar.id = 'poe2pc-verify-banner';
-    bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:2147483647;background:#2a1f0d;color:#ffe6a3;border-bottom:1px solid #c79a44;padding:8px 14px;font:13px/1.5 "Microsoft JhengHei",sans-serif;text-align:center;';
-    bar.textContent = '✅ 若已完成 Cloudflare 驗證或登入國際服市集，直接關閉此視窗即可，查價浮窗將自動沿用此次驗證狀態。';
-    document.documentElement.appendChild(bar);
+    if (window.__poe2pcBannerState === 'success') return;
+    if (pageLooksChallenged()) {
+      setVerifyBanner('challenged');
+      watchChallengeClear();
+      return;
+    }
+    setVerifyBanner('pending');
   }
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', injectBanner);
