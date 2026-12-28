@@ -35,6 +35,9 @@ func TestVerifyButtonVisibilityPolicy(t *testing.T) {
 	if !strings.Contains(fn, "verifyReady") {
 		t.Error("must hide based on built-in verify window ready state")
 	}
+	if strings.Contains(fn, "mode === 'webview'") {
+		t.Error("must not treat mode===webview as verified; NavigationCompleted on a CF interstitial used to set that")
+	}
 	if !strings.Contains(fn, "cloudflareRequired") {
 		t.Error("must re-show verify controls when Cloudflare is required")
 	}

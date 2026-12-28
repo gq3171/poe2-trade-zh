@@ -25,15 +25,15 @@ const leaguesCacheTTL = 30 * time.Minute
 
 // Server serves the embedded overlay UI and proxies /api/trade2/* and /api/ai/* requests locally.
 type Server struct {
-	Client   *trade.Client
-	AIClient *ai.Client
-	ExpStore       *experience.Store
+	Client          *trade.Client
+	AIClient        *ai.Client
+	ExpStore        *experience.Store
 	MetaResearcher  *meta.Researcher
 	Arbitrage       *arbitrage.Service
 	ArbitrageLedger *arbitrage.LedgerStore
-	ln       net.Listener
-	srv      *http.Server
-	addr     string
+	ln              net.Listener
+	srv             *http.Server
+	addr            string
 
 	mu        sync.Mutex
 	onWindow  func(action, rawURL string)
@@ -69,14 +69,14 @@ func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
 	}
 
 	s := &Server{
-		Client:   client,
-		AIClient: ai.NewClient(),
-		ExpStore:       experience.NewStore(config.Dir()),
+		Client:          client,
+		AIClient:        ai.NewClient(),
+		ExpStore:        experience.NewStore(config.Dir()),
 		MetaResearcher:  meta.NewResearcher(),
 		Arbitrage:       arbitrage.NewService(),
 		ArbitrageLedger: arbitrage.NewLedgerStore(config.Dir()),
-		ln:       ln,
-		addr:     ln.Addr().String(),
+		ln:              ln,
+		addr:            ln.Addr().String(),
 	}
 
 	mux := http.NewServeMux()
@@ -584,7 +584,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"ok":                 true,
 		"mode":               mode,
 		"extensionConnected": mode == "extension",
-		"verifyReady":        s.Client.HasBridge(),
+		"verifyReady":        s.Client.SessionOK(),
 		"version":            version.AppVersion,
 		"hotkey":             cfg.Hotkey,
 		"opacity":            cfg.Opacity,

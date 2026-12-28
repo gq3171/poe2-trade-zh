@@ -86,6 +86,9 @@ func TestLiveTrade2API(t *testing.T) {
 	if leaguesResp.CloudflareRequired {
 		t.Skipf("skipping live trade2 test (Cloudflare challenge returned as expected): status=%d", leaguesResp.Status)
 	}
+	if leaguesResp.Status == http.StatusForbidden {
+		t.Skipf("skipping live trade2 test (HTTP 403 from trade2): %s", string(leaguesResp.Body))
+	}
 	if leaguesResp.Status == http.StatusTooManyRequests {
 		t.Skipf("skipping live trade2 test (HTTP 429 rate limited)")
 	}
