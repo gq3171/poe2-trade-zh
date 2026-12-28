@@ -109,8 +109,11 @@ var (
 const (
 	wsOverlappedWindow = 0x00CF0000
 	wsPopup            = 0x80000000
+	wsChild            = 0x40000000
+	wsClipSiblings     = 0x04000000
 	wsClipChildren     = 0x02000000
 	wsVisible          = 0x10000000
+	wsTabStop          = 0x00010000
 
 	wsExTopmost    = 0x00000008
 	wsExToolWindow = 0x00000080
@@ -136,6 +139,7 @@ const (
 	wmDestroy       = 0x0002
 	wmMove          = 0x0003
 	wmSize          = 0x0005
+	wmSetFont       = 0x0030
 	wmPaint         = 0x000F
 	wmClose         = 0x0010
 	wmEraseBkgnd    = 0x0014

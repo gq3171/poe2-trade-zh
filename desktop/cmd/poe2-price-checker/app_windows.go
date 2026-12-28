@@ -28,10 +28,13 @@ import (
 )
 
 const (
-	overlayWidth  = 640 // logical DIPs
-	overlayHeight = 860 // logical DIPs
-	verifyWidth   = 1120
-	verifyHeight  = 780
+	overlayWidth         = 640 // logical DIPs
+	overlayHeight        = 860 // logical DIPs
+	verifyWidth          = 1120
+	verifyHeight         = 828
+	verifyToolbarDIP     = 48
+	verifyRefreshBtnWDIP = 132
+	verifyRefreshBtnHDIP = 30
 
 	timerPollPoE2 = 1
 	timerDrag     = 2
@@ -44,6 +47,7 @@ const (
 	menuOpenTradeWeb   = 1003
 	menuToggleOverlay  = 1004
 	menuExit           = 1005
+	idVerifyRefresh    = 1101
 )
 
 type bridgeResult struct {
@@ -68,9 +72,12 @@ type desktopApp struct {
 	overlayWV   *edge.Chromium
 	overlayVis  bool
 
-	verifyHwnd  uintptr
-	verifyWV    *edge.Chromium
-	verifyReady bool
+	verifyHwnd       uintptr
+	verifyWV         *edge.Chromium
+	verifyWebHost    uintptr
+	verifyRefreshBtn uintptr
+	verifyHintFont   uintptr
+	verifyReady      bool
 
 	hotkeyActive             bool
 	escHotkeyActive          bool
@@ -928,6 +935,7 @@ func (a *desktopApp) ensureVerifyWebView() bool {
 	if a.verifyHwnd == 0 {
 		className := utf16Ptr("PoE2PriceCheckerVerifyClass")
 		hCursor, _, _ := procLoadCursorW.Call(0, 32512)
+		hBrush, _, _ := procCreateSolidBrush.Call(0x0010181D) // toolbar strip #1d1810 BGR
 		wc := wndClassExW{
 			CbSize:        uint32(unsafe.Sizeof(wndClassExW{})),
 			LpfnWndProc:   syscall.NewCallback(verifyWndProc),
@@ -935,6 +943,7 @@ func (a *desktopApp) ensureVerifyWebView() bool {
 			HIcon:         a.hIcon,
 			HIconSm:       a.hIcon,
 			HCursor:       hCursor,
+			HbrBackground: hBrush,
 			LpszClassName: className,
 		}
 		procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
@@ -960,6 +969,10 @@ func (a *desktopApp) ensureVerifyWebView() bool {
 		debugLog("verify hwnd created %#x off-screen", hwnd)
 	}
 
+	if !a.ensureVerifyChrome() {
+		return false
+	}
+
 	if a.verifyWV == nil {
 		wv := edge.NewChromium()
 		wv.DataPath = a.dataPath
@@ -972,20 +985,212 @@ func (a *desktopApp) ensureVerifyWebView() bool {
 			a.activateVerifyBridge()
 			a.probeVerifySession()
 		}
-		debugLog("embedding verify WebView2 dataPath=%s", a.dataPath)
-		if !wv.Embed(a.verifyHwnd) {
+		debugLog("embedding verify WebView2 dataPath=%s host=%#x", a.dataPath, a.verifyWebHost)
+		if !wv.Embed(a.verifyWebHost) {
 			debugLog("verify WebView2 Embed failed")
 			a.notifyVerifyResult(false, "驗證視窗的 WebView2 初始化失敗，詳見 debug.log")
 			showInfoBox("流亡估價師", "無法初始化驗證視窗的 WebView2。\n請確認已安裝 Microsoft Edge WebView2 Runtime。\n日誌：%LOCALAPPDATA%\\PoE2PriceChecker\\debug.log")
 			return false
 		}
 		wv.Init(verifyBridgeInitScript)
-		wv.Resize()
-		wv.Navigate("https://www.pathofexile.com/trade2/search/poe2")
 		a.verifyWV = wv
+		a.layoutVerifyWindow()
+		wv.Navigate("https://www.pathofexile.com/trade2/search/poe2")
 		debugLog("verify WebView2 embedded and navigated")
 	}
 	return true
+}
+
+func verifyHostWndProc(hwnd uintptr, uMsg uint32, wParam, lParam uintptr) uintptr {
+	r, _, _ := procDefWindowProcW.Call(hwnd, uintptr(uMsg), wParam, lParam)
+	return r
+}
+
+func (a *desktopApp) ensureVerifyChrome() bool {
+	if a.verifyHwnd == 0 {
+		return false
+	}
+	if a.verifyWebHost != 0 && a.verifyRefreshBtn != 0 {
+		return true
+	}
+
+	hostClass := utf16Ptr("PoE2PriceCheckerVerifyHostClass")
+	hCursor, _, _ := procLoadCursorW.Call(0, 32512)
+	hBrush, _, _ := procCreateSolidBrush.Call(0x000A0D0F)
+	wc := wndClassExW{
+		CbSize:        uint32(unsafe.Sizeof(wndClassExW{})),
+		LpfnWndProc:   syscall.NewCallback(verifyHostWndProc),
+		HInstance:     a.hInst,
+		HCursor:       hCursor,
+		HbrBackground: hBrush,
+		LpszClassName: hostClass,
+	}
+	procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
+
+	host, _, err := procCreateWindowExW.Call(
+		0,
+		uintptr(unsafe.Pointer(hostClass)),
+		0,
+		wsChild|wsVisible|wsClipChildren|wsClipSiblings,
+		0, 0, 1, 1,
+		a.verifyHwnd, 0, a.hInst, 0,
+	)
+	if host == 0 {
+		debugLog("CreateWindowExW verify web host failed: %v", err)
+		a.notifyVerifyResult(false, "無法建立驗證視窗內容區")
+		return false
+	}
+	a.verifyWebHost = host
+
+	btn, _, err := procCreateWindowExW.Call(
+		0,
+		uintptr(unsafe.Pointer(utf16Ptr("BUTTON"))),
+		uintptr(unsafe.Pointer(utf16Ptr("🔄 重新整理"))),
+		wsChild|wsVisible|wsTabStop|wsClipSiblings,
+		0, 0, 1, 1,
+		a.verifyHwnd,
+		uintptr(idVerifyRefresh),
+		a.hInst,
+		0,
+	)
+	if btn == 0 {
+		debugLog("CreateWindowExW verify refresh button failed: %v", err)
+		a.notifyVerifyResult(false, "無法建立重新整理按鈕")
+		return false
+	}
+	a.verifyRefreshBtn = btn
+	dpi := overlayDPIForWindow(a.verifyHwnd)
+	if a.verifyHintFont == 0 {
+		a.verifyHintFont = createUIFont(-scaleDIP(14, dpi), fwSemibold)
+	}
+	if a.verifyHintFont != 0 {
+		procSendMessageW.Call(btn, wmSetFont, a.verifyHintFont, 1)
+	}
+	a.layoutVerifyWindow()
+	debugLog("verify chrome ready refreshBtn=%#x webHost=%#x", btn, host)
+	return true
+}
+
+func (a *desktopApp) layoutVerifyWindow() {
+	if a.verifyHwnd == 0 {
+		return
+	}
+	var rc rect
+	procGetClientRect.Call(a.verifyHwnd, uintptr(unsafe.Pointer(&rc)))
+	dpi := overlayDPIForWindow(a.verifyHwnd)
+	barH := scaleDIP(verifyToolbarDIP, dpi)
+	pad := scaleDIP(8, dpi)
+	btnW := scaleDIP(verifyRefreshBtnWDIP, dpi)
+	btnH := scaleDIP(verifyRefreshBtnHDIP, dpi)
+	if a.verifyRefreshBtn != 0 {
+		procSetWindowPos.Call(
+			a.verifyRefreshBtn, 0,
+			uintptr(pad), uintptr((barH-btnH)/2),
+			uintptr(btnW), uintptr(btnH),
+			swpNoZOrder|swpNoActivate,
+		)
+	}
+	if a.verifyWebHost != 0 {
+		hostH := rc.Bottom - barH
+		if hostH < 1 {
+			hostH = 1
+		}
+		procSetWindowPos.Call(
+			a.verifyWebHost, 0,
+			0, uintptr(barH),
+			uintptr(rc.Right), uintptr(hostH),
+			swpNoZOrder,
+		)
+	}
+	if a.verifyWV != nil {
+		a.verifyWV.Resize()
+	}
+	bar := rect{Left: 0, Top: 0, Right: rc.Right, Bottom: barH}
+	procInvalidateRect.Call(a.verifyHwnd, uintptr(unsafe.Pointer(&bar)), 1)
+}
+
+func (a *desktopApp) paintVerifyToolbar(hwnd uintptr) {
+	var ps paintStruct
+	hdc, _, _ := procBeginPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
+	if hdc == 0 {
+		return
+	}
+	defer procEndPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
+
+	var rc rect
+	procGetClientRect.Call(hwnd, uintptr(unsafe.Pointer(&rc)))
+	dpi := overlayDPIForWindow(hwnd)
+	barH := scaleDIP(verifyToolbarDIP, dpi)
+	bar := rect{Left: 0, Top: 0, Right: rc.Right, Bottom: barH}
+	hBrush, _, _ := procCreateSolidBrush.Call(0x0010181D)
+	procFillRect.Call(hdc, uintptr(unsafe.Pointer(&bar)), hBrush)
+	procDeleteObject.Call(hBrush)
+
+	pad := scaleDIP(8, dpi)
+	btnW := scaleDIP(verifyRefreshBtnWDIP, dpi)
+	textR := rect{
+		Left:   pad + btnW + scaleDIP(12, dpi),
+		Top:    0,
+		Right:  rc.Right - pad,
+		Bottom: barH,
+	}
+	hintFont := createUIFont(-scaleDIP(13, dpi), 400)
+	defer procDeleteObject.Call(hintFont)
+	old, _, _ := procSelectObject.Call(hdc, hintFont)
+	procSetBkMode.Call(hdc, transparent)
+	procSetTextColor.Call(hdc, 0x00BCCCD4)
+	drawUTF16(hdc, "重新整理目前頁面以觸發 Cloudflare 驗證", &textR, dtSingleLine|dtVCenter|dtEndEllipsis|dtNoprefix)
+	procSelectObject.Call(hdc, old)
+}
+
+func (a *desktopApp) reloadVerifyCurrentPage() {
+	if a.verifyWV == nil {
+		return
+	}
+	debugLog("verify reload current page (browser refresh; cookies kept)")
+	// Reload the document currently shown, like the browser refresh button / F5.
+	// That is what lets Cloudflare show its challenge in this window.
+	// Do not Navigate to a hardcoded trade URL (user may be on login or a challenge).
+	// Do not delete cf_clearance / __cf_bm / POESESSID.
+	if reloadWebView2(a.verifyWV) {
+		return
+	}
+	a.verifyWV.Eval("location.reload();")
+}
+
+// reloadWebView2 calls ICoreWebView2.Reload on the current document. Same profile
+// cookies (including cf_clearance) are kept; this is not a cookie-clearing Navigate.
+func reloadWebView2(wv *edge.Chromium) bool {
+	if wv == nil {
+		return false
+	}
+	ctrl := wv.GetController()
+	if ctrl == nil {
+		return false
+	}
+	type comVtbl struct {
+		slots [32]uintptr
+	}
+	type comObj struct {
+		vtbl *comVtbl
+	}
+	c := (*comObj)(unsafe.Pointer(ctrl))
+	if c == nil || c.vtbl == nil {
+		return false
+	}
+	var core uintptr
+	const getCoreWebView2Slot = 25 // IUnknown(3) + 22 controller methods
+	hr, _, _ := syscall.SyscallN(c.vtbl.slots[getCoreWebView2Slot], uintptr(unsafe.Pointer(c)), uintptr(unsafe.Pointer(&core)))
+	if hr != 0 || core == 0 {
+		return false
+	}
+	w := (*comObj)(unsafe.Pointer(core))
+	if w == nil || w.vtbl == nil {
+		return false
+	}
+	const reloadSlot = 31 // IUnknown(3) + 28 ICoreWebView2 methods before Reload
+	hr, _, _ = syscall.SyscallN(w.vtbl.slots[reloadSlot], core)
+	return hr == 0
 }
 
 func (a *desktopApp) presentVerifyWindow() {
@@ -1004,9 +1209,12 @@ func (a *desktopApp) presentVerifyWindow() {
 	)
 	procBringWindowToTop.Call(a.verifyHwnd)
 	procSetForegroundWindow.Call(a.verifyHwnd)
+	a.layoutVerifyWindow()
 	if a.verifyWV != nil {
 		_ = a.verifyWV.Show()
-		a.verifyWV.Resize()
+	}
+	if a.verifyRefreshBtn != 0 {
+		procShowWindow.Call(a.verifyRefreshBtn, swShow)
 	}
 }
 
@@ -1390,10 +1598,17 @@ func verifyWndProc(hwnd uintptr, uMsg uint32, wParam, lParam uintptr) uintptr {
 	}
 	switch uMsg {
 	case wmSize:
-		if a.verifyWV != nil {
-			a.verifyWV.Resize()
-		}
+		a.layoutVerifyWindow()
 		return 0
+	case wmPaint:
+		a.paintVerifyToolbar(hwnd)
+		return 0
+	case wmCommand:
+		if uint32(wParam&0xFFFF) == idVerifyRefresh && uint32(wParam>>16) == 0 {
+			debugLog("verify refresh button clicked")
+			a.reloadVerifyCurrentPage()
+			return 0
+		}
 	case wmMove:
 		if a.verifyWV != nil {
 			_ = a.verifyWV.NotifyParentWindowPositionChanged()
