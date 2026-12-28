@@ -24,12 +24,23 @@ func TestV321ChineseChallengeNotSuccess(t *testing.T) {
 		"正在進行安全驗證",
 		"请验证您是真人",
 		"請驗證您是真人",
-		"请稍候",
-		"請稍候",
 		"cf-turnstile",
+		"_cf_chl_opt",
+		"challenge-platform",
+		"collectVisibleText",
 	} {
 		if !strings.Contains(script, needle) {
 			t.Errorf("PAGE_CHALLENGE_RE / detector missing %q", needle)
+		}
+	}
+
+	pageRe := extractConstAssign(script, "const PAGE_CHALLENGE_RE")
+	if pageRe == "" {
+		t.Fatal("missing PAGE_CHALLENGE_RE")
+	}
+	for _, broad := range []string{"请稍候", "請稍候"} {
+		if strings.Contains(pageRe, broad) {
+			t.Errorf("PAGE_CHALLENGE_RE must not match bare %q (false positive on normal trade pages)", broad)
 		}
 	}
 
@@ -40,8 +51,14 @@ func TestV321ChineseChallengeNotSuccess(t *testing.T) {
 	if strings.Contains(looks, ".innerText") {
 		t.Error("pageLooksChallenged must not read innerText; that forces layout and can hang the UI thread on a mutating Cloudflare page")
 	}
-	if !strings.Contains(looks, "innerHTML") && !strings.Contains(looks, "textContent") {
-		t.Error("pageLooksChallenged should scan innerHTML/textContent (including localized Cloudflare copy)")
+	if strings.Contains(looks, "innerHTML.slice") || strings.Contains(looks, "textContent).slice") || strings.Contains(looks, "textContent.slice") {
+		t.Error("do not slice innerHTML/textContent from the start; <script> fills the prefix and drops Chinese challenge copy")
+	}
+	if !strings.Contains(looks, "collectVisibleText") {
+		t.Error("pageLooksChallenged must walk visible text nodes, skipping script/style")
+	}
+	if !strings.Contains(looks, "_cf_chl_opt") {
+		t.Error("pageLooksChallenged must detect window._cf_chl_opt")
 	}
 
 	inject := extractJSFunc(script, "function injectBanner()")
@@ -225,4 +242,111 @@ func TestV321ChineseChallengeBannerLogic(t *testing.T) {
 	if !strings.Contains(string(out), "PASS no-innerText-layout-force") {
 		t.Error("missing innerText hang-guard case")
 	}
+	for _, name := range []string{
+		"PASS script-prefix-truncation-still-chinese-challenge",
+		"PASS cdn-cgi-challenge-platform-iframe",
+		"PASS cf-chl-opt-marker",
+		"PASS please-wait-on-normal-page-not-challenge",
+	} {
+		if !strings.Contains(string(out), name) {
+			t.Errorf("missing %s", name)
+		}
+	}
+}
+
+func TestV322PostOpenHangGuards(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "cmd", "poe2-price-checker", "app_windows.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+
+	post := extractFunc(src, "func (a *desktopApp) postVerifyMsg(")
+	if post == "" {
+		t.Fatal("missing postVerifyMsg")
+	}
+	if !strings.Contains(post, "r == 0") && !strings.Contains(post, "r==0") {
+		t.Error("postVerifyMsg must check PostMessageW return value")
+	}
+	if !strings.Contains(post, "*flag = false") {
+		t.Error("failed PostMessage must reset verifyLayoutPosted / verifyPosPosted / verifyShowPosted")
+	}
+
+	shown := extractSwitchCase(extractFunc(src, "func verifyWndProc("), "case wmAppVerifyShown:")
+	if shown == "" {
+		t.Fatal("missing wmAppVerifyShown")
+	}
+	if !strings.Contains(shown, "verifyShowPending") {
+		t.Error("wmAppVerifyShown must remember a pending show when verifyEmbedBusy/verifyComBusy, not drop the message")
+	}
+	if !strings.Contains(shown, "debugLog") {
+		t.Error("wmAppVerifyShown needs a debugLog breadcrumb")
+	}
+
+	paint := extractSwitchCase(extractFunc(src, "func verifyWndProc("), "case wmPaint:")
+	if paint == "" || !strings.Contains(paint, "WM_PAINT first") {
+		t.Error("first WM_PAINT must debugLog so a post-open hang can be pinned to paint vs COM")
+	}
+	cmd := extractSwitchCase(extractFunc(src, "func verifyWndProc("), "case wmCommand:")
+	if cmd == "" || !strings.Contains(cmd, "WM_COMMAND") {
+		t.Error("refresh WM_COMMAND must debugLog")
+	}
+	closeCase := extractSwitchCase(extractFunc(src, "func verifyWndProc("), "case wmClose:")
+	if closeCase == "" || !strings.Contains(closeCase, "WM_CLOSE") {
+		t.Error("WM_CLOSE must debugLog")
+	}
+
+	probe := extractFunc(src, "func (a *desktopApp) probeVerifySession()")
+	if probe == "" || !strings.Contains(probe, "debugLog") {
+		t.Error("probeVerifySession must debugLog")
+	}
+	fetch := extractFunc(src, "func (a *desktopApp) executeViaVerifyWebViewWithHeaders")
+	if fetch == "" {
+		t.Fatal("missing executeViaVerifyWebViewWithHeaders")
+	}
+	if !strings.Contains(fetch, "uiPumping") {
+		t.Error("verifyFetch must refuse to wait on the UI thread (drainDispatch deadlock ≈ 26s hang)")
+	}
+	if !strings.Contains(fetch, "verifyFetch") {
+		t.Error("verifyFetch must debugLog begin/timeout so a later hang is attributable")
+	}
+
+	resize := extractFunc(src, "func (a *desktopApp) resizeVerifyController(")
+	if resize == "" {
+		t.Fatal("missing resizeVerifyController")
+	}
+	if !strings.Contains(resize, "verifyComBusy") {
+		t.Error("PutBounds must be wrapped in verifyComBusy so a nested WM_SIZE cannot re-enter")
+	}
+	if !strings.Contains(resize, "verifyLastHostW") {
+		t.Error("skip PutBounds when the host client size is unchanged")
+	}
+
+	if !strings.Contains(src, "verifyShowPending") {
+		t.Error("must keep a pending-show flag across Embed()")
+	}
+	if !strings.Contains(src, "flushVerifyShowPending") {
+		t.Error("pending show must run once embed/COM busy clears")
+	}
+
+	layout := extractFunc(src, "func (a *desktopApp) layoutVerifyWindow()")
+	if layout == "" {
+		t.Fatal("missing layoutVerifyWindow")
+	}
+	if !strings.Contains(layout, "hwndTop") || !strings.Contains(layout, "hwndBottom") {
+		t.Error("native refresh button must be HWND_TOP and the web host HWND_BOTTOM so the toolbar is not a blank white rectangle under the WebView2 host")
+	}
+}
+
+func extractConstAssign(src, sig string) string {
+	i := strings.Index(src, sig)
+	if i < 0 {
+		return ""
+	}
+	rest := src[i:]
+	end := strings.Index(rest, ";")
+	if end < 0 {
+		return rest
+	}
+	return rest[:end]
 }
