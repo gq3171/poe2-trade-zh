@@ -31,6 +31,7 @@ type Server struct {
 	MetaResearcher  *meta.Researcher
 	Arbitrage       *arbitrage.Service
 	ArbitrageLedger *arbitrage.LedgerStore
+	ArbitrageRuns   *arbitrage.RunStore
 	ln              net.Listener
 	srv             *http.Server
 	addr            string
@@ -39,9 +40,11 @@ type Server struct {
 	onWindow  func(action, rawURL string)
 	onHotkey  func(hotkey string)
 	onOpacity func(opacity int)
+	onNotify  func(title, body string, extra json.RawMessage)
 	Logf      func(format string, args ...any)
 
-	autoExp *autoExpState
+	autoExp  *autoExpState
+	arbWatch *arbWatchState
 
 	leaguesMu   sync.Mutex
 	leaguesBody []byte
@@ -75,6 +78,7 @@ func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
 		MetaResearcher:  meta.NewResearcher(),
 		Arbitrage:       arbitrage.NewService(),
 		ArbitrageLedger: arbitrage.NewLedgerStore(config.Dir()),
+		ArbitrageRuns:   arbitrage.NewRunStore(config.Dir()),
 		ln:              ln,
 		addr:            ln.Addr().String(),
 	}
@@ -101,6 +105,7 @@ func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
 	mux.HandleFunc("/api/arbitrage/recommend", s.handleArbitrageRecommend)
 	mux.HandleFunc("/api/arbitrage/radar/explain", s.handleArbitrageRadarExplain)
 	mux.HandleFunc("/api/arbitrage/ledger", s.handleArbitrageLedger)
+	mux.HandleFunc("/api/arbitrage/runs", s.handleArbitrageRuns)
 	mux.HandleFunc("/api/trade2/", s.handleTradeProxy)
 	mux.Handle("/", noStoreStatic(http.FileServer(http.FS(web.Assets()))))
 
@@ -114,6 +119,7 @@ func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
 		_ = s.srv.Serve(ln)
 	}()
 	s.startExperienceAutoWatch()
+	s.startArbitrageAutoWatch()
 
 	return s, nil
 }
@@ -126,6 +132,7 @@ func (s *Server) URL() string {
 // Close shuts down the local HTTP server.
 func (s *Server) Close() error {
 	s.stopExperienceAutoWatch()
+	s.stopArbitrageAutoWatch()
 	if s.srv != nil {
 		return s.srv.Close()
 	}
@@ -151,6 +158,14 @@ func (s *Server) SetHotkeyHandler(fn func(hotkey string)) {
 func (s *Server) SetOpacityHandler(fn func(opacity int)) {
 	s.mu.Lock()
 	s.onOpacity = fn
+	s.mu.Unlock()
+}
+
+// SetNotifyHandler is called when a watched arbitrage record needs a desktop reminder.
+// The callback must not block; on Windows it posts a message to the UI thread.
+func (s *Server) SetNotifyHandler(fn func(title, body string, extra json.RawMessage)) {
+	s.mu.Lock()
+	s.onNotify = fn
 	s.mu.Unlock()
 }
 

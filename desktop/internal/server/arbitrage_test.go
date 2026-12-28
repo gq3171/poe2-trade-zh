@@ -343,6 +343,13 @@ func TestArbitrageJSShowsDecisionNotComparison(t *testing.T) {
 		"renderDecisionCard",
 		"id: 'arb-decision'",
 		"/api/arbitrage/recommend",
+		"/api/arbitrage/runs",
+		"ARB_AUTO_REFRESH_MS = 5 * 60 * 1000",
+		"確認按此執行",
+		"執行紀錄",
+		"__poe2ArbRunReminder",
+		"ensureAutoRefresh",
+		"針對已記錄的套利",
 		"你只負責在艾瓦按建議下單",
 		"系統已比較",
 		"無需自行挑選",
@@ -363,5 +370,118 @@ func TestArbitrageJSShowsDecisionNotComparison(t *testing.T) {
 	if !strings.Contains(src, "h('span', { className: 'arb-item-name' }, displayItemNameTw(r))") &&
 		!strings.Contains(src, "displayItemNameTw(r)") {
 		t.Error("collapsed route list must display Traditional Chinese names, not raw itemNameEn fallback")
+	}
+}
+
+func TestArbitrageConfirmRunPersistsAndWatchReminds(t *testing.T) {
+	t.Setenv("POE2_CONFIG_DIR", t.TempDir())
+	srv, err := Start(trade.NewClient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	good := hysteriaRouteFixture()
+	var notified []string
+	srv.SetNotifyHandler(func(title, body string, extra json.RawMessage) {
+		notified = append(notified, title+"|"+body)
+	})
+	srv.Arbitrage.FetchOverride = func(ctx context.Context, league string) (*arbitrage.SnapshotResponse, error) {
+		r := good
+		r.Advice = arbitrage.RouteAdvice{}
+		return &arbitrage.SnapshotResponse{
+			OK: true, League: league, LeagueTW: "瓦爾克拉斯征服者",
+			Routes: []arbitrage.ArbitrageRoute{r},
+		}, nil
+	}
+
+	snapResp, err := http.Get(srv.URL() + "/api/arbitrage/snapshot?league=Conquerors+of+Wraeclast")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snap arbitrage.SnapshotResponse
+	if err := json.NewDecoder(snapResp.Body).Decode(&snap); err != nil {
+		t.Fatal(err)
+	}
+	snapResp.Body.Close()
+	if snap.Recommendation.Action != arbitrage.ActionExecute {
+		t.Fatalf("want execute, got %+v", snap.Recommendation)
+	}
+
+	body, _ := json.Marshal(map[string]any{
+		"league":         arbitrage.DefaultLeague,
+		"recommendation": snap.Recommendation,
+		"routes":         snap.Routes,
+	})
+	cResp, err := http.Post(srv.URL()+"/api/arbitrage/runs", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var confirmed struct {
+		OK  bool                   `json:"ok"`
+		Run arbitrage.ExecutionRun `json:"run"`
+	}
+	if err := json.NewDecoder(cResp.Body).Decode(&confirmed); err != nil {
+		t.Fatal(err)
+	}
+	cResp.Body.Close()
+	if !confirmed.OK || confirmed.Run.ID == "" || confirmed.Run.ItemNameTW != "浮誇精髓" {
+		t.Fatalf("confirm failed: %+v", confirmed)
+	}
+	if len(confirmed.Run.Steps) == 0 {
+		t.Fatal("confirmed run missing steps")
+	}
+
+	listResp, err := http.Get(srv.URL() + "/api/arbitrage/runs?league=Conquerors+of+Wraeclast")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed arbitrage.RunListResponse
+	if err := json.NewDecoder(listResp.Body).Decode(&listed); err != nil {
+		t.Fatal(err)
+	}
+	listResp.Body.Close()
+	if len(listed.Runs) != 1 || listed.Runs[0].ID != confirmed.Run.ID {
+		t.Fatalf("run not durable: %+v", listed)
+	}
+
+	dead := hysteriaRouteFixture()
+	dead.GrossROI1hPct = 1
+	dead.GrossROI6hPct = 1
+	dead.Advice = arbitrage.RouteAdvice{}
+	srv.Arbitrage.FetchOverride = func(ctx context.Context, league string) (*arbitrage.SnapshotResponse, error) {
+		return &arbitrage.SnapshotResponse{
+			OK: true, League: league, LeagueTW: "瓦爾克拉斯征服者",
+			Routes: []arbitrage.ArbitrageRoute{dead},
+		}, nil
+	}
+	refresh, err := http.Get(srv.URL() + "/api/arbitrage/snapshot?league=Conquerors+of+Wraeclast&refresh=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var after arbitrage.SnapshotResponse
+	if err := json.NewDecoder(refresh.Body).Decode(&after); err != nil {
+		t.Fatal(err)
+	}
+	refresh.Body.Close()
+	if len(after.RunReminders) == 0 {
+		t.Fatalf("expected recorded-plan reminder, snapshot=%+v", after)
+	}
+	rem := after.RunReminders[0]
+	if rem.RunID != confirmed.Run.ID {
+		t.Fatalf("reminder is not about the saved run: %+v", rem)
+	}
+	if rem.Action != arbitrage.WatchSell && rem.Action != arbitrage.WatchStop {
+		t.Fatalf("action = %s, want sell or stop", rem.Action)
+	}
+	blob := rem.TitleTW + rem.ChangedTW + rem.SummaryTW + strings.Join(rem.Steps, "")
+	if !strings.Contains(blob, "浮誇精髓") || !strings.Contains(blob, "紀錄") {
+		t.Fatalf("reminder must name the saved record:\n%s", blob)
+	}
+	if !strings.Contains(blob, "不要再買入") {
+		t.Fatalf("missing concrete next action:\n%s", blob)
+	}
+	if len(notified) == 0 {
+		t.Fatal("desktop notify handler was not called for the recorded-plan change")
 	}
 }

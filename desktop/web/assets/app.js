@@ -63,7 +63,7 @@
     relaxedNote: '',
     settingsOpen: false,
     reqSeq: 0,
-    appVersion: '3.1.10',
+    appVersion: '3.1.11',
     fbVerdict: '',
     fbActualPrice: '',
     fbSaving: false,

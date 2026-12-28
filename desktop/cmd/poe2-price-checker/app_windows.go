@@ -102,6 +102,12 @@ type desktopApp struct {
 
 	urlMu      sync.Mutex
 	pendingURL string
+
+	notifyMu       sync.Mutex
+	pendingTitle   string
+	pendingBody    string
+	pendingEval    string
+	pendingWarning bool
 }
 
 var globalApp *desktopApp
@@ -222,6 +228,19 @@ func runDesktopApp() {
 			app.pendingURL = rawURL
 			app.urlMu.Unlock()
 			procPostMessageW.Call(app.overlayHwnd, wmAppOpenURL, 0, 0)
+		}
+	})
+
+	srv.SetNotifyHandler(func(title, body string, extra json.RawMessage) {
+		app.notifyMu.Lock()
+		app.pendingTitle = title
+		app.pendingBody = body
+		app.pendingEval = string(extra)
+		low := title + body
+		app.pendingWarning = strings.Contains(low, "停止") || strings.Contains(low, "賣出")
+		app.notifyMu.Unlock()
+		if app.overlayHwnd != 0 {
+			procPostMessageW.Call(app.overlayHwnd, wmAppNotify, 0, 0)
 		}
 	})
 
@@ -1143,6 +1162,42 @@ func (a *desktopApp) removeTrayIcon() {
 	procShellNotifyIconW.Call(nimDelete, uintptr(unsafe.Pointer(&nid)))
 }
 
+func (a *desktopApp) flushArbitrageNotify() {
+	a.notifyMu.Lock()
+	title := a.pendingTitle
+	body := a.pendingBody
+	eval := a.pendingEval
+	warning := a.pendingWarning
+	a.pendingTitle = ""
+	a.pendingBody = ""
+	a.pendingEval = ""
+	a.notifyMu.Unlock()
+	if title != "" || body != "" {
+		a.showTrayBalloon(title, body, warning)
+	}
+	if eval != "" && a.overlayWV != nil {
+		a.overlayWV.Eval("window.__poe2ArbRunReminder && window.__poe2ArbRunReminder(" + eval + ");")
+	}
+}
+
+func (a *desktopApp) showTrayBalloon(title, body string, warning bool) {
+	if a.overlayHwnd == 0 {
+		return
+	}
+	var nid notifyIconDataW
+	nid.CbSize = uint32(unsafe.Sizeof(nid))
+	nid.HWnd = a.overlayHwnd
+	nid.UID = trayIconID
+	nid.UFlags = nifInfo
+	nid.DwInfoFlags = niifInfo
+	if warning {
+		nid.DwInfoFlags = niifWarning
+	}
+	copyUTF16(nid.SzInfoTitle[:], title)
+	copyUTF16(nid.SzInfo[:], body)
+	procShellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(&nid)))
+}
+
 func (a *desktopApp) showTrayMenu() {
 	hMenu, _, _ := procCreatePopupMenu.Call()
 	if hMenu == 0 {
@@ -1237,6 +1292,9 @@ func overlayWndProc(hwnd uintptr, uMsg uint32, wParam, lParam uintptr) uintptr {
 		if parsed, err := url.Parse(strings.TrimSpace(u)); err == nil && (strings.EqualFold(parsed.Scheme, "https") || strings.EqualFold(parsed.Scheme, "http")) && parsed.Host != "" {
 			openURLInBrowser(parsed.String())
 		}
+		return 0
+	case wmAppNotify:
+		a.flushArbitrageNotify()
 		return 0
 	case wmAppTray:
 		switch uint32(lParam) {
