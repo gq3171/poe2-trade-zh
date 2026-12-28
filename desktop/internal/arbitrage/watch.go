@@ -118,6 +118,10 @@ func finishReminder(run ExecutionRun, rem RunReminder) RunReminder {
 	if rem.SuggestedQty == 0 {
 		rem.SuggestedQty = run.SuggestedQty
 	}
+	if rem.RequiredCapitalTW == "" {
+		rem.RequiredCapital = run.RequiredCapital
+		rem.RequiredCapitalTW = run.RequiredCapitalTW
+	}
 	rem.Key = reminderKey(rem.Action, rem.BuyRatio, rem.SellRatio, rem.SuggestedQty)
 	if rem.BalloonTitle == "" {
 		rem.BalloonTitle = clipBalloon("套利紀錄 · "+name+" · "+rem.ActionTW, 63)
@@ -307,25 +311,36 @@ func WatchRecordedRun(run ExecutionRun, snap *SnapshotResponse) RunReminder {
 		changed = "這筆紀錄繼續做，但掛單比已更新：" + strings.Join(changedBits, "；") + "。"
 	}
 
-	nextQty := adv.SuggestedQty
-	if nextQty < 1 {
-		nextQty = qty
+	nextQty := qty
+	if adv.SuggestedQty > 0 && adv.SuggestedQty < nextQty {
+		shrunk := AlignExecutableQty(adv.SuggestedQty, route.BuyLeg.AlvaRatio, route.SellLeg.AlvaRatio)
+		if shrunk >= 1 {
+			nextQty = shrunk
+		} else {
+			nextQty = adv.SuggestedQty
+		}
+	}
+	need := formatCapitalAmount(RequiredCapitalBuy(nextQty, route.BuyLeg.AlvaRatio), buyTW)
+	if run.RequiredCapitalTW != "" && nextQty == run.SuggestedQty {
+		need = run.RequiredCapitalTW
 	}
 	steps := []string{
-		fmt.Sprintf("繼續這筆紀錄：用%s買入「%s」，掛單比 %s，數量 %d 件。", buyTW, name, orDash(buyR), nextQty),
+		fmt.Sprintf("繼續這筆紀錄：用%s買入「%s」，掛單比 %s，數量 %d 件（需 %s）。", buyTW, name, orDash(buyR), nextQty, need),
 		fmt.Sprintf("買到後立刻用%s賣出，掛單比 %s。", sellTW, orDash(sellR)),
 		fmt.Sprintf("賣出後停在%s，不要換回%s。", sellTW, buyTW),
 	}
 	return finishReminder(run, RunReminder{
-		Action:       WatchContinue,
-		TitleTW:      fmt.Sprintf("紀錄「%s」：繼續", name),
-		ChangedTW:    changed,
-		SummaryTW:    fmt.Sprintf("按更新後的步驟繼續執行「%s」。", name),
-		Reasons:      adv.Reasons,
-		Steps:        steps,
-		BuyRatio:     buyR,
-		SellRatio:    sellR,
-		SuggestedQty: nextQty,
+		Action:            WatchContinue,
+		TitleTW:           fmt.Sprintf("紀錄「%s」：繼續", name),
+		ChangedTW:         changed,
+		SummaryTW:         fmt.Sprintf("按更新後的步驟繼續執行「%s」，數量仍是 %d 件（需 %s）。", name, nextQty, need),
+		Reasons:           adv.Reasons,
+		Steps:             steps,
+		BuyRatio:          buyR,
+		SellRatio:         sellR,
+		SuggestedQty:      nextQty,
+		RequiredCapital:   RequiredCapitalBuy(nextQty, route.BuyLeg.AlvaRatio),
+		RequiredCapitalTW: need,
 	})
 }
 
@@ -343,29 +358,31 @@ func RunFromDecision(rec Recommendation, routes []ArbitrageRoute, league, league
 		name = rewriteInternalItemIDs(name)
 	}
 	run := ExecutionRun{
-		Status:         RunStatusOpen,
-		League:         league,
-		LeagueTW:       leagueTW,
-		RouteID:        rec.RouteID,
-		ItemNameEN:     rec.ItemNameEN,
-		ItemNameTW:     name,
-		RouteLabelTW:   rec.RouteLabelTW,
-		BuyCurrency:    rec.BuyCurrency,
-		BuyCurrencyTW:  CurrencyNameTW(rec.BuyCurrency),
-		SellCurrency:   rec.SellCurrency,
-		SellCurrencyTW: CurrencyNameTW(rec.SellCurrency),
-		SuggestedQty:   rec.SuggestedQty,
-		BuyRatio:       rec.BuyRatio,
-		SellRatio:      rec.SellRatio,
-		NetProfitEx:    rec.NetProfitEx,
-		StopCurrencyTW: rec.StopCurrencyTW,
-		Action:         rec.Action,
-		ActionTW:       rec.ActionTW,
-		TitleTW:        rewriteInternalItemIDs(rec.TitleTW),
-		SummaryTW:      rewriteInternalItemIDs(rec.SummaryTW),
-		Reasons:        append([]string{}, rec.Reasons...),
-		Steps:          append([]string{}, rec.Steps...),
-		SnapshotEpoch:  epoch,
+		Status:            RunStatusOpen,
+		League:            league,
+		LeagueTW:          leagueTW,
+		RouteID:           rec.RouteID,
+		ItemNameEN:        rec.ItemNameEN,
+		ItemNameTW:        name,
+		RouteLabelTW:      rec.RouteLabelTW,
+		BuyCurrency:       rec.BuyCurrency,
+		BuyCurrencyTW:     CurrencyNameTW(rec.BuyCurrency),
+		SellCurrency:      rec.SellCurrency,
+		SellCurrencyTW:    CurrencyNameTW(rec.SellCurrency),
+		SuggestedQty:      rec.SuggestedQty,
+		RequiredCapital:   rec.RequiredCapital,
+		RequiredCapitalTW: rec.RequiredCapitalTW,
+		BuyRatio:          rec.BuyRatio,
+		SellRatio:         rec.SellRatio,
+		NetProfitEx:       rec.NetProfitEx,
+		StopCurrencyTW:    rec.StopCurrencyTW,
+		Action:            rec.Action,
+		ActionTW:          rec.ActionTW,
+		TitleTW:           rewriteInternalItemIDs(rec.TitleTW),
+		SummaryTW:         rewriteInternalItemIDs(rec.SummaryTW),
+		Reasons:           append([]string{}, rec.Reasons...),
+		Steps:             append([]string{}, rec.Steps...),
+		SnapshotEpoch:     epoch,
 	}
 	for i := range run.Reasons {
 		run.Reasons[i] = rewriteInternalItemIDs(run.Reasons[i])
@@ -396,6 +413,15 @@ func RunFromDecision(rec Recommendation, routes []ArbitrageRoute, league, league
 		}
 		if run.SuggestedQty < 1 && route.Advice.SuggestedQty > 0 {
 			run.SuggestedQty = route.Advice.SuggestedQty
+		}
+		if run.RequiredCapitalTW == "" {
+			if rec.RequiredCapitalTW != "" {
+				run.RequiredCapital = rec.RequiredCapital
+				run.RequiredCapitalTW = rec.RequiredCapitalTW
+			} else {
+				run.RequiredCapital = RequiredCapitalBuy(run.SuggestedQty, route.BuyLeg.AlvaRatio)
+				run.RequiredCapitalTW = formatCapitalAmount(run.RequiredCapital, run.BuyCurrencyTW)
+			}
 		}
 		if run.StopCurrencyTW == "" {
 			run.StopCurrencyTW = route.SellCurrencyTW

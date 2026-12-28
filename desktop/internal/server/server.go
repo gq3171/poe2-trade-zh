@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -354,6 +355,43 @@ func (s *Server) securityMiddleware(next http.Handler) http.Handler {
 	})
 }
 
+func optionalCapitalJSON(raw json.RawMessage) (*float64, bool) {
+	if len(raw) == 0 {
+		return nil, false
+	}
+	s := strings.TrimSpace(string(raw))
+	if s == "" {
+		return nil, false
+	}
+	if s == "null" || s == `""` {
+		return nil, true
+	}
+	var v float64
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return nil, false
+	}
+	if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+		return nil, true
+	}
+	out := v
+	return &out, true
+}
+
+func playerCapitalFromConfig(cfg config.Config) arbitrage.PlayerCapital {
+	return arbitrage.PlayerCapital{
+		Exalted: cfg.ArbCapitalExalted,
+		Chaos:   cfg.ArbCapitalChaos,
+		Divine:  cfg.ArbCapitalDivine,
+	}
+}
+
+func applyArbCapital(snap *arbitrage.SnapshotResponse) {
+	if snap == nil {
+		return
+	}
+	arbitrage.ApplyPlayerCapital(snap, playerCapitalFromConfig(config.LoadConfig()))
+}
+
 func configResponseMap(cfg config.Config, includeVersion bool) map[string]any {
 	m := map[string]any{
 		"ok":                     true,
@@ -370,6 +408,9 @@ func configResponseMap(cfg config.Config, includeVersion bool) map[string]any {
 		"arbWatchMinutes":        config.ClampArbWatchMinutes(cfg.ArbWatchMinutes),
 		"arbWatchMinMinutes":     config.MinArbWatchMinutes,
 		"arbWatchDefaultMinutes": config.DefaultArbWatchMinutes,
+		"arbCapitalExalted":      cfg.ArbCapitalExalted,
+		"arbCapitalChaos":        cfg.ArbCapitalChaos,
+		"arbCapitalDivine":       cfg.ArbCapitalDivine,
 		"presets":                config.Presets,
 	}
 	if includeVersion {
@@ -392,15 +433,18 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	defer r.Body.Close()
 	var payload struct {
-		Hotkey           *string `json:"hotkey"`
-		Opacity          *int    `json:"opacity"`
-		AIProvider       *string `json:"aiProvider"`
-		AIBaseURL        *string `json:"aiBaseURL"`
-		AIAPIKey         *string `json:"aiAPIKey"`
-		ClearAPIKey      bool    `json:"clearApiKey"`
-		AIModel          *string `json:"aiModel"`
-		AIAutoSelectMods *bool   `json:"aiAutoSelectMods"`
-		ArbWatchMinutes  *int    `json:"arbWatchMinutes"`
+		Hotkey            *string         `json:"hotkey"`
+		Opacity           *int            `json:"opacity"`
+		AIProvider        *string         `json:"aiProvider"`
+		AIBaseURL         *string         `json:"aiBaseURL"`
+		AIAPIKey          *string         `json:"aiAPIKey"`
+		ClearAPIKey       bool            `json:"clearApiKey"`
+		AIModel           *string         `json:"aiModel"`
+		AIAutoSelectMods  *bool           `json:"aiAutoSelectMods"`
+		ArbWatchMinutes   *int            `json:"arbWatchMinutes"`
+		ArbCapitalExalted json.RawMessage `json:"arbCapitalExalted"`
+		ArbCapitalChaos   json.RawMessage `json:"arbCapitalChaos"`
+		ArbCapitalDivine  json.RawMessage `json:"arbCapitalDivine"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&payload); err != nil {
 		writeJSONErr(w, http.StatusBadRequest, "設定格式錯誤", false)
@@ -450,6 +494,15 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	if payload.ArbWatchMinutes != nil {
 		cur.ArbWatchMinutes = config.ClampArbWatchMinutes(*payload.ArbWatchMinutes)
 		watchChanged = cur.ArbWatchMinutes != prevWatch
+	}
+	if ptr, ok := optionalCapitalJSON(payload.ArbCapitalExalted); ok {
+		cur.ArbCapitalExalted = ptr
+	}
+	if ptr, ok := optionalCapitalJSON(payload.ArbCapitalChaos); ok {
+		cur.ArbCapitalChaos = ptr
+	}
+	if ptr, ok := optionalCapitalJSON(payload.ArbCapitalDivine); ok {
+		cur.ArbCapitalDivine = ptr
 	}
 
 	cur = config.Normalize(cur)

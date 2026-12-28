@@ -25,6 +25,7 @@
     refreshTimer: 0,
     pollTimer: 0,
     scanOpen: false,
+    capital: { exalted: '', chaos: '', divine: '', loaded: false, tried: false, saving: false, timer: 0 },
     kline: {
       open: false,
       loading: false,
@@ -884,6 +885,83 @@
     renderArbitrage();
   }
 
+  function capitalFieldValue(key) {
+    const v = arbState.capital[key];
+    return v == null ? '' : String(v);
+  }
+
+  function parseCapitalInput(raw) {
+    const t = String(raw == null ? '' : raw).trim();
+    if (!t) return null;
+    const n = Number(t);
+    if (!Number.isFinite(n) || n < 0) return null;
+    return n;
+  }
+
+  async function loadCapitalFromConfig() {
+    if (arbState.capital.tried) return;
+    arbState.capital.tried = true;
+    try {
+      const resp = await fetch('/api/config', { cache: 'no-store' });
+      const data = await resp.json();
+      if (!data || !data.ok) return;
+      const set = (key, v) => {
+        arbState.capital[key] = (v == null || v === '') ? '' : String(v);
+      };
+      set('exalted', data.arbCapitalExalted);
+      set('chaos', data.arbCapitalChaos);
+      set('divine', data.arbCapitalDivine);
+      arbState.capital.loaded = true;
+    } catch (_) { /* ignore */ }
+  }
+
+  async function saveCapitalFromInputs(reload) {
+    if (arbState.capital.saving) return;
+    arbState.capital.saving = true;
+    try {
+      const resp = await fetch('/api/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          arbCapitalExalted: parseCapitalInput(arbState.capital.exalted),
+          arbCapitalChaos: parseCapitalInput(arbState.capital.chaos),
+          arbCapitalDivine: parseCapitalInput(arbState.capital.divine),
+        }),
+      });
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok || !data || !data.ok) return;
+      if (reload && arbState.mode === 'arbitrage') loadSnapshot(false, { quiet: true });
+    } catch (_) { /* ignore */ }
+    finally {
+      arbState.capital.saving = false;
+    }
+  }
+
+  function scheduleSaveCapital() {
+    if (arbState.capital.timer) clearTimeout(arbState.capital.timer);
+    arbState.capital.timer = setTimeout(() => { saveCapitalFromInputs(false); }, 500);
+  }
+
+  function capitalInput(key, label) {
+    return h('label', { className: 'arb-capital-field' },
+      h('span', null, label),
+      h('input', {
+        type: 'number',
+        min: '0',
+        step: '1',
+        inputmode: 'numeric',
+        placeholder: '未知',
+        value: capitalFieldValue(key),
+        'aria-label': '可用' + label,
+        onInput: (e) => {
+          arbState.capital[key] = e.target.value;
+          scheduleSaveCapital();
+        },
+        onBlur: () => saveCapitalFromInputs(true),
+      }),
+    );
+  }
+
   function renderHeader() {
     const snap = arbState.snapshot;
     const rates = snap && snap.rates;
@@ -894,12 +972,22 @@
       ? (snap.leagueTw || snap.league) + ' · ' + (snap.hoursLoaded ? snap.hoursLoaded + 'h 歷史' : snap.source) + (snap.updatedAt ? ' · ' + fmtTimeShort(snap.updatedAt) : '')
       : '純外部資料源 · 零讀記憶體 · 零額外市集請求';
 
+    if (!arbState.capital.tried) loadCapitalFromConfig().then(() => {
+      if (arbState.mode === 'arbitrage') renderArbitrage();
+    });
+
     return h('div', { className: 'arb-header' },
       h('div', { className: 'arb-title-wrap' },
         h('div', { className: 'arb-title' }, '⚖️ 通貨套利'),
         h('div', { className: 'arb-subtitle' }, '你只負責在艾瓦按建議下單 · 行情每 ' + clampWatchMinutes(arbState.watchMinutes) + ' 分鐘自動更新 · ' + metaText),
       ),
       h('div', { className: 'arb-header-right' },
+        h('div', { className: 'arb-capital', id: 'arb-capital' },
+          h('span', { className: 'arb-capital-label' }, '可用資金'),
+          capitalInput('exalted', '崇高石'),
+          capitalInput('chaos', '混沌石'),
+          capitalInput('divine', '神聖石'),
+        ),
         h('span', { className: 'arb-rate-pill' }, rateText),
         h('button', {
           className: 'arb-btn',

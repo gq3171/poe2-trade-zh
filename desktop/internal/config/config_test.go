@@ -135,3 +135,51 @@ func TestClampArbWatchMinutes(t *testing.T) {
 		t.Fatalf("duration = %s, want 5m", got.ArbWatchDuration())
 	}
 }
+
+func TestArbCapitalPersistAndUnknown(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("POE2_CONFIG_DIR", dir)
+
+	cfg := Default()
+	if cfg.ArbCapitalExalted != nil || cfg.ArbCapitalChaos != nil || cfg.ArbCapitalDivine != nil {
+		t.Fatalf("default capital should be unknown, got %+v", cfg)
+	}
+	ex := 500.0
+	cfg.ArbCapitalExalted = &ex
+	if err := SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	got := LoadConfig()
+	if got.ArbCapitalExalted == nil || *got.ArbCapitalExalted != 500 {
+		t.Fatalf("exalted capital = %v", got.ArbCapitalExalted)
+	}
+	if got.ArbCapitalChaos != nil {
+		t.Fatalf("chaos should stay unknown, got %v", *got.ArbCapitalChaos)
+	}
+
+	cfg = LoadConfig()
+	cfg.ArbCapitalExalted = nil
+	zero := 0.0
+	cfg.ArbCapitalChaos = &zero
+	if err := SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	got = LoadConfig()
+	if got.ArbCapitalExalted != nil {
+		t.Fatalf("cleared exalted still %v", *got.ArbCapitalExalted)
+	}
+	if got.ArbCapitalChaos == nil || *got.ArbCapitalChaos != 0 {
+		t.Fatalf("chaos 0 should persist, got %v", got.ArbCapitalChaos)
+	}
+
+	neg := -8.0
+	cfg = LoadConfig()
+	cfg.ArbCapitalDivine = &neg
+	if err := SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	got = LoadConfig()
+	if got.ArbCapitalDivine != nil {
+		t.Fatalf("negative capital should sanitize to unknown, got %v", *got.ArbCapitalDivine)
+	}
+}

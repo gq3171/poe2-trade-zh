@@ -1926,6 +1926,42 @@ html, body {
   white-space: nowrap;
 }
 
+.arb-capital {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 3px 8px;
+  background: rgba(18, 16, 14, 0.55);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.arb-capital-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.arb-capital-field {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.arb-capital-field input {
+  width: 64px;
+  background: var(--bg-obsidian);
+  border: 1px solid var(--border-gold);
+  color: var(--text);
+  border-radius: 4px;
+  padding: 2px 5px;
+  font-family: inherit;
+  font-size: 12px;
+}
+
 .arb-subtabs {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));

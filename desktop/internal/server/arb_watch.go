@@ -87,6 +87,7 @@ func (s *Server) decorateSnapshot(snap *arbitrage.SnapshotResponse, notify bool)
 	if snap == nil {
 		return
 	}
+	applyArbCapital(snap)
 	snap.WatchIntervalMinutes = config.ClampArbWatchMinutes(config.LoadConfig().ArbWatchMinutes)
 	store := s.arbitrageRuns()
 	league := snap.League
