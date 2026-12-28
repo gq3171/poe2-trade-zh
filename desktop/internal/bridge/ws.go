@@ -51,6 +51,8 @@ type wsResponse struct {
 	RetryAfter     string `json:"retryAfter,omitempty"`
 	RateLimit      string `json:"rateLimit,omitempty"`
 	RateLimitState string `json:"rateLimitState,omitempty"`
+	CfMitigated    string `json:"cfMitigated,omitempty"`
+	Via            string `json:"via,omitempty"`
 }
 
 // Server accepts a local WebSocket connection from the PoE2 browser extension
@@ -528,6 +530,12 @@ func (s *Server) FetchWithHeaders(ctx context.Context, method, pathWithQuery str
 		}
 		if resp.RateLimitState != "" {
 			hdr.Set("X-Rate-Limit-Ip-State", resp.RateLimitState)
+		}
+		if resp.CfMitigated != "" {
+			hdr.Set("cf-mitigated", resp.CfMitigated)
+		}
+		if resp.Via != "" {
+			hdr.Set("X-Poe2-Bridge-Via", resp.Via)
 		}
 		return resp.Status, resp.ContentType, []byte(resp.Body), hdr, nil
 	case <-timer.C:

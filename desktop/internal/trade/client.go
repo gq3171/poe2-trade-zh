@@ -60,10 +60,17 @@ type BridgeWithHeadersFunc func(ctx context.Context, method, pathWithQuery strin
 
 // Response represents a normalized trade2 API response.
 type Response struct {
-	Status             int
-	ContentType        string
-	Body               []byte
-	CloudflareRequired bool
+	Status              int
+	ContentType         string
+	Body                []byte
+	CloudflareRequired  bool
+	Kind                string
+	UpstreamStatus      int
+	UpstreamContentType string
+	UpstreamCfMitigated string
+	UpstreamSnippet     string
+	PageURL             string
+	PageChallenged      bool
 }
 
 // Client handles PoE2 trade2 API requests with shared pacing, 429 Retry-After backoff,
@@ -94,6 +101,8 @@ type Client struct {
 
 	paceMu       sync.Mutex
 	lastSearchAt time.Time
+
+	Logf func(format string, args ...any)
 }
 
 // NewClient constructs a Client targeting the official international PoE2 trade2 API.
@@ -209,18 +218,27 @@ func (c *Client) HasBridge() bool {
 }
 
 // MarkSessionOK records whether the built-in WebView2 profile recently completed
-// a non-challenge Trade2 call. Opening the verify window or finishing a
-// NavigationCompleted callback is not enough: a Cloudflare interstitial also
-// completes navigation and still returns HTTP 403 for /api/trade2/*.
+// a non-challenge Trade2 *search* POST. Opening the verify window, finishing
+// NavigationCompleted, or GET /api/trade2/data/leagues is not enough: Cloudflare
+// can allow the leagues GET while still challenging POST /api/trade2/search/*.
 func (c *Client) MarkSessionOK(ok bool) {
 	c.mu.Lock()
 	c.sessionOK = ok
 	c.mu.Unlock()
 }
 
-// SessionOK reports that the WebView2 bridge is registered and the saved
-// cf_clearance / POESESSID profile is actually usable (last webview/probe
-// response was not a Cloudflare challenge).
+func (c *Client) markSessionFromTrade2(pathWithQuery string, resp *Response) {
+	if resp != nil && resp.CloudflareRequired {
+		c.MarkSessionOK(false)
+		return
+	}
+	if resp != nil && resp.Status >= 200 && resp.Status < 300 && strings.Contains(pathWithQuery, "/api/trade2/search/") {
+		c.MarkSessionOK(true)
+	}
+}
+
+// SessionOK reports that the WebView2 bridge is registered and a Trade2 search
+// POST through that profile recently succeeded (not merely a leagues GET).
 func (c *Client) SessionOK() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -407,14 +425,23 @@ func (c *Client) doOnce(ctx context.Context, method, pathWithQuery string, body 
 			if hdr == nil {
 				hdr = http.Header{}
 			}
-			// A Cloudflare challenge from the extension must not end the request.
-			// The built-in verify window is a separate WebView2 profile, and it was
-			// never consulted while the extension stayed connected and returned 403.
-			if !isCloudflareChallenge(status, ct, respBody, hdr.Get("cf-mitigated")) {
+			cfHdr := hdr.Get("cf-mitigated")
+			kind := ClassifyTradeResponse(status, ct, respBody, cfHdr)
+			c.logHop("extension", method, pathWithQuery, status, ct, cfHdr, kind, respBody, hdr.Get("X-Poe2-Bridge-Via"))
+			// Use the extension hop only when it actually reached Trade2 (2xx or 429).
+			// A non-Cloudflare 403/401/400 used to return here with via=bridge and
+			// never try the verify WebView2. 11:32 logged via=webview, so that hop
+			// already reached WebView2; this closes the other hole.
+			if extensionHopUsable(status, kind) {
 				c.setVia("bridge")
 				retryWait := c.updateRateLimit(status, hdr, respBody)
-				return c.normalizeResponse(status, ct, respBody, hdr.Get("cf-mitigated")), retryWait, nil
+				resp := c.normalizeResponse(status, ct, respBody, cfHdr)
+				attachPageMeta(resp, hdr)
+				return resp, retryWait, nil
 			}
+			c.logf("trade hop via=extension unused status=%d kind=%s (trying webview)", status, kind)
+		} else if err != nil {
+			c.logf("trade hop via=extension err=%v path=%s", err, pathWithQuery)
 		}
 	}
 
@@ -437,10 +464,16 @@ func (c *Client) doOnce(ctx context.Context, method, pathWithQuery string, body 
 			if hdr == nil {
 				hdr = http.Header{}
 			}
+			cfHdr := hdr.Get("cf-mitigated")
+			kind := ClassifyTradeResponse(status, ct, respBody, cfHdr)
+			c.logHop("webview", method, pathWithQuery, status, ct, cfHdr, kind, respBody, "")
 			retryWait := c.updateRateLimit(status, hdr, respBody)
-			resp := c.normalizeResponse(status, ct, respBody, hdr.Get("cf-mitigated"))
-			c.MarkSessionOK(resp != nil && !resp.CloudflareRequired)
+			resp := c.normalizeResponse(status, ct, respBody, cfHdr)
+			attachPageMeta(resp, hdr)
+			c.markSessionFromTrade2(pathWithQuery, resp)
 			return resp, retryWait, nil
+		} else if err != nil {
+			c.logf("trade hop via=webview err=%v path=%s", err, pathWithQuery)
 		}
 	}
 
@@ -495,44 +528,63 @@ func (c *Client) doDirectWithBackoff(ctx context.Context, method, pathWithQuery 
 }
 
 func (c *Client) normalizeResponse(status int, contentType string, body []byte, cfMitigated string) *Response {
-	cf := isCloudflareChallenge(status, contentType, body, cfMitigated)
-	if cf {
-		return &Response{
-			Status:             http.StatusForbidden,
-			ContentType:        "application/json; charset=utf-8",
-			Body:               mustJSONError("國際服市集要求通過 Cloudflare 安全驗證，請點擊「開啟市集驗證視窗」完成驗證。", true),
-			CloudflareRequired: true,
-		}
+	kind := ClassifyTradeResponse(status, contentType, body, cfMitigated)
+	snippet := snippetBody(body, 240)
+	upCT := contentType
+	if upCT == "" {
+		upCT = "application/json; charset=utf-8"
 	}
-	if contentType == "" {
-		contentType = "application/json; charset=utf-8"
+	base := Response{
+		Kind:                kind,
+		UpstreamStatus:      status,
+		UpstreamContentType: upCT,
+		UpstreamCfMitigated: cfMitigated,
+		UpstreamSnippet:     snippet,
 	}
-	return &Response{
-		Status:      status,
-		ContentType: contentType,
-		Body:        body,
+	if kind == KindCloudflare {
+		base.Status = http.StatusForbidden
+		base.ContentType = "application/json; charset=utf-8"
+		base.Body = mustJSONError("國際服市集查價被攔截。請在驗證視窗完成檢查。", true)
+		base.CloudflareRequired = true
+		return &base
+	}
+	if kind == KindLogin {
+		base.Status = http.StatusForbidden
+		base.ContentType = "application/json; charset=utf-8"
+		base.Body = mustJSONError("國際服市集需要登入。請在驗證視窗登入國際服帳號。", false)
+		base.CloudflareRequired = true
+		return &base
+	}
+	base.Status = status
+	base.ContentType = upCT
+	base.Body = body
+	return &base
+}
+
+func (c *Client) logf(format string, args ...any) {
+	if c != nil && c.Logf != nil {
+		c.Logf(format, args...)
 	}
 }
 
-func isCloudflareChallenge(status int, contentType string, body []byte, cfMitigated string) bool {
-	if strings.EqualFold(strings.TrimSpace(cfMitigated), "challenge") {
+func (c *Client) logHop(via, method, path string, status int, ct, cfMitigated, kind string, body []byte, bridgeVia string) {
+	c.logf("trade hop via=%s bridgeVia=%s method=%s path=%s status=%d ct=%s cf-mitigated=%s kind=%s body=%s",
+		via, bridgeVia, method, path, status, ct, cfMitigated, kind, snippetBody(body, 240))
+}
+
+func extensionHopUsable(status int, kind string) bool {
+	if status >= 200 && status < 300 {
 		return true
 	}
-	if status != http.StatusForbidden && status != http.StatusServiceUnavailable {
-		return false
+	return kind == KindRateLimit
+}
+
+func attachPageMeta(resp *Response, hdr http.Header) {
+	if resp == nil || hdr == nil {
+		return
 	}
-	ct := strings.ToLower(contentType)
-	lower := strings.ToLower(string(body))
-	if strings.Contains(lower, "just a moment") ||
-		strings.Contains(lower, "cf-browser-verification") ||
-		strings.Contains(lower, "cloudflare") ||
-		strings.Contains(lower, "attention required") {
-		return true
-	}
-	if status == http.StatusForbidden && strings.Contains(ct, "text/html") {
-		return true
-	}
-	return false
+	resp.PageURL = hdr.Get("X-Poe2-Page")
+	resp.PageChallenged = hdr.Get("X-Poe2-Page-Challenged") == "1"
 }
 
 func (c *Client) setBlockedUntil(until time.Time) {

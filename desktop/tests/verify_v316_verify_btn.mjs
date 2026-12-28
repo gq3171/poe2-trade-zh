@@ -117,8 +117,19 @@ try {
   assert(!initial.headerHidden, 'unverified welcome should show header 驗證 button, got ' + JSON.stringify(initial));
   assert(initial.actionVisible, 'unverified welcome should show in-page verify action');
 
+  await evalJs(`(() => {
+    const orig = window.fetch.bind(window);
+    window.fetch = async function(input, init) {
+      const href = typeof input === 'string' ? input : (input && input.url) || '';
+      if (href.includes('/api/trade2/search/')) {
+        return new Response(JSON.stringify({ id: 'q', total: 0, result: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return orig(input, init);
+    };
+    return true;
+  })()`);
   await evalJs('window.__poe2DesktopVerifyResult(true)');
-  await sleep(250);
+  await sleep(400);
   const verified = await evalJs(snapshotExpr);
   console.log('verified:', JSON.stringify(verified));
   assert(verified.headerHidden, 'verified and not challenged should hide header 驗證 button, got ' + JSON.stringify(verified));

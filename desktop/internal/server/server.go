@@ -35,11 +35,12 @@ type Server struct {
 	srv             *http.Server
 	addr            string
 
-	mu        sync.Mutex
-	onWindow  func(action, rawURL string)
-	onHotkey  func(hotkey string)
-	onOpacity func(opacity int)
-	Logf      func(format string, args ...any)
+	mu              sync.Mutex
+	onWindow        func(action, rawURL string)
+	onHotkey        func(hotkey string)
+	onOpacity       func(opacity int)
+	onSearchBlocked func(kind string)
+	Logf            func(format string, args ...any)
 
 	autoExp *autoExpState
 
@@ -145,6 +146,24 @@ func (s *Server) SetHotkeyHandler(fn func(hotkey string)) {
 	s.mu.Lock()
 	s.onHotkey = fn
 	s.mu.Unlock()
+}
+
+// SetSearchBlockedHandler is invoked when a Trade2 search POST is a Cloudflare
+// challenge or a login wall. The callback must not block; on Windows it
+// dispatches to the UI thread to present the verify window.
+func (s *Server) SetSearchBlockedHandler(fn func(kind string)) {
+	s.mu.Lock()
+	s.onSearchBlocked = fn
+	s.mu.Unlock()
+}
+
+func (s *Server) notifySearchBlocked(kind string) {
+	s.mu.Lock()
+	fn := s.onSearchBlocked
+	s.mu.Unlock()
+	if fn != nil && kind != "" {
+		fn(kind)
+	}
 }
 
 // SetOpacityHandler is called after opacity is changed so the host updates SetLayeredWindowAttributes.
@@ -702,7 +721,17 @@ func (s *Server) handleTradeProxy(w http.ResponseWriter, r *http.Request) {
 		if s.Client != nil {
 			via = s.Client.LastVia()
 		}
-		s.Logf("trade search http=%d via=%s path=%s bodyLen=%d req=%s resp=%s", resp.Status, via, pathWithQuery, len(body), clipLog(string(body), 400), clipLog(string(resp.Body), 300))
+		s.Logf("trade search http=%d via=%s path=%s ct=%s cf-mitigated=%s kind=%s page=%s pageChallenged=%v upstream=%d body=%s",
+			resp.Status, via, pathWithQuery, resp.UpstreamContentType, resp.UpstreamCfMitigated, resp.Kind, resp.PageURL, resp.PageChallenged, resp.UpstreamStatus, clipLog(firstNonEmpty(resp.UpstreamSnippet, string(resp.Body)), 300))
+	}
+	if resp != nil && r.Method == http.MethodPost && strings.Contains(pathWithQuery, "/api/trade2/search/") {
+		kind := resp.Kind
+		if kind == "" && resp.CloudflareRequired {
+			kind = trade.KindCloudflare
+		}
+		if kind == trade.KindCloudflare || kind == trade.KindLogin {
+			s.notifySearchBlocked(kind)
+		}
 	}
 
 	w.Header().Set("Content-Type", resp.ContentType)
@@ -719,6 +748,13 @@ func writeJSONErr(w http.ResponseWriter, status int, msg string, cf bool) {
 		"error":              map[string]string{"message": msg},
 		"cloudflareRequired": cf,
 	})
+}
+
+func firstNonEmpty(a, b string) string {
+	if strings.TrimSpace(a) != "" {
+		return a
+	}
+	return b
 }
 
 func clipLog(s string, n int) string {

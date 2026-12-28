@@ -71,8 +71,11 @@ async def main():
             if initial["header"] == "none" or not initial["action_visible"]:
                 raise SystemExit("unverified welcome should show verify controls")
 
+            async def search_ok(route):
+                await route.fulfill(status=200, content_type="application/json", body='{"id":"q","total":0,"result":[]}')
+            await page.route("**/api/trade2/search/**", search_ok)
             await page.evaluate("() => window.__poe2DesktopVerifyResult(true)")
-            await page.wait_for_timeout(200)
+            await page.wait_for_timeout(400)
             verified = await snapshot(page)
             print("VERIFIED", verified)
             if verified["header"] != "none":

@@ -69,7 +69,7 @@ class El {
   }
 }
 
-function runInit({ title, bodyText, hostname = 'www.pathofexile.com', fetchImpl, readyState = 'complete' }) {
+function runInit({ title, bodyText, hostname = 'www.pathofexile.com', pathname = '/trade2/search/poe2/Conquerors%20of%20Wraeclast', fetchImpl, readyState = 'complete' }) {
   const messages = [];
   const byId = new Map();
   const documentElement = new El('html', byId);
@@ -102,9 +102,20 @@ function runInit({ title, bodyText, hostname = 'www.pathofexile.com', fetchImpl,
   const ctx = vm.createContext({
     window: windowObj,
     document,
-    location: { hostname },
+    location: {
+      hostname,
+      pathname,
+      href: 'https://' + hostname + pathname,
+    },
     fetch: fetchImpl,
     MutationObserver: undefined,
+    setTimeout,
+    setInterval,
+    clearInterval,
+    Promise,
+    JSON,
+    encodeURIComponent,
+    decodeURIComponent,
   });
   vm.runInContext(script, ctx);
   return {
@@ -125,12 +136,31 @@ function leaguesOK() {
   return {
     ok: true,
     status: 200,
+    headers: { get: () => 'application/json' },
     text: async () => JSON.stringify({ result: [{ id: 'Standard', realm: 'poe2' }] }),
+  };
+}
+
+function searchOK() {
+  return {
+    ok: true,
+    status: 200,
+    headers: { get: (n) => (String(n).toLowerCase() === 'content-type' ? 'application/json' : '') },
+    text: async () => JSON.stringify({ id: 'q', total: 3, result: ['a', 'b', 'c'] }),
   };
 }
 
 function cfHTML() {
   return '<!DOCTYPE html><html><head><title>Just a moment...</title></head><body>cloudflare checking your browser</body></html>';
+}
+
+function cfResp() {
+  return {
+    ok: false,
+    status: 403,
+    headers: { get: (n) => (String(n).toLowerCase() === 'content-type' ? 'text/html' : '') },
+    text: async () => cfHTML(),
+  };
 }
 
 {
@@ -156,20 +186,31 @@ function cfHTML() {
 
 {
   const env = runInit({
+    title: '请稍候…',
+    bodyText: '',
+    fetchImpl: async () => {
+      throw new Error('must not fetch on the 10:51 History challenge title');
+    },
+  });
+  assert(env.banner().getAttribute('data-state') === 'challenged', 'History title 请稍候… must be a challenge page');
+  await env.window.__poe2pcProbe();
+  assert(env.messages[0].challenged === true, '请稍候… probe must report challenged');
+  assert(!env.banner().textContent.includes('驗證成功'), '请稍候… must not claim 驗證成功');
+  console.log('PASS please-wait-zh-challenge-title');
+}
+
+{
+  const env = runInit({
     title: 'Path of Exile Trade',
     bodyText: 'Trade search',
-    fetchImpl: async () => ({
-      ok: false,
-      status: 403,
-      text: async () => cfHTML(),
-    }),
+    fetchImpl: async () => cfResp(),
   });
   assert(env.banner().getAttribute('data-state') === 'pending', 'real-looking page starts pending, not success');
   assert(!env.banner().textContent.includes('驗證成功'), 'opening/loading a trade page must not claim success');
   await env.window.__poe2pcProbe();
-  assert(env.messages[0].ok === false && env.messages[0].challenged === true, '403 leagues HTML is a challenge');
-  assert(env.banner().getAttribute('data-state') === 'challenged', 'failed leagues probe must not show success');
-  assert(!env.banner().textContent.includes('驗證成功'), 'Cloudflare 403 from leagues must not claim success');
+  assert(env.messages[0].ok === false && env.messages[0].challenged === true, '403 search HTML is a challenge');
+  assert(env.banner().getAttribute('data-state') !== 'success', 'failed search probe must not show success');
+  assert(!env.banner().textContent.includes('驗證成功'), 'Cloudflare 403 from search must not claim success');
   console.log('PASS trade-shell-still-challenged');
 }
 
@@ -177,20 +218,45 @@ function cfHTML() {
   const env = runInit({
     title: 'Path of Exile Trade',
     bodyText: 'Official Path of Exile Trade site',
-    fetchImpl: async (url) => {
-      assert(String(url).includes('/api/trade2/data/leagues'), 'probe must hit leagues, got ' + url);
-      return leaguesOK();
+    fetchImpl: async (url, init) => {
+      const href = String(url);
+      if (href.includes('/api/trade2/data/leagues')) {
+        throw new Error('leagues GET is not proof of a usable session: ' + href);
+      }
+      assert(href.includes('/api/trade2/search/poe2/'), 'probe must POST search, got ' + href);
+      assert(init && String(init.method).toUpperCase() === 'POST', 'search probe must be POST, got ' + JSON.stringify(init));
+      assert(init && init.credentials === 'include', 'search POST must include cookies');
+      return searchOK();
     },
   });
-  assert(env.banner().getAttribute('data-state') !== 'success', 'must wait for leagues probe before success');
+  assert(env.banner().getAttribute('data-state') !== 'success', 'must wait for search POST before success');
   await env.window.__poe2pcProbe();
   assert(env.messages[0].ok === true && env.messages[0].challenged === false, 'usable session probe, got ' + JSON.stringify(env.messages[0]));
   const bar = env.banner();
-  assert(bar.getAttribute('data-state') === 'success', 'proven session should show success banner');
+  assert(bar.getAttribute('data-state') === 'success', 'proven search POST should show success banner');
   assert(bar.textContent.includes('驗證成功'), 'success banner title missing: ' + bar.textContent);
   assert(bar.textContent.includes('關閉此視窗'), 'success banner must say to close the window');
   assert(bar.textContent.includes('繼續查價'), 'success banner must say to continue the price check');
-  console.log('PASS leagues-ok-shows-success');
+  console.log('PASS search-post-ok-shows-success');
+}
+
+{
+  const calls = [];
+  const env = runInit({
+    title: 'Path of Exile Trade',
+    bodyText: 'Trade',
+    fetchImpl: async (url, init) => {
+      calls.push({ url: String(url), method: init && init.method });
+      if (String(url).includes('/api/trade2/data/leagues')) return leaguesOK();
+      return cfResp();
+    },
+  });
+  await env.window.__poe2pcProbe();
+  assert(env.messages.length === 1, 'probe should post one sessionProbe');
+  assert(env.messages[0].ok === false, 'leagues 200 + search 403 must not verify, got ' + JSON.stringify(env.messages[0]));
+  assert(!env.banner().textContent.includes('驗證成功'), 'must not claim 驗證成功 when search POST is still challenged');
+  assert(calls.some((c) => String(c.url).includes('/api/trade2/search/poe2/')), 'must POST search, calls=' + JSON.stringify(calls));
+  console.log('PASS leagues-ok-search-challenged-no-success');
 }
 
 {
@@ -200,6 +266,7 @@ function cfHTML() {
     fetchImpl: async () => ({
       ok: false,
       status: 429,
+      headers: { get: () => 'application/json' },
       text: async () => '{"error":{"message":"rate limited"}}',
     }),
   });
@@ -218,6 +285,23 @@ function cfHTML() {
   });
   assert(!env.banner(), 'banner is only for pathofexile.com');
   console.log('PASS ignore-non-poe-host');
+}
+
+{
+  const env = runInit({
+    title: 'Path of Exile Trade',
+    bodyText: 'Trade',
+    fetchImpl: async () => ({
+      ok: false,
+      status: 403,
+      headers: { get: () => 'application/json' },
+      text: async () => '{"error":{"code":2,"message":"Forbidden"}}',
+    }),
+  });
+  await env.window.__poe2pcProbe();
+  assert(env.messages[0].ok === false, 'GGG JSON 403 is not a verified session');
+  assert(!env.banner().textContent.includes('驗證成功'), 'JSON 403 must not claim 驗證成功');
+  console.log('PASS json-403-not-success');
 }
 
 console.log('PASS v318 verify success banner');

@@ -94,6 +94,15 @@ ws.onmessage = (ev) => {
       }).catch(() => {});
       return;
     }
+    if (href.includes('/api/trade2/search/')) {
+      send('Fetch.fulfillRequest', {
+        requestId: id,
+        responseCode: 200,
+        responseHeaders: [{ name: 'Content-Type', value: 'application/json' }],
+        body: Buffer.from(JSON.stringify({ id: 'q', total: 0, result: [] }), 'utf8').toString('base64'),
+      }).catch(() => {});
+      return;
+    }
     send('Fetch.continueRequest', { requestId: id }).catch(() => {});
     return;
   }
@@ -174,7 +183,7 @@ try {
   assert(!afterFalse.headerHidden, 'failed probe must keep 驗證 visible');
 
   await evalJs('window.__poe2DesktopVerifyResult(true)');
-  await sleep(200);
+  await sleep(400);
   const proven = await evalJs(snapshotExpr);
   console.log('proven:', JSON.stringify(proven));
   assert(proven.headerHidden, 'proven session should hide header 驗證');
@@ -211,7 +220,7 @@ try {
   await sleep(200);
   await evalJs('window.__poe2DesktopVerifyResult(true)');
   await evalJs('window.__poe2DesktopExtensionStatus(true)');
-  await sleep(200);
+  await sleep(400);
   const extAndVerified = await evalJs(snapshotExpr);
   console.log('extension-plus-verified:', JSON.stringify(extAndVerified));
   assert(extAndVerified.headerHidden, 'valid saved verification should hide 驗證 even when the extension is linked again');

@@ -140,6 +140,16 @@ function loadBackground({ tabs = [], tabResponder, bgFetch }) {
           if (r === 'no-receiver') { ctx.chrome.runtime.lastError = { message: 'Could not establish connection.' }; cb(undefined); ctx.chrome.runtime.lastError = undefined; return; }
           cb(r);
         },
+        create: (opts, cb) => {
+          tabCalls.push({ create: opts });
+          const tab = { id: 99, url: opts && opts.url, active: false };
+          tabs.push(tab);
+          if (cb) cb(tab);
+        },
+        onUpdated: {
+          addListener(fn) { setTimeout(() => fn(99, { status: 'complete' }), 0); },
+          removeListener() {},
+        },
       },
     },
   };
@@ -175,29 +185,32 @@ test('bridge uses the open trade tab result and skips background fetch', async (
   assert.deepEqual(JSON.parse(JSON.stringify(bg.tabCalls[0].query.url)), ['https://www.pathofexile.com/trade2/*', 'https://pathofexile.com/trade2/*']);
 });
 
-test('bridge falls back to background fetch when no trade tab is open', async () => {
-  const bg = loadBackground({ tabs: [] });
-  const res = await bg.request({ type: 'trade_fetch', id: 'a2', method: 'GET', path: '/api/trade2/data/stats' });
-  assert.equal(res.status, 200);
-  assert.equal(res.body, '{"bg":true}');
-  assert.equal(bg.bgCalls.length, 1);
+test('without a trade tab, skip service-worker fetch so desktop can use WebView2', async () => {
+  const bg = loadBackground({
+    tabs: [],
+    bgFetch: () => mkResponse(200, '{"bg":true}', { 'content-type': 'application/json' }),
+  });
+  const res = await bg.request({ type: 'trade_fetch', id: 'a2', method: 'POST', path: '/api/trade2/search/poe2/League', body: '{}' });
+  assert.ok(res.error, 'expected error so desktop falls through to WebView2');
+  assert.equal(bg.bgCalls.length, 0);
+  assert.ok(!bg.tabCalls.some((c) => c.create), 'must not create a trade tab on failed search');
 });
 
-test('bridge falls back when the tab has no content script', async () => {
+test('bridge errors when the tab has no content script instead of service-worker POST', async () => {
   const bg = loadBackground({ tabs: [tradeTab(1)], tabResponder: () => 'no-receiver' });
-  const res = await bg.request({ type: 'trade_fetch', id: 'a3', method: 'GET', path: '/api/trade2/data/stats' });
-  assert.equal(res.body, '{"bg":true}');
-  assert.equal(bg.bgCalls.length, 1);
+  const res = await bg.request({ type: 'trade_fetch', id: 'a3', method: 'POST', path: '/api/trade2/search/poe2/League', body: '{}' });
+  assert.ok(res.error);
+  assert.equal(bg.bgCalls.length, 0);
 });
 
-test('page Cloudflare challenge falls back to background when background succeeds', async () => {
+test('page Cloudflare challenge is returned so desktop can try WebView2', async () => {
   const bg = loadBackground({
     tabs: [tradeTab(1)],
     tabResponder: () => ({ ok: true, status: 403, contentType: 'text/html', body: CF_HTML }),
   });
   const res = await bg.request({ type: 'trade_fetch', id: 'a4', method: 'GET', path: '/api/trade2/data/stats' });
-  assert.equal(res.status, 200);
-  assert.equal(bg.bgCalls.length, 1);
+  assert.equal(res.status, 403);
+  assert.equal(bg.bgCalls.length, 0);
 });
 
 test('page success is preferred; when both are challenged the page result is returned', async () => {
@@ -235,5 +248,5 @@ test('background still rejects paths outside the allowlist before any fetch', as
 test('manifest adds no new permissions', () => {
   const m = JSON.parse(fs.readFileSync(path.join(extDir, 'manifest.json'), 'utf8'));
   assert.deepEqual(m.permissions, ['storage', 'alarms']);
-  assert.equal(m.version, '1.3.1');
+  assert.equal(m.version, '1.3.2');
 });

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -13,6 +14,15 @@ import (
 const maxDebugLogBytes = 2 * 1024 * 1024 // 2 MiB rotation threshold
 
 var debugLogMu sync.Mutex
+
+func clipDebug(s string, n int) string {
+	s = strings.ReplaceAll(s, "\n", " ")
+	s = strings.ReplaceAll(s, "\r", " ")
+	if n <= 0 || len(s) <= n {
+		return s
+	}
+	return s[:n] + "…"
+}
 
 func debugLog(format string, args ...any) {
 	debugLogMu.Lock()

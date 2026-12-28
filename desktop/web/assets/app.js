@@ -882,7 +882,7 @@
     if (state.busy) {
       nodes.push(h('div', { class: 'status-line' }, '正在查詢國際服市集即時價格…'));
     } else if (state.cloudflareRequired) {
-      const cfDetail = '國際服市集仍要求 Cloudflare 驗證。請點「開啟市集驗證視窗」，在該視窗完成驗證後關閉，再點「我已驗證，重新查價」。若瀏覽器已打開國際服市集並通過驗證，也可以保持該頁面開啟後重試。';
+      const cfDetail = '查價仍被攔截。請在驗證視窗完成檢查，通過後再查一次。';
       nodes.push(h('div', { class: 'cf-box' },
         h('div', { class: 'cf-title' }, '需要完成一次國際服市集 Cloudflare 驗證'),
         h('div', { class: 'cf-detail' }, cfDetail),
@@ -1251,7 +1251,6 @@
     const seq = ++state.reqSeq;
     state.busy = true;
     state.error = null;
-    state.cloudflareRequired = false;
     state.result = null;
     state.aiAdvice = null;
     state.aiError = null;
@@ -1293,6 +1292,8 @@
       if (seq !== state.reqSeq) return;
       state.relaxedNote = [...new Set(relaxNotes)].join('；');
       state.busy = false;
+      state.cloudflareRequired = false;
+      state.verifyReady = true;
       state.result = {
         total: last.total || 0,
         queryId: last.queryId || '',
@@ -1309,6 +1310,7 @@
       if (seq !== state.reqSeq) return;
       state.busy = false;
       state.cloudflareRequired = !!err.cloudflareRequired;
+      if (state.cloudflareRequired) state.verifyReady = false;
       state.error = err.message || String(err);
       updateStatusDot();
       render();
@@ -1738,7 +1740,6 @@
       (parsed.rarity !== 'Unique' && parsed.ilvl >= 81)
     );
     state.error = null;
-    state.cloudflareRequired = false;
     state.result = null;
     state.aiAdvice = null;
     state.aiAutoSelected = false;
@@ -1769,17 +1770,60 @@
     state.mode = connected ? 'extension' : (state.verifyReady ? 'webview' : 'direct');
     updateStatusDot();
   };
+  async function proveSearchSession() {
+    const league = state.league || P.DEFAULT_LEAGUE;
+    const payload = { query: { status: { option: 'any' }, stats: [{ type: 'and', filters: [] }] }, sort: { price: 'asc' } };
+    const resp = await fetch('/api/trade2/search/poe2/' + encodeURIComponent(league), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const text = await resp.text();
+    let json = null;
+    try { json = JSON.parse(text); } catch (_) { /* ignore */ }
+    if (resp.status === 403 && (json && json.cloudflareRequired || /just a moment|attention required|cloudflare/i.test(text))) {
+      const err = new Error((json && json.error && json.error.message) || '國際服市集需要 Cloudflare 驗證');
+      err.cloudflareRequired = true;
+      throw err;
+    }
+    if (!resp.ok) {
+      throw new Error((json && json.error && json.error.message) || ('HTTP ' + resp.status));
+    }
+    return true;
+  }
+
   window.__poe2DesktopVerifyResult = (ok) => {
-    state.verifyReady = !!ok;
-    if (ok) {
-      state.cloudflareRequired = false;
-      state.mode = state.extensionConnected ? 'extension' : 'webview';
+    if (!ok) {
+      state.verifyReady = false;
+      updateStatusDot();
+      return;
     }
-    updateStatusDot();
-    if (ok) {
-      loadLeagues();
-      if (state.item) doSearch();
-    }
+    (async () => {
+      try {
+        if (state.item) {
+          await doSearch();
+          if (state.cloudflareRequired) {
+            state.verifyReady = false;
+          } else {
+            loadLeagues();
+          }
+          updateStatusDot();
+          return;
+        }
+        await proveSearchSession();
+        state.cloudflareRequired = false;
+        state.verifyReady = true;
+        state.mode = state.extensionConnected ? 'extension' : 'webview';
+        loadLeagues();
+        updateStatusDot();
+        render();
+      } catch (err) {
+        state.verifyReady = false;
+        state.cloudflareRequired = !!(err && err.cloudflareRequired);
+        updateStatusDot();
+        render();
+      }
+    })();
   };
   window.__poe2DesktopVerifyReady = (ok) => {
     window.__poe2DesktopVerifyResult(ok);

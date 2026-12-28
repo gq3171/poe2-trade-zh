@@ -23,18 +23,29 @@ func TestSessionOKRequiresSuccessfulWebViewCall(t *testing.T) {
 		t.Fatal("registering the WebView2 bridge must not mark the session verified")
 	}
 
-	resp, err := c.Do(context.Background(), http.MethodGet, "/api/trade2/data/leagues", nil)
+	leagues, err := c.Do(context.Background(), http.MethodGet, "/api/trade2/data/leagues", nil)
 	if err != nil {
-		t.Fatalf("Do: %v", err)
+		t.Fatalf("Do leagues: %v", err)
+	}
+	if leagues.CloudflareRequired || leagues.Status != http.StatusOK {
+		t.Fatalf("expected 200 leagues via webview, cf=%v status=%d", leagues.CloudflareRequired, leagues.Status)
+	}
+	if c.SessionOK() {
+		t.Fatal("GET /api/trade2/data/leagues must not mark SessionOK; search POST is the proof")
+	}
+
+	resp, err := c.Do(context.Background(), http.MethodPost, "/api/trade2/search/poe2/Conquerors%20of%20Wraeclast", []byte(`{"query":{"status":{"option":"any"}}}`))
+	if err != nil {
+		t.Fatalf("Do search: %v", err)
 	}
 	if resp.CloudflareRequired || resp.Status != http.StatusOK {
-		t.Fatalf("expected 200 via webview, cf=%v status=%d", resp.CloudflareRequired, resp.Status)
+		t.Fatalf("expected 200 search via webview, cf=%v status=%d", resp.CloudflareRequired, resp.Status)
 	}
 	if got := c.LastVia(); got != "webview" {
 		t.Fatalf("LastVia=%q, want webview", got)
 	}
 	if !c.SessionOK() {
-		t.Fatal("successful webview Trade2 call should mark SessionOK")
+		t.Fatal("successful webview Trade2 search POST should mark SessionOK")
 	}
 }
 
@@ -102,7 +113,7 @@ func TestExtensionChallengeFallsBackToRestoredWebView(t *testing.T) {
 		return http.StatusOK, "application/json", []byte(`{"source":"webview"}`), nil
 	})
 
-	resp, err := c.Do(context.Background(), http.MethodGet, "/api/trade2/data/leagues", nil)
+	resp, err := c.Do(context.Background(), http.MethodPost, "/api/trade2/search/poe2/Standard", []byte(`{}`))
 	if err != nil {
 		t.Fatalf("Do: %v", err)
 	}
@@ -113,7 +124,7 @@ func TestExtensionChallengeFallsBackToRestoredWebView(t *testing.T) {
 		t.Fatalf("LastVia=%q, want webview", c.LastVia())
 	}
 	if !c.SessionOK() {
-		t.Fatal("successful webview fallback should mark SessionOK")
+		t.Fatal("successful webview fallback search POST should mark SessionOK")
 	}
 }
 

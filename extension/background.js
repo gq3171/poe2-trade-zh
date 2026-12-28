@@ -248,9 +248,9 @@ function isAllowedTrade2Path(method, rawPath) {
   return false;
 }
 
-// v1.3.1: run trade2 requests inside an already-open international trade tab so the
-// page's Cloudflare clearance and login cookies are used (service-worker fetch may
-// not send partitioned cf_clearance cookies; see Chromium issue 458071621).
+// v1.3.1: if a trade tab is already open, run the request there. Do not create
+// tabs and do not fall through to a service-worker fetch: that is not the
+// 10:52–11:10 WebView2 path, and a non-success SW result can hide it.
 const PAGE_FETCH = 'poe2_trade_page_fetch';
 const PAGE_FETCH_TIMEOUT_MS = 15000;
 const TRADE_TAB_URLS = ['https://www.pathofexile.com/trade2/*', 'https://pathofexile.com/trade2/*'];
@@ -260,10 +260,12 @@ function looksLikeCloudflare(status, contentType, body, cfMitigated) {
   if (status !== 403 && status !== 503) return false;
   const ct = String(contentType || '').toLowerCase();
   const lower = String(body || '').toLowerCase();
+  const json = ct.includes('json') || lower.trim().startsWith('{') || lower.trim().startsWith('[');
   if (lower.includes('just a moment') || lower.includes('cf-browser-verification') ||
-      lower.includes('cloudflare') || lower.includes('attention required')) {
+      lower.includes('attention required') || lower.includes('checking your browser')) {
     return true;
   }
+  if (json) return false;
   return status === 403 && ct.includes('text/html');
 }
 
@@ -345,19 +347,19 @@ async function fetchViaBackground(method, path, body) {
   };
 }
 
-// Page first; fall back to the background fetch when no tab answers or the page
-// itself got a Cloudflare challenge. A successful page result always wins.
+// Use an already-open trade tab only. Do not create tabs, and do not fall
+// through to a service-worker fetch: 10:52–11:10 search POSTs succeeded on
+// WebView2 with the extension disconnected. A SW POST is not that path, and
+// a non-success SW result used to hide a working verify-window search.
 async function performTradeFetch(method, path, body) {
   let page = null;
   try { page = await fetchViaTradePage(method, path, body); } catch (_) { page = null; }
-  if (page && !looksLikeCloudflare(page.status, page.contentType, page.body, page.cfMitigated)) return page;
-  let bg = null;
-  let bgErr = null;
-  try { bg = await fetchViaBackground(method, path, body); } catch (e) { bgErr = e; }
-  if (bg && !looksLikeCloudflare(bg.status, bg.contentType, bg.body, bg.cfMitigated)) return bg;
-  if (page) return page;
-  if (bg) return bg;
-  throw bgErr || new Error('trade fetch failed');
+  if (page && page.status >= 200 && page.status < 300) return page;
+  if (page && page.status === 429) return page;
+  if (!page) {
+    throw new Error('no usable trade tab');
+  }
+  return page;
 }
 
 function connectDesktopBridge() {
@@ -376,7 +378,7 @@ function connectDesktopBridge() {
           ws.send(JSON.stringify({
             type: 'hello',
             client: 'poe2-trade-zh-ext',
-            version: '1.3.1',
+            version: '1.3.2',
             token: typeof token === 'string' ? token : '',
           }));
         } catch (_) { /* ignore */ }
@@ -421,6 +423,8 @@ function connectDesktopBridge() {
           retryAfter: result.retryAfter || '',
           rateLimit: result.rateLimit || '',
           rateLimitState: result.rateLimitState || '',
+          cfMitigated: result.cfMitigated || '',
+          via: result.via || '',
         }));
       } catch (e) {
         try {
