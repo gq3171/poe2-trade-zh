@@ -1,7 +1,9 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -133,5 +135,51 @@ func TestWindowActions(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("missing %s in %s", want, joined)
 		}
+	}
+}
+
+func TestSearchBlockedHandlerAndUpstreamLog(t *testing.T) {
+	c := trade.NewClient()
+	html := []byte(`<html><title>Just a moment...</title></html>`)
+	c.SetBridge(func(ctx context.Context, method, pathWithQuery string, body []byte) (int, string, []byte, error) {
+		return http.StatusForbidden, "text/html; charset=utf-8", html, nil
+	})
+	srv, err := Start(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	var mu sync.Mutex
+	var kind string
+	var logs []string
+	srv.SetSearchBlockedHandler(func(k string) {
+		mu.Lock()
+		kind = k
+		mu.Unlock()
+	})
+	srv.Logf = func(format string, args ...any) {
+		mu.Lock()
+		logs = append(logs, fmt.Sprintf(format, args...))
+		mu.Unlock()
+	}
+
+	resp, err := http.Post(srv.URL()+"/api/trade2/search/poe2/Standard", "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("status=%d body=%s", resp.StatusCode, body)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if kind != trade.KindCloudflare {
+		t.Fatalf("blocked kind=%q, want cloudflare", kind)
+	}
+	joined := strings.Join(logs, "\n")
+	if !strings.Contains(joined, "kind=cloudflare") || !strings.Contains(joined, "Just a moment") || !strings.Contains(joined, "text/html") {
+		t.Fatalf("search log must keep upstream status/ct/kind/body, got %#v", logs)
 	}
 }

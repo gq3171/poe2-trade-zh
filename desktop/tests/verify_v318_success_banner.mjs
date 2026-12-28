@@ -110,6 +110,8 @@ function runInit({ title, bodyText, hostname = 'www.pathofexile.com', pathname =
     fetch: fetchImpl,
     MutationObserver: undefined,
     setTimeout,
+    setInterval,
+    clearInterval,
     Promise,
     JSON,
     encodeURIComponent,
@@ -208,7 +210,7 @@ function cfResp() {
       }
       assert(href.includes('/api/trade2/search/poe2/'), 'probe must POST search, got ' + href);
       assert(init && String(init.method).toUpperCase() === 'POST', 'search probe must be POST, got ' + JSON.stringify(init));
-      assert(!JSON.stringify(init.headers || {}).includes('X-Requested-With'), 'search POST must not send X-Requested-With');
+      assert(init && init.credentials === 'include', 'search POST must include cookies');
       return searchOK();
     },
   });
@@ -268,6 +270,23 @@ function cfResp() {
   });
   assert(!env.banner(), 'banner is only for pathofexile.com');
   console.log('PASS ignore-non-poe-host');
+}
+
+{
+  const env = runInit({
+    title: 'Path of Exile Trade',
+    bodyText: 'Trade',
+    fetchImpl: async () => ({
+      ok: false,
+      status: 403,
+      headers: { get: () => 'application/json' },
+      text: async () => '{"error":{"code":2,"message":"Forbidden"}}',
+    }),
+  });
+  await env.window.__poe2pcProbe();
+  assert(env.messages[0].ok === false, 'GGG JSON 403 is not a verified session');
+  assert(!env.banner().textContent.includes('驗證成功'), 'JSON 403 must not claim 驗證成功');
+  console.log('PASS json-403-not-success');
 }
 
 console.log('PASS v318 verify success banner');

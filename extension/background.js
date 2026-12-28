@@ -254,16 +254,19 @@ function isAllowedTrade2Path(method, rawPath) {
 const PAGE_FETCH = 'poe2_trade_page_fetch';
 const PAGE_FETCH_TIMEOUT_MS = 15000;
 const TRADE_TAB_URLS = ['https://www.pathofexile.com/trade2/*', 'https://pathofexile.com/trade2/*'];
+const TRADE_SEARCH_URL = 'https://www.pathofexile.com/trade2/search/poe2/Conquerors%20of%20Wraeclast';
 
 function looksLikeCloudflare(status, contentType, body, cfMitigated) {
   if (String(cfMitigated || '').trim().toLowerCase() === 'challenge') return true;
   if (status !== 403 && status !== 503) return false;
   const ct = String(contentType || '').toLowerCase();
   const lower = String(body || '').toLowerCase();
+  const json = ct.includes('json') || lower.trim().startsWith('{') || lower.trim().startsWith('[');
   if (lower.includes('just a moment') || lower.includes('cf-browser-verification') ||
-      lower.includes('cloudflare') || lower.includes('attention required')) {
+      lower.includes('attention required') || lower.includes('checking your browser')) {
     return true;
   }
+  if (json) return false;
   return status === 403 && ct.includes('text/html');
 }
 
@@ -296,10 +299,52 @@ function sendToTradeTab(tabId, msg) {
   });
 }
 
+function waitTabComplete(tabId, timeoutMs) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try { chrome.tabs.onUpdated.removeListener(onUpdated); } catch (_) { /* ignore */ }
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs || 8000);
+    function onUpdated(id, info) {
+      if (id === tabId && info && info.status === 'complete') finish();
+    }
+    try {
+      if (chrome.tabs && chrome.tabs.onUpdated) chrome.tabs.onUpdated.addListener(onUpdated);
+      else finish();
+    } catch (_) { finish(); }
+  });
+}
+
+function createTradeTab() {
+  return new Promise((resolve) => {
+    if (!chrome.tabs || !chrome.tabs.create) { resolve(null); return; }
+    try {
+      chrome.tabs.create({ url: TRADE_SEARCH_URL, active: false }, (tab) => {
+        void chrome.runtime.lastError;
+        resolve(tab && tab.id != null ? tab : null);
+      });
+    } catch (_) { resolve(null); }
+  });
+}
+
+async function ensureTradeTab() {
+  const existing = await queryTradeTabs();
+  if (existing.length) return existing;
+  const created = await createTradeTab();
+  if (!created) return [];
+  await waitTabComplete(created.id, 8000);
+  return queryTradeTabs();
+}
+
 // Returns the first usable page result, or null when no trade tab could answer.
 async function fetchViaTradePage(method, path, body) {
   if (!chrome.tabs || !chrome.tabs.sendMessage) return null;
-  const tabs = await queryTradeTabs();
+  const tabs = await ensureTradeTab();
   let challenged = null;
   for (const tab of tabs) {
     const resp = await sendToTradeTab(tab.id, {
@@ -376,7 +421,7 @@ function connectDesktopBridge() {
           ws.send(JSON.stringify({
             type: 'hello',
             client: 'poe2-trade-zh-ext',
-            version: '1.3.1',
+            version: '1.3.2',
             token: typeof token === 'string' ? token : '',
           }));
         } catch (_) { /* ignore */ }
@@ -421,6 +466,8 @@ function connectDesktopBridge() {
           retryAfter: result.retryAfter || '',
           rateLimit: result.rateLimit || '',
           rateLimitState: result.rateLimitState || '',
+          cfMitigated: result.cfMitigated || '',
+          via: result.via || '',
         }));
       } catch (e) {
         try {

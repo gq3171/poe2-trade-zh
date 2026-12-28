@@ -882,7 +882,7 @@
     if (state.busy) {
       nodes.push(h('div', { class: 'status-line' }, '正在查詢國際服市集即時價格…'));
     } else if (state.cloudflareRequired) {
-      const cfDetail = '國際服市集仍要求 Cloudflare 驗證。請點「開啟市集驗證視窗」，在該視窗完成驗證後關閉，再點「我已驗證，重新查價」。若瀏覽器已打開國際服市集並通過驗證，也可以保持該頁面開啟後重試。';
+      const cfDetail = '查價搜尋仍被攔截。已自動開啟驗證視窗，請在該視窗完成檢查。通過後會自動重新查價，不必猜測下一步。';
       nodes.push(h('div', { class: 'cf-box' },
         h('div', { class: 'cf-title' }, '需要完成一次國際服市集 Cloudflare 驗證'),
         h('div', { class: 'cf-detail' }, cfDetail),

@@ -103,6 +103,9 @@ type desktopApp struct {
 
 	urlMu      sync.Mutex
 	pendingURL string
+
+	searchBlockedMu     sync.Mutex
+	lastSearchBlockedAt time.Time
 }
 
 var globalApp *desktopApp
@@ -132,6 +135,7 @@ func runDesktopApp() {
 	_ = os.MkdirAll(dataPath, 0o755)
 
 	client := trade.NewClient()
+	client.Logf = debugLog
 
 	// Start local WebSocket bridge (127.0.0.1:47821) for zero-login Edge/Chrome extension cooperation.
 	// If the port is busy, skip gracefully so the desktop app still runs normally.
@@ -201,6 +205,12 @@ func runDesktopApp() {
 		if app.overlayHwnd != 0 {
 			procPostMessageW.Call(app.overlayHwnd, wmAppSetOpacity, 0, 0)
 		}
+	})
+
+	srv.SetSearchBlockedHandler(func(kind string) {
+		app.dispatch(func() {
+			app.recoverBlockedSearch(kind)
+		})
 	})
 
 	srv.SetWindowHandler(func(action, rawURL string) {
@@ -705,7 +715,10 @@ const verifyBridgeInitScript = `
     const init = {
       method: verb,
       credentials: 'include',
-      headers: { 'Accept': 'application/json' },
+      headers: {
+        'Accept': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
     };
     if (verb === 'POST') {
       init.headers['Content-Type'] = 'application/json';
@@ -714,9 +727,18 @@ const verifyBridgeInitScript = `
     return init;
   }
 
+  function tradeFetchURL(path) {
+    try {
+      if (location.protocol === 'https:' && String(location.hostname || '').indexOf('pathofexile.com') !== -1) {
+        return path;
+      }
+    } catch (e) { /* fall through */ }
+    return 'https://www.pathofexile.com' + path;
+  }
+
   window.__poe2pcFetch = async function(id, method, path, bodyStr) {
     try {
-      const resp = await fetch('https://www.pathofexile.com' + path, tradeFetchInit(method, bodyStr));
+      const resp = await fetch(tradeFetchURL(path), tradeFetchInit(method, bodyStr));
       const text = await resp.text();
       window.chrome.webview.postMessage(JSON.stringify({
         type: 'fetchResult',
@@ -743,7 +765,7 @@ const verifyBridgeInitScript = `
   const DEFAULT_PROBE_LEAGUE = 'Conquerors of Wraeclast';
   const SEARCH_PROBE_BODY = '{"query":{"status":{"option":"any"},"stats":[{"type":"and","filters":[]}]},"sort":{"price":"asc"}}';
   const PAGE_CHALLENGE_RE = /just a moment|attention required|cf-browser-verification|checking your browser/i;
-  const RESPONSE_CHALLENGE_RE = /just a moment|attention required|cf-browser-verification|cloudflare/i;
+  const RESPONSE_CHALLENGE_RE = /just a moment|attention required|cf-browser-verification|checking your browser/i;
 
   function pageLooksChallenged() {
     const html = String(document.title || '') + ' ' + String((document.body && (document.body.innerText || document.body.textContent)) || '').slice(0, 2500);
@@ -754,10 +776,11 @@ const verifyBridgeInitScript = `
     if (String(cfMitigated || '').toLowerCase() === 'challenge') return true;
     const body = String(text || '');
     const ct = String(contentType || '').toLowerCase();
-    if (RESPONSE_CHALLENGE_RE.test(body)) return true;
+    const json = ct.indexOf('json') !== -1 || (body.charAt(0) === '{' || body.charAt(0) === '[');
+    if (!json && RESPONSE_CHALLENGE_RE.test(body)) return true;
     if (status === 403 || status === 503) {
       if (ct.indexOf('text/html') !== -1) return true;
-      if (ct.indexOf('application/json') !== -1) return false;
+      if (json) return false;
       return true;
     }
     return false;
@@ -780,7 +803,7 @@ const verifyBridgeInitScript = `
 
   async function postTradeSearch(league) {
     const path = '/api/trade2/search/poe2/' + encodeURIComponent(league);
-    const resp = await fetch('https://www.pathofexile.com' + path, tradeFetchInit('POST', SEARCH_PROBE_BODY));
+    const resp = await fetch(tradeFetchURL(path), tradeFetchInit('POST', SEARCH_PROBE_BODY));
     const text = await resp.text();
     const ct = resp.headers.get('content-type') || '';
     return { status: resp.status, ok: !!resp.ok, text: text, contentType: ct, cfMitigated: resp.headers.get('cf-mitigated') || '' };
@@ -818,7 +841,7 @@ const verifyBridgeInitScript = `
     } else if (state === 'challenged') {
       bar.textContent = '尚未通過驗證：請在此視窗完成 Cloudflare 檢查或登入國際服帳號。通過後會顯示成功提示。';
     } else if (state === 'search-blocked') {
-      bar.textContent = '列表可讀取，但查價搜尋仍被攔截。請在此視窗完成 Cloudflare 檢查，通過後會顯示成功提示。不要關閉。';
+      bar.textContent = '列表可讀取，但查價搜尋仍被攔截。請在此視窗完成檢查，通過後會自動重新查價。不要關閉。';
     } else {
       bar.textContent = '正在以查價搜尋確認國際服市集連線…完成 Cloudflare 驗證或登入後會顯示成功提示。';
     }
@@ -849,16 +872,36 @@ const verifyBridgeInitScript = `
     window.__poe2pcChallengeObs = obs;
   }
 
+  function watchUntilSearchWorks() {
+    if (window.__poe2pcSearchTimer) return;
+    if (typeof setInterval !== 'function') return;
+    window.__poe2pcSearchTimer = setInterval(function() {
+      if (window.__poe2pcBannerState === 'success') {
+        clearInterval(window.__poe2pcSearchTimer);
+        window.__poe2pcSearchTimer = null;
+        return;
+      }
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (window.__poe2pcProbe) window.__poe2pcProbe();
+    }, 3000);
+    if (window.__poe2pcSearchTimer && typeof window.__poe2pcSearchTimer.unref === 'function') {
+      window.__poe2pcSearchTimer.unref();
+    }
+  }
+
   window.__poe2pcPageLooksChallenged = pageLooksChallenged;
   window.__poe2pcResponseLooksChallenged = responseLooksChallenged;
   window.__poe2pcSetVerifyBanner = setVerifyBanner;
 
   window.__poe2pcProbe = async function() {
+    if (window.__poe2pcProbeBusy) return;
+    window.__poe2pcProbeBusy = true;
     try {
       if (pageLooksChallenged()) {
         setVerifyBanner('challenged');
         postProbe({ type: 'sessionProbe', ok: false, challenged: true, status: 403 });
         watchChallengeClear();
+        watchUntilSearchWorks();
         return;
       }
       const league = probeLeague();
@@ -878,11 +921,25 @@ const verifyBridgeInitScript = `
       if (ok) setVerifyBanner('success');
       else if (challenged) setVerifyBanner('search-blocked');
       else setVerifyBanner('pending');
-      postProbe({ type: 'sessionProbe', ok: ok, challenged: challenged, status: search.status, path: '/api/trade2/search/poe2/' + encodeURIComponent(league) });
-      if (challenged) watchChallengeClear();
+      postProbe({
+        type: 'sessionProbe',
+        ok: ok,
+        challenged: challenged,
+        status: search.status,
+        path: '/api/trade2/search/poe2/' + encodeURIComponent(league),
+        contentType: search.contentType,
+        cfMitigated: search.cfMitigated,
+        body: String(search.text || '').slice(0, 240),
+      });
+      if (challenged) {
+        watchChallengeClear();
+        watchUntilSearchWorks();
+      }
     } catch (e) {
       setVerifyBanner('pending');
       postProbe({ type: 'sessionProbe', ok: false, err: String(e && e.message || e) });
+    } finally {
+      window.__poe2pcProbeBusy = false;
     }
   };
 
@@ -1047,17 +1104,40 @@ func (a *desktopApp) activateVerifyBridge() {
 	}
 }
 
+func (a *desktopApp) recoverBlockedSearch(kind string) {
+	if kind != trade.KindCloudflare && kind != trade.KindLogin && kind != "probe" {
+		return
+	}
+	a.searchBlockedMu.Lock()
+	if !a.lastSearchBlockedAt.IsZero() && time.Since(a.lastSearchBlockedAt) < 12*time.Second {
+		a.searchBlockedMu.Unlock()
+		return
+	}
+	a.lastSearchBlockedAt = time.Now()
+	a.searchBlockedMu.Unlock()
+	debugLog("auto-recover blocked search kind=%s: presenting verify window", kind)
+	if !a.ensureVerifyWebView() {
+		return
+	}
+	a.presentVerifyWindow()
+	a.probeVerifySession()
+}
+
 func (a *desktopApp) applySessionProbe(ok bool, challenged bool, status int, errMsg string) {
 	a.client.MarkSessionOK(ok)
 	debugLog("verify session probe ok=%v challenged=%v status=%d err=%s sessionOK=%v", ok, challenged, status, errMsg, a.client.SessionOK())
-	if a.overlayWV == nil {
-		return
-	}
 	if ok {
-		a.overlayWV.Eval("window.__poe2DesktopVerifyReady && window.__poe2DesktopVerifyReady(true);")
+		if a.overlayWV != nil {
+			a.overlayWV.Eval("window.__poe2DesktopVerifyReady && window.__poe2DesktopVerifyReady(true);")
+		}
 		return
 	}
-	a.overlayWV.Eval("window.__poe2DesktopVerifyReady && window.__poe2DesktopVerifyReady(false);")
+	if a.overlayWV != nil {
+		a.overlayWV.Eval("window.__poe2DesktopVerifyReady && window.__poe2DesktopVerifyReady(false);")
+	}
+	if challenged {
+		a.recoverBlockedSearch("probe")
+	}
 }
 
 func (a *desktopApp) handleVerifyMessage(raw string) {
@@ -1080,7 +1160,8 @@ func (a *desktopApp) handleVerifyMessage(raw string) {
 		return
 	}
 	if payload.Type == "sessionProbe" {
-		debugLog("verify sessionProbe search path=%s status=%d ok=%v challenged=%v err=%s", payload.Path, payload.Status, payload.OK, payload.Challenged, payload.Err)
+		debugLog("verify sessionProbe search path=%s status=%d ok=%v challenged=%v ct=%s cf-mitigated=%s body=%s err=%s",
+			payload.Path, payload.Status, payload.OK, payload.Challenged, payload.ContentType, payload.CfMitigated, clipDebug(payload.Body, 240), payload.Err)
 		a.applySessionProbe(payload.OK, payload.Challenged, payload.Status, payload.Err)
 		return
 	}

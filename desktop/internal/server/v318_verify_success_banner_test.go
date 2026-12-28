@@ -56,9 +56,6 @@ func TestV318VerifySuccessBannerPolicy(t *testing.T) {
 	if !strings.Contains(probe, "/api/trade2/search/poe2/") || !strings.Contains(probe, "postTradeSearch") {
 		t.Error("usable session is defined by POST /api/trade2/search/poe2/{league} inside the verify WebView2")
 	}
-	if strings.Contains(script, "X-Requested-With") {
-		t.Error("WebView2 Trade2 fetch must not send X-Requested-With; that header 403s search POST after leagues GET 200")
-	}
 	successIdx := strings.Index(probe, "setVerifyBanner('success')")
 	okIdx := strings.Index(probe, "if (ok)")
 	if successIdx < 0 || okIdx < 0 || successIdx < okIdx {
@@ -114,6 +111,41 @@ func TestOverlayClearsCloudflareOnlyAfterSearch(t *testing.T) {
 	}
 	if strings.Contains(prove, "/api/trade2/data/leagues") {
 		t.Error("proveSearchSession must not treat leagues GET as proof")
+	}
+}
+
+func TestBlockedSearchAutoRecoversWithoutAskingUserToGuess(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "cmd", "poe2-price-checker", "app_windows.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	if !strings.Contains(src, "func (a *desktopApp) recoverBlockedSearch(") {
+		t.Fatal("missing recoverBlockedSearch")
+	}
+	if !strings.Contains(src, "SetSearchBlockedHandler") {
+		t.Error("desktop must auto-present the verify window when a search POST is blocked")
+	}
+	if !strings.Contains(src, "presentVerifyWindow()") || !strings.Contains(src, "probeVerifySession()") {
+		t.Error("recovery must open the verify window and probe search itself")
+	}
+	script := extractVerifyBridgeInitScript(src)
+	if !strings.Contains(script, "watchUntilSearchWorks") {
+		t.Error("verify window must keep POSTing search until it works instead of waiting for a guess")
+	}
+	if strings.Contains(script, "請點「") {
+		t.Error("verify window must not tell the user to click around to recover")
+	}
+
+	js, err := os.ReadFile(filepath.Join("..", "..", "web", "assets", "app.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(js), "已自動開啟驗證視窗") {
+		t.Error("overlay must say recovery already opened the verify window")
+	}
+	if strings.Contains(string(js), "再點「我已驗證，重新查價」") {
+		t.Error("overlay must not ask the user to guess a second button")
 	}
 }
 

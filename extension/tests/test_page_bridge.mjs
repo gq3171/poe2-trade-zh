@@ -140,6 +140,16 @@ function loadBackground({ tabs = [], tabResponder, bgFetch }) {
           if (r === 'no-receiver') { ctx.chrome.runtime.lastError = { message: 'Could not establish connection.' }; cb(undefined); ctx.chrome.runtime.lastError = undefined; return; }
           cb(r);
         },
+        create: (opts, cb) => {
+          tabCalls.push({ create: opts });
+          const tab = { id: 99, url: opts && opts.url, active: false };
+          tabs.push(tab);
+          if (cb) cb(tab);
+        },
+        onUpdated: {
+          addListener(fn) { setTimeout(() => fn(99, { status: 'complete' }), 0); },
+          removeListener() {},
+        },
       },
     },
   };
@@ -175,12 +185,19 @@ test('bridge uses the open trade tab result and skips background fetch', async (
   assert.deepEqual(JSON.parse(JSON.stringify(bg.tabCalls[0].query.url)), ['https://www.pathofexile.com/trade2/*', 'https://pathofexile.com/trade2/*']);
 });
 
-test('bridge falls back to background fetch when no trade tab is open', async () => {
-  const bg = loadBackground({ tabs: [] });
+test('bridge opens a trade tab when none exist so page fetch can use partitioned cookies', async () => {
+  const bg = loadBackground({
+    tabs: [],
+    tabResponder: (id) => id === 99
+      ? ({ ok: true, via: 'page', status: 200, contentType: 'application/json', body: '{"opened":true}' })
+      : undefined,
+    bgFetch: () => mkResponse(403, CF_HTML, { 'content-type': 'text/html' }),
+  });
   const res = await bg.request({ type: 'trade_fetch', id: 'a2', method: 'GET', path: '/api/trade2/data/stats' });
   assert.equal(res.status, 200);
-  assert.equal(res.body, '{"bg":true}');
-  assert.equal(bg.bgCalls.length, 1);
+  assert.equal(res.body, '{"opened":true}');
+  assert.equal(bg.bgCalls.length, 0);
+  assert.ok(bg.tabCalls.some((c) => c.create && String(c.create.url).includes('/trade2/search/')));
 });
 
 test('bridge falls back when the tab has no content script', async () => {
@@ -235,5 +252,5 @@ test('background still rejects paths outside the allowlist before any fetch', as
 test('manifest adds no new permissions', () => {
   const m = JSON.parse(fs.readFileSync(path.join(extDir, 'manifest.json'), 'utf8'));
   assert.deepEqual(m.permissions, ['storage', 'alarms']);
-  assert.equal(m.version, '1.3.1');
+  assert.equal(m.version, '1.3.2');
 });
