@@ -48,15 +48,21 @@ func TestV318VerifySuccessBannerPolicy(t *testing.T) {
 		t.Fatal("missing __poe2pcProbe")
 	}
 	if !strings.Contains(probe, "pageLooksChallenged") {
-		t.Error("probe must refuse a Cloudflare interstitial before fetching leagues")
+		t.Error("probe must refuse a Cloudflare interstitial before posting search")
 	}
-	if !strings.Contains(probe, "/api/trade2/data/leagues") {
-		t.Error("usable session is defined by GET /api/trade2/data/leagues inside the verify WebView2")
+	if strings.Contains(probe, "/api/trade2/data/leagues") && !strings.Contains(probe, "/api/trade2/search/poe2/") {
+		t.Error("usable session must not be defined by GET /api/trade2/data/leagues alone")
+	}
+	if !strings.Contains(probe, "/api/trade2/search/poe2/") || !strings.Contains(probe, "postTradeSearch") {
+		t.Error("usable session is defined by POST /api/trade2/search/poe2/{league} inside the verify WebView2")
+	}
+	if strings.Contains(script, "X-Requested-With") {
+		t.Error("WebView2 Trade2 fetch must not send X-Requested-With; that header 403s search POST after leagues GET 200")
 	}
 	successIdx := strings.Index(probe, "setVerifyBanner('success')")
 	okIdx := strings.Index(probe, "if (ok)")
 	if successIdx < 0 || okIdx < 0 || successIdx < okIdx {
-		t.Error("setVerifyBanner('success') must be gated on the leagues probe ok flag")
+		t.Error("setVerifyBanner('success') must be gated on the search POST ok flag")
 	}
 	if strings.Contains(probe, "setVerifyBanner('success')") && strings.Contains(probe, "pageLooksChallenged()") {
 		challengedReturn := extractJSFunc(probe, "if (pageLooksChallenged())")
@@ -79,6 +85,35 @@ func TestV318VerifySuccessBannerPolicy(t *testing.T) {
 	}
 	if !strings.Contains(nav, "probeVerifySession") {
 		t.Error("NavigationCompleted should probe the session rather than assume it is usable")
+	}
+}
+
+func TestOverlayClearsCloudflareOnlyAfterSearch(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "web", "assets", "app.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	fn := extractJSFunc(src, "window.__poe2DesktopVerifyResult = (ok) =>")
+	if fn == "" {
+		t.Fatal("missing __poe2DesktopVerifyResult")
+	}
+	if strings.Contains(fn, "state.verifyReady = !!ok") {
+		t.Error("overlay must not mark verifyReady from the host callback alone")
+	}
+	if !strings.Contains(fn, "doSearch()") || !strings.Contains(fn, "proveSearchSession") {
+		t.Error("after verification the overlay must retry the price search (or a search POST) before clearing Cloudflare")
+	}
+
+	prove := extractJSFunc(src, "async function proveSearchSession()")
+	if prove == "" {
+		t.Fatal("missing proveSearchSession")
+	}
+	if !strings.Contains(prove, "/api/trade2/search/poe2/") {
+		t.Error("proveSearchSession must POST /api/trade2/search/poe2/{league}")
+	}
+	if strings.Contains(prove, "/api/trade2/data/leagues") {
+		t.Error("proveSearchSession must not treat leagues GET as proof")
 	}
 }
 

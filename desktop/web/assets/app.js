@@ -1251,7 +1251,6 @@
     const seq = ++state.reqSeq;
     state.busy = true;
     state.error = null;
-    state.cloudflareRequired = false;
     state.result = null;
     state.aiAdvice = null;
     state.aiError = null;
@@ -1293,6 +1292,8 @@
       if (seq !== state.reqSeq) return;
       state.relaxedNote = [...new Set(relaxNotes)].join('；');
       state.busy = false;
+      state.cloudflareRequired = false;
+      state.verifyReady = true;
       state.result = {
         total: last.total || 0,
         queryId: last.queryId || '',
@@ -1309,6 +1310,7 @@
       if (seq !== state.reqSeq) return;
       state.busy = false;
       state.cloudflareRequired = !!err.cloudflareRequired;
+      if (state.cloudflareRequired) state.verifyReady = false;
       state.error = err.message || String(err);
       updateStatusDot();
       render();
@@ -1738,7 +1740,6 @@
       (parsed.rarity !== 'Unique' && parsed.ilvl >= 81)
     );
     state.error = null;
-    state.cloudflareRequired = false;
     state.result = null;
     state.aiAdvice = null;
     state.aiAutoSelected = false;
@@ -1769,17 +1770,60 @@
     state.mode = connected ? 'extension' : (state.verifyReady ? 'webview' : 'direct');
     updateStatusDot();
   };
+  async function proveSearchSession() {
+    const league = state.league || P.DEFAULT_LEAGUE;
+    const payload = { query: { status: { option: 'any' }, stats: [{ type: 'and', filters: [] }] }, sort: { price: 'asc' } };
+    const resp = await fetch('/api/trade2/search/poe2/' + encodeURIComponent(league), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const text = await resp.text();
+    let json = null;
+    try { json = JSON.parse(text); } catch (_) { /* ignore */ }
+    if (resp.status === 403 && (json && json.cloudflareRequired || /just a moment|attention required|cloudflare/i.test(text))) {
+      const err = new Error((json && json.error && json.error.message) || '國際服市集需要 Cloudflare 驗證');
+      err.cloudflareRequired = true;
+      throw err;
+    }
+    if (!resp.ok) {
+      throw new Error((json && json.error && json.error.message) || ('HTTP ' + resp.status));
+    }
+    return true;
+  }
+
   window.__poe2DesktopVerifyResult = (ok) => {
-    state.verifyReady = !!ok;
-    if (ok) {
-      state.cloudflareRequired = false;
-      state.mode = state.extensionConnected ? 'extension' : 'webview';
+    if (!ok) {
+      state.verifyReady = false;
+      updateStatusDot();
+      return;
     }
-    updateStatusDot();
-    if (ok) {
-      loadLeagues();
-      if (state.item) doSearch();
-    }
+    (async () => {
+      try {
+        if (state.item) {
+          await doSearch();
+          if (state.cloudflareRequired) {
+            state.verifyReady = false;
+          } else {
+            loadLeagues();
+          }
+          updateStatusDot();
+          return;
+        }
+        await proveSearchSession();
+        state.cloudflareRequired = false;
+        state.verifyReady = true;
+        state.mode = state.extensionConnected ? 'extension' : 'webview';
+        loadLeagues();
+        updateStatusDot();
+        render();
+      } catch (err) {
+        state.verifyReady = false;
+        state.cloudflareRequired = !!(err && err.cloudflareRequired);
+        updateStatusDot();
+        render();
+      }
+    })();
   };
   window.__poe2DesktopVerifyReady = (ok) => {
     window.__poe2DesktopVerifyResult(ok);

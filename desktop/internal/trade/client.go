@@ -209,18 +209,27 @@ func (c *Client) HasBridge() bool {
 }
 
 // MarkSessionOK records whether the built-in WebView2 profile recently completed
-// a non-challenge Trade2 call. Opening the verify window or finishing a
-// NavigationCompleted callback is not enough: a Cloudflare interstitial also
-// completes navigation and still returns HTTP 403 for /api/trade2/*.
+// a non-challenge Trade2 *search* POST. Opening the verify window, finishing
+// NavigationCompleted, or GET /api/trade2/data/leagues is not enough: Cloudflare
+// can allow the leagues GET while still challenging POST /api/trade2/search/*.
 func (c *Client) MarkSessionOK(ok bool) {
 	c.mu.Lock()
 	c.sessionOK = ok
 	c.mu.Unlock()
 }
 
-// SessionOK reports that the WebView2 bridge is registered and the saved
-// cf_clearance / POESESSID profile is actually usable (last webview/probe
-// response was not a Cloudflare challenge).
+func (c *Client) markSessionFromTrade2(pathWithQuery string, resp *Response) {
+	if resp != nil && resp.CloudflareRequired {
+		c.MarkSessionOK(false)
+		return
+	}
+	if resp != nil && resp.Status >= 200 && resp.Status < 300 && strings.Contains(pathWithQuery, "/api/trade2/search/") {
+		c.MarkSessionOK(true)
+	}
+}
+
+// SessionOK reports that the WebView2 bridge is registered and a Trade2 search
+// POST through that profile recently succeeded (not merely a leagues GET).
 func (c *Client) SessionOK() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -439,7 +448,7 @@ func (c *Client) doOnce(ctx context.Context, method, pathWithQuery string, body 
 			}
 			retryWait := c.updateRateLimit(status, hdr, respBody)
 			resp := c.normalizeResponse(status, ct, respBody, hdr.Get("cf-mitigated"))
-			c.MarkSessionOK(resp != nil && !resp.CloudflareRequired)
+			c.markSessionFromTrade2(pathWithQuery, resp)
 			return resp, retryWait, nil
 		}
 	}

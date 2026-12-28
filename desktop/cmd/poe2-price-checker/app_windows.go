@@ -55,6 +55,7 @@ type bridgeResult struct {
 	RetryAfter     string `json:"retryAfter,omitempty"`
 	RateLimit      string `json:"rateLimit,omitempty"`
 	RateLimitState string `json:"rateLimitState,omitempty"`
+	CfMitigated    string `json:"cfMitigated,omitempty"`
 }
 
 type desktopApp struct {
@@ -699,21 +700,23 @@ const verifyBridgeInitScript = `
   if (window.__poe2pcVerifyBridge) return;
   window.__poe2pcVerifyBridge = true;
 
+  function tradeFetchInit(method, bodyStr) {
+    const verb = String(method || 'GET').toUpperCase();
+    const init = {
+      method: verb,
+      credentials: 'include',
+      headers: { 'Accept': 'application/json' },
+    };
+    if (verb === 'POST') {
+      init.headers['Content-Type'] = 'application/json';
+      if (bodyStr) init.body = bodyStr;
+    }
+    return init;
+  }
+
   window.__poe2pcFetch = async function(id, method, path, bodyStr) {
     try {
-      const init = {
-        method: method || 'GET',
-        credentials: 'include',
-        headers: {
-          'Accept': 'application/json',
-          'X-Requested-With': 'XMLHttpRequest',
-        },
-      };
-      if (method === 'POST' && bodyStr) {
-        init.headers['Content-Type'] = 'application/json';
-        init.body = bodyStr;
-      }
-      const resp = await fetch('https://www.pathofexile.com' + path, init);
+      const resp = await fetch('https://www.pathofexile.com' + path, tradeFetchInit(method, bodyStr));
       const text = await resp.text();
       window.chrome.webview.postMessage(JSON.stringify({
         type: 'fetchResult',
@@ -724,6 +727,7 @@ const verifyBridgeInitScript = `
         retryAfter: resp.headers.get('retry-after') || '',
         rateLimit: resp.headers.get('x-rate-limit-ip') || '',
         rateLimitState: resp.headers.get('x-rate-limit-ip-state') || '',
+        cfMitigated: resp.headers.get('cf-mitigated') || '',
       }));
     } catch (e) {
       window.chrome.webview.postMessage(JSON.stringify({
@@ -736,6 +740,8 @@ const verifyBridgeInitScript = `
   };
 
   const BANNER_ID = 'poe2pc-verify-banner';
+  const DEFAULT_PROBE_LEAGUE = 'Conquerors of Wraeclast';
+  const SEARCH_PROBE_BODY = '{"query":{"status":{"option":"any"},"stats":[{"type":"and","filters":[]}]},"sort":{"price":"asc"}}';
   const PAGE_CHALLENGE_RE = /just a moment|attention required|cf-browser-verification|checking your browser/i;
   const RESPONSE_CHALLENGE_RE = /just a moment|attention required|cf-browser-verification|cloudflare/i;
 
@@ -744,9 +750,40 @@ const verifyBridgeInitScript = `
     return PAGE_CHALLENGE_RE.test(html);
   }
 
-  function responseLooksChallenged(status, text) {
-    if (status === 403 || status === 503) return true;
-    return RESPONSE_CHALLENGE_RE.test(String(text || ''));
+  function responseLooksChallenged(status, text, contentType, cfMitigated) {
+    if (String(cfMitigated || '').toLowerCase() === 'challenge') return true;
+    const body = String(text || '');
+    const ct = String(contentType || '').toLowerCase();
+    if (RESPONSE_CHALLENGE_RE.test(body)) return true;
+    if (status === 403 || status === 503) {
+      if (ct.indexOf('text/html') !== -1) return true;
+      if (ct.indexOf('application/json') !== -1) return false;
+      return true;
+    }
+    return false;
+  }
+
+  function probeLeague() {
+    const path = String(location.pathname || '');
+    const m = path.match(/\/trade2\/search\/poe2\/([^/]+)/);
+    if (m && m[1]) {
+      try { return decodeURIComponent(m[1]); } catch (e) { return m[1]; }
+    }
+    return DEFAULT_PROBE_LEAGUE;
+  }
+
+  function onLeagueSearchPage(league) {
+    const path = String(location.pathname || '');
+    const enc = encodeURIComponent(league);
+    return path.indexOf('/trade2/search/poe2/' + enc) !== -1 || path.indexOf('/trade2/search/poe2/' + league) !== -1;
+  }
+
+  async function postTradeSearch(league) {
+    const path = '/api/trade2/search/poe2/' + encodeURIComponent(league);
+    const resp = await fetch('https://www.pathofexile.com' + path, tradeFetchInit('POST', SEARCH_PROBE_BODY));
+    const text = await resp.text();
+    const ct = resp.headers.get('content-type') || '';
+    return { status: resp.status, ok: !!resp.ok, text: text, contentType: ct, cfMitigated: resp.headers.get('cf-mitigated') || '' };
   }
 
   function bannerStyle(state) {
@@ -780,8 +817,10 @@ const verifyBridgeInitScript = `
       bar.appendChild(hint);
     } else if (state === 'challenged') {
       bar.textContent = '尚未通過驗證：請在此視窗完成 Cloudflare 檢查或登入國際服帳號。通過後會顯示成功提示。';
+    } else if (state === 'search-blocked') {
+      bar.textContent = '列表可讀取，但查價搜尋仍被攔截。請在此視窗完成 Cloudflare 檢查，通過後會顯示成功提示。不要關閉。';
     } else {
-      bar.textContent = '正在確認國際服市集驗證狀態…完成 Cloudflare 驗證或登入後會顯示成功提示。';
+      bar.textContent = '正在以查價搜尋確認國際服市集連線…完成 Cloudflare 驗證或登入後會顯示成功提示。';
     }
     window.__poe2pcBannerState = state;
   }
@@ -822,21 +861,24 @@ const verifyBridgeInitScript = `
         watchChallengeClear();
         return;
       }
-      const resp = await fetch('https://www.pathofexile.com/api/trade2/data/leagues', {
-        method: 'GET',
-        credentials: 'include',
-        headers: {
-          'Accept': 'application/json',
-          'X-Requested-With': 'XMLHttpRequest',
-        },
-      });
-      const text = await resp.text();
-      const challenged = responseLooksChallenged(resp.status, text);
-      const ok = !!(resp.ok && !challenged);
+      const league = probeLeague();
+      if (!onLeagueSearchPage(league) && !window.__poe2pcLeagueNav) {
+        window.__poe2pcLeagueNav = true;
+        setVerifyBanner('pending');
+        location.href = 'https://www.pathofexile.com/trade2/search/poe2/' + encodeURIComponent(league);
+        return;
+      }
+      let search = await postTradeSearch(league);
+      if (responseLooksChallenged(search.status, search.text, search.contentType, search.cfMitigated) || !search.ok) {
+        await new Promise(function(resolve) { setTimeout(resolve, 400); });
+        search = await postTradeSearch(league);
+      }
+      const challenged = responseLooksChallenged(search.status, search.text, search.contentType, search.cfMitigated);
+      const ok = !!(search.ok && !challenged);
       if (ok) setVerifyBanner('success');
-      else if (challenged) setVerifyBanner('challenged');
+      else if (challenged) setVerifyBanner('search-blocked');
       else setVerifyBanner('pending');
-      postProbe({ type: 'sessionProbe', ok: ok, challenged: challenged, status: resp.status });
+      postProbe({ type: 'sessionProbe', ok: ok, challenged: challenged, status: search.status, path: '/api/trade2/search/poe2/' + encodeURIComponent(league) });
       if (challenged) watchChallengeClear();
     } catch (e) {
       setVerifyBanner('pending');
@@ -944,7 +986,7 @@ func (a *desktopApp) ensureVerifyWebView() bool {
 		}
 		wv.Init(verifyBridgeInitScript)
 		wv.Resize()
-		wv.Navigate("https://www.pathofexile.com/trade2/search/poe2")
+		wv.Navigate("https://www.pathofexile.com/trade2/search/poe2/Conquerors%20of%20Wraeclast")
 		a.verifyWV = wv
 		debugLog("verify WebView2 embedded and navigated")
 	}
@@ -1031,11 +1073,14 @@ func (a *desktopApp) handleVerifyMessage(raw string) {
 		RateLimitState string `json:"rateLimitState"`
 		OK             bool   `json:"ok"`
 		Challenged     bool   `json:"challenged"`
+		CfMitigated    string `json:"cfMitigated"`
+		Path           string `json:"path"`
 	}
 	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
 		return
 	}
 	if payload.Type == "sessionProbe" {
+		debugLog("verify sessionProbe search path=%s status=%d ok=%v challenged=%v err=%s", payload.Path, payload.Status, payload.OK, payload.Challenged, payload.Err)
 		a.applySessionProbe(payload.OK, payload.Challenged, payload.Status, payload.Err)
 		return
 	}
@@ -1049,6 +1094,9 @@ func (a *desktopApp) handleVerifyMessage(raw string) {
 	}
 	a.bridgeMu.Unlock()
 	if ok {
+		if payload.Status >= 400 {
+			debugLog("verify fetch %s status=%d ct=%s cf-mitigated=%s body=%s", payload.ID, payload.Status, payload.ContentType, payload.CfMitigated, clipDebug(payload.Body, 240))
+		}
 		ch <- bridgeResult{
 			ID:             payload.ID,
 			Status:         payload.Status,
@@ -1058,6 +1106,7 @@ func (a *desktopApp) handleVerifyMessage(raw string) {
 			RetryAfter:     payload.RetryAfter,
 			RateLimit:      payload.RateLimit,
 			RateLimitState: payload.RateLimitState,
+			CfMitigated:    payload.CfMitigated,
 		}
 	}
 }
@@ -1105,6 +1154,9 @@ func (a *desktopApp) executeViaVerifyWebViewWithHeaders(ctx context.Context, met
 		}
 		if res.RateLimitState != "" {
 			hdr.Set("X-Rate-Limit-Ip-State", res.RateLimitState)
+		}
+		if res.CfMitigated != "" {
+			hdr.Set("cf-mitigated", res.CfMitigated)
 		}
 		return res.Status, res.ContentType, []byte(res.Body), hdr, nil
 	case <-time.After(14 * time.Second):
