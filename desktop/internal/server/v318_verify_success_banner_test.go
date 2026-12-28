@@ -123,15 +123,15 @@ func TestBlockedSearchAutoRecoversWithoutAskingUserToGuess(t *testing.T) {
 	if !strings.Contains(src, "func (a *desktopApp) recoverBlockedSearch(") {
 		t.Fatal("missing recoverBlockedSearch")
 	}
-	if !strings.Contains(src, "SetSearchBlockedHandler") {
-		t.Error("desktop must auto-present the verify window when a search POST is blocked")
+	if !strings.Contains(src, "reloadVerifySearchPageIfStale") {
+		t.Error("blocked search must reload the trade page (the 10:52 fresh-Navigate condition) before retrying POST")
 	}
-	if !strings.Contains(src, "presentVerifyWindow()") || !strings.Contains(src, "probeVerifySession()") {
-		t.Error("recovery must open the verify window and probe search itself")
+	if !strings.Contains(src, "evalVerifyFetch") {
+		t.Error("webview POST 403 must retry from a freshly navigated document")
 	}
 	script := extractVerifyBridgeInitScript(src)
-	if !strings.Contains(script, "watchUntilSearchWorks") {
-		t.Error("verify window must keep POSTing search until it works instead of waiting for a guess")
+	if strings.Contains(script, "watchUntilSearchWorks") {
+		t.Error("do not poll POST every 3s on a page that is not an interactive challenge")
 	}
 	if strings.Contains(script, "請點「") {
 		t.Error("verify window must not tell the user to click around to recover")
@@ -141,11 +141,42 @@ func TestBlockedSearchAutoRecoversWithoutAskingUserToGuess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(js), "已自動開啟驗證視窗") {
-		t.Error("overlay must say recovery already opened the verify window")
+	if strings.Contains(string(js), "已自動開啟驗證視窗") {
+		t.Error("do not claim that opening the verify window restores search")
 	}
 	if strings.Contains(string(js), "再點「我已驗證，重新查價」") {
 		t.Error("overlay must not ask the user to guess a second button")
+	}
+}
+
+func TestRecoveryDoesNotCreateTradeTabs(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "..", "extension", "background.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	if strings.Contains(src, "tabs.create") || strings.Contains(src, "createTradeTab") || strings.Contains(src, "ensureTradeTab") {
+		t.Error("do not create a trade tab on failed search")
+	}
+	if strings.Contains(src, "await fetchViaBackground") {
+		t.Error("do not fall through to a service-worker fetch that can hide WebView2")
+	}
+}
+
+func TestFreshNavigateRetryIsTheWorkingCondition(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "cmd", "poe2-price-checker", "app_windows.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	if !strings.Contains(src, "age < 30*time.Second") {
+		t.Error("must skip reload when the document was just navigated (10:52-like); a 403 then is not stale-document")
+	}
+	if !strings.Contains(src, "POST 403 is not a stale-document case") {
+		t.Error("must log when a fresh document still 403s, so we do not pretend reload restores search")
+	}
+	if !strings.Contains(src, "verify POST retry after fresh Navigate") {
+		t.Error("the same search POST must retry after the 10:52 Navigate, not a new poll")
 	}
 }
 

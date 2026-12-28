@@ -2,6 +2,7 @@ package trade
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -85,5 +86,67 @@ func TestExtensionHopLogsThenFallsBack(t *testing.T) {
 	joined := strings.Join(logs, "\n")
 	if !strings.Contains(joined, "trade hop via=%s") {
 		t.Fatalf("expected trade hop log format, got %#v", logs)
+	}
+}
+
+func TestExtensionJSON403FallsBackToWebView(t *testing.T) {
+	c := NewClient()
+	c.SetExtensionBridge(func(ctx context.Context, method, pathWithQuery string, body []byte) (int, string, []byte, error) {
+		return http.StatusForbidden, "application/json", []byte(`{"error":{"code":2,"message":"Forbidden"}}`), nil
+	}, func() bool { return true })
+	c.SetBridge(func(ctx context.Context, method, pathWithQuery string, body []byte) (int, string, []byte, error) {
+		return http.StatusOK, "application/json", []byte(`{"source":"webview"}`), nil
+	})
+	resp, err := c.Do(context.Background(), http.MethodPost, "/api/trade2/search/poe2/Standard", []byte(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.CloudflareRequired || !strings.Contains(string(resp.Body), "webview") {
+		t.Fatalf("non-Cloudflare extension 403 must try webview, cf=%v body=%s", resp.CloudflareRequired, resp.Body)
+	}
+	if c.LastVia() != "webview" {
+		t.Fatalf("LastVia=%q, want webview (11:32 via=webview means this hop ran)", c.LastVia())
+	}
+}
+
+func TestExtensionJSON403UnusedLog(t *testing.T) {
+	c := NewClient()
+	var logs []string
+	c.Logf = func(format string, args ...any) {
+		logs = append(logs, fmt.Sprintf(format, args...))
+	}
+	c.SetExtensionBridge(func(ctx context.Context, method, pathWithQuery string, body []byte) (int, string, []byte, error) {
+		return http.StatusForbidden, "application/json", []byte(`{"error":{"code":2,"message":"Forbidden"}}`), nil
+	}, func() bool { return true })
+	c.SetBridge(func(ctx context.Context, method, pathWithQuery string, body []byte) (int, string, []byte, error) {
+		return http.StatusOK, "application/json", []byte(`{"source":"webview"}`), nil
+	})
+	if _, err := c.Do(context.Background(), http.MethodPost, "/api/trade2/search/poe2/Standard", []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(logs, "\n")
+	if !strings.Contains(joined, "via=extension unused") {
+		t.Fatalf("must log unused extension hop, got %#v", logs)
+	}
+	if !strings.Contains(joined, "via=webview") {
+		t.Fatalf("must still log the webview hop, got %#v", logs)
+	}
+}
+
+func TestExtension2xxIsNotOverriddenByWebView(t *testing.T) {
+	c := NewClient()
+	c.SetExtensionBridge(func(ctx context.Context, method, pathWithQuery string, body []byte) (int, string, []byte, error) {
+		return http.StatusOK, "application/json", []byte(`{"source":"extension"}`), nil
+	}, func() bool { return true })
+	c.SetBridge(func(ctx context.Context, method, pathWithQuery string, body []byte) (int, string, []byte, error) {
+		t.Fatal("webview must not run when extension returned 2xx")
+		return 0, "", nil, nil
+	})
+	resp, err := c.Do(context.Background(), http.MethodPost, "/api/trade2/search/poe2/Standard", []byte(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.LastVia() != "bridge" || !strings.Contains(string(resp.Body), "extension") {
+		t.Fatalf("via=%s body=%s", c.LastVia(), resp.Body)
 	}
 }

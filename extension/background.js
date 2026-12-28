@@ -248,13 +248,12 @@ function isAllowedTrade2Path(method, rawPath) {
   return false;
 }
 
-// v1.3.1: run trade2 requests inside an already-open international trade tab so the
-// page's Cloudflare clearance and login cookies are used (service-worker fetch may
-// not send partitioned cf_clearance cookies; see Chromium issue 458071621).
+// v1.3.1: if a trade tab is already open, run the request there. Do not create
+// tabs and do not fall through to a service-worker fetch: that is not the
+// 10:52–11:10 WebView2 path, and a non-success SW result can hide it.
 const PAGE_FETCH = 'poe2_trade_page_fetch';
 const PAGE_FETCH_TIMEOUT_MS = 15000;
 const TRADE_TAB_URLS = ['https://www.pathofexile.com/trade2/*', 'https://pathofexile.com/trade2/*'];
-const TRADE_SEARCH_URL = 'https://www.pathofexile.com/trade2/search/poe2/Conquerors%20of%20Wraeclast';
 
 function looksLikeCloudflare(status, contentType, body, cfMitigated) {
   if (String(cfMitigated || '').trim().toLowerCase() === 'challenge') return true;
@@ -299,52 +298,10 @@ function sendToTradeTab(tabId, msg) {
   });
 }
 
-function waitTabComplete(tabId, timeoutMs) {
-  return new Promise((resolve) => {
-    let done = false;
-    const finish = () => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      try { chrome.tabs.onUpdated.removeListener(onUpdated); } catch (_) { /* ignore */ }
-      resolve();
-    };
-    const timer = setTimeout(finish, timeoutMs || 8000);
-    function onUpdated(id, info) {
-      if (id === tabId && info && info.status === 'complete') finish();
-    }
-    try {
-      if (chrome.tabs && chrome.tabs.onUpdated) chrome.tabs.onUpdated.addListener(onUpdated);
-      else finish();
-    } catch (_) { finish(); }
-  });
-}
-
-function createTradeTab() {
-  return new Promise((resolve) => {
-    if (!chrome.tabs || !chrome.tabs.create) { resolve(null); return; }
-    try {
-      chrome.tabs.create({ url: TRADE_SEARCH_URL, active: false }, (tab) => {
-        void chrome.runtime.lastError;
-        resolve(tab && tab.id != null ? tab : null);
-      });
-    } catch (_) { resolve(null); }
-  });
-}
-
-async function ensureTradeTab() {
-  const existing = await queryTradeTabs();
-  if (existing.length) return existing;
-  const created = await createTradeTab();
-  if (!created) return [];
-  await waitTabComplete(created.id, 8000);
-  return queryTradeTabs();
-}
-
 // Returns the first usable page result, or null when no trade tab could answer.
 async function fetchViaTradePage(method, path, body) {
   if (!chrome.tabs || !chrome.tabs.sendMessage) return null;
-  const tabs = await ensureTradeTab();
+  const tabs = await queryTradeTabs();
   let challenged = null;
   for (const tab of tabs) {
     const resp = await sendToTradeTab(tab.id, {
@@ -390,19 +347,19 @@ async function fetchViaBackground(method, path, body) {
   };
 }
 
-// Page first; fall back to the background fetch when no tab answers or the page
-// itself got a Cloudflare challenge. A successful page result always wins.
+// Use an already-open trade tab only. Do not create tabs, and do not fall
+// through to a service-worker fetch: 10:52–11:10 search POSTs succeeded on
+// WebView2 with the extension disconnected. A SW POST is not that path, and
+// a non-success SW result used to hide a working verify-window search.
 async function performTradeFetch(method, path, body) {
   let page = null;
   try { page = await fetchViaTradePage(method, path, body); } catch (_) { page = null; }
-  if (page && !looksLikeCloudflare(page.status, page.contentType, page.body, page.cfMitigated)) return page;
-  let bg = null;
-  let bgErr = null;
-  try { bg = await fetchViaBackground(method, path, body); } catch (e) { bgErr = e; }
-  if (bg && !looksLikeCloudflare(bg.status, bg.contentType, bg.body, bg.cfMitigated)) return bg;
-  if (page) return page;
-  if (bg) return bg;
-  throw bgErr || new Error('trade fetch failed');
+  if (page && page.status >= 200 && page.status < 300) return page;
+  if (page && page.status === 429) return page;
+  if (!page) {
+    throw new Error('no usable trade tab');
+  }
+  return page;
 }
 
 function connectDesktopBridge() {

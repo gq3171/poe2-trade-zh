@@ -185,36 +185,32 @@ test('bridge uses the open trade tab result and skips background fetch', async (
   assert.deepEqual(JSON.parse(JSON.stringify(bg.tabCalls[0].query.url)), ['https://www.pathofexile.com/trade2/*', 'https://pathofexile.com/trade2/*']);
 });
 
-test('bridge opens a trade tab when none exist so page fetch can use partitioned cookies', async () => {
+test('without a trade tab, skip service-worker fetch so desktop can use WebView2', async () => {
   const bg = loadBackground({
     tabs: [],
-    tabResponder: (id) => id === 99
-      ? ({ ok: true, via: 'page', status: 200, contentType: 'application/json', body: '{"opened":true}' })
-      : undefined,
-    bgFetch: () => mkResponse(403, CF_HTML, { 'content-type': 'text/html' }),
+    bgFetch: () => mkResponse(200, '{"bg":true}', { 'content-type': 'application/json' }),
   });
-  const res = await bg.request({ type: 'trade_fetch', id: 'a2', method: 'GET', path: '/api/trade2/data/stats' });
-  assert.equal(res.status, 200);
-  assert.equal(res.body, '{"opened":true}');
+  const res = await bg.request({ type: 'trade_fetch', id: 'a2', method: 'POST', path: '/api/trade2/search/poe2/League', body: '{}' });
+  assert.ok(res.error, 'expected error so desktop falls through to WebView2');
   assert.equal(bg.bgCalls.length, 0);
-  assert.ok(bg.tabCalls.some((c) => c.create && String(c.create.url).includes('/trade2/search/')));
+  assert.ok(!bg.tabCalls.some((c) => c.create), 'must not create a trade tab on failed search');
 });
 
-test('bridge falls back when the tab has no content script', async () => {
+test('bridge errors when the tab has no content script instead of service-worker POST', async () => {
   const bg = loadBackground({ tabs: [tradeTab(1)], tabResponder: () => 'no-receiver' });
-  const res = await bg.request({ type: 'trade_fetch', id: 'a3', method: 'GET', path: '/api/trade2/data/stats' });
-  assert.equal(res.body, '{"bg":true}');
-  assert.equal(bg.bgCalls.length, 1);
+  const res = await bg.request({ type: 'trade_fetch', id: 'a3', method: 'POST', path: '/api/trade2/search/poe2/League', body: '{}' });
+  assert.ok(res.error);
+  assert.equal(bg.bgCalls.length, 0);
 });
 
-test('page Cloudflare challenge falls back to background when background succeeds', async () => {
+test('page Cloudflare challenge is returned so desktop can try WebView2', async () => {
   const bg = loadBackground({
     tabs: [tradeTab(1)],
     tabResponder: () => ({ ok: true, status: 403, contentType: 'text/html', body: CF_HTML }),
   });
   const res = await bg.request({ type: 'trade_fetch', id: 'a4', method: 'GET', path: '/api/trade2/data/stats' });
-  assert.equal(res.status, 200);
-  assert.equal(bg.bgCalls.length, 1);
+  assert.equal(res.status, 403);
+  assert.equal(bg.bgCalls.length, 0);
 });
 
 test('page success is preferred; when both are challenged the page result is returned', async () => {

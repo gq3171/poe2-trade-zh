@@ -721,8 +721,8 @@ func (s *Server) handleTradeProxy(w http.ResponseWriter, r *http.Request) {
 		if s.Client != nil {
 			via = s.Client.LastVia()
 		}
-		s.Logf("trade search http=%d via=%s path=%s ct=%s cf-mitigated=%s kind=%s upstream=%d body=%s",
-			resp.Status, via, pathWithQuery, resp.UpstreamContentType, resp.UpstreamCfMitigated, resp.Kind, resp.UpstreamStatus, clipLog(firstNonEmpty(resp.UpstreamSnippet, string(resp.Body)), 300))
+		s.Logf("trade search http=%d via=%s path=%s ct=%s cf-mitigated=%s kind=%s page=%s pageChallenged=%v upstream=%d body=%s",
+			resp.Status, via, pathWithQuery, resp.UpstreamContentType, resp.UpstreamCfMitigated, resp.Kind, resp.PageURL, resp.PageChallenged, resp.UpstreamStatus, clipLog(firstNonEmpty(resp.UpstreamSnippet, string(resp.Body)), 300))
 	}
 	if resp != nil && r.Method == http.MethodPost && strings.Contains(pathWithQuery, "/api/trade2/search/") {
 		kind := resp.Kind

@@ -69,6 +69,8 @@ type Response struct {
 	UpstreamContentType string
 	UpstreamCfMitigated string
 	UpstreamSnippet     string
+	PageURL             string
+	PageChallenged      bool
 }
 
 // Client handles PoE2 trade2 API requests with shared pacing, 429 Retry-After backoff,
@@ -426,14 +428,18 @@ func (c *Client) doOnce(ctx context.Context, method, pathWithQuery string, body 
 			cfHdr := hdr.Get("cf-mitigated")
 			kind := ClassifyTradeResponse(status, ct, respBody, cfHdr)
 			c.logHop("extension", method, pathWithQuery, status, ct, cfHdr, kind, respBody, hdr.Get("X-Poe2-Bridge-Via"))
-			// A Cloudflare challenge from the extension must not end the request.
-			// The built-in verify window is a separate WebView2 profile, and it was
-			// never consulted while the extension stayed connected and returned 403.
-			if kind != KindCloudflare {
+			// Use the extension hop only when it actually reached Trade2 (2xx or 429).
+			// A non-Cloudflare 403/401/400 used to return here with via=bridge and
+			// never try the verify WebView2. 11:32 logged via=webview, so that hop
+			// already reached WebView2; this closes the other hole.
+			if extensionHopUsable(status, kind) {
 				c.setVia("bridge")
 				retryWait := c.updateRateLimit(status, hdr, respBody)
-				return c.normalizeResponse(status, ct, respBody, cfHdr), retryWait, nil
+				resp := c.normalizeResponse(status, ct, respBody, cfHdr)
+				attachPageMeta(resp, hdr)
+				return resp, retryWait, nil
 			}
+			c.logf("trade hop via=extension unused status=%d kind=%s (trying webview)", status, kind)
 		} else if err != nil {
 			c.logf("trade hop via=extension err=%v path=%s", err, pathWithQuery)
 		}
@@ -463,6 +469,7 @@ func (c *Client) doOnce(ctx context.Context, method, pathWithQuery string, body 
 			c.logHop("webview", method, pathWithQuery, status, ct, cfHdr, kind, respBody, "")
 			retryWait := c.updateRateLimit(status, hdr, respBody)
 			resp := c.normalizeResponse(status, ct, respBody, cfHdr)
+			attachPageMeta(resp, hdr)
 			c.markSessionFromTrade2(pathWithQuery, resp)
 			return resp, retryWait, nil
 		} else if err != nil {
@@ -537,14 +544,14 @@ func (c *Client) normalizeResponse(status int, contentType string, body []byte, 
 	if kind == KindCloudflare {
 		base.Status = http.StatusForbidden
 		base.ContentType = "application/json; charset=utf-8"
-		base.Body = mustJSONError("國際服市集要求通過 Cloudflare 安全驗證。驗證視窗會自動打開，請在該視窗完成檢查。通過後會自動重新查價。", true)
+		base.Body = mustJSONError("國際服市集搜尋 POST 被攔截。會先重新載入驗證視窗的市集頁再試一次；若頁面沒有可點的檢查，這次無法只靠重試恢復查價。", true)
 		base.CloudflareRequired = true
 		return &base
 	}
 	if kind == KindLogin {
 		base.Status = http.StatusForbidden
 		base.ContentType = "application/json; charset=utf-8"
-		base.Body = mustJSONError("國際服市集需要登入。驗證視窗會自動打開，請在該視窗登入後繼續查價。", false)
+		base.Body = mustJSONError("國際服市集需要登入。請在驗證視窗登入國際服帳號。", false)
 		base.CloudflareRequired = true
 		return &base
 	}
@@ -563,6 +570,21 @@ func (c *Client) logf(format string, args ...any) {
 func (c *Client) logHop(via, method, path string, status int, ct, cfMitigated, kind string, body []byte, bridgeVia string) {
 	c.logf("trade hop via=%s bridgeVia=%s method=%s path=%s status=%d ct=%s cf-mitigated=%s kind=%s body=%s",
 		via, bridgeVia, method, path, status, ct, cfMitigated, kind, snippetBody(body, 240))
+}
+
+func extensionHopUsable(status int, kind string) bool {
+	if status >= 200 && status < 300 {
+		return true
+	}
+	return kind == KindRateLimit
+}
+
+func attachPageMeta(resp *Response, hdr http.Header) {
+	if resp == nil || hdr == nil {
+		return
+	}
+	resp.PageURL = hdr.Get("X-Poe2-Page")
+	resp.PageChallenged = hdr.Get("X-Poe2-Page-Challenged") == "1"
 }
 
 func (c *Client) setBlockedUntil(until time.Time) {
