@@ -62,8 +62,9 @@
     decisionError: null,
     relaxedNote: '',
     settingsOpen: false,
+    arbWatchMinutes: 10,
     reqSeq: 0,
-    appVersion: '3.1.10',
+    appVersion: '3.1.11',
     fbVerdict: '',
     fbActualPrice: '',
     fbSaving: false,
@@ -223,6 +224,27 @@
     if (mod) mod.value = state.aiModel || '';
     const autoSel = document.getElementById('setting-ai-autoselect');
     if (autoSel) autoSel.checked = state.aiAutoSelectMods !== false;
+    const watchInp = document.getElementById('setting-arb-watch');
+    const watchVal = document.getElementById('setting-arb-watch-val');
+    const watchMins = clampArbWatchMinutes(state.arbWatchMinutes);
+    if (watchInp) watchInp.value = String(watchMins);
+    if (watchVal) watchVal.textContent = watchMins + ' 分鐘';
+  }
+
+  function clampArbWatchMinutes(n) {
+    const v = parseInt(n, 10);
+    if (!Number.isFinite(v) || v <= 0) return 10;
+    if (v < 5) return 5;
+    return v;
+  }
+
+  function pushArbWatchMinutes(mins) {
+    const n = clampArbWatchMinutes(mins);
+    state.arbWatchMinutes = n;
+    window.__POE2_ARB_WATCH_MINUTES__ = n;
+    if (typeof window.__POE2_SET_ARB_WATCH_MINUTES__ === 'function') {
+      window.__POE2_SET_ARB_WATCH_MINUTES__(n);
+    }
   }
 
   function setSettingsStatus(msg, isErr) {
@@ -290,6 +312,7 @@
         state.aiConfigured = !!data.aiConfigured;
         if (typeof data.aiAutoSelectMods === 'boolean') state.aiAutoSelectMods = data.aiAutoSelectMods;
         if (typeof data.aiAutoSelectMods === 'boolean') state.aiAutoSelectMods = data.aiAutoSelectMods;
+        if (typeof data.arbWatchMinutes === 'number') pushArbWatchMinutes(data.arbWatchMinutes);
         if (data.version) applyAppVersion(data.version);
         syncSettingsForm();
         updateStatusDot();
@@ -2050,6 +2073,13 @@
       }, 40);
     });
 
+    const arbWatchInp = document.getElementById('setting-arb-watch');
+    const arbWatchVal = document.getElementById('setting-arb-watch-val');
+    arbWatchInp?.addEventListener('input', () => {
+      const raw = parseInt(arbWatchInp.value, 10);
+      if (arbWatchVal) arbWatchVal.textContent = (Number.isFinite(raw) ? raw : 10) + ' 分鐘';
+    });
+
     // Settings: AI Provider preset auto-fill
     const provSel = document.getElementById('setting-ai-provider');
     const baseInp = document.getElementById('setting-ai-baseurl');
@@ -2119,6 +2149,7 @@
           aiAPIKey: keyInp ? keyInp.value.trim() : '',
           aiModel: modInp ? modInp.value.trim() : '',
           aiAutoSelectMods: document.getElementById('setting-ai-autoselect') ? document.getElementById('setting-ai-autoselect').checked : true,
+          arbWatchMinutes: clampArbWatchMinutes(document.getElementById('setting-arb-watch') ? document.getElementById('setting-arb-watch').value : state.arbWatchMinutes),
         };
         const resp = await fetch('/api/config', {
           method: 'POST',
@@ -2141,6 +2172,13 @@
         }
         state.aiModel = data.aiModel || '';
         state.aiConfigured = !!data.aiConfigured;
+        if (typeof data.arbWatchMinutes === 'number') {
+          pushArbWatchMinutes(data.arbWatchMinutes);
+          const watchInp = document.getElementById('setting-arb-watch');
+          const watchVal = document.getElementById('setting-arb-watch-val');
+          if (watchInp) watchInp.value = String(data.arbWatchMinutes);
+          if (watchVal) watchVal.textContent = data.arbWatchMinutes + ' 分鐘';
+        }
         updateStatusDot();
         setSettingsStatus('✅ 設定已儲存至本機 config.json', false);
         showOverlayToast('設定已儲存', false);

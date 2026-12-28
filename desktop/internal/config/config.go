@@ -11,10 +11,12 @@ import (
 )
 
 const (
-	DefaultHotkey  = "Ctrl+3"
-	DefaultOpacity = 93
-	MinOpacity     = 75
-	MaxOpacity     = 100
+	DefaultHotkey          = "Ctrl+3"
+	DefaultOpacity         = 93
+	MinOpacity             = 75
+	MaxOpacity             = 100
+	DefaultArbWatchMinutes = 10
+	MinArbWatchMinutes     = 5
 )
 
 var Presets = []string{"Ctrl+3", "F2", "F3", "F4", "3", "Ctrl+D"}
@@ -23,6 +25,7 @@ var Presets = []string{"Ctrl+3", "F2", "F3", "F4", "3", "Ctrl+D"}
 type Config struct {
 	Hotkey           string `json:"hotkey"`
 	Opacity          int    `json:"opacity"`
+	ArbWatchMinutes  int    `json:"arbWatchMinutes,omitempty"`
 	AIProvider       string `json:"aiProvider,omitempty"`
 	AIBaseURL        string `json:"aiBaseURL,omitempty"`
 	AIAPIKey         string `json:"aiAPIKey,omitempty"`
@@ -72,11 +75,26 @@ func ClampOpacity(v int) int {
 	return v
 }
 
+func ClampArbWatchMinutes(v int) int {
+	if v <= 0 {
+		return DefaultArbWatchMinutes
+	}
+	if v < MinArbWatchMinutes {
+		return MinArbWatchMinutes
+	}
+	return v
+}
+
+func (c Config) ArbWatchDuration() time.Duration {
+	return time.Duration(ClampArbWatchMinutes(c.ArbWatchMinutes)) * time.Minute
+}
+
 func Normalize(c Config) Config {
 	if !Valid(c.Hotkey) {
 		c.Hotkey = DefaultHotkey
 	}
 	c.Opacity = ClampOpacity(c.Opacity)
+	c.ArbWatchMinutes = ClampArbWatchMinutes(c.ArbWatchMinutes)
 	c.AIProvider = strings.TrimSpace(c.AIProvider)
 	c.AIBaseURL = strings.TrimSpace(c.AIBaseURL)
 	c.AIAPIKey = strings.TrimSpace(c.AIAPIKey)
@@ -104,11 +122,12 @@ func isLocalBaseURL(u string) bool {
 
 func Default() Config {
 	return Config{
-		Hotkey:     DefaultHotkey,
-		Opacity:    DefaultOpacity,
-		AIProvider: "deepseek",
-		AIBaseURL:  "https://api.deepseek.com/v1",
-		AIModel:    "deepseek-chat",
+		Hotkey:          DefaultHotkey,
+		Opacity:         DefaultOpacity,
+		ArbWatchMinutes: DefaultArbWatchMinutes,
+		AIProvider:      "deepseek",
+		AIBaseURL:       "https://api.deepseek.com/v1",
+		AIModel:         "deepseek-chat",
 	}
 }
 

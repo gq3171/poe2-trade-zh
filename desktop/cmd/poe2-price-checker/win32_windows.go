@@ -141,6 +141,7 @@ const (
 	wmAppClipboard  = 0x8000 + 7
 	wmAppSetHotkey  = 0x8000 + 8
 	wmAppSetOpacity = 0x8000 + 9
+	wmAppNotify     = 0x8000 + 10
 
 	htCaption = 2
 
@@ -176,7 +177,8 @@ const (
 	nifIcon    = 0x00000002
 	nifTip     = 0x00000004
 	nifInfo    = 0x00000010
-	niifInfo   = 0x00000001
+	niifInfo    = 0x00000001
+	niifWarning = 0x00000002
 
 	mfString       = 0x00000000
 	mfSeparator    = 0x00000800

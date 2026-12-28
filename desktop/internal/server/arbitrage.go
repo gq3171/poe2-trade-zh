@@ -50,6 +50,8 @@ func (s *Server) handleArbitrageSnapshot(w http.ResponseWriter, r *http.Request)
 		writeJSONErr(w, http.StatusBadGateway, "無法載入通貨套利行情："+err.Error(), false)
 		return
 	}
+	s.noteArbitrageLeague(snap.League)
+	s.decorateSnapshot(snap, refresh)
 	_ = json.NewEncoder(w).Encode(snap)
 }
 
@@ -286,4 +288,90 @@ func (s *Server) handleArbitrageKline(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = json.NewEncoder(w).Encode(resp)
+}
+
+func (s *Server) handleArbitrageRuns(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	league := strings.TrimSpace(r.URL.Query().Get("league"))
+	store := s.arbitrageRuns()
+
+	switch r.Method {
+	case http.MethodGet:
+		out := store.List(league)
+		if len(store.OpenRuns(league)) > 0 {
+			ctx, cancel := context.WithTimeout(r.Context(), 28*time.Second)
+			defer cancel()
+			if snap, err := s.arbitrageSvc().Snapshot(ctx, league, false); err == nil && snap != nil {
+				s.decorateSnapshot(snap, false)
+				out.Runs = snap.Runs
+				out.Reminders = snap.RunReminders
+			}
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	case http.MethodPost:
+		defer r.Body.Close()
+		var req struct {
+			League         string                     `json:"league"`
+			Recommendation *arbitrage.Recommendation  `json:"recommendation"`
+			Routes         []arbitrage.ArbitrageRoute `json:"routes"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+			writeJSONErr(w, http.StatusBadRequest, "無效的執行紀錄內容", false)
+			return
+		}
+		if req.League == "" {
+			req.League = league
+		}
+		if req.Recommendation == nil || req.Recommendation.Action == "" {
+			writeJSONErr(w, http.StatusBadRequest, "缺少可確認的執行建議", false)
+			return
+		}
+		routes := req.Routes
+		leagueTW := ""
+		var epoch int64
+		ctx, cancel := context.WithTimeout(r.Context(), 28*time.Second)
+		defer cancel()
+		if snap, err := s.arbitrageSvc().Snapshot(ctx, req.League, false); err == nil && snap != nil {
+			if len(routes) == 0 {
+				routes = snap.Routes
+			}
+			leagueTW = snap.LeagueTW
+			epoch = snap.SnapshotEpoch
+			if req.League == "" {
+				req.League = snap.League
+			}
+		}
+		run := arbitrage.RunFromDecision(*req.Recommendation, routes, req.League, leagueTW, epoch)
+		saved, list, err := store.Confirm(run)
+		if err != nil {
+			writeJSONErr(w, http.StatusBadRequest, err.Error(), false)
+			return
+		}
+		s.noteArbitrageLeague(saved.League)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":   true,
+			"run":  saved,
+			"runs": list.Runs,
+		})
+	case http.MethodPatch:
+		id := strings.TrimSpace(r.URL.Query().Get("id"))
+		status := strings.TrimSpace(r.URL.Query().Get("status"))
+		if id == "" || status == "" {
+			writeJSONErr(w, http.StatusBadRequest, "缺少紀錄 ID 或狀態", false)
+			return
+		}
+		saved, list, err := store.SetStatus(id, status, league)
+		if err != nil {
+			writeJSONErr(w, http.StatusBadRequest, err.Error(), false)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":   true,
+			"run":  saved,
+			"runs": list.Runs,
+		})
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
 }

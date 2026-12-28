@@ -31,6 +31,7 @@ type Server struct {
 	MetaResearcher  *meta.Researcher
 	Arbitrage       *arbitrage.Service
 	ArbitrageLedger *arbitrage.LedgerStore
+	ArbitrageRuns   *arbitrage.RunStore
 	ln              net.Listener
 	srv             *http.Server
 	addr            string
@@ -39,9 +40,11 @@ type Server struct {
 	onWindow  func(action, rawURL string)
 	onHotkey  func(hotkey string)
 	onOpacity func(opacity int)
+	onNotify  func(title, body string, extra json.RawMessage)
 	Logf      func(format string, args ...any)
 
-	autoExp *autoExpState
+	autoExp  *autoExpState
+	arbWatch *arbWatchState
 
 	leaguesMu   sync.Mutex
 	leaguesBody []byte
@@ -75,6 +78,7 @@ func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
 		MetaResearcher:  meta.NewResearcher(),
 		Arbitrage:       arbitrage.NewService(),
 		ArbitrageLedger: arbitrage.NewLedgerStore(config.Dir()),
+		ArbitrageRuns:   arbitrage.NewRunStore(config.Dir()),
 		ln:              ln,
 		addr:            ln.Addr().String(),
 	}
@@ -101,6 +105,7 @@ func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
 	mux.HandleFunc("/api/arbitrage/recommend", s.handleArbitrageRecommend)
 	mux.HandleFunc("/api/arbitrage/radar/explain", s.handleArbitrageRadarExplain)
 	mux.HandleFunc("/api/arbitrage/ledger", s.handleArbitrageLedger)
+	mux.HandleFunc("/api/arbitrage/runs", s.handleArbitrageRuns)
 	mux.HandleFunc("/api/trade2/", s.handleTradeProxy)
 	mux.Handle("/", noStoreStatic(http.FileServer(http.FS(web.Assets()))))
 
@@ -114,6 +119,7 @@ func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
 		_ = s.srv.Serve(ln)
 	}()
 	s.startExperienceAutoWatch()
+	s.startArbitrageAutoWatch()
 
 	return s, nil
 }
@@ -126,6 +132,7 @@ func (s *Server) URL() string {
 // Close shuts down the local HTTP server.
 func (s *Server) Close() error {
 	s.stopExperienceAutoWatch()
+	s.stopArbitrageAutoWatch()
 	if s.srv != nil {
 		return s.srv.Close()
 	}
@@ -151,6 +158,14 @@ func (s *Server) SetHotkeyHandler(fn func(hotkey string)) {
 func (s *Server) SetOpacityHandler(fn func(opacity int)) {
 	s.mu.Lock()
 	s.onOpacity = fn
+	s.mu.Unlock()
+}
+
+// SetNotifyHandler is called when a watched arbitrage record needs a desktop reminder.
+// The callback must not block; on Windows it posts a message to the UI thread.
+func (s *Server) SetNotifyHandler(fn func(title, body string, extra json.RawMessage)) {
+	s.mu.Lock()
+	s.onNotify = fn
 	s.mu.Unlock()
 }
 
@@ -341,18 +356,21 @@ func (s *Server) securityMiddleware(next http.Handler) http.Handler {
 
 func configResponseMap(cfg config.Config, includeVersion bool) map[string]any {
 	m := map[string]any{
-		"ok":                 true,
-		"hotkey":             cfg.Hotkey,
-		"opacity":            cfg.Opacity,
-		"aiProvider":         cfg.AIProvider,
-		"aiBaseURL":          cfg.AIBaseURL,
-		"aiAPIKey":           "",
-		"aiAPIKeyMasked":     maskAPIKey(cfg.AIAPIKey),
-		"aiAPIKeyConfigured": strings.TrimSpace(cfg.AIAPIKey) != "",
-		"aiModel":            cfg.AIModel,
-		"aiConfigured":       cfg.IsAIConfigured(),
-		"aiAutoSelectMods":   cfg.AutoSelectModsEnabled(),
-		"presets":            config.Presets,
+		"ok":                     true,
+		"hotkey":                 cfg.Hotkey,
+		"opacity":                cfg.Opacity,
+		"aiProvider":             cfg.AIProvider,
+		"aiBaseURL":              cfg.AIBaseURL,
+		"aiAPIKey":               "",
+		"aiAPIKeyMasked":         maskAPIKey(cfg.AIAPIKey),
+		"aiAPIKeyConfigured":     strings.TrimSpace(cfg.AIAPIKey) != "",
+		"aiModel":                cfg.AIModel,
+		"aiConfigured":           cfg.IsAIConfigured(),
+		"aiAutoSelectMods":       cfg.AutoSelectModsEnabled(),
+		"arbWatchMinutes":        config.ClampArbWatchMinutes(cfg.ArbWatchMinutes),
+		"arbWatchMinMinutes":     config.MinArbWatchMinutes,
+		"arbWatchDefaultMinutes": config.DefaultArbWatchMinutes,
+		"presets":                config.Presets,
 	}
 	if includeVersion {
 		m["version"] = version.AppVersion
@@ -382,6 +400,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		ClearAPIKey      bool    `json:"clearApiKey"`
 		AIModel          *string `json:"aiModel"`
 		AIAutoSelectMods *bool   `json:"aiAutoSelectMods"`
+		ArbWatchMinutes  *int    `json:"arbWatchMinutes"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&payload); err != nil {
 		writeJSONErr(w, http.StatusBadRequest, "設定格式錯誤", false)
@@ -391,6 +410,8 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	cur := config.LoadConfig()
 	hotkeyChanged := false
 	opacityChanged := false
+	watchChanged := false
+	prevWatch := config.ClampArbWatchMinutes(cur.ArbWatchMinutes)
 
 	if payload.Hotkey != nil {
 		if !config.Valid(*payload.Hotkey) {
@@ -426,6 +447,10 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		v := *payload.AIAutoSelectMods
 		cur.AIAutoSelectMods = &v
 	}
+	if payload.ArbWatchMinutes != nil {
+		cur.ArbWatchMinutes = config.ClampArbWatchMinutes(*payload.ArbWatchMinutes)
+		watchChanged = cur.ArbWatchMinutes != prevWatch
+	}
 
 	cur = config.Normalize(cur)
 	if err := config.SaveConfig(cur); err != nil {
@@ -442,6 +467,9 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	if opacityChanged && opFn != nil {
 		opFn(cur.Opacity)
+	}
+	if watchChanged {
+		s.kickArbitrageWatchInterval()
 	}
 
 	_ = json.NewEncoder(w).Encode(configResponseMap(cur, false))

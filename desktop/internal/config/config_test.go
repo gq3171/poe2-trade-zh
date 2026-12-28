@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestHotkeyPersist(t *testing.T) {
@@ -92,5 +93,45 @@ func TestFullConfigPersistAndOpacityClamp(t *testing.T) {
 	raw, _ := os.ReadFile(filepath.Join(dir, "config.json"))
 	if !strings.Contains(string(raw), "sk-test-secret-1234") {
 		t.Fatal("expected saved api key in config.json")
+	}
+}
+
+func TestClampArbWatchMinutes(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("POE2_CONFIG_DIR", dir)
+
+	if got := ClampArbWatchMinutes(0); got != DefaultArbWatchMinutes {
+		t.Fatalf("unset = %d, want default %d", got, DefaultArbWatchMinutes)
+	}
+	if got := ClampArbWatchMinutes(3); got != MinArbWatchMinutes {
+		t.Fatalf("below min = %d, want %d", got, MinArbWatchMinutes)
+	}
+	if got := ClampArbWatchMinutes(5); got != 5 {
+		t.Fatalf("min = %d, want 5", got)
+	}
+	if got := ClampArbWatchMinutes(10); got != 10 {
+		t.Fatalf("default = %d, want 10", got)
+	}
+	if got := ClampArbWatchMinutes(15); got != 15 {
+		t.Fatalf("custom = %d, want 15", got)
+	}
+	if DefaultArbWatchMinutes != 10 || MinArbWatchMinutes != 5 {
+		t.Fatalf("want default 10 min 5, got default %d min %d", DefaultArbWatchMinutes, MinArbWatchMinutes)
+	}
+
+	cfg := Default()
+	if cfg.ArbWatchMinutes != 10 {
+		t.Fatalf("Default ArbWatchMinutes = %d, want 10", cfg.ArbWatchMinutes)
+	}
+	cfg.ArbWatchMinutes = 2
+	if err := SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	got := LoadConfig()
+	if got.ArbWatchMinutes != 5 {
+		t.Fatalf("saved 2 minutes loaded as %d, want 5", got.ArbWatchMinutes)
+	}
+	if got.ArbWatchDuration() != 5*time.Minute {
+		t.Fatalf("duration = %s, want 5m", got.ArbWatchDuration())
 	}
 }

@@ -14,6 +14,13 @@ const (
 	// DefaultCacheTTL is the in-memory snapshot cache lifetime per league.
 	DefaultCacheTTL = 12 * time.Minute
 
+	// MinWatchInterval is the shortest allowed auto-refresh / recorded-run
+	// watch period. The live interval is user-configurable (default 10 minutes).
+	MinWatchInterval = 5 * time.Minute
+
+	// DefaultWatchInterval is used when the user has not set a watch period.
+	DefaultWatchInterval = 10 * time.Minute
+
 	// DisclaimerTW is shown prominently on the Currency Arbitrage panel.
 	DisclaimerTW = "提示：以下價差基於交易所「歷史成交均價（VWAP）」，非即時掛單簿買賣價。實際掛單時請以遊戲內艾瓦 Market Ratio 為準。"
 )
@@ -198,20 +205,23 @@ type RadarItem struct {
 
 // SnapshotResponse is the payload served by GET /api/arbitrage/snapshot.
 type SnapshotResponse struct {
-	OK             bool             `json:"ok"`
-	League         string           `json:"league"`
-	LeagueTW       string           `json:"leagueTw"`
-	Source         string           `json:"source"`
-	UpdatedAt      string           `json:"updatedAt"`
-	SnapshotEpoch  int64            `json:"snapshotEpoch"`
-	HoursLoaded    int              `json:"hoursLoaded"`
-	Disclaimer     string           `json:"disclaimer"`
-	Rates          CurrencyRates    `json:"rates"`
-	Routes         []ArbitrageRoute `json:"routes"`
-	Recommendation Recommendation   `json:"recommendation"`
-	Radar          []RadarItem      `json:"radar"`
-	Warnings       []string         `json:"warnings,omitempty"`
-	Stale          bool             `json:"stale,omitempty"`
+	OK                   bool             `json:"ok"`
+	League               string           `json:"league"`
+	LeagueTW             string           `json:"leagueTw"`
+	Source               string           `json:"source"`
+	UpdatedAt            string           `json:"updatedAt"`
+	SnapshotEpoch        int64            `json:"snapshotEpoch"`
+	HoursLoaded          int              `json:"hoursLoaded"`
+	Disclaimer           string           `json:"disclaimer"`
+	Rates                CurrencyRates    `json:"rates"`
+	Routes               []ArbitrageRoute `json:"routes"`
+	Recommendation       Recommendation   `json:"recommendation"`
+	Radar                []RadarItem      `json:"radar"`
+	Warnings             []string         `json:"warnings,omitempty"`
+	Stale                bool             `json:"stale,omitempty"`
+	Runs                 []ExecutionRun   `json:"runs,omitempty"`
+	RunReminders         []RunReminder    `json:"runReminders,omitempty"`
+	WatchIntervalMinutes int              `json:"watchIntervalMinutes,omitempty"`
 }
 
 // CalcRequest is the input to POST /api/arbitrage/calc.
@@ -347,4 +357,81 @@ type ScoutCurrencyData struct {
 	StockValue    float64 `json:"StockValue"`
 	VolumeTraded  int64   `json:"VolumeTraded"`
 	HighestStock  int64   `json:"HighestStock"`
+}
+
+// Execution-run statuses. Open runs are watched against later snapshots.
+const (
+	RunStatusOpen      = "open"
+	RunStatusDone      = "done"
+	RunStatusAbandoned = "abandoned"
+
+	WatchContinue = "continue"
+	WatchSell     = "sell"
+	WatchStop     = "stop"
+	WatchWait     = "wait"
+)
+
+// ExecutionRun is a durable record of a decision the user confirmed they will execute.
+type ExecutionRun struct {
+	ID              string       `json:"id"`
+	Status          string       `json:"status"`
+	CreatedAt       string       `json:"createdAt"`
+	UpdatedAt       string       `json:"updatedAt"`
+	League          string       `json:"league"`
+	LeagueTW        string       `json:"leagueTw"`
+	RouteID         string       `json:"routeId,omitempty"`
+	ItemBaseID      string       `json:"itemBaseId,omitempty"`
+	ItemAPIID       string       `json:"itemApiId,omitempty"`
+	ItemNameEN      string       `json:"itemNameEn,omitempty"`
+	ItemNameTW      string       `json:"itemNameTw"`
+	RouteLabelTW    string       `json:"routeLabelTw,omitempty"`
+	BuyCurrency     string       `json:"buyCurrency"`
+	BuyCurrencyTW   string       `json:"buyCurrencyTw,omitempty"`
+	SellCurrency    string       `json:"sellCurrency"`
+	SellCurrencyTW  string       `json:"sellCurrencyTw,omitempty"`
+	SuggestedQty    int          `json:"suggestedQty"`
+	BuyRatio        string       `json:"buyRatio,omitempty"`
+	SellRatio       string       `json:"sellRatio,omitempty"`
+	NetProfitEx     float64      `json:"netProfitExalted,omitempty"`
+	GrossROI1hPct   float64      `json:"grossRoi1hPct,omitempty"`
+	GrossROI6hPct   float64      `json:"grossRoi6hPct,omitempty"`
+	StopCurrencyTW  string       `json:"stopCurrencyTw,omitempty"`
+	Action          string       `json:"action"`
+	ActionTW        string       `json:"actionTw"`
+	TitleTW         string       `json:"titleTw"`
+	SummaryTW       string       `json:"summaryTw"`
+	Reasons         []string     `json:"reasons,omitempty"`
+	Steps           []string     `json:"steps"`
+	SnapshotEpoch   int64        `json:"snapshotEpoch,omitempty"`
+	LastWatchAction string       `json:"lastWatchAction,omitempty"`
+	LastWatchKey    string       `json:"lastWatchKey,omitempty"`
+	LastReminder    *RunReminder `json:"lastReminder,omitempty"`
+}
+
+// RunReminder is the next concrete action for one saved execution record.
+type RunReminder struct {
+	OK           bool     `json:"ok"`
+	RunID        string   `json:"runId"`
+	ItemNameTW   string   `json:"itemNameTw"`
+	Action       string   `json:"action"`
+	ActionTW     string   `json:"actionTw"`
+	TitleTW      string   `json:"titleTw"`
+	SummaryTW    string   `json:"summaryTw"`
+	ChangedTW    string   `json:"changedTw"`
+	Reasons      []string `json:"reasons,omitempty"`
+	Steps        []string `json:"steps"`
+	BuyRatio     string   `json:"buyRatio,omitempty"`
+	SellRatio    string   `json:"sellRatio,omitempty"`
+	SuggestedQty int      `json:"suggestedQty,omitempty"`
+	BalloonTitle string   `json:"balloonTitle"`
+	BalloonBody  string   `json:"balloonBody"`
+	Key          string   `json:"key"`
+}
+
+// RunListResponse is returned by /api/arbitrage/runs.
+type RunListResponse struct {
+	OK        bool           `json:"ok"`
+	League    string         `json:"league"`
+	Runs      []ExecutionRun `json:"runs"`
+	Reminders []RunReminder  `json:"reminders,omitempty"`
 }
