@@ -195,6 +195,9 @@ type Recommendation struct {
 	Model             string   `json:"model,omitempty"`
 	FallbackNote      string   `json:"fallbackNote,omitempty"`
 	ScannedRoutes     int      `json:"scannedRoutes"`
+	SnapshotHourTW    string   `json:"snapshotHourTw,omitempty"`
+	DataNoteTW        string   `json:"dataNoteTw,omitempty"`
+	HourStale         bool     `json:"hourStale,omitempty"`
 }
 
 // NarrationDraft is the optional LLM overlay on top of a deterministic recommendation.
@@ -245,6 +248,9 @@ type SnapshotResponse struct {
 	Radar                []RadarItem      `json:"radar"`
 	Warnings             []string         `json:"warnings,omitempty"`
 	Stale                bool             `json:"stale,omitempty"`
+	HourStale            bool             `json:"hourStale,omitempty"`
+	HourLabelTW          string           `json:"hourLabelTw,omitempty"`
+	DataNoteTW           string           `json:"dataNoteTw,omitempty"`
 	Runs                 []ExecutionRun   `json:"runs,omitempty"`
 	RunReminders         []RunReminder    `json:"runReminders,omitempty"`
 	WatchIntervalMinutes int              `json:"watchIntervalMinutes,omitempty"`

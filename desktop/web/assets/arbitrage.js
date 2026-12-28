@@ -1118,12 +1118,21 @@
       }, arbState.loading ? '刷新中…' : '🔄 刷新後再看建議'));
     }
 
+    const snap = arbState.snapshot;
+    const hourNote = (reco && reco.dataNoteTw) || (snap && snap.dataNoteTw) || '';
+    const hourStale = !!(reco && reco.hourStale) || !!(snap && snap.hourStale);
+    if ((snap && snap.hourLabelTw) || (reco && reco.snapshotHourTw)) {
+      kickerBits.push((reco && reco.snapshotHourTw) || (snap && snap.hourLabelTw));
+    }
     const children = [
       h('div', { className: 'arb-decision-kicker' }, kickerBits.join(' · ')),
       h('div', { className: 'arb-decision-action' }, reco.actionTw || '不要掛單'),
       h('div', { className: 'arb-decision-title' }, reco.titleTw || '現在不要做通貨套利'),
       h('div', { className: 'arb-decision-summary' }, reco.summaryTw || ''),
     ];
+    if (hourNote) {
+      children.push(h('div', { className: 'arb-decision-note' + (hourStale ? ' stale' : ''), id: 'arb-data-note' }, hourNote));
+    }
     if (reco && reco.scaleNoteTw) {
       children.push(h('div', { className: 'arb-decision-note', id: 'arb-scale-note' }, reco.scaleNoteTw));
     }
@@ -1272,9 +1281,13 @@
     const routes = (snap && Array.isArray(snap.routes)) ? snap.routes : [];
     const disclaimer = (snap && snap.disclaimer) || '提示：以下價差基於交易所「歷史成交均價（VWAP）」，非即時掛單簿買賣價。實際掛單時請以遊戲內艾瓦 Market Ratio 為準。';
 
+    const dataNote = (snap && snap.dataNoteTw) ? snap.dataNoteTw : '';
     const nodes = [
       h('div', { className: 'arb-disclaimer' }, '⚠️ ' + disclaimer),
     ];
+    if (dataNote) {
+      nodes.push(h('div', { className: 'arb-disclaimer' + (snap.hourStale ? ' stale' : ''), id: 'arb-hour-note' }, 'ℹ️ ' + dataNote));
+    }
 
     if (snap && Array.isArray(snap.warnings) && snap.warnings.length > 0) {
       nodes.push(h('div', { className: 'arb-disclaimer' }, 'ℹ️ ' + snap.warnings.join('；')));

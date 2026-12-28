@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 )
 
 // Financial methods researched for PoE2 currency exchange (hourly VWAP, volume,
@@ -308,9 +309,18 @@ func AdviseRoute(r ArbitrageRoute) RouteAdvice {
 	}
 
 	absurd := r.NeedsManualCheck && (r.GrossROI6hPct > 80 || buySpread(r) > 80 || sellSpread(r) > 80)
+	worstOK := MinTradeSurvivesWorstCase(r)
 	switch {
 	case qty < 1 && action == ActionSkip:
 		// already skip
+	case !worstOK:
+		action = ActionWatch
+		qty = 0
+		if r.AdverseROI6hPct != 0 {
+			flags = append(flags, fmt.Sprintf("最差成交區間（買貴賣便宜）毛利為 %+.1f%%，最小一筆在區間邊沒有正淨利。現在不要買。", r.AdverseROI6hPct))
+		} else {
+			flags = append(flags, "最差成交區間（買貴賣便宜）下，最小一筆沒有正淨利。現在不要買。")
+		}
 	case absurd:
 		action = ActionSkip
 		flags = append(flags, fmt.Sprintf("歷史均價價差過大（6h 毛利 %+.1f%%、買入區間 %.0f%%），很可能不是可成交的即時掛單。", r.GrossROI6hPct, buySpread(r)))
@@ -326,9 +336,6 @@ func AdviseRoute(r ArbitrageRoute) RouteAdvice {
 	default:
 		if r.LiquidityGrade == "低" {
 			flags = append(flags, "流動性偏低，成交可能慢或滑價。")
-		}
-		if r.AdverseROI6hPct < 0 {
-			flags = append(flags, fmt.Sprintf("最差成交區間毛利為 %+.1f%%，均價看起來賺、區間邊可能虧。", r.AdverseROI6hPct))
 		}
 		if r.HourlySamples >= 3 && math.Abs(r.RoiZScore) >= 2 {
 			flags = append(flags, fmt.Sprintf("最新 1h 毛利偏離近幾小時（Z=%.1f），當心過期均價或薄量極端單。", r.RoiZScore))
@@ -488,6 +495,9 @@ func buildSummary(r ArbitrageRoute, action string, qty int) string {
 		}
 		return bits
 	case ActionWatch:
+		if !MinTradeSurvivesWorstCase(r) {
+			return fmt.Sprintf("先不要買「%s」。均價看起來有利，但最差成交區間下最小一筆會虧。等區間收斂，不要掛買入單。", name)
+		}
 		return fmt.Sprintf("先不要掛「%s」。價差還在，但條件不夠讓你現在執行。", name)
 	default:
 		return fmt.Sprintf("不要掛「%s」。這條數字看起來不像可成交的套利。", name)
@@ -535,8 +545,9 @@ func buildSteps(r ArbitrageRoute, action string, qty int) []string {
 		return steps
 	case ActionWatch:
 		return []string{
-			fmt.Sprintf("現在不要掛「%s」。", name),
-			"等下一輪行情刷新後，直接看新的執行建議，不必自己比較路線。",
+			fmt.Sprintf("現在不要買入「%s」。", name),
+			"已掛未成交的買入單請取消。",
+			fmt.Sprintf("若已買到，立刻用%s賣出，掛單比 %s，賣完停在%s。", r.SellCurrencyTW, orDash(sellR), r.SellCurrencyTW),
 		}
 	default:
 		return []string{
@@ -688,14 +699,16 @@ func EnsureRecommendation(resp *SnapshotResponse) {
 		return
 	}
 	LocalizeSnapshotItemNames(resp, DefaultDict())
+	AnnotateSnapshotHour(resp, time.Now().UTC())
+	staleHour := resp.HourStale
 	for i := range resp.Routes {
-		if resp.Routes[i].Advice.Action == "" {
-			resp.Routes[i].Advice = AdviseRoute(resp.Routes[i])
+		if resp.Routes[i].Advice.Action == "" || staleHour {
+			resp.Routes[i].Advice = adviseRoute(resp.Routes[i], staleHour)
 		} else {
 			sanitizeRouteAdvice(&resp.Routes[i].Advice)
 		}
 	}
-	if resp.Recommendation.Action == "" {
+	if resp.Recommendation.Action == "" || staleHour {
 		resp.Recommendation = BuildRecommendation(resp.Routes)
 	} else {
 		resp.Recommendation.ScannedRoutes = len(resp.Routes)
@@ -705,7 +718,57 @@ func EnsureRecommendation(resp *SnapshotResponse) {
 		}
 		sanitizeRecommendation(&resp.Recommendation)
 	}
+	if staleHour {
+		clampRecommendationForStaleHour(&resp.Recommendation, resp.DataNoteTW)
+	}
+	applySnapshotFreshnessToRecommendation(resp)
 	resp.Recommendation.OK = true
+}
+
+func adviseRoute(r ArbitrageRoute, hourStale bool) RouteAdvice {
+	adv := AdviseRoute(r)
+	if !hourStale {
+		return adv
+	}
+	name := routeDisplayNameTW(r, DefaultDict())
+	adv.Action = ActionWatch
+	adv.ActionTW = actionTW(ActionWatch)
+	adv.SuggestedQty = 0
+	adv.SummaryTW = fmt.Sprintf("先不要買「%s」。%s", name, StaleHourNoteTW)
+	adv.Reasons = []string{StaleHourNoteTW, DataNoteTW}
+	adv.Steps = []string{
+		fmt.Sprintf("現在不要買入「%s」。", name),
+		"已掛未成交的買入單請取消。",
+		"等新的已結束小時資料再看執行建議。",
+	}
+	return adv
+}
+
+func clampRecommendationForStaleHour(rec *Recommendation, note string) {
+	if rec == nil {
+		return
+	}
+	if rec.Action != ActionExecute && rec.Action != ActionProbe {
+		if rec.DataNoteTW == "" {
+			rec.DataNoteTW = note
+		}
+		return
+	}
+	rec.Action = ActionWatch
+	rec.ActionTW = actionTW(ActionWatch)
+	rec.SuggestedQty = 0
+	rec.NetProfitEx = 0
+	if note == "" {
+		note = StaleHourNoteTW
+	}
+	rec.TitleTW = "先不要買：行情不是目前這一小時"
+	rec.SummaryTW = note
+	rec.Steps = []string{
+		"現在不要買入。",
+		"已掛未成交的買入單請取消。",
+		"等新的已結束小時資料再看執行建議。",
+	}
+	rec.Reasons = []string{note}
 }
 
 func sanitizeRouteAdvice(adv *RouteAdvice) {

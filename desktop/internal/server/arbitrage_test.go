@@ -191,7 +191,7 @@ func hysteriaRouteFixture() arbitrage.ArbitrageRoute {
 			VolumeItem1h: 600, SpreadPct: 6.7,
 		},
 		GrossROI1hPct: 52.6, GrossROI6hPct: 50.3, GrossROI24hPct: 39.1, AdverseROI6hPct: 18.4,
-		SuggestedQty: 7, NetProfitExalted: 596, ProfitPer1kGoldStop: 34.2,
+		SuggestedQty: 7, SampleBuyExalted: 1140, SampleSellProceeds: 109.2, NetProfitExalted: 596, ProfitPer1kGoldStop: 34.2,
 		LiquidityGrade: "高", StabilityGrade: "穩定", Score: 900,
 		HourlySamples: 6, EdgeSharpe: 2.1, RoiZScore: 0.2, VolumeFadePct: 3,
 	}
@@ -366,6 +366,10 @@ func TestArbitrageJSShowsDecisionNotComparison(t *testing.T) {
 		"可用資金",
 		"saveCapitalFromInputs",
 		"arbCapitalExalted",
+		"arb-data-note",
+		"dataNoteTw",
+		"hourLabelTw",
+		"snapshotHourTw",
 	} {
 		if !strings.Contains(src, need) {
 			t.Errorf("arbitrage.js missing %q", need)

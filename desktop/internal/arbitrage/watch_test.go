@@ -103,6 +103,17 @@ func TestWatchRecordedRunMissingRouteSellsThenStops(t *testing.T) {
 	}
 }
 
+func TestWatchRecordedRunCacheStaleSameHourStillContinues(t *testing.T) {
+	run := recordedHysteriaRun()
+	r := sampleHysteriaRoute()
+	snap := snapWith(r)
+	snap.Stale = true
+	rem := WatchRecordedRun(run, snap)
+	if rem.Action != WatchContinue {
+		t.Fatalf("action = %s, cache fallback of a still-profitable hour should continue", rem.Action)
+	}
+}
+
 func TestWatchRecordedRunWaitWhenWatch(t *testing.T) {
 	run := recordedHysteriaRun()
 	r := sampleHysteriaRoute()
@@ -110,11 +121,15 @@ func TestWatchRecordedRunWaitWhenWatch(t *testing.T) {
 	r.GrossROI6hPct = 6
 	r.Advice = RouteAdvice{}
 	rem := WatchRecordedRun(run, snapWith(r))
-	if rem.Action != WatchWait {
-		t.Fatalf("action = %s, want wait; reasons=%v", rem.Action, rem.Reasons)
+	if rem.Action != WatchSell {
+		t.Fatalf("action = %s, want sell (do not keep posted buys); reasons=%v", rem.Action, rem.Reasons)
 	}
-	if !strings.Contains(rem.TitleTW, "等待") {
-		t.Fatalf("title = %q", rem.TitleTW)
+	joined := rem.SummaryTW + strings.Join(rem.Steps, "\n")
+	if strings.Contains(joined, "已掛的單先維持") {
+		t.Fatalf("must not tell the user to keep the posted buy:\n%s", joined)
+	}
+	if !strings.Contains(joined, "已掛未成交的買入單請取消") {
+		t.Fatalf("missing cancel-unfilled instruction:\n%s", joined)
 	}
 }
 

@@ -2091,6 +2091,10 @@ html, body {
   font-size: 11.5px;
   color: var(--text-muted);
 }
+.arb-decision-note.stale,
+.arb-disclaimer.stale {
+  color: var(--amber);
+}
 .arb-decision-actions {
   display: flex;
   flex-wrap: wrap;

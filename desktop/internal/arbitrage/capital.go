@@ -131,12 +131,27 @@ func volumeSafetyCap(r ArbitrageRoute) (cap int, ok bool) {
 	return cap, true
 }
 
+func impliedBuyExalted(r ArbitrageRoute) float64 {
+	if r.SampleBuyExalted > 0 {
+		return r.SampleBuyExalted
+	}
+	qty := r.SuggestedQty
+	if qty < 1 {
+		qty = 1
+	}
+	if r.BuyLeg.VWAP > 0 && (r.BuyCurrency == "exalted" || r.BuyCurrency == "") {
+		return float64(qty) * r.BuyLeg.VWAP
+	}
+	return 0
+}
+
 func sampleReturnExalted(r ArbitrageRoute) float64 {
 	if r.SampleReturnExalted > 0 {
 		return r.SampleReturnExalted
 	}
-	if r.SuggestedQty > 0 && (r.NetProfitExalted != 0 || r.SampleBuyExalted > 0) {
-		return round2(r.SampleBuyExalted + r.NetProfitExalted)
+	buy := impliedBuyExalted(r)
+	if r.SuggestedQty > 0 && (r.NetProfitExalted != 0 || buy > 0) {
+		return round2(buy + r.NetProfitExalted)
 	}
 	return 0
 }
@@ -147,8 +162,9 @@ func exaltedFactors(r ArbitrageRoute) (buyToEx, sellToEx float64, ok bool) {
 		qty = 1
 	}
 	buyUnits := float64(qty) * r.BuyLeg.VWAP
-	if buyUnits > 0 && r.SampleBuyExalted > 0 {
-		buyToEx = r.SampleBuyExalted / buyUnits
+	buyEx := impliedBuyExalted(r)
+	if buyUnits > 0 && buyEx > 0 {
+		buyToEx = buyEx / buyUnits
 	} else if r.BuyCurrency == "exalted" || r.BuyCurrency == "" {
 		buyToEx = 1
 	}
