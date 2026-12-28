@@ -72,6 +72,13 @@ func TestDecideCheapExpertKeepsAsCraftBase(t *testing.T) {
 	}
 }
 
+func TestNameOfDoesNotUseEnglish(t *testing.T) {
+	n := nameOf(Item{EnBaseType: "Unknown Widget", BaseType: "Unknown Widget", Rarity: "Normal"})
+	if n == "Unknown Widget" || !hasHan(n) && n != "這件底材" {
+		t.Fatalf("English fallback %q", n)
+	}
+}
+
 func TestDecideUniqueRedirects(t *testing.T) {
 	d := DecideFromEvidence(Item{BaseType: "重革腰帶", Rarity: "Unique", Name: "某傳奇"}, marketStats{}, EvidenceFlags{})
 	if d.Action != ActionNotBase {
@@ -90,6 +97,13 @@ func TestDecideRareRedirectsToAppraisal(t *testing.T) {
 	}
 	if !strings.Contains(d.TitleTW, "裝備估價") {
 		t.Fatalf("title = %q", d.TitleTW)
+	}
+	joined := strings.Join(d.Steps, "") + d.SummaryTW
+	if strings.Contains(joined, "再按熱鍵") || strings.Contains(joined, "按熱鍵查") {
+		t.Fatalf("rare handoff must not require another hotkey: %s", joined)
+	}
+	if !strings.Contains(joined, "切到裝備估價") {
+		t.Fatalf("must tell the user to open 裝備估價: %s", joined)
 	}
 }
 
@@ -201,6 +215,7 @@ func TestFilterComparableRequiresExactIlvlAndSockets(t *testing.T) {
 		{Amount: 5, Currency: "exalted", Rarity: "Normal", Ilvl: 82, Sockets: 0},
 		{Amount: 6, Currency: "exalted", Rarity: "Normal", Ilvl: 81, Sockets: 0},
 		{Amount: 7, Currency: "exalted", Rarity: "Normal", Ilvl: 82, Sockets: 2},
+		{Amount: 6.5, Currency: "exalted", Rarity: "Normal", Ilvl: 82, Sockets: 1},
 		{Amount: 8, Currency: "exalted", Rarity: "Rare", Ilvl: 82, Sockets: 0, ExplicitN: 1},
 		{Amount: 9, Currency: "exalted", Rarity: "Magic", Ilvl: 82, Sockets: 0},
 	}, it)

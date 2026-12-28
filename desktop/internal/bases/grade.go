@@ -181,11 +181,7 @@ func GradeItem(it Item) Grade {
 }
 
 func displayBaseTW(it Item) string {
-	tw := strings.TrimSpace(it.BaseType)
-	if tw == "" {
-		tw = strings.TrimSpace(it.Name)
-	}
-	return tw
+	return resolveBaseTW(it.EnBaseType, firstNonEmpty(strings.TrimSpace(it.BaseType), strings.TrimSpace(it.Name)))
 }
 
 func displayBaseEN(it Item) string {

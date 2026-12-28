@@ -92,6 +92,10 @@ func TestBasesJSShowsOneDecision(t *testing.T) {
 		"__POE2_BASES_LOAD_ITEM__",
 		"看不到地上掉落",
 		"不是這張圖的掉落偵測",
+		"RARITY_TW",
+		"sendCopiedItemToAppraisal",
+		"__poe2DesktopLoadItem",
+		"物品等級",
 	} {
 		if !strings.Contains(src, need) {
 			t.Errorf("bases.js missing %q", need)
@@ -101,6 +105,37 @@ func TestBasesJSShowsOneDecision(t *testing.T) {
 		if strings.Contains(src, bad) {
 			t.Errorf("forbidden %q in bases.js", bad)
 		}
+	}
+
+	chip := src
+	if i := strings.Index(src, "function itemChipLabel"); i >= 0 {
+		chip = src[i:]
+		if j := strings.Index(chip, "function sendCopiedItemToAppraisal"); j > 0 {
+			chip = chip[:j]
+		}
+	}
+	if strings.Contains(chip, "|| it.rarity") || strings.Contains(chip, "iLv") {
+		t.Fatal("item chip must use RARITY_TW and 物品等級, not raw English rarity or iLv")
+	}
+	if !strings.Contains(chip, "這件底材") || !strings.Contains(chip, "hasHan") {
+		t.Fatal("missing TW name must not display English as the item name")
+	}
+
+	fn := src
+	if i := strings.Index(src, "function sendCopiedItemToAppraisal"); i >= 0 {
+		fn = src[i:]
+		if j := strings.Index(fn[1:], "\n  function "); j > 0 {
+			fn = fn[:j+1]
+		}
+	}
+	switchAt := strings.Index(fn, "__POE2_SWITCH_MODE__('price')")
+	loadAt := strings.Index(fn, "__poe2DesktopLoadItem")
+	rawAt := strings.Index(fn, "rawText")
+	if switchAt < 0 || loadAt < 0 || rawAt < 0 {
+		t.Fatal("切到裝備估價 must switch tabs and load the copied rare")
+	}
+	if loadAt < switchAt {
+		t.Fatal("must switch to 裝備估價 before loading the copied item")
 	}
 }
 

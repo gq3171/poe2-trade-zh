@@ -42,21 +42,29 @@ func BuildSearchQuery(it Item) ([]byte, error) {
 	if ilvl := itemIlvl(it); ilvl > 0 {
 		typeFilters["ilvl"] = map[string]any{"min": ilvl, "max": ilvl}
 	}
-	typeFilters["rarity"] = map[string]any{"option": "nonunique"}
+	// Trade2 has no combined normal+magic option (only normal, magic, rare,
+	// unique, uniquefoil, nonunique). nonunique lets rares occupy the page.
+	// Query the copied crafting rarity so the sample is comparable bases.
+	typeFilters["rarity"] = map[string]any{"option": craftingRarityOption(it)}
 
 	filters := map[string]any{
 		"type_filters":  map[string]any{"filters": typeFilters},
 		"trade_filters": map[string]any{"filters": map[string]any{"collapse": map[string]any{"option": "true"}}},
 	}
-	if it.Sockets >= 2 {
-		filters["equipment_filters"] = map[string]any{
-			"filters": map[string]any{
-				"rune_sockets": map[string]any{"min": it.Sockets},
-			},
-		}
+	filters["equipment_filters"] = map[string]any{
+		"filters": map[string]any{
+			"rune_sockets": map[string]any{"min": it.Sockets, "max": it.Sockets},
+		},
 	}
 	q["filters"] = filters
 	return json.Marshal(map[string]any{"query": q, "sort": map[string]any{"price": "asc"}})
+}
+
+func craftingRarityOption(it Item) string {
+	if strings.EqualFold(strings.TrimSpace(it.Rarity), "Magic") {
+		return "magic"
+	}
+	return "normal"
 }
 
 func canSearch(it Item) bool {

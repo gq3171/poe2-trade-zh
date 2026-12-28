@@ -16,10 +16,12 @@ var (
 )
 
 type searchResult struct {
-	Listings []Listing
-	Hits     int
-	Calls    int
-	Err      error
+	Listings   []Listing
+	Hits       int
+	Total      int
+	Incomplete bool
+	Calls      int
+	Err        error
 }
 
 func searchBaseListings(ctx context.Context, s Searcher, league string, it Item) searchResult {
@@ -65,6 +67,15 @@ func searchBaseListings(ctx context.Context, s Searcher, league string, it Item)
 		return out
 	}
 	out.Hits = len(sr.Result)
+	out.Total = sr.Total
+	if out.Total < out.Hits {
+		out.Total = out.Hits
+	}
+	// Price-ascending search only returns the cheap end of a larger market.
+	if out.Total > out.Hits {
+		out.Incomplete = true
+		return out
+	}
 	if len(sr.Result) == 0 {
 		return out
 	}
@@ -95,8 +106,9 @@ func searchBaseListings(ctx context.Context, s Searcher, league string, it Item)
 	return out
 }
 
-// sampleSearchIDs picks up to n IDs spread through a price-ascending result
-// list so the cheapest page is not treated as the market price.
+// sampleSearchIDs picks up to n IDs evenly across a complete price-sorted
+// result list, including both cheapest and dearest, so the quote is not the
+// first page and is not shifted by skipping the cheap end.
 func sampleSearchIDs(ids []string, n int) []string {
 	if n <= 0 || len(ids) == 0 {
 		return nil
@@ -104,21 +116,11 @@ func sampleSearchIDs(ids []string, n int) []string {
 	if len(ids) <= n {
 		return append([]string(nil), ids...)
 	}
-	start := len(ids) / 8
-	if start > len(ids)-n {
-		start = len(ids) - n
-	}
-	if start < 0 {
-		start = 0
-	}
-	span := len(ids) - start
 	out := make([]string, 0, n)
 	seen := map[int]struct{}{}
+	den := n - 1
 	for i := 0; i < n; i++ {
-		idx := start + (i*span)/n
-		if idx >= len(ids) {
-			idx = len(ids) - 1
-		}
+		idx := i * (len(ids) - 1) / den
 		if _, ok := seen[idx]; ok {
 			continue
 		}

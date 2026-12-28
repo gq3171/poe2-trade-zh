@@ -244,6 +244,53 @@ func TestRadarUsesFreshCachedQuotesWithoutTrade2(t *testing.T) {
 	}
 }
 
+func TestDecideIncompletePageDoesNotQuoteCheapEnd(t *testing.T) {
+	svc := NewService(t.TempDir())
+	ids := make([]string, 10)
+	for i := range ids {
+		ids[i] = "c" + itoa(i)
+	}
+	cs := &countingSearcher{
+		searchBody: []byte(`{"id":"q1","total":50,"result":["c0","c1","c2","c3","c4","c5","c6","c7","c8","c9"]}`),
+		fetchBody:  []byte(`{"result":[{"listing":{"price":{"amount":1,"currency":"exalted"}},"item":{"rarity":"Normal","ilvl":82}}]}`),
+	}
+	ilvl := 82
+	out := svc.Decide(context.Background(), cs, DecideRequest{
+		League: DefaultLeague,
+		Item:   Item{BaseType: "重革腰帶", EnBaseType: "Heavy Belt", Rarity: "Normal", ItemClass: "腰帶", TradeCategory: "accessory.belt", Ilvl: &ilvl},
+	})
+	if cs.calls.Load() != 1 {
+		t.Fatalf("incomplete page must not fetch the cheap end, calls=%d", cs.calls.Load())
+	}
+	if out.Decision.ListPrice != "" {
+		t.Fatalf("quoted cheap-end sample %s", out.Decision.ListPrice)
+	}
+	if out.Decision.Action == ActionPickupList {
+		t.Fatal("must not list from an incomplete cheap page")
+	}
+	if !out.Decision.Insufficient {
+		t.Fatal("expected insufficient representative listings")
+	}
+}
+
+func TestRadarIgnoresOldBandCacheKeys(t *testing.T) {
+	svc := NewService(t.TempDir())
+	svc.now = func() time.Time { return time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC) }
+	svc.cache.Put(Quote{
+		Key:    "conquerors of wraeclast|heavy belt|82",
+		League: DefaultLeague, BaseEN: "Heavy Belt", BaseTW: "重革腰帶",
+		IlvlMin: 82, Ilvl: 0, SampleCount: 6, Median: 50, Lowest: 20, CurrencyTW: "崇高石",
+		FetchedAt: svc.now(),
+	})
+	resp := svc.Radar(DefaultLeague)
+	if resp.Recommendation.Action == ActionPickupList {
+		t.Fatalf("old band quote shown as exact price: %+v", resp.Recommendation)
+	}
+	if strings.Contains(resp.Recommendation.TitleTW, "50") || strings.Contains(resp.Recommendation.ListPrice, "50") {
+		t.Fatal("old level-band quote leaked into radar")
+	}
+}
+
 func TestDecideRareDoesNotSearch(t *testing.T) {
 	svc := NewService(t.TempDir())
 	cs := &countingSearcher{}

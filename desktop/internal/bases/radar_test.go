@@ -56,6 +56,9 @@ func TestRadarUsesCachedQuotesAsPickupList(t *testing.T) {
 	if !strings.Contains(resp.Recommendation.TitleTW, "重革腰帶") && !strings.Contains(resp.Recommendation.SummaryTW, "重革腰帶") {
 		t.Fatalf("missing official TW name: %+v", resp.Recommendation)
 	}
+	if strings.Contains(resp.Recommendation.TitleTW, "Heavy Belt") {
+		t.Fatal("must not display English as the item name")
+	}
 	if resp.Trade2Calls != 0 {
 		t.Fatal("radar must not query Trade2")
 	}

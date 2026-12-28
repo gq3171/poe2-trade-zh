@@ -28,8 +28,35 @@ func TestBuildSearchQueryUsesItemListingsNotExchange(t *testing.T) {
 	if ilvl["min"].(float64) != 82 || ilvl["max"].(float64) != 82 {
 		t.Fatalf("ilvl must be exact 82, got %#v", tf["ilvl"])
 	}
-	if tf["rarity"].(map[string]any)["option"] != "nonunique" {
-		t.Fatalf("rarity %#v", tf["rarity"])
+	if tf["rarity"].(map[string]any)["option"] != "normal" {
+		t.Fatalf("rarity %#v, want normal so rares do not occupy the sample", tf["rarity"])
+	}
+	if strings.Contains(s, "nonunique") {
+		t.Fatal("nonunique lets rares occupy sample slots")
+	}
+	eq := q["filters"].(map[string]any)["equipment_filters"].(map[string]any)["filters"].(map[string]any)["rune_sockets"].(map[string]any)
+	if eq["min"].(float64) != 0 || eq["max"].(float64) != 0 {
+		t.Fatalf("0-socket query must be exact, got %#v", eq)
+	}
+}
+
+func TestBuildSearchQueryExactSocketsAndMagicRarity(t *testing.T) {
+	raw, err := BuildSearchQuery(Item{EnBaseType: "Heavy Belt", Rarity: "Magic", Ilvl: intPtr(82), Sockets: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wrap map[string]any
+	if json.Unmarshal(raw, &wrap) != nil {
+		t.Fatal(string(raw))
+	}
+	q := wrap["query"].(map[string]any)
+	tf := q["filters"].(map[string]any)["type_filters"].(map[string]any)["filters"].(map[string]any)
+	if tf["rarity"].(map[string]any)["option"] != "magic" {
+		t.Fatalf("magic item must query magic, got %#v", tf["rarity"])
+	}
+	eq := q["filters"].(map[string]any)["equipment_filters"].(map[string]any)["filters"].(map[string]any)["rune_sockets"].(map[string]any)
+	if eq["min"].(float64) != 2 || eq["max"].(float64) != 2 {
+		t.Fatalf("2-socket query must be exact, got %#v", eq)
 	}
 }
 
@@ -81,29 +108,68 @@ func TestParseFetchReadsRarityAndMods(t *testing.T) {
 	}
 }
 
-func TestSampleSearchIDsSkipsCheapestPage(t *testing.T) {
-	ids := make([]string, 40)
+func TestSampleSearchIDsCoversFullRangeNotShiftedPage(t *testing.T) {
+	ids := make([]string, 11)
 	for i := range ids {
-		ids[i] = string(rune('A'+i%26)) + itoa(i)
+		ids[i] = "id" + itoa(i)
 	}
 	got := sampleSearchIDs(ids, 10)
 	if len(got) != 10 {
 		t.Fatalf("len = %d", len(got))
 	}
-	if got[0] == ids[0] && got[1] == ids[1] && got[9] == ids[9] {
-		t.Fatalf("sampled the cheapest page: %v", got)
+	if got[0] != ids[0] || got[len(got)-1] != ids[len(ids)-1] {
+		t.Fatalf("complete 11-hit market must include cheapest and dearest, got %v", got)
 	}
-	cheapest := map[string]struct{}{}
-	for _, id := range ids[:10] {
-		cheapest[id] = struct{}{}
-	}
-	overlap := 0
-	for _, id := range got {
-		if _, ok := cheapest[id]; ok {
-			overlap++
+	shifted := true
+	for i := 0; i < 10; i++ {
+		if got[i] != ids[i+1] {
+			shifted = false
+			break
 		}
 	}
-	if overlap > 3 {
-		t.Fatalf("too many cheapest-page IDs in sample: %v", got)
+	if shifted {
+		t.Fatalf("11 results must not sample positions 1-10: %v", got)
+	}
+
+	ids12 := make([]string, 12)
+	for i := range ids12 {
+		ids12[i] = "x" + itoa(i)
+	}
+	got12 := sampleSearchIDs(ids12, 10)
+	shifted12 := true
+	for i := 0; i < 10; i++ {
+		if got12[i] != ids12[i+1] {
+			shifted12 = false
+			break
+		}
+	}
+	if shifted12 {
+		t.Fatalf("12 results must not sample positions 1-10: %v", got12)
+	}
+	if got12[0] != ids12[0] || got12[len(got12)-1] != ids12[len(ids12)-1] {
+		t.Fatalf("complete 12-hit market must include cheapest and dearest, got %v", got12)
+	}
+}
+
+func TestEvenSampleMedianOfFullMarketIsNotShifted(t *testing.T) {
+	ids := make([]string, 100)
+	listings := make([]Listing, 0, 10)
+	for i := range ids {
+		ids[i] = "n" + itoa(i+1)
+	}
+	for _, id := range sampleSearchIDs(ids, 10) {
+		n := 0
+		fmtS := strings.TrimPrefix(id, "n")
+		for _, ch := range fmtS {
+			n = n*10 + int(ch-'0')
+		}
+		listings = append(listings, Listing{Amount: float64(n), Currency: "exalted", Rarity: "Normal", Ilvl: 82})
+	}
+	st := summarizeListings(listings)
+	if st.Median < 45 || st.Median > 55 {
+		t.Fatalf("median of 1..100 even sample = %g, want ~50 (not cheapest page, not 0.4-trimmed 57)", st.Median)
+	}
+	if pickListAmount(st) != st.Median {
+		t.Fatalf("list amount %g must be the median", pickListAmount(st))
 	}
 }

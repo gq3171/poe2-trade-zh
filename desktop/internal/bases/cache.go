@@ -54,9 +54,12 @@ func (c *QuoteCache) load() {
 	if json.Unmarshal(raw, &d) != nil {
 		return
 	}
+	if d.Version < 2 {
+		return
+	}
 	now := c.now()
 	for _, q := range d.Quotes {
-		if q.Key == "" || q.SampleCount <= 0 {
+		if !quoteIsExact(q) {
 			continue
 		}
 		if !q.FetchedAt.IsZero() && now.Sub(q.FetchedAt) > CacheTTL*6 {
@@ -72,10 +75,10 @@ func (c *QuoteCache) persistLocked() {
 		return
 	}
 	_ = os.MkdirAll(c.dir, 0o755)
-	d := quoteDisk{Version: 1}
+	d := quoteDisk{Version: 2}
 	now := c.now()
 	for _, q := range c.mem {
-		if q.SampleCount <= 0 {
+		if !quoteIsExact(q) {
 			continue
 		}
 		if !q.FetchedAt.IsZero() && now.Sub(q.FetchedAt) > CacheTTL*6 {
@@ -110,7 +113,7 @@ func (c *QuoteCache) get(league, baseEN string, ilvl, sockets int, ttl time.Dura
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	q, ok := c.mem[quoteKey(league, baseEN, ilvl, sockets)]
-	if !ok || q.SampleCount <= 0 {
+	if !ok || !quoteIsExact(q) {
 		return Quote{}, false
 	}
 	if ttl > 0 && !q.FetchedAt.IsZero() && c.now().Sub(q.FetchedAt) > ttl {
@@ -125,6 +128,9 @@ func (c *QuoteCache) Put(q Quote) {
 	}
 	if q.Key == "" {
 		q.Key = quoteKey(q.League, q.BaseEN, q.Ilvl, q.Sockets)
+	}
+	if !quoteIsExact(q) {
+		return
 	}
 	if q.FetchedAt.IsZero() {
 		q.FetchedAt = c.now()
@@ -145,7 +151,7 @@ func (c *QuoteCache) FreshForLeague(league string) []Quote {
 	league = strings.ToLower(strings.TrimSpace(league))
 	var out []Quote
 	for _, q := range c.mem {
-		if q.SampleCount <= 0 || q.Median <= 0 {
+		if !quoteIsExact(q) || q.Median <= 0 {
 			continue
 		}
 		if league != "" && strings.ToLower(q.League) != league {
@@ -161,4 +167,23 @@ func (c *QuoteCache) FreshForLeague(league string) []Quote {
 
 func (c *QuoteCache) Count(league string) int {
 	return len(c.FreshForLeague(league))
+}
+
+// quoteIsExact reports a quote keyed to one base, one item level, and one socket count.
+// Old unreleased band keys like "league|base|82" must not be shown as exact ilvl prices.
+func quoteIsExact(q Quote) bool {
+	if q.SampleCount <= 0 || strings.TrimSpace(q.BaseEN) == "" {
+		return false
+	}
+	if q.Ilvl <= 0 {
+		return false
+	}
+	if q.IlvlMin != 0 && q.IlvlMin != q.Ilvl {
+		return false
+	}
+	k := q.Key
+	if k == "" {
+		k = quoteKey(q.League, q.BaseEN, q.Ilvl, q.Sockets)
+	}
+	return strings.Contains(k, "|ilvl=") && strings.Contains(k, "|sock=")
 }

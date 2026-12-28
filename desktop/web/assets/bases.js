@@ -99,10 +99,10 @@
     const actions = [
       h('button', { className: 'btn primary', type: 'button', onclick: () => copyDecision(d) }, d.listPrice ? ('複製：' + d.listPrice) : '複製決策'),
     ];
-    if (d.action === 'not_base' && typeof window.__POE2_SWITCH_MODE__ === 'function') {
+    if (d.action === 'not_base') {
       actions.push(h('button', {
         className: 'btn', type: 'button',
-        onclick: () => window.__POE2_SWITCH_MODE__('price'),
+        onclick: () => sendCopiedItemToAppraisal(),
       }, '切到裝備估價'));
     }
     children.push(h('div', { className: 'arb-decision-actions' }, actions));
@@ -124,6 +124,30 @@
       h('summary', { className: 'price-evidence-summary' }, '撿取規則與你複製過的底材價格（不是地上偵測）'),
       h('div', { className: 'price-evidence-body' }, rows),
     );
+  }
+
+  function hasHan(s) {
+    return /[\u3400-\u9fff]/.test(String(s || ''));
+  }
+
+  function itemChipLabel(it) {
+    const tw = String((it && (it.twBaseType || it.baseType)) || '').trim();
+    const name = hasHan(tw) ? tw : '這件底材';
+    const bits = [name];
+    if (it && it.ilvl != null) bits.push('物品等級 ' + it.ilvl);
+    const rtw = (P && P.RARITY_TW && it && P.RARITY_TW[it.rarity]) || '';
+    if (rtw) bits.push(rtw);
+    return bits.join(' · ');
+  }
+
+  function sendCopiedItemToAppraisal() {
+    const raw = (basesState.item && basesState.item.rawText) || '';
+    if (typeof window.__POE2_SWITCH_MODE__ === 'function') {
+      window.__POE2_SWITCH_MODE__('price');
+    }
+    if (raw && typeof window.__poe2DesktopLoadItem === 'function') {
+      window.__poe2DesktopLoadItem(raw);
+    }
   }
 
   function itemPayload(parsed) {
@@ -193,12 +217,7 @@
     if (card) nodes.push(card);
 
     if (basesState.item) {
-      const it = basesState.item;
-      nodes.push(h('div', { className: 'bases-item-chip' },
-        (it.twBaseType || it.baseType || '底材') +
-        (it.ilvl != null ? ' · iLv ' + it.ilvl : '') +
-        (it.rarity ? ' · ' + it.rarity : ''),
-      ));
+      nodes.push(h('div', { className: 'bases-item-chip' }, itemChipLabel(basesState.item)));
     }
 
     const radar = basesState.radar;

@@ -20,9 +20,6 @@ func confidenceFor(n int, keep bool) string {
 func nameOf(it Item) string {
 	n := displayBaseTW(it)
 	if n == "" {
-		n = displayBaseEN(it)
-	}
-	if n == "" {
 		n = "這件底材"
 	}
 	return n
@@ -57,9 +54,9 @@ func DecideFromEvidence(it Item, st marketStats, flags EvidenceFlags) Decision {
 		d.ActionTW = actionTW(ActionNotBase)
 		d.Confidence = "高"
 		d.TitleTW = "這不是底材，改用裝備估價"
-		d.SummaryTW = "傳奇、稀有成品、通貨、寶石或地圖類物品不走底材決策。切到裝備估價，按熱鍵查這件的掛單價。"
+		d.SummaryTW = "傳奇、稀有成品、通貨、寶石或地圖類物品不走底材決策。按「切到裝備估價」，這件會帶到裝備估價做掛單決策。"
 		d.Reasons = []string{"剪貼簿物品不是普通或魔法做裝底材。"}
-		d.Steps = []string{"切到「裝備估價」。", "再按熱鍵查這件的掛單決策。"}
+		d.Steps = []string{"按「切到裝備估價」。", "這件會帶到裝備估價做掛單決策，不必再按一次熱鍵。"}
 		return sanitizeDecision(d)
 	}
 	if !isBaseCandidate(it) {

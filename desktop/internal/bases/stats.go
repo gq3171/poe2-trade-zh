@@ -37,11 +37,7 @@ func listingMatchesItem(l Listing, it Item) bool {
 			return false
 		}
 	}
-	if it.Sockets >= 2 {
-		if l.Sockets < it.Sockets {
-			return false
-		}
-	} else if l.Sockets >= 2 {
+	if l.Sockets != it.Sockets {
 		return false
 	}
 	return true
@@ -89,20 +85,6 @@ func summarizeListings(listings []Listing) marketStats {
 	chosen := groups[best]
 	sort.Slice(chosen, func(i, j int) bool { return chosen[i].Amount < chosen[j].Amount })
 
-	if n := len(chosen); n >= 4 {
-		med := percentileAmounts(chosen, 0.50)
-		filtered := chosen[:0]
-		for _, l := range chosen {
-			if l.Amount < med*0.4 {
-				continue
-			}
-			filtered = append(filtered, l)
-		}
-		if len(filtered) >= 2 {
-			chosen = filtered
-		}
-	}
-
 	vals := make([]float64, len(chosen))
 	fresh, stale := 0, 0
 	now := time.Now()
@@ -131,15 +113,6 @@ func summarizeListings(listings []Listing) marketStats {
 	}
 	st.Liq = classifyLiq(st.Count, st.Fresh24h, st.Stale7d)
 	return st
-}
-
-func percentileAmounts(items []Listing, p float64) float64 {
-	vals := make([]float64, len(items))
-	for i, it := range items {
-		vals[i] = it.Amount
-	}
-	sort.Float64s(vals)
-	return percentile(vals, p)
 }
 
 func percentile(sorted []float64, p float64) float64 {
@@ -205,26 +178,6 @@ func classifyLiq(count, fresh, stale int) string {
 }
 
 func pickListAmount(st marketStats) float64 {
-	switch st.Liq {
-	case "high":
-		if st.Median > 0 {
-			return st.Median
-		}
-	case "low", "illiquid":
-		if st.P10 > 0 {
-			return st.P10
-		}
-		if st.Lowest > 0 {
-			return st.Lowest
-		}
-	default:
-		if st.P25 > 0 {
-			return st.P25
-		}
-		if st.Median > 0 {
-			return st.Median
-		}
-	}
 	if st.Median > 0 {
 		return st.Median
 	}

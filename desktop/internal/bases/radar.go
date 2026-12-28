@@ -13,19 +13,28 @@ func leagueTW(league string) string {
 	return arbitrage.DefaultDict().ResolveLeagueTW(league)
 }
 
+func hasHan(s string) bool {
+	for _, r := range s {
+		if r >= 0x3400 && r <= 0x9fff {
+			return true
+		}
+	}
+	return false
+}
+
 func resolveBaseTW(en, fallback string) string {
 	en = strings.TrimSpace(en)
-	if en == "" {
-		return strings.TrimSpace(fallback)
+	fallback = strings.TrimSpace(fallback)
+	if en != "" {
+		tw := strings.TrimSpace(arbitrage.DefaultDict().ResolveItemNameTW("", "", en))
+		if hasHan(tw) && tw != en && !looksLikeInternalID(tw) {
+			return tw
+		}
 	}
-	tw := arbitrage.DefaultDict().ResolveItemNameTW("", "", en)
-	if tw != "" && tw != en && !looksLikeInternalID(tw) {
-		return tw
-	}
-	if strings.TrimSpace(fallback) != "" {
+	if hasHan(fallback) && !looksLikeInternalID(fallback) {
 		return fallback
 	}
-	return en
+	return ""
 }
 
 func worthListing(q Quote) bool {
@@ -87,12 +96,15 @@ func BuildRadar(league string, quotes []Quote, now time.Time) RadarResponse {
 		if !worthListing(q) {
 			continue
 		}
+		if !quoteIsExact(q) {
+			continue
+		}
 		nameTW := resolveBaseTW(q.BaseEN, q.BaseTW)
+		if nameTW == "" {
+			nameTW = "這件底材"
+		}
 		price := formatPrice(q.Median, firstNonEmpty(q.CurrencyTW, currencyTW(q.Currency)))
 		ilvl := q.Ilvl
-		if ilvl == 0 {
-			ilvl = q.IlvlMin
-		}
 		ilvlNote := ""
 		if ilvl > 0 {
 			ilvlNote = fmt.Sprintf("、物品等級 %d", ilvl)

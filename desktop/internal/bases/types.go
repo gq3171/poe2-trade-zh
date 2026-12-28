@@ -77,7 +77,7 @@ type EvidenceFlags struct {
 	TradeCalls   int
 }
 
-// Quote is one cached Trade2 listing summary for a base type + item-level band.
+// Quote is one cached Trade2 listing summary for a base type, exact item level, and socket count.
 type Quote struct {
 	Key         string    `json:"key"`
 	League      string    `json:"league"`
