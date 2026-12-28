@@ -36,10 +36,13 @@ func TestFormatSampleSummary(t *testing.T) {
 		t.Fatalf("rows %d", len(rows))
 	}
 	sum := formatSampleSummary(rows[0])
-	for _, want := range []string{"DPS 205", "物170", "元35", "2孔", "+420 accuracy"} {
+	for _, want := range []string{"DPS 205", "物170", "元35", "2孔"} {
 		if !strings.Contains(sum, want) {
 			t.Fatalf("summary %q missing %q", sum, want)
 		}
+	}
+	if strings.Contains(sum, "accuracy") || strings.Contains(sum, "+420 accuracy") {
+		t.Fatalf("untranslated English must not appear in listing summary: %q", sum)
 	}
 }
 

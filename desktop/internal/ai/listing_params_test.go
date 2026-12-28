@@ -530,3 +530,130 @@ func TestGrantedSkillOnlyFromGrantsSkillLine(t *testing.T) {
 		}
 	}
 }
+
+func TestSignedNegativesStaySignedInListingAndClipboard(t *testing.T) {
+	l := ListingPayload{
+		Mods: []string{
+			"-30% to Fire Resistance",
+			"-10% to Cold Resistance",
+			"-14 to Strength",
+			"+20 to Dexterity",
+		},
+		Params: &ListingParams{Ilvl: 81, Rarity: "Rare"},
+	}
+	p := EffectiveListingParams(l)
+	if p.EleRes != -40 {
+		t.Fatalf("listing EleRes = %g, want -40 (signed -30 and -10)", p.EleRes)
+	}
+	if p.Attributes != 6 {
+		t.Fatalf("listing Attributes = %g, want 6 (-14 str + 20 dex), not 34", p.Attributes)
+	}
+
+	it := ItemPayload{
+		Mods: []ModPayload{
+			{Text: "-30% 火焰抗性"},
+			{Text: "+10% 冰冷抗性"},
+			{Text: "-14 力量"},
+			{Text: "+20 敏捷"},
+		},
+	}
+	ele, ok := ItemParamValue(it, "ele_res")
+	if !ok || ele != -20 {
+		t.Fatalf("clipboard EleRes = %g ok=%v, want -20 (not 40)", ele, ok)
+	}
+	attr, ok := ItemParamValue(it, "attributes")
+	if !ok || attr != 6 {
+		t.Fatalf("clipboard Attributes = %g ok=%v, want 6", attr, ok)
+	}
+}
+
+func TestPercentAttributesNotAddedToFlatTotal(t *testing.T) {
+	p := EffectiveListingParams(ListingPayload{
+		Mods: []string{
+			"增加14%力量",
+			"+20 敏捷",
+			"-14 力量",
+			"12% increased all Attributes",
+		},
+		Params: &ListingParams{Ilvl: 80},
+	})
+	if p.Attributes != 6 {
+		t.Fatalf("Attributes = %g, want 6 from flat ± only (percent 力量 / all Attributes excluded)", p.Attributes)
+	}
+	it := ItemPayload{Mods: []ModPayload{
+		{Text: "增加14%力量"},
+		{Text: "+20 敏捷"},
+		{Text: "-14 力量"},
+	}}
+	v, ok := ItemParamValue(it, "attributes")
+	if !ok || v != 6 {
+		t.Fatalf("clipboard attributes = %g ok=%v, want 6", v, ok)
+	}
+}
+
+func TestHybridExplicitModCountsAsOneAffix(t *testing.T) {
+	body, _ := json.Marshal(map[string]any{
+		"result": []any{map[string]any{
+			"listing": map[string]any{
+				"price":   map[string]any{"amount": 2, "currency": "exalted"},
+				"account": map[string]any{"name": "c"},
+			},
+			"item": map[string]any{
+				"baseType": "Cultist Crown",
+				"rarity":   "Rare",
+				"ilvl":     81,
+				"explicitMods": []any{
+					map[string]any{
+						"description": "+32 to maximum Life",
+						"hash":        "explicit.stat_3299347043",
+						"mods": []any{
+							map[string]any{"name": "Hale", "tier": "P9"},
+							map[string]any{"name": "of the Hydra", "tier": "P6"},
+						},
+					},
+					map[string]any{
+						"description": "+37% to Fire Resistance",
+						"mods":        []any{map[string]any{"tier": "S2"}},
+					},
+					map[string]any{
+						"description": "36% increased Energy Shield",
+						"mods":        []any{map[string]any{"tier": "P4"}},
+					},
+				},
+				"extended": map[string]any{"hashes": map[string]any{"explicit": []any{}}},
+			},
+		}},
+	})
+	rows := parseFetchListings(body)
+	if len(rows) != 1 {
+		t.Fatal(rows)
+	}
+	p := rows[0].Params
+	if p.PrefixCount != 2 || p.SuffixCount != 1 {
+		t.Fatalf("hybrid +32 life P9+P6 must count as 1 prefix: prefix=%d suffix=%d want 2/1", p.PrefixCount, p.SuffixCount)
+	}
+	if p.OpenPrefixes != 1 || p.OpenSuffixes != 2 {
+		t.Fatalf("open affixes = %d/%d, want 1 prefix and 2 suffixes remaining of 3/3", p.OpenPrefixes, p.OpenSuffixes)
+	}
+}
+
+func TestLegacyListingWithoutParsedModsDoesNotDoubleCount(t *testing.T) {
+	legacy := ListingPayload{
+		Mods: []string{"+150 to maximum Life", "+37% to Fire Resistance"},
+		Params: &ListingParams{
+			BaseType: "Vaal Wraps", Rarity: "Rare", Ilvl: 81,
+			Life: 150, EleRes: 37,
+		},
+	}
+	p := EffectiveListingParams(legacy)
+	if p.Life != 150 || p.EleRes != 37 {
+		t.Fatalf("legacy reuse Life/EleRes = %g/%g, want 150/37 not 300/74", p.Life, p.EleRes)
+	}
+	if !p.ParsedMods {
+		t.Fatal("legacy listing must be marked parsed after recompute")
+	}
+	again := EffectiveListingParams(ListingPayload{Mods: legacy.Mods, Params: &p})
+	if again.Life != 150 || again.EleRes != 37 {
+		t.Fatalf("second reuse = %g/%g", again.Life, again.EleRes)
+	}
+}

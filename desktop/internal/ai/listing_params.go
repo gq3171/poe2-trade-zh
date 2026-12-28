@@ -286,7 +286,10 @@ func EffectiveListingParams(l ListingPayload) ListingParams {
 		p = *l.Params
 	}
 	if !p.ParsedMods {
-		enrichParamsFromMods(&p, l.Mods, l.RuneMods)
+		if len(l.Mods) > 0 || len(l.RuneMods) > 0 {
+			resetModDerivedAggregates(&p)
+			enrichParamsFromMods(&p, l.Mods, l.RuneMods)
+		}
 		p.ParsedMods = true
 	}
 	if p.OpenAffixes == 0 {
@@ -296,6 +299,19 @@ func EffectiveListingParams(l ListingPayload) ListingParams {
 		p.ExtraVaalSockets = p.Sockets
 	}
 	return p
+}
+
+func resetModDerivedAggregates(p *ListingParams) {
+	p.Life = 0
+	p.EleRes = 0
+	p.ChaosRes = 0
+	p.Attributes = 0
+	p.Spirit = 0
+	p.ItemRarity = 0
+	p.SkillLevel = 0
+	p.MoveSpeed = 0
+	p.BrickMods = 0
+	p.GrantedSkill = ""
 }
 
 func enrichParamsFromMods(p *ListingParams, mods, runeMods []string) {
@@ -341,6 +357,7 @@ func enrichParamsFromMods(p *ListingParams, mods, runeMods []string) {
 func applyModPatternToParams(p *ListingParams, pat string, val float64, raw string) {
 	lowPat := strings.ToLower(pat)
 	lowRaw := strings.ToLower(raw)
+	hasPct := strings.Contains(pat, "%") || strings.Contains(lowPat, "%")
 	switch {
 	case strings.Contains(pat, "移動速度") || strings.Contains(lowPat, "movement speed"):
 		if int(val) > p.MoveSpeed {
@@ -362,13 +379,13 @@ func applyModPatternToParams(p *ListingParams, pat string, val float64, raw stri
 		p.Spirit += val
 	case strings.Contains(pat, "物品稀有度") || strings.Contains(lowPat, "item rarity") || strings.Contains(lowPat, "rarity of items"):
 		p.ItemRarity += int(val)
-	case strings.Contains(pat, "全部能力") || strings.Contains(pat, "全能力") || strings.Contains(lowPat, "all attributes"):
+	case !hasPct && (strings.Contains(pat, "全部能力") || strings.Contains(pat, "全能力") || strings.Contains(lowPat, "all attributes")):
 		p.Attributes += val * 3
-	case (strings.Contains(pat, "力量") || strings.Contains(lowPat, "strength")) && !strings.Contains(pat, "需求") && !strings.Contains(lowPat, "requirement") && !strings.Contains(pat, "每") && !strings.Contains(lowPat, "per "):
+	case !hasPct && (strings.Contains(pat, "力量") || strings.Contains(lowPat, "strength")) && !strings.Contains(pat, "需求") && !strings.Contains(lowPat, "requirement") && !strings.Contains(pat, "每") && !strings.Contains(lowPat, "per "):
 		p.Attributes += val
-	case (strings.Contains(pat, "敏捷") || strings.Contains(lowPat, "dexterity")) && !strings.Contains(pat, "需求") && !strings.Contains(lowPat, "requirement") && !strings.Contains(pat, "每") && !strings.Contains(lowPat, "per "):
+	case !hasPct && (strings.Contains(pat, "敏捷") || strings.Contains(lowPat, "dexterity")) && !strings.Contains(pat, "需求") && !strings.Contains(lowPat, "requirement") && !strings.Contains(pat, "每") && !strings.Contains(lowPat, "per "):
 		p.Attributes += val
-	case (strings.Contains(pat, "智慧") || strings.Contains(lowPat, "intelligence")) && !strings.Contains(pat, "需求") && !strings.Contains(lowPat, "requirement") && !strings.Contains(pat, "每") && !strings.Contains(lowPat, "per "):
+	case !hasPct && (strings.Contains(pat, "智慧") || strings.Contains(lowPat, "intelligence")) && !strings.Contains(pat, "需求") && !strings.Contains(lowPat, "requirement") && !strings.Contains(pat, "每") && !strings.Contains(lowPat, "per "):
 		p.Attributes += val
 	case strings.Contains(pat, "技能等級") || strings.Contains(pat, "技能的等級") || strings.Contains(lowRaw, "level of all") || strings.Contains(lowPat, "level of all"):
 		if int(val) > p.SkillLevel {
@@ -731,7 +748,10 @@ func ItemParamValue(it ItemPayload, key string) (float64, bool) {
 			return float64(it.Pseudo.TotalChaosRes), true
 		}
 	case "attributes":
-		if it.Pseudo != nil && it.Pseudo.TotalAttributes > 0 {
+		if v, ok := sumFlatAttributes(it); ok {
+			return v, true
+		}
+		if it.Pseudo != nil && it.Pseudo.TotalAttributes != 0 {
 			return float64(it.Pseudo.TotalAttributes), true
 		}
 	case "corrupted":
@@ -826,6 +846,36 @@ func sumModPatternValue(it ItemPayload, needle string) (float64, bool) {
 	return sum, found
 }
 
+func sumFlatAttributes(it ItemPayload) (float64, bool) {
+	sum := 0.0
+	found := false
+	for _, m := range it.Mods {
+		if strings.EqualFold(m.Group, "rune") || strings.EqualFold(m.AffixType, "rune") {
+			continue
+		}
+		pat, val, ok := normalizeModPattern(m.Text)
+		if !ok || strings.Contains(pat, "%") {
+			continue
+		}
+		lowPat := strings.ToLower(pat)
+		switch {
+		case strings.Contains(pat, "全部能力") || strings.Contains(pat, "全能力") || strings.Contains(lowPat, "all attributes"):
+			sum += val * 3
+			found = true
+		case (strings.Contains(pat, "力量") || strings.Contains(lowPat, "strength")) && !strings.Contains(pat, "需求") && !strings.Contains(lowPat, "requirement") && !strings.Contains(pat, "每") && !strings.Contains(lowPat, "per "):
+			sum += val
+			found = true
+		case (strings.Contains(pat, "敏捷") || strings.Contains(lowPat, "dexterity")) && !strings.Contains(pat, "需求") && !strings.Contains(lowPat, "requirement") && !strings.Contains(pat, "每") && !strings.Contains(lowPat, "per "):
+			sum += val
+			found = true
+		case (strings.Contains(pat, "智慧") || strings.Contains(lowPat, "intelligence")) && !strings.Contains(pat, "需求") && !strings.Contains(lowPat, "requirement") && !strings.Contains(pat, "每") && !strings.Contains(lowPat, "per "):
+			sum += val
+			found = true
+		}
+	}
+	return sum, found
+}
+
 // ItemMatchesParamPremium reports whether the appraised item sits on the
 // expensive side of a stored parameter regularity.
 func ItemMatchesParamPremium(it ItemPayload, d ParamDiff) bool {
@@ -870,6 +920,7 @@ func affixSlotsFromModLines(lines []any) (prefix, suffix int, ok bool) {
 			continue
 		}
 		nested, _ := m["mods"].([]any)
+		sawP, sawS := false, false
 		for _, raw := range nested {
 			nm, _ := raw.(map[string]any)
 			if nm == nil {
@@ -877,12 +928,19 @@ func affixSlotsFromModLines(lines []any) (prefix, suffix int, ok bool) {
 			}
 			tier := strings.ToUpper(strings.TrimSpace(fmt.Sprint(nm["tier"])))
 			if isLetterTier(tier, 'P') {
-				prefix++
-				ok = true
+				sawP = true
 			} else if isLetterTier(tier, 'S') {
-				suffix++
-				ok = true
+				sawS = true
 			}
+		}
+		// One displayed explicitMods line is one affix, even when mods[]
+		// holds several hybrid component tiers (P9+P6 on Cultist Crown life).
+		if sawP {
+			prefix++
+			ok = true
+		} else if sawS {
+			suffix++
+			ok = true
 		}
 	}
 	return prefix, suffix, ok

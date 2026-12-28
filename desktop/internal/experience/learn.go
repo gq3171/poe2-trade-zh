@@ -157,7 +157,7 @@ func cachedFromPayload(key, tradeCategory, itemClass, baseType string, l ai.List
 	}
 	mods := make([]string, 0, len(l.Mods))
 	for _, m := range l.Mods {
-		if s := gamedict.ModLineTW(strings.TrimSpace(m)); s != "" {
+		if s := gamedict.ListingModTW(strings.TrimSpace(m)); s != "" {
 			mods = append(mods, s)
 		}
 	}
@@ -289,9 +289,7 @@ func lessonsFromComparison(key, label, itemClass, baseType, tradeCategory string
 		cmp.High.Median, cmp.High.Currency, cmp.High.Count,
 		cmp.Low.Median, cmp.Low.Currency, cmp.Low.Count,
 		strings.Join(parts, "；"))
-	if n := len([]rune(text)); n > 240 {
-		text = string([]rune(text)[:240])
-	}
+	text = clipLessonText(text, 400)
 	attrs := make([]ai.ParamDiff, 0, len(cmp.DiffParams))
 	for _, d := range cmp.DiffParams {
 		if ai.IsGroupingParam(d.Key) {
@@ -429,6 +427,41 @@ func learnKeyFromPoolLocked(exp *LeagueExperience, key string, rates ai.Currency
 	}
 	upsertCompareLessonsLocked(exp, key, lessons)
 	return true
+}
+
+func clipLessonText(text string, max int) string {
+	if max <= 0 {
+		return text
+	}
+	runes := []rune(text)
+	if len(runes) <= max {
+		return text
+	}
+	cut := runes[:max]
+	for i := len(cut) - 1; i > max/3; i-- {
+		switch cut[i] {
+		case '。', '；', '、', '）':
+			return string(cut[:i+1])
+		}
+	}
+	i := len(cut) - 1
+	for i > 0 && isLessonWordRune(cut[i]) {
+		i--
+	}
+	if i > max/3 {
+		return string(cut[:i+1])
+	}
+	return string(cut)
+}
+
+func isLessonWordRune(r rune) bool {
+	if r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' {
+		return true
+	}
+	if r >= 0x3400 && r <= 0x9FFF {
+		return true
+	}
+	return false
 }
 
 func rarityFromPoolKey(key string) string {

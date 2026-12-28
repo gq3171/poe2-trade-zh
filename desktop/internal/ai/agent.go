@@ -348,13 +348,13 @@ func parseFetchListings(body []byte) []fetchedListing {
 		mods := []string{}
 		runeMods := []string{}
 		for _, line := range r.Item.RuneMods {
-			if t := gamedict.ModLineTW(modLineText(line)); t != "" {
+			if t := gamedict.ListingModTW(modLineText(line)); t != "" {
 				runeMods = append(runeMods, t)
 			}
 		}
 		for _, arr := range [][]any{r.Item.ExplicitMods, r.Item.ImplicitMods, r.Item.RuneMods, r.Item.FracturedMods, r.Item.DesecratedMods, r.Item.EnchantMods} {
 			for _, line := range arr {
-				if t := gamedict.ModLineTW(modLineText(line)); t != "" {
+				if t := gamedict.ListingModTW(modLineText(line)); t != "" {
 					mods = append(mods, t)
 				}
 			}

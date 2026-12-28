@@ -56,7 +56,7 @@ type TierComparison struct {
 
 var (
 	reModTagPrefix = regexp.MustCompile(`^\[[^\]]+\]\s*`)
-	reModNumber    = regexp.MustCompile(`\d+(?:\.\d+)?`)
+	reModNumber    = regexp.MustCompile(`[+-]?\d+(?:\.\d+)?`)
 	reMultiSpace   = regexp.MustCompile(`\s+`)
 )
 

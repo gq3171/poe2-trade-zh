@@ -359,18 +359,72 @@ func pickCand(cands []modCand) modCand {
 	return best
 }
 
-func lookupStat(text string) (id, tw, tmpl string) {
-	b := get()
-	tries := []string{text}
-	low := strings.ToLower(text)
+func lookupVariants(text string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, 12)
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if s == "" || seen[s] {
+			return
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	add(text)
+	add(swapPolarity(text))
+	add(stripLocalMarker(text))
+	add(swapPolarity(stripLocalMarker(text)))
+	n := len(out)
+	for i := 0; i < n; i++ {
+		add(englishSingular(out[i]))
+		add(collapseIncreasedAllAttributes(out[i]))
+		add(englishSingular(collapseIncreasedAllAttributes(out[i])))
+	}
+	return out
+}
+
+func swapPolarity(s string) string {
+	t := s
+	low := strings.ToLower(t)
 	if strings.Contains(low, "reduced") {
-		tries = append(tries, strings.ReplaceAll(strings.ReplaceAll(text, "reduced", "increased"), "Reduced", "Increased"))
+		t = strings.ReplaceAll(strings.ReplaceAll(t, "reduced", "increased"), "Reduced", "Increased")
 	}
-	if strings.Contains(text, "減少") {
-		tries = append(tries, strings.ReplaceAll(text, "減少", "增加"))
+	if strings.Contains(t, "減少") {
+		t = strings.ReplaceAll(t, "減少", "增加")
 	}
+	if strings.Contains(low, "less") {
+		t = strings.ReplaceAll(strings.ReplaceAll(t, "less", "more"), "Less", "More")
+	}
+	if strings.Contains(t, "更少") {
+		t = strings.ReplaceAll(t, "更少", "更多")
+	}
+	return t
+}
+
+func stripLocalMarker(s string) string {
+	return strings.TrimSpace(reLocal.ReplaceAllString(s, ""))
+}
+
+var (
+	reSlots   = regexp.MustCompile(`(?i)\bslots\b`)
+	reSeconds = regexp.MustCompile(`(?i)\bseconds\b`)
+	reAllAttr = regexp.MustCompile(`(?i)(increased|reduced)\s+all\s+attributes`)
+)
+
+func englishSingular(s string) string {
+	s = reSlots.ReplaceAllString(s, "slot")
+	s = reSeconds.ReplaceAllString(s, "second")
+	return s
+}
+
+func collapseIncreasedAllAttributes(s string) string {
+	return reAllAttr.ReplaceAllString(s, "$1 attributes")
+}
+
+func lookupStat(text string) (id, tw, tmpl, matched string) {
+	b := get()
 	srcEN := !HasCJK(text)
-	for _, t := range tries {
+	for _, t := range lookupVariants(text) {
 		var cands []modCand
 		cands = append(cands, b.modIndex[indexKey(t)]...)
 		cands = append(cands, b.modIndex[MatchKey(t)]...)
@@ -379,9 +433,9 @@ func lookupStat(text string) (id, tw, tmpl string) {
 			continue
 		}
 		c := pickCand(cands)
-		return c.id, b.byId[c.id], c.template
+		return c.id, b.byId[c.id], c.template, t
 	}
-	return "", "", ""
+	return "", "", "", ""
 }
 
 func filterTemplateMatch(cands []modCand, source string, preferEN bool) []modCand {
@@ -515,14 +569,20 @@ func ModLineTW(line string) string {
 	if HasCJK(s) {
 		return s
 	}
-	id, tw, tmpl := lookupStat(s)
+	id, tw, tmpl, matched := lookupStat(s)
 	if tw == "" {
 		return s
 	}
-	nums := numbersForHashes(tmpl, s)
+	nums := numbersForHashes(tmpl, matched)
+	if len(nums) == 0 {
+		nums = numbersForHashes(tmpl, s)
+	}
 	if len(nums) == 0 && tmpl != "" {
 		if en := get().enById[id]; en != "" {
-			nums = numbersForHashes(en, s)
+			nums = numbersForHashes(en, matched)
+			if len(nums) == 0 {
+				nums = numbersForHashes(en, s)
+			}
 		}
 	}
 	out := fillHashes(tw, nums)
@@ -546,6 +606,16 @@ func ModPatternTW(pattern string) string {
 		return tw
 	}
 	return strings.TrimSpace(reNum.ReplaceAllString(tw, "#"))
+}
+
+// ListingModTW is ModLineTW for stored listing text. Untranslated English is
+// dropped so it cannot become a learned reason or user-facing lesson line.
+func ListingModTW(line string) string {
+	tw := ModLineTW(line)
+	if tw == "" || !HasCJK(tw) {
+		return ""
+	}
+	return tw
 }
 
 // AffixKeysMatch reports whether two mod lines/patterns are the same affix

@@ -203,7 +203,40 @@ func (s *Store) loadLocked(league string) (*LeagueExperience, error) {
 		exp.MarketLessons = pruned
 		_ = s.saveLocked(&exp)
 	}
+	if sanitizeLegacyListingPool(&exp) {
+		_ = s.saveLocked(&exp)
+	}
 	return &exp, nil
+}
+
+func sanitizeLegacyListingPool(exp *LeagueExperience) bool {
+	if exp == nil || len(exp.ListingPool) == 0 {
+		return false
+	}
+	dirty := false
+	for i, c := range exp.ListingPool {
+		if c.Params == nil || !c.Params.ParsedMods {
+			dirty = true
+		}
+		mods := make([]string, 0, len(c.Mods))
+		for _, m := range c.Mods {
+			if s := gamedict.ListingModTW(m); s != "" {
+				mods = append(mods, s)
+			} else if gamedict.HasCJK(strings.TrimSpace(m)) {
+				mods = append(mods, strings.TrimSpace(m))
+			} else if strings.TrimSpace(m) != "" {
+				dirty = true
+			}
+		}
+		if len(mods) != len(c.Mods) {
+			dirty = true
+		}
+		p := ai.EffectiveListingParams(ai.ListingPayload{Mods: mods, RuneMods: c.RuneMods, Params: c.Params})
+		c.Mods = mods
+		c.Params = &p
+		exp.ListingPool[i] = c
+	}
+	return dirty
 }
 
 func (s *Store) saveLocked(exp *LeagueExperience) error {

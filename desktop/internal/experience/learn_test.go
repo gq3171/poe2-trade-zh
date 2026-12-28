@@ -3,6 +3,7 @@ package experience
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"poe2-price-checker/internal/ai"
 )
@@ -474,5 +475,70 @@ func TestLessonSkipsUntranslatedEnglishAndKeepsAllocatesTW(t *testing.T) {
 	}
 	if strings.Contains(cmp.Text, "Allocates") && !strings.Contains(cmp.Text, "配置") {
 		t.Fatalf("Allocates must be shown in Traditional Chinese: %q", cmp.Text)
+	}
+	for _, c := range exp.ListingPool {
+		for _, m := range c.Mods {
+			if strings.Contains(m, "Regenerate") {
+				t.Fatalf("untranslated English must not stay in stored listing mods: %q", m)
+			}
+		}
+	}
+}
+
+func TestClipLessonTextDoesNotCutInsideAWord(t *testing.T) {
+	long := "【瓦爾裹手 · 物品等級 81】市集規律：同基底同物品等級高價檔中位 6 divine（4筆）相對低價檔中位 12 exalted（4筆）。高價檔屬性較突出：最大生命（高價均值 150 vs 低價 40）；總元素抗性（高價均值 37 vs 低價 12）；「全部近戰技能的等級+#」（4/4 vs 0/4）。同基底同物品等級裝備具備這些屬性通常較貴，缺少則較便宜。"
+	got := clipLessonText(long, 120)
+	if strings.HasSuffix(got, "全部近戰") {
+		t.Fatalf("truncated inside a phrase: %q", got)
+	}
+	if strings.Contains(got, "全部近戰") && !strings.Contains(got, "全部近戰技能") {
+		t.Fatalf("cut inside 全部近戰技能: %q", got)
+	}
+	runes := []rune(got)
+	if len(runes) > 120 {
+		t.Fatalf("len %d > 120", len(runes))
+	}
+	last := runes[len(runes)-1]
+	if last != '。' && last != '；' && last != '、' && last != '）' && last != ' ' {
+		if last >= 'A' && last <= 'Z' || last >= 'a' && last <= 'z' {
+			t.Fatalf("ended mid English word: %q", got)
+		}
+	}
+}
+
+func TestLegacyPoolLoadDoesNotDoubleCountLife(t *testing.T) {
+	dir := t.TempDir()
+	st := NewStore(dir)
+	exp := &LeagueExperience{
+		League: "Conquerors of Wraeclast",
+		ListingPool: []CachedListing{{
+			At:       time.Now(),
+			Key:      poolKey("Vaal Wraps", "Rare", "", 81),
+			BaseType: "瓦爾裹手",
+			Amount:   6,
+			Currency: "divine",
+			Account:  "legacy",
+			Mods:     []string{"+150 to maximum Life", "+37% to Fire Resistance"},
+			Params:   &ai.ListingParams{BaseType: "Vaal Wraps", Rarity: "Rare", Ilvl: 81, Life: 150, EleRes: 37},
+		}},
+	}
+	if err := st.Save(exp); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := st.Load("Conquerors of Wraeclast")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.ListingPool) != 1 {
+		t.Fatal(loaded.ListingPool)
+	}
+	p := loaded.ListingPool[0].Params
+	if p == nil || p.Life != 150 || p.EleRes != 37 {
+		t.Fatalf("loaded legacy Life/EleRes = %+v, want 150/37", p)
+	}
+	payloads := payloadsFromPool(loaded.ListingPool)
+	again := ai.EffectiveListingParams(payloads[0])
+	if again.Life != 150 || again.EleRes != 37 {
+		t.Fatalf("reuse after load = %g/%g", again.Life, again.EleRes)
 	}
 }

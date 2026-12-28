@@ -44,12 +44,23 @@ func TestModLineTWOfficialNames(t *testing.T) {
 		{"12% increased Evasion Rating", "增加12%閃避值"},
 		{"12% increased Evasion Rating (Local)", "增加12%閃避值 (部分)"},
 		{"Allocates Stormcharged", "配置雷霆充能"},
+		{"20% reduced Attribute Requirements", "減少20%能力值需求"},
+		{"48% reduced Poison Duration on you", "減少48%你身上的中毒持續時間"},
+		{"10% reduced Dexterity", "減少10%敏捷"},
+		{"15% increased Physical Damage (Local)", "增加15%物理傷害"},
+		{"10% reduced Attribute Requirements (Local)", "減少10%能力值需求"},
+		{"Spells have +0.1 seconds to Total Cast Time", "+0.1秒法術總施法時間"},
+		{"12% increased all Attributes", "增加12%能力值"},
 	}
 	for _, c := range cases {
 		got := ModLineTW(c.en)
 		if got != c.want {
 			t.Errorf("%q → %q, want %q", c.en, got, c.want)
 		}
+	}
+	charm := ModLineTW("Has 2 Charm Slots")
+	if !strings.Contains(charm, "護符欄位") || !strings.Contains(charm, "2") || !HasCJK(charm) {
+		t.Errorf("Has 2 Charm Slots → %q, want Traditional Chinese with 2", charm)
 	}
 }
 
@@ -74,6 +85,9 @@ func TestModLineTWDoesNotPresentUnknownEnglishAsTW(t *testing.T) {
 	}
 	if !strings.Contains(got, "Regenerate") {
 		t.Fatalf("untranslated English should stay English, got %q", got)
+	}
+	if ListingModTW("Regenerate 5.2 Life per second") != "" {
+		t.Fatal("untranslated English must not be stored as a listing mod")
 	}
 	per10 := ModLineTW("5% increased Attack Speed per 20 Dexterity")
 	if strings.Contains(per10, "每10點") {

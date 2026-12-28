@@ -584,7 +584,7 @@
     for (const m of res.mods || []) {
       if (m.group === 'rune' || m.tagGroup === 'rune' || m.group === 'skill') continue;
       const v = typeof m.value === 'number' ? m.value : null;
-      if (v == null || v <= 0) continue;
+      if (v == null || !Number.isFinite(v)) continue;
       const t = (m.twText || m.text || '');
       if (/全部元素抗性|all Elemental Resistances/i.test(t)) { fire += v; cold += v; light += v; }
       else {
@@ -594,7 +594,7 @@
       }
       if (/混沌抗性|Chaos Resistance/i.test(t) && !/最大|maximum/i.test(t)) chaosRes += v;
       if (/最大生命|maximum Life/i.test(t) && !/%/.test(t)) life += v;
-      if (/全部能力值|all Attributes/i.test(t)) { str += v; dex += v; intel += v; }
+      if (/全部能力值|all Attributes/i.test(t) && !/%/.test(t)) { str += v; dex += v; intel += v; }
       else {
         if (/(?:力量|Strength)(?!需求| Requirement)/i.test(t) && !/%/.test(t)) str += v;
         if (/(?:敏捷|Dexterity)(?!需求| Requirement)/i.test(t) && !/%/.test(t)) dex += v;
