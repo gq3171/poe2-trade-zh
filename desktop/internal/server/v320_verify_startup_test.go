@@ -60,6 +60,25 @@ func TestV320VerifyEmbedDoesNotResizeHostDuringNestedLoop(t *testing.T) {
 	if !strings.Contains(layout, "verifyEmbedBusy") {
 		t.Error("layoutVerifyWindow must not SetWindowPos(verifyWebHost) while Embed() is attaching the controller")
 	}
+	busyRet := strings.Index(layout, "verifyEmbedBusy")
+	btnPos := strings.Index(layout, "a.verifyRefreshBtn")
+	hostPos := strings.Index(layout, "a.verifyWebHost")
+	invalidate := strings.Index(layout, "procInvalidateRect")
+	if busyRet < 0 || btnPos < 0 || hostPos < 0 || invalidate < 0 || !(busyRet < btnPos && busyRet < hostPos && busyRet < invalidate) {
+		t.Error("verifyEmbedBusy must abort layout before any SetWindowPos or InvalidateRect")
+	}
+
+	paintCase := extractSwitchCase(wnd, "case wmPaint:")
+	if paintCase == "" {
+		t.Fatal("verifyWndProc missing WM_PAINT")
+	}
+	if !strings.Contains(paintCase, "verifyEmbedBusy") {
+		t.Error("WM_PAINT must not run custom GDI toolbar paint during Embed() (v3.1.13 used DefWindowProc)")
+	}
+	moveCase := extractSwitchCase(wnd, "case wmMove:")
+	if moveCase == "" || !strings.Contains(moveCase, "verifyEmbedBusy") {
+		t.Error("WM_MOVE must not NotifyParentWindowPositionChanged during Embed()")
+	}
 
 	reload := extractFunc(src, "func (a *desktopApp) reloadVerifyCurrentPage()")
 	if reload == "" {
@@ -98,6 +117,35 @@ func TestV320OverlayAppearsBeforeVerifyRestore(t *testing.T) {
 	}
 }
 
+func TestV320OverlayHotkeyOpacityDoNotFallThroughToClipboard(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "cmd", "poe2-price-checker", "app_windows.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	wnd := extractFunc(src, "func overlayWndProc(")
+	if wnd == "" {
+		t.Fatal("missing overlayWndProc")
+	}
+	hotkey := extractSwitchCase(wnd, "case wmAppSetHotkey:")
+	opacity := extractSwitchCase(wnd, "case wmAppSetOpacity:")
+	if hotkey == "" || opacity == "" {
+		t.Fatal("overlayWndProc must handle wmAppSetHotkey and wmAppSetOpacity")
+	}
+	if !strings.Contains(hotkey, "return 0") {
+		t.Error("wmAppSetHotkey must return; fall-through applied opacity and checked the clipboard")
+	}
+	if strings.Contains(hotkey, "applyOpacity") || strings.Contains(hotkey, "checkCurrentClipboard") {
+		t.Error("wmAppSetHotkey must not fall through into opacity or clipboard handling")
+	}
+	if !strings.Contains(opacity, "return 0") {
+		t.Error("wmAppSetOpacity must return; fall-through checked the clipboard")
+	}
+	if strings.Contains(opacity, "checkCurrentClipboard") {
+		t.Error("wmAppSetOpacity must not fall through into clipboard handling")
+	}
+}
+
 func TestV320DoesNotShipPR6CookieDeletion(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join("..", "..", "cmd", "poe2-price-checker", "app_windows.go"))
 	if err != nil {
@@ -114,4 +162,18 @@ func TestV320DoesNotShipPR6CookieDeletion(t *testing.T) {
 			t.Errorf("forbidden name %q", bad)
 		}
 	}
+}
+
+func extractSwitchCase(src, caseLabel string) string {
+	i := strings.Index(src, caseLabel)
+	if i < 0 {
+		return ""
+	}
+	rest := src[i:]
+	for _, next := range []string{"\n\tcase ", "\n\tdefault"} {
+		if j := strings.Index(rest[len(caseLabel):], next); j >= 0 {
+			return rest[:len(caseLabel)+j]
+		}
+	}
+	return rest
 }

@@ -1089,7 +1089,9 @@ func (a *desktopApp) ensureVerifyChrome() bool {
 }
 
 func (a *desktopApp) layoutVerifyWindow() {
-	if a.verifyHwnd == 0 {
+	if a.verifyHwnd == 0 || a.verifyEmbedBusy {
+		// Do not SetWindowPos the host, toolbar button, or InvalidateRect while
+		// Embed()'s nested GetMessage loop is creating the WebView2 controller.
 		return
 	}
 	var rc rect
@@ -1107,7 +1109,7 @@ func (a *desktopApp) layoutVerifyWindow() {
 			swpNoZOrder|swpNoActivate,
 		)
 	}
-	if a.verifyWebHost != 0 && !a.verifyEmbedBusy {
+	if a.verifyWebHost != 0 {
 		hostH := rc.Bottom - barH
 		if hostH < 1 {
 			hostH = 1
@@ -1539,11 +1541,13 @@ func overlayWndProc(hwnd uintptr, uMsg uint32, wParam, lParam uintptr) uintptr {
 		name := a.pendingHotkey
 		a.hotkeyMu.Unlock()
 		a.applyHotkey(name)
+		return 0
 	case wmAppSetOpacity:
 		a.opacityMu.Lock()
 		op := a.pendingOpacity
 		a.opacityMu.Unlock()
 		a.applyOpacity(op)
+		return 0
 	case wmAppClipboard:
 		a.checkCurrentClipboard(false)
 		return 0
@@ -1623,15 +1627,26 @@ func verifyWndProc(hwnd uintptr, uMsg uint32, wParam, lParam uintptr) uintptr {
 		a.layoutVerifyWindow()
 		return 0
 	case wmPaint:
+		if a.verifyEmbedBusy {
+			// Custom GDI paint is new in v3.1.14. During Embed(), let DefWindowProc
+			// validate the update region the same way the working v3.1.13 path did.
+			break
+		}
 		a.paintVerifyToolbar(hwnd)
 		return 0
 	case wmCommand:
+		if a.verifyEmbedBusy {
+			return 0
+		}
 		if uint32(wParam&0xFFFF) == idVerifyRefresh && uint32(wParam>>16) == 0 {
 			debugLog("verify refresh button clicked")
 			a.reloadVerifyCurrentPage()
 			return 0
 		}
 	case wmMove:
+		if a.verifyEmbedBusy {
+			return 0
+		}
 		if a.verifyWV != nil {
 			_ = a.verifyWV.NotifyParentWindowPositionChanged()
 		}
