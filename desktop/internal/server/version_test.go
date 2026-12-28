@@ -24,7 +24,7 @@ func TestStatusAndConfigReturnAppVersion(t *testing.T) {
 		var out map[string]any
 		_ = json.NewDecoder(resp.Body).Decode(&out)
 		resp.Body.Close()
-		if out["version"] != version.AppVersion || version.AppVersion != "3.1.5" {
+		if out["version"] != version.AppVersion || version.AppVersion != "3.1.6" {
 			t.Errorf("%s version = %v, want %s", ep, out["version"], version.AppVersion)
 		}
 	}
