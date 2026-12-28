@@ -115,8 +115,24 @@ func finishReminder(run ExecutionRun, rem RunReminder) RunReminder {
 	if rem.SellRatio == "" {
 		rem.SellRatio = run.SellRatio
 	}
-	if rem.SuggestedQty == 0 {
+	if rem.SuggestedQty == 0 && rem.Action == WatchContinue {
 		rem.SuggestedQty = run.SuggestedQty
+	}
+	if rem.RequiredCapitalTW == "" {
+		rem.RequiredCapital = run.RequiredCapital
+		rem.RequiredCapitalTW = run.RequiredCapitalTW
+	}
+	if rem.SellQty == 0 {
+		rem.SellQty = run.SellQty
+	}
+	if rem.LeftoverQty == 0 {
+		rem.LeftoverQty = run.LeftoverQty
+	}
+	if rem.ScaleMultiple == 0 {
+		rem.ScaleMultiple = run.ScaleMultiple
+	}
+	if rem.ScaleNoteTW == "" {
+		rem.ScaleNoteTW = run.ScaleNoteTW
 	}
 	rem.Key = reminderKey(rem.Action, rem.BuyRatio, rem.SellRatio, rem.SuggestedQty)
 	if rem.BalloonTitle == "" {
@@ -174,37 +190,24 @@ func WatchRecordedRun(run ExecutionRun, snap *SnapshotResponse) RunReminder {
 			Action:    WatchWait,
 			TitleTW:   fmt.Sprintf("紀錄「%s」：先等待", name),
 			ChangedTW: "暫時讀不到這筆紀錄的行情。",
-			SummaryTW: "這筆已確認的套利先暫停，不要加量。",
+			SummaryTW: "這筆已確認的套利先暫停。不要再買入。",
 			Reasons:   []string{"系統還沒拿到新的交易所快照，不能判斷這筆紀錄能不能繼續。"},
-			Steps:     []string{"現在不要加買「" + name + "」。", "等下一則針對這筆紀錄的提醒再動。"},
+			Steps: []string{
+				"現在不要加買「" + name + "」。",
+				"已掛未成交的買入單請取消。",
+				"等下一則針對這筆紀錄的提醒再動。",
+			},
 		})
 	}
 
 	route := findRecordedRoute(run, snap.Routes)
+	sellR := findCurrentSellRatio(run, route, snap)
 	if route == nil {
-		action := WatchStop
-		title := fmt.Sprintf("紀錄「%s」：停止", name)
-		if run.SellRatio != "" && run.SellRatio != "-" {
-			action = WatchSell
-			title = fmt.Sprintf("紀錄「%s」：立刻賣出", name)
-		}
-		return finishReminder(run, RunReminder{
-			Action:    action,
-			TitleTW:   title,
-			ChangedTW: "這筆已確認的路線已從行情消失。",
-			SummaryTW: fmt.Sprintf("不要再買入「%s」。若已買到，立刻換成%s後停手。", name, sellTW),
-			Reasons: []string{
-				fmt.Sprintf("系統已重新掃描，找不到你確認的「%s」（%s → %s）。", name, buyTW, sellTW),
-			},
-			Steps: []string{
-				fmt.Sprintf("不要再買入「%s」。", name),
-				"已掛未成交的買入單請取消。",
-				fmt.Sprintf("若已買到，立刻在艾瓦換成%s，掛單比 %s，賣完停在%s。", sellTW, orDash(run.SellRatio), sellTW),
-			},
-			BuyRatio:     run.BuyRatio,
-			SellRatio:    run.SellRatio,
-			SuggestedQty: 0,
-		})
+		return recordedExitReminder(run, name, buyTW, sellTW, run.BuyRatio, sellR,
+			"這筆已確認的路線已從行情消失。",
+			fmt.Sprintf("不要再買入「%s」。若已買到，立刻換成%s後停手。", name, sellTW),
+			[]string{fmt.Sprintf("系統已重新掃描，找不到你確認的「%s」（%s → %s）。", name, buyTW, sellTW)},
+		)
 	}
 
 	adv := route.Advice
@@ -212,88 +215,39 @@ func WatchRecordedRun(run ExecutionRun, snap *SnapshotResponse) RunReminder {
 		adv = AdviseRoute(*route)
 	}
 	buyR := ratioDisplay(route.BuyLeg)
-	sellR := ratioDisplay(route.SellLeg)
+	if sellR == "" || sellR == "-" {
+		sellR = ratioDisplay(route.SellLeg)
+	}
 
-	switch adv.Action {
-	case ActionSkip:
-		action := WatchStop
-		title := fmt.Sprintf("紀錄「%s」：停止", name)
-		if sellR != "" && sellR != "-" {
-			action = WatchSell
-			title = fmt.Sprintf("紀錄「%s」：立刻賣出", name)
+	edgeGone := !MinTradeSurvivesWorstCase(*route) || adv.Action == ActionSkip || adv.Action == ActionWatch ||
+		(run.GrossROI6hPct >= 8 && route.GrossROI6hPct <= run.GrossROI6hPct-20) ||
+		route.NetProfitExalted <= 0 ||
+		snap.HourStale
+	if edgeGone {
+		changed := fmt.Sprintf("這筆紀錄的價差已不夠讓最小一筆獲利（現在 6h 毛利 %+.1f%%）。", route.GrossROI6hPct)
+		if snap.HourStale {
+			changed = StaleHourNoteTW
+		} else if !MinTradeSurvivesWorstCase(*route) {
+			changed = fmt.Sprintf("最差成交區間下最小一筆已沒有正淨利（區間毛利 %+.1f%%）。", route.AdverseROI6hPct)
 		}
-		return finishReminder(run, RunReminder{
-			Action:    action,
-			TitleTW:   title,
-			ChangedTW: fmt.Sprintf("這筆紀錄的 1h / 6h 毛利現在是 %+.1f%% / %+.1f%%，已不夠執行。", route.GrossROI1hPct, route.GrossROI6hPct),
-			SummaryTW: fmt.Sprintf("不要再買入「%s」。若已買到，立刻換成%s。", name, sellTW),
-			Reasons: append([]string{
+		return recordedExitReminder(run, name, buyTW, sellTW, buyR, sellR, changed,
+			fmt.Sprintf("不要再買入「%s」。已掛未成交的買入單請取消。若已買到，立刻換成%s。", name, sellTW),
+			append([]string{
 				fmt.Sprintf("你確認時 6h 毛利約 %+.1f%%，現在是 %+.1f%%。", run.GrossROI6hPct, route.GrossROI6hPct),
 			}, adv.Reasons...),
-			Steps: []string{
-				fmt.Sprintf("不要再買入「%s」。", name),
-				"已掛未成交的買入單請取消。",
-				fmt.Sprintf("若已買到，立刻用%s賣出，掛單比 %s，賣完停在%s。", sellTW, orDash(sellR), sellTW),
-			},
-			BuyRatio:     buyR,
-			SellRatio:    sellR,
-			SuggestedQty: 0,
-		})
-	case ActionWatch:
-		return finishReminder(run, RunReminder{
-			Action:    WatchWait,
-			TitleTW:   fmt.Sprintf("紀錄「%s」：先等待", name),
-			ChangedTW: fmt.Sprintf("這筆紀錄還在，但條件已不夠讓你繼續執行（現在 6h 毛利 %+.1f%%）。", route.GrossROI6hPct),
-			SummaryTW: fmt.Sprintf("「%s」這筆已確認的套利先暫停，不要加量。", name),
-			Reasons:   adv.Reasons,
-			Steps: []string{
-				fmt.Sprintf("不要加買「%s」。", name),
-				"已掛的單先維持，不要加量。",
-				"等下一則針對這筆紀錄的提醒再動。",
-			},
-			BuyRatio:     buyR,
-			SellRatio:    sellR,
-			SuggestedQty: 0,
-		})
+		)
+	}
+
+	if adv.Action != ActionExecute {
+		return recordedExitReminder(run, name, buyTW, sellTW, buyR, sellR,
+			"這筆紀錄已不能按立即執行繼續買入。",
+			fmt.Sprintf("不要再買入「%s」。已掛未成交的買入單請取消。若已買到，立刻換成%s。", name, sellTW),
+			adv.Reasons,
+		)
 	}
 
 	buyChanged := run.BuyRatio != "" && buyR != "" && run.BuyRatio != buyR
 	sellChanged := run.SellRatio != "" && sellR != "" && run.SellRatio != sellR
-	roiCollapsed := run.GrossROI6hPct >= 8 && route.GrossROI6hPct <= run.GrossROI6hPct-20
-
-	if roiCollapsed {
-		return finishReminder(run, RunReminder{
-			Action:    WatchStop,
-			TitleTW:   fmt.Sprintf("紀錄「%s」：停止", name),
-			ChangedTW: fmt.Sprintf("這筆紀錄的 6h 毛利從 %+.1f%% 掉到 %+.1f%%。", run.GrossROI6hPct, route.GrossROI6hPct),
-			SummaryTW: fmt.Sprintf("停止「%s」這筆已確認的套利。不要再買入。", name),
-			Reasons: []string{
-				fmt.Sprintf("價差已大幅收斂，繼續按原計畫買入會吃掉預期淨利。"),
-			},
-			Steps: []string{
-				fmt.Sprintf("不要再買入「%s」。", name),
-				"已掛未成交的買入單請取消。",
-				fmt.Sprintf("若已買到，立刻用%s賣出，掛單比 %s，賣完停在%s。", sellTW, orDash(sellR), sellTW),
-			},
-			BuyRatio:     buyR,
-			SellRatio:    sellR,
-			SuggestedQty: 0,
-		})
-	}
-
-	if adv.Action == ActionProbe && run.Action == ActionExecute {
-		return finishReminder(run, RunReminder{
-			Action:       WatchWait,
-			TitleTW:      fmt.Sprintf("紀錄「%s」：先等待", name),
-			ChangedTW:    "這筆紀錄從「立即執行」變成只能小量，先不要加倉。",
-			SummaryTW:    fmt.Sprintf("「%s」這筆已確認的套利先暫停加量。", name),
-			Reasons:      adv.Reasons,
-			Steps:        []string{fmt.Sprintf("不要加買「%s」。", name), "已掛的單先維持。", "等下一則針對這筆紀錄的提醒再動。"},
-			BuyRatio:     buyR,
-			SellRatio:    sellR,
-			SuggestedQty: adv.SuggestedQty,
-		})
-	}
 
 	changedBits := make([]string, 0, 3)
 	if buyChanged {
@@ -307,25 +261,67 @@ func WatchRecordedRun(run ExecutionRun, snap *SnapshotResponse) RunReminder {
 		changed = "這筆紀錄繼續做，但掛單比已更新：" + strings.Join(changedBits, "；") + "。"
 	}
 
-	nextQty := adv.SuggestedQty
-	if nextQty < 1 {
-		nextQty = qty
+	nextQty := qty
+	if buyChanged || sellChanged {
+		if route.SuggestedQty > 0 {
+			nextQty = route.SuggestedQty
+		} else if adv.SuggestedQty > 0 {
+			nextQty = adv.SuggestedQty
+		}
+	}
+	need := formatCapitalAmount(RequiredCapitalBuy(nextQty, route.BuyLeg.AlvaRatio), buyTW)
+	if run.RequiredCapitalTW != "" && nextQty == run.SuggestedQty {
+		need = run.RequiredCapitalTW
+	}
+	sellQty := run.SellQty
+	left := run.LeftoverQty
+	if route.SellQty > 0 && (buyChanged || sellChanged || sellQty == 0) {
+		sellQty = route.SellQty
+		left = route.LeftoverQty
+	}
+	scaleN := route.ScaleMultiple
+	scaleNote := route.ScaleNoteTW
+	if scaleNote == "" {
+		scaleNote = run.ScaleNoteTW
+		scaleN = run.ScaleMultiple
+	}
+	sellStep := fmt.Sprintf("買到後立刻用%s賣出，掛單比 %s。", sellTW, orDash(sellR))
+	if sellQty > 0 && left > 0 {
+		sellStep = fmt.Sprintf("買到後立刻用%s賣出 %d 件，掛單比 %s，留下 %d 件「%s」。",
+			sellTW, sellQty, orDash(sellR), left, name)
+	} else if sellQty > 0 {
+		sellStep = fmt.Sprintf("買到後立刻用%s賣出 %d 件，掛單比 %s。", sellTW, sellQty, orDash(sellR))
 	}
 	steps := []string{
-		fmt.Sprintf("繼續這筆紀錄：用%s買入「%s」，掛單比 %s，數量 %d 件。", buyTW, name, orDash(buyR), nextQty),
-		fmt.Sprintf("買到後立刻用%s賣出，掛單比 %s。", sellTW, orDash(sellR)),
+		fmt.Sprintf("繼續這筆紀錄：用%s買入「%s」，掛單比 %s，數量 %d 件（需 %s）。這是最小能得到收益的一筆。", buyTW, name, orDash(buyR), nextQty, need),
+		sellStep,
 		fmt.Sprintf("賣出後停在%s，不要換回%s。", sellTW, buyTW),
 	}
+	if scaleNote != "" {
+		steps = append(steps, scaleNote)
+	}
+	summary := fmt.Sprintf("按更新後的步驟繼續執行「%s」，數量仍是 %d 件（需 %s）。", name, nextQty, need)
+	if scaleN > 0 {
+		summary += fmt.Sprintf("放大倍數：%d 倍。", scaleN)
+	} else if scaleNote != "" {
+		summary += scaleNote
+	}
 	return finishReminder(run, RunReminder{
-		Action:       WatchContinue,
-		TitleTW:      fmt.Sprintf("紀錄「%s」：繼續", name),
-		ChangedTW:    changed,
-		SummaryTW:    fmt.Sprintf("按更新後的步驟繼續執行「%s」。", name),
-		Reasons:      adv.Reasons,
-		Steps:        steps,
-		BuyRatio:     buyR,
-		SellRatio:    sellR,
-		SuggestedQty: nextQty,
+		Action:            WatchContinue,
+		TitleTW:           fmt.Sprintf("紀錄「%s」：繼續", name),
+		ChangedTW:         changed,
+		SummaryTW:         summary,
+		Reasons:           adv.Reasons,
+		Steps:             steps,
+		BuyRatio:          buyR,
+		SellRatio:         sellR,
+		SuggestedQty:      nextQty,
+		SellQty:           sellQty,
+		LeftoverQty:       left,
+		ScaleMultiple:     scaleN,
+		ScaleNoteTW:       scaleNote,
+		RequiredCapital:   RequiredCapitalBuy(nextQty, route.BuyLeg.AlvaRatio),
+		RequiredCapitalTW: need,
 	})
 }
 
@@ -336,6 +332,56 @@ func orDash(s string) string {
 	return s
 }
 
+func findCurrentSellRatio(run ExecutionRun, route *ArbitrageRoute, snap *SnapshotResponse) string {
+	if route != nil {
+		if s := ratioDisplay(route.SellLeg); s != "" && s != "-" {
+			return s
+		}
+	}
+	if snap != nil {
+		for i := range snap.Routes {
+			r := snap.Routes[i]
+			if run.SellCurrency != "" && r.SellCurrency != "" && r.SellCurrency != run.SellCurrency {
+				continue
+			}
+			sameItem := (run.ItemBaseID != "" && r.ItemBaseID == run.ItemBaseID) ||
+				(run.ItemAPIID != "" && r.ItemAPIID == run.ItemAPIID) ||
+				(officialNameTW(run.ItemNameTW) && r.ItemNameTW == run.ItemNameTW)
+			if !sameItem {
+				continue
+			}
+			if s := ratioDisplay(r.SellLeg); s != "" && s != "-" {
+				return s
+			}
+		}
+	}
+	return orDash(run.SellRatio)
+}
+
+func recordedExitReminder(run ExecutionRun, name, buyTW, sellTW, buyR, sellR, changed, summary string, reasons []string) RunReminder {
+	action := WatchStop
+	title := fmt.Sprintf("紀錄「%s」：停止", name)
+	if sellR != "" && sellR != "-" {
+		action = WatchSell
+		title = fmt.Sprintf("紀錄「%s」：立刻賣出", name)
+	}
+	return finishReminder(run, RunReminder{
+		Action:    action,
+		TitleTW:   title,
+		ChangedTW: changed,
+		SummaryTW: summary,
+		Reasons:   reasons,
+		Steps: []string{
+			fmt.Sprintf("不要再買入「%s」。", name),
+			"已掛未成交的買入單請取消。",
+			fmt.Sprintf("若已買到，立刻用%s賣出，掛單比 %s，賣完停在%s。", sellTW, orDash(sellR), sellTW),
+		},
+		BuyRatio:     buyR,
+		SellRatio:    sellR,
+		SuggestedQty: 0,
+	})
+}
+
 // RunFromDecision builds a durable execution record from the decision the user confirmed.
 func RunFromDecision(rec Recommendation, routes []ArbitrageRoute, league, leagueTW string, epoch int64) ExecutionRun {
 	name := rec.ItemNameTW
@@ -343,29 +389,35 @@ func RunFromDecision(rec Recommendation, routes []ArbitrageRoute, league, league
 		name = rewriteInternalItemIDs(name)
 	}
 	run := ExecutionRun{
-		Status:         RunStatusOpen,
-		League:         league,
-		LeagueTW:       leagueTW,
-		RouteID:        rec.RouteID,
-		ItemNameEN:     rec.ItemNameEN,
-		ItemNameTW:     name,
-		RouteLabelTW:   rec.RouteLabelTW,
-		BuyCurrency:    rec.BuyCurrency,
-		BuyCurrencyTW:  CurrencyNameTW(rec.BuyCurrency),
-		SellCurrency:   rec.SellCurrency,
-		SellCurrencyTW: CurrencyNameTW(rec.SellCurrency),
-		SuggestedQty:   rec.SuggestedQty,
-		BuyRatio:       rec.BuyRatio,
-		SellRatio:      rec.SellRatio,
-		NetProfitEx:    rec.NetProfitEx,
-		StopCurrencyTW: rec.StopCurrencyTW,
-		Action:         rec.Action,
-		ActionTW:       rec.ActionTW,
-		TitleTW:        rewriteInternalItemIDs(rec.TitleTW),
-		SummaryTW:      rewriteInternalItemIDs(rec.SummaryTW),
-		Reasons:        append([]string{}, rec.Reasons...),
-		Steps:          append([]string{}, rec.Steps...),
-		SnapshotEpoch:  epoch,
+		Status:            RunStatusOpen,
+		League:            league,
+		LeagueTW:          leagueTW,
+		RouteID:           rec.RouteID,
+		ItemNameEN:        rec.ItemNameEN,
+		ItemNameTW:        name,
+		RouteLabelTW:      rec.RouteLabelTW,
+		BuyCurrency:       rec.BuyCurrency,
+		BuyCurrencyTW:     CurrencyNameTW(rec.BuyCurrency),
+		SellCurrency:      rec.SellCurrency,
+		SellCurrencyTW:    CurrencyNameTW(rec.SellCurrency),
+		SuggestedQty:      rec.SuggestedQty,
+		SellQty:           rec.SellQty,
+		LeftoverQty:       rec.LeftoverQty,
+		ScaleMultiple:     rec.ScaleMultiple,
+		ScaleNoteTW:       rec.ScaleNoteTW,
+		RequiredCapital:   rec.RequiredCapital,
+		RequiredCapitalTW: rec.RequiredCapitalTW,
+		BuyRatio:          rec.BuyRatio,
+		SellRatio:         rec.SellRatio,
+		NetProfitEx:       rec.NetProfitEx,
+		StopCurrencyTW:    rec.StopCurrencyTW,
+		Action:            rec.Action,
+		ActionTW:          rec.ActionTW,
+		TitleTW:           rewriteInternalItemIDs(rec.TitleTW),
+		SummaryTW:         rewriteInternalItemIDs(rec.SummaryTW),
+		Reasons:           append([]string{}, rec.Reasons...),
+		Steps:             append([]string{}, rec.Steps...),
+		SnapshotEpoch:     epoch,
 	}
 	for i := range run.Reasons {
 		run.Reasons[i] = rewriteInternalItemIDs(run.Reasons[i])
@@ -396,6 +448,25 @@ func RunFromDecision(rec Recommendation, routes []ArbitrageRoute, league, league
 		}
 		if run.SuggestedQty < 1 && route.Advice.SuggestedQty > 0 {
 			run.SuggestedQty = route.Advice.SuggestedQty
+		}
+		if run.SellQty < 1 && route.SellQty > 0 {
+			run.SellQty = route.SellQty
+			run.LeftoverQty = route.LeftoverQty
+		}
+		if run.ScaleMultiple < 1 && route.ScaleMultiple > 0 {
+			run.ScaleMultiple = route.ScaleMultiple
+		}
+		if run.ScaleNoteTW == "" {
+			run.ScaleNoteTW = route.ScaleNoteTW
+		}
+		if run.RequiredCapitalTW == "" {
+			if rec.RequiredCapitalTW != "" {
+				run.RequiredCapital = rec.RequiredCapital
+				run.RequiredCapitalTW = rec.RequiredCapitalTW
+			} else {
+				run.RequiredCapital = RequiredCapitalBuy(run.SuggestedQty, route.BuyLeg.AlvaRatio)
+				run.RequiredCapitalTW = formatCapitalAmount(run.RequiredCapital, run.BuyCurrencyTW)
+			}
 		}
 		if run.StopCurrencyTW == "" {
 			run.StopCurrencyTW = route.SellCurrencyTW

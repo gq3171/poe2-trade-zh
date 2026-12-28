@@ -94,6 +94,18 @@ type ArbitrageRoute struct {
 	GrossROI24hPct      float64    `json:"grossRoi24hPct"`
 	AdverseROI6hPct     float64    `json:"adverseRoi6hPct"`
 	SuggestedQty        int        `json:"suggestedQty"`
+	SellQty             int        `json:"sellQty,omitempty"`
+	LeftoverQty         int        `json:"leftoverQty,omitempty"`
+	ScaleMultiple       int        `json:"scaleMultiple,omitempty"`
+	ScaleCapQty         int        `json:"scaleCapQty,omitempty"`
+	ScaleNoteTW         string     `json:"scaleNoteTw,omitempty"`
+	RequiredCapital     float64    `json:"requiredCapital"`
+	RequiredCapitalTW   string     `json:"requiredCapitalTw,omitempty"`
+	AvailableCapital    float64    `json:"availableCapital,omitempty"`
+	MinLotCapital       float64    `json:"minLotCapital,omitempty"`
+	CapitalKnown        bool       `json:"capitalKnown,omitempty"`
+	CapitalSized        bool       `json:"capitalSized,omitempty"`
+	CapitalBlocked      bool       `json:"capitalBlocked,omitempty"`
 	SampleBuyExalted    float64    `json:"sampleBuyExalted"`
 	SampleSellProceeds  float64    `json:"sampleSellProceeds"`
 	SampleReturnExalted float64    `json:"sampleReturnExalted"`
@@ -134,41 +146,58 @@ const (
 
 // RouteAdvice is the concrete decision for one scanned route.
 type RouteAdvice struct {
-	Action       string   `json:"action"`
-	ActionTW     string   `json:"actionTw"`
-	Confidence   string   `json:"confidence"`
-	SummaryTW    string   `json:"summaryTw"`
-	Reasons      []string `json:"reasons"`
-	Steps        []string `json:"steps"`
-	SuggestedQty int      `json:"suggestedQty"`
+	Action            string   `json:"action"`
+	ActionTW          string   `json:"actionTw"`
+	Confidence        string   `json:"confidence"`
+	SummaryTW         string   `json:"summaryTw"`
+	Reasons           []string `json:"reasons"`
+	Steps             []string `json:"steps"`
+	SuggestedQty      int      `json:"suggestedQty"`
+	SellQty           int      `json:"sellQty,omitempty"`
+	LeftoverQty       int      `json:"leftoverQty,omitempty"`
+	ScaleMultiple     int      `json:"scaleMultiple,omitempty"`
+	ScaleNoteTW       string   `json:"scaleNoteTw,omitempty"`
+	RequiredCapital   float64  `json:"requiredCapital,omitempty"`
+	RequiredCapitalTW string   `json:"requiredCapitalTw,omitempty"`
 }
 
 // Recommendation is the single panel-level decision the user should carry out.
 type Recommendation struct {
-	OK             bool     `json:"ok"`
-	Action         string   `json:"action"`
-	ActionTW       string   `json:"actionTw"`
-	Confidence     string   `json:"confidence"`
-	TitleTW        string   `json:"titleTw"`
-	SummaryTW      string   `json:"summaryTw"`
-	Reasons        []string `json:"reasons"`
-	Steps          []string `json:"steps"`
-	RouteID        string   `json:"routeId,omitempty"`
-	ItemNameTW     string   `json:"itemNameTw,omitempty"`
-	ItemNameEN     string   `json:"itemNameEn,omitempty"`
-	RouteLabelTW   string   `json:"routeLabelTw,omitempty"`
-	BuyCurrency    string   `json:"buyCurrency,omitempty"`
-	SellCurrency   string   `json:"sellCurrency,omitempty"`
-	SuggestedQty   int      `json:"suggestedQty,omitempty"`
-	NetProfitEx    float64  `json:"netProfitExalted,omitempty"`
-	BuyRatio       string   `json:"buyRatio,omitempty"`
-	SellRatio      string   `json:"sellRatio,omitempty"`
-	StopCurrencyTW string   `json:"stopCurrencyTw,omitempty"`
-	Source         string   `json:"source"`
-	SourceTW       string   `json:"sourceTw"`
-	Model          string   `json:"model,omitempty"`
-	FallbackNote   string   `json:"fallbackNote,omitempty"`
-	ScannedRoutes  int      `json:"scannedRoutes"`
+	OK                bool     `json:"ok"`
+	Action            string   `json:"action"`
+	ActionTW          string   `json:"actionTw"`
+	Confidence        string   `json:"confidence"`
+	TitleTW           string   `json:"titleTw"`
+	SummaryTW         string   `json:"summaryTw"`
+	Reasons           []string `json:"reasons"`
+	Steps             []string `json:"steps"`
+	RouteID           string   `json:"routeId,omitempty"`
+	ItemNameTW        string   `json:"itemNameTw,omitempty"`
+	ItemNameEN        string   `json:"itemNameEn,omitempty"`
+	RouteLabelTW      string   `json:"routeLabelTw,omitempty"`
+	BuyCurrency       string   `json:"buyCurrency,omitempty"`
+	SellCurrency      string   `json:"sellCurrency,omitempty"`
+	SuggestedQty      int      `json:"suggestedQty,omitempty"`
+	SellQty           int      `json:"sellQty,omitempty"`
+	LeftoverQty       int      `json:"leftoverQty,omitempty"`
+	ScaleMultiple     int      `json:"scaleMultiple,omitempty"`
+	ScaleNoteTW       string   `json:"scaleNoteTw,omitempty"`
+	RequiredCapital   float64  `json:"requiredCapital,omitempty"`
+	RequiredCapitalTW string   `json:"requiredCapitalTw,omitempty"`
+	CapitalKnown      bool     `json:"capitalKnown,omitempty"`
+	CapitalSized      bool     `json:"capitalSized,omitempty"`
+	NetProfitEx       float64  `json:"netProfitExalted,omitempty"`
+	BuyRatio          string   `json:"buyRatio,omitempty"`
+	SellRatio         string   `json:"sellRatio,omitempty"`
+	StopCurrencyTW    string   `json:"stopCurrencyTw,omitempty"`
+	Source            string   `json:"source"`
+	SourceTW          string   `json:"sourceTw"`
+	Model             string   `json:"model,omitempty"`
+	FallbackNote      string   `json:"fallbackNote,omitempty"`
+	ScannedRoutes     int      `json:"scannedRoutes"`
+	SnapshotHourTW    string   `json:"snapshotHourTw,omitempty"`
+	DataNoteTW        string   `json:"dataNoteTw,omitempty"`
+	HourStale         bool     `json:"hourStale,omitempty"`
 }
 
 // NarrationDraft is the optional LLM overlay on top of a deterministic recommendation.
@@ -219,9 +248,13 @@ type SnapshotResponse struct {
 	Radar                []RadarItem      `json:"radar"`
 	Warnings             []string         `json:"warnings,omitempty"`
 	Stale                bool             `json:"stale,omitempty"`
+	HourStale            bool             `json:"hourStale,omitempty"`
+	HourLabelTW          string           `json:"hourLabelTw,omitempty"`
+	DataNoteTW           string           `json:"dataNoteTw,omitempty"`
 	Runs                 []ExecutionRun   `json:"runs,omitempty"`
 	RunReminders         []RunReminder    `json:"runReminders,omitempty"`
 	WatchIntervalMinutes int              `json:"watchIntervalMinutes,omitempty"`
+	CapitalKnown         bool             `json:"capitalKnown,omitempty"`
 }
 
 // CalcRequest is the input to POST /api/arbitrage/calc.
@@ -373,59 +406,71 @@ const (
 
 // ExecutionRun is a durable record of a decision the user confirmed they will execute.
 type ExecutionRun struct {
-	ID              string       `json:"id"`
-	Status          string       `json:"status"`
-	CreatedAt       string       `json:"createdAt"`
-	UpdatedAt       string       `json:"updatedAt"`
-	League          string       `json:"league"`
-	LeagueTW        string       `json:"leagueTw"`
-	RouteID         string       `json:"routeId,omitempty"`
-	ItemBaseID      string       `json:"itemBaseId,omitempty"`
-	ItemAPIID       string       `json:"itemApiId,omitempty"`
-	ItemNameEN      string       `json:"itemNameEn,omitempty"`
-	ItemNameTW      string       `json:"itemNameTw"`
-	RouteLabelTW    string       `json:"routeLabelTw,omitempty"`
-	BuyCurrency     string       `json:"buyCurrency"`
-	BuyCurrencyTW   string       `json:"buyCurrencyTw,omitempty"`
-	SellCurrency    string       `json:"sellCurrency"`
-	SellCurrencyTW  string       `json:"sellCurrencyTw,omitempty"`
-	SuggestedQty    int          `json:"suggestedQty"`
-	BuyRatio        string       `json:"buyRatio,omitempty"`
-	SellRatio       string       `json:"sellRatio,omitempty"`
-	NetProfitEx     float64      `json:"netProfitExalted,omitempty"`
-	GrossROI1hPct   float64      `json:"grossRoi1hPct,omitempty"`
-	GrossROI6hPct   float64      `json:"grossRoi6hPct,omitempty"`
-	StopCurrencyTW  string       `json:"stopCurrencyTw,omitempty"`
-	Action          string       `json:"action"`
-	ActionTW        string       `json:"actionTw"`
-	TitleTW         string       `json:"titleTw"`
-	SummaryTW       string       `json:"summaryTw"`
-	Reasons         []string     `json:"reasons,omitempty"`
-	Steps           []string     `json:"steps"`
-	SnapshotEpoch   int64        `json:"snapshotEpoch,omitempty"`
-	LastWatchAction string       `json:"lastWatchAction,omitempty"`
-	LastWatchKey    string       `json:"lastWatchKey,omitempty"`
-	LastReminder    *RunReminder `json:"lastReminder,omitempty"`
+	ID                string       `json:"id"`
+	Status            string       `json:"status"`
+	CreatedAt         string       `json:"createdAt"`
+	UpdatedAt         string       `json:"updatedAt"`
+	League            string       `json:"league"`
+	LeagueTW          string       `json:"leagueTw"`
+	RouteID           string       `json:"routeId,omitempty"`
+	ItemBaseID        string       `json:"itemBaseId,omitempty"`
+	ItemAPIID         string       `json:"itemApiId,omitempty"`
+	ItemNameEN        string       `json:"itemNameEn,omitempty"`
+	ItemNameTW        string       `json:"itemNameTw"`
+	RouteLabelTW      string       `json:"routeLabelTw,omitempty"`
+	BuyCurrency       string       `json:"buyCurrency"`
+	BuyCurrencyTW     string       `json:"buyCurrencyTw,omitempty"`
+	SellCurrency      string       `json:"sellCurrency"`
+	SellCurrencyTW    string       `json:"sellCurrencyTw,omitempty"`
+	SuggestedQty      int          `json:"suggestedQty"`
+	SellQty           int          `json:"sellQty,omitempty"`
+	LeftoverQty       int          `json:"leftoverQty,omitempty"`
+	ScaleMultiple     int          `json:"scaleMultiple,omitempty"`
+	ScaleNoteTW       string       `json:"scaleNoteTw,omitempty"`
+	RequiredCapital   float64      `json:"requiredCapital,omitempty"`
+	RequiredCapitalTW string       `json:"requiredCapitalTw,omitempty"`
+	BuyRatio          string       `json:"buyRatio,omitempty"`
+	SellRatio         string       `json:"sellRatio,omitempty"`
+	NetProfitEx       float64      `json:"netProfitExalted,omitempty"`
+	GrossROI1hPct     float64      `json:"grossRoi1hPct,omitempty"`
+	GrossROI6hPct     float64      `json:"grossRoi6hPct,omitempty"`
+	StopCurrencyTW    string       `json:"stopCurrencyTw,omitempty"`
+	Action            string       `json:"action"`
+	ActionTW          string       `json:"actionTw"`
+	TitleTW           string       `json:"titleTw"`
+	SummaryTW         string       `json:"summaryTw"`
+	Reasons           []string     `json:"reasons,omitempty"`
+	Steps             []string     `json:"steps"`
+	SnapshotEpoch     int64        `json:"snapshotEpoch,omitempty"`
+	LastWatchAction   string       `json:"lastWatchAction,omitempty"`
+	LastWatchKey      string       `json:"lastWatchKey,omitempty"`
+	LastReminder      *RunReminder `json:"lastReminder,omitempty"`
 }
 
 // RunReminder is the next concrete action for one saved execution record.
 type RunReminder struct {
-	OK           bool     `json:"ok"`
-	RunID        string   `json:"runId"`
-	ItemNameTW   string   `json:"itemNameTw"`
-	Action       string   `json:"action"`
-	ActionTW     string   `json:"actionTw"`
-	TitleTW      string   `json:"titleTw"`
-	SummaryTW    string   `json:"summaryTw"`
-	ChangedTW    string   `json:"changedTw"`
-	Reasons      []string `json:"reasons,omitempty"`
-	Steps        []string `json:"steps"`
-	BuyRatio     string   `json:"buyRatio,omitempty"`
-	SellRatio    string   `json:"sellRatio,omitempty"`
-	SuggestedQty int      `json:"suggestedQty,omitempty"`
-	BalloonTitle string   `json:"balloonTitle"`
-	BalloonBody  string   `json:"balloonBody"`
-	Key          string   `json:"key"`
+	OK                bool     `json:"ok"`
+	RunID             string   `json:"runId"`
+	ItemNameTW        string   `json:"itemNameTw"`
+	Action            string   `json:"action"`
+	ActionTW          string   `json:"actionTw"`
+	TitleTW           string   `json:"titleTw"`
+	SummaryTW         string   `json:"summaryTw"`
+	ChangedTW         string   `json:"changedTw"`
+	Reasons           []string `json:"reasons,omitempty"`
+	Steps             []string `json:"steps"`
+	BuyRatio          string   `json:"buyRatio,omitempty"`
+	SellRatio         string   `json:"sellRatio,omitempty"`
+	SuggestedQty      int      `json:"suggestedQty,omitempty"`
+	SellQty           int      `json:"sellQty,omitempty"`
+	LeftoverQty       int      `json:"leftoverQty,omitempty"`
+	ScaleMultiple     int      `json:"scaleMultiple,omitempty"`
+	ScaleNoteTW       string   `json:"scaleNoteTw,omitempty"`
+	RequiredCapital   float64  `json:"requiredCapital,omitempty"`
+	RequiredCapitalTW string   `json:"requiredCapitalTw,omitempty"`
+	BalloonTitle      string   `json:"balloonTitle"`
+	BalloonBody       string   `json:"balloonBody"`
+	Key               string   `json:"key"`
 }
 
 // RunListResponse is returned by /api/arbitrage/runs.

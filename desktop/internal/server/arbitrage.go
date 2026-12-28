@@ -93,7 +93,7 @@ func (s *Server) handleArbitrageRecommend(w http.ResponseWriter, r *http.Request
 		}
 	}
 	tmp := &arbitrage.SnapshotResponse{Routes: routes, Recommendation: rules}
-	arbitrage.EnsureRecommendation(tmp)
+	applyArbCapital(tmp)
 	routes = tmp.Routes
 	rules = tmp.Recommendation
 

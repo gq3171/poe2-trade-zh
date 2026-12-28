@@ -108,6 +108,17 @@ type desktopApp struct {
 	pendingBody    string
 	pendingEval    string
 	pendingWarning bool
+
+	bubbleHwnd    uintptr
+	bubbleVis     bool
+	bubbleMu      sync.Mutex
+	bubbleTitle   string
+	bubbleChanged string
+	bubbleNext    string
+	bubbleHint    string
+	bubbleUrgent  bool
+	bubbleEval    string
+	bubbleClose   rect
 }
 
 var globalApp *desktopApp
@@ -565,6 +576,10 @@ func (a *desktopApp) pollPoE2Foreground() {
 		procUnregisterHotKey.Call(a.overlayHwnd, hotkeyEsc)
 		a.escHotkeyActive = false
 	}
+
+	// Borderless PoE2 can steal z-order; keep the corner bubble above the game
+	// without activating it so the player still has in-game input.
+	a.raiseArbCornerBubble()
 }
 
 func (a *desktopApp) handleCtrlDHotkey() {
@@ -1195,6 +1210,9 @@ func (a *desktopApp) flushArbitrageNotify() {
 	if title != "" || body != "" {
 		a.showTrayBalloon(title, body, warning)
 	}
+	if title != "" || body != "" || eval != "" {
+		a.showArbCornerBubble(title, body, eval, warning)
+	}
 	if eval != "" && a.overlayWV != nil {
 		a.overlayWV.Eval("window.__poe2ArbRunReminder && window.__poe2ArbRunReminder(" + eval + ");")
 	}
@@ -1344,6 +1362,7 @@ func overlayWndProc(hwnd uintptr, uMsg uint32, wParam, lParam uintptr) uintptr {
 				a.escHotkeyActive = false
 			}
 			a.removeTrayIcon()
+			a.destroyArbCornerBubble()
 			if a.verifyHwnd != 0 {
 				procDestroyWindow.Call(a.verifyHwnd)
 			}

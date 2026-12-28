@@ -71,6 +71,14 @@ var (
 	procGetDC                         = modUser32.NewProc("GetDC")
 	procReleaseDC                     = modUser32.NewProc("ReleaseDC")
 	procGetSystemMetrics              = modUser32.NewProc("GetSystemMetrics")
+	procBeginPaint                    = modUser32.NewProc("BeginPaint")
+	procEndPaint                      = modUser32.NewProc("EndPaint")
+	procGetClientRect                 = modUser32.NewProc("GetClientRect")
+	procInvalidateRect                = modUser32.NewProc("InvalidateRect")
+	procDrawTextW                     = modUser32.NewProc("DrawTextW")
+	procFillRect                      = modUser32.NewProc("FillRect")
+	procSetBkMode                     = modUser32.NewProc("SetBkMode")
+	procSetTextColor                  = modUser32.NewProc("SetTextColor")
 
 	procGetModuleHandleW           = modKernel32.NewProc("GetModuleHandleW")
 	procGlobalLock                 = modKernel32.NewProc("GlobalLock")
@@ -92,6 +100,8 @@ var (
 	procCreateBitmap     = modGdi32.NewProc("CreateBitmap")
 	procDeleteObject     = modGdi32.NewProc("DeleteObject")
 	procCreateSolidBrush = modGdi32.NewProc("CreateSolidBrush")
+	procCreateFontW      = modGdi32.NewProc("CreateFontW")
+	procSelectObject     = modGdi32.NewProc("SelectObject")
 
 	procDwmSetWindowAttribute = modDwmapi.NewProc("DwmSetWindowAttribute")
 )
@@ -105,12 +115,14 @@ const (
 	wsExTopmost    = 0x00000008
 	wsExToolWindow = 0x00000080
 	wsExLayered    = 0x00080000
+	wsExNoActivate = 0x08000000
 
 	lwaAlpha = 0x00000002
 
 	swHide       = 0
 	swShowNormal = 1
 	swShow       = 5
+	swShowNA     = 8
 	swRestore    = 9
 
 	swpNoSize     = 0x0001
@@ -124,7 +136,10 @@ const (
 	wmDestroy       = 0x0002
 	wmMove          = 0x0003
 	wmSize          = 0x0005
+	wmPaint         = 0x000F
 	wmClose         = 0x0010
+	wmEraseBkgnd    = 0x0014
+	wmMouseActivate = 0x0021
 	wmNCLButtonDown = 0x00A1
 	wmCommand       = 0x0111
 	wmTimer         = 0x0113
@@ -173,10 +188,10 @@ const (
 	nimModify = 0x00000001
 	nimDelete = 0x00000002
 
-	nifMessage = 0x00000001
-	nifIcon    = 0x00000002
-	nifTip     = 0x00000004
-	nifInfo    = 0x00000010
+	nifMessage  = 0x00000001
+	nifIcon     = 0x00000002
+	nifTip      = 0x00000004
+	nifInfo     = 0x00000010
 	niifInfo    = 0x00000001
 	niifWarning = 0x00000002
 
@@ -193,6 +208,19 @@ const (
 
 	dwmwaWindowCornerPreference = 33
 	dwmwcpRound                 = 2
+
+	maNoActivate     = 3
+	transparent      = 1
+	fwSemibold       = 600
+	defaultCharset   = 1
+	clearTypeQuality = 5
+
+	dtWordBreak   = 0x00000010
+	dtSingleLine  = 0x00000020
+	dtEndEllipsis = 0x00008000
+	dtNoprefix    = 0x00000800
+	dtCenter      = 0x00000001
+	dtVCenter     = 0x00000004
 )
 
 type point struct {
@@ -201,6 +229,15 @@ type point struct {
 
 type rect struct {
 	Left, Top, Right, Bottom int32
+}
+
+type paintStruct struct {
+	Hdc         uintptr
+	Erase       int32
+	RcPaint     rect
+	Restore     int32
+	IncUpdate   int32
+	RgbReserved [32]byte
 }
 
 type msg struct {

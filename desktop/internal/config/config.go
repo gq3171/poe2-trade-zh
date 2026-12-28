@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,14 +24,17 @@ var Presets = []string{"Ctrl+3", "F2", "F3", "F4", "3", "Ctrl+D"}
 
 // Config holds persisted user settings stored in %LOCALAPPDATA%\PoE2PriceChecker\config.json.
 type Config struct {
-	Hotkey           string `json:"hotkey"`
-	Opacity          int    `json:"opacity"`
-	ArbWatchMinutes  int    `json:"arbWatchMinutes,omitempty"`
-	AIProvider       string `json:"aiProvider,omitempty"`
-	AIBaseURL        string `json:"aiBaseURL,omitempty"`
-	AIAPIKey         string `json:"aiAPIKey,omitempty"`
-	AIModel          string `json:"aiModel,omitempty"`
-	AIAutoSelectMods *bool  `json:"aiAutoSelectMods,omitempty"`
+	Hotkey            string   `json:"hotkey"`
+	Opacity           int      `json:"opacity"`
+	ArbWatchMinutes   int      `json:"arbWatchMinutes,omitempty"`
+	ArbCapitalExalted *float64 `json:"arbCapitalExalted"`
+	ArbCapitalChaos   *float64 `json:"arbCapitalChaos"`
+	ArbCapitalDivine  *float64 `json:"arbCapitalDivine"`
+	AIProvider        string   `json:"aiProvider,omitempty"`
+	AIBaseURL         string   `json:"aiBaseURL,omitempty"`
+	AIAPIKey          string   `json:"aiAPIKey,omitempty"`
+	AIModel           string   `json:"aiModel,omitempty"`
+	AIAutoSelectMods  *bool    `json:"aiAutoSelectMods,omitempty"`
 }
 
 // File is kept as an alias for compatibility.
@@ -75,6 +79,23 @@ func ClampOpacity(v int) int {
 	return v
 }
 
+const maxArbCapital = 1_000_000_000
+
+func sanitizeCapital(ptr *float64) *float64 {
+	if ptr == nil {
+		return nil
+	}
+	v := *ptr
+	if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+		return nil
+	}
+	if v > maxArbCapital {
+		v = maxArbCapital
+	}
+	out := v
+	return &out
+}
+
 func ClampArbWatchMinutes(v int) int {
 	if v <= 0 {
 		return DefaultArbWatchMinutes
@@ -95,6 +116,9 @@ func Normalize(c Config) Config {
 	}
 	c.Opacity = ClampOpacity(c.Opacity)
 	c.ArbWatchMinutes = ClampArbWatchMinutes(c.ArbWatchMinutes)
+	c.ArbCapitalExalted = sanitizeCapital(c.ArbCapitalExalted)
+	c.ArbCapitalChaos = sanitizeCapital(c.ArbCapitalChaos)
+	c.ArbCapitalDivine = sanitizeCapital(c.ArbCapitalDivine)
 	c.AIProvider = strings.TrimSpace(c.AIProvider)
 	c.AIBaseURL = strings.TrimSpace(c.AIBaseURL)
 	c.AIAPIKey = strings.TrimSpace(c.AIAPIKey)

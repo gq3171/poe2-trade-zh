@@ -191,7 +191,7 @@ func hysteriaRouteFixture() arbitrage.ArbitrageRoute {
 			VolumeItem1h: 600, SpreadPct: 6.7,
 		},
 		GrossROI1hPct: 52.6, GrossROI6hPct: 50.3, GrossROI24hPct: 39.1, AdverseROI6hPct: 18.4,
-		SuggestedQty: 7, NetProfitExalted: 596, ProfitPer1kGoldStop: 34.2,
+		SuggestedQty: 7, SampleBuyExalted: 1140, SampleSellProceeds: 109.2, NetProfitExalted: 596, ProfitPer1kGoldStop: 34.2,
 		LiquidityGrade: "高", StabilityGrade: "穩定", Score: 900,
 		HourlySamples: 6, EdgeSharpe: 2.1, RoiZScore: 0.2, VolumeFadePct: 3,
 	}
@@ -362,6 +362,15 @@ func TestArbitrageJSShowsDecisionNotComparison(t *testing.T) {
 		"執行步驟",
 		"displayItemNameTw",
 		"looksLikeInternalItemId",
+		"arb-capital",
+		"可用資金",
+		"saveCapitalFromInputs",
+		"arbCapitalExalted",
+		"arb-data-note",
+		"dataNoteTw",
+		"hourLabelTw",
+		"snapshotHourTw",
+		"arb-corner-bubble",
 	} {
 		if !strings.Contains(src, need) {
 			t.Errorf("arbitrage.js missing %q", need)
@@ -388,6 +397,45 @@ func TestArbitrageJSShowsDecisionNotComparison(t *testing.T) {
 	}
 	if strings.Contains(src, "行情每 5 分鐘自動更新") {
 		t.Error("header copy must use the configured watch interval, not a hardcoded 5 minutes")
+	}
+}
+
+func TestDesktopCornerBubbleIsScreenWindowNotOverlayToast(t *testing.T) {
+	bubble, err := os.ReadFile(filepath.Join("..", "..", "cmd", "poe2-price-checker", "bubble_windows.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(bubble)
+	for _, need := range []string{
+		"PoE2ArbCornerBubbleClass",
+		"showArbCornerBubble",
+		"wsExTopmost",
+		"wsExNoActivate",
+		"swpNoActivate",
+		"BottomRightRect",
+		"__poe2DesktopOpenArbRuns",
+	} {
+		if !strings.Contains(src, need) {
+			t.Errorf("bubble_windows.go missing %q", need)
+		}
+	}
+	appWin, err := os.ReadFile(filepath.Join("..", "..", "cmd", "poe2-price-checker", "app_windows.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	win := string(appWin)
+	if !strings.Contains(win, "showArbCornerBubble") {
+		t.Error("flushArbitrageNotify must show the screen-corner bubble, not only a tray balloon")
+	}
+	if !strings.Contains(win, "raiseArbCornerBubble") {
+		t.Error("PoE2 foreground poll must keep the corner bubble above the game")
+	}
+	appJS, err := os.ReadFile(filepath.Join("..", "..", "web", "assets", "app.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(appJS), "window.__poe2DesktopOpenArbRuns =") {
+		t.Error("clicking the bubble must open the recorded-run tab")
 	}
 }
 
@@ -773,5 +821,127 @@ func TestArbitrageContinueRatioChangeRemindsRecordedRun(t *testing.T) {
 	}
 	if listed.Runs[0].LastReminder.BuyRatio == confirmed.Run.BuyRatio {
 		t.Fatalf("lastReminder buy ratio stuck at confirmed %s", confirmed.Run.BuyRatio)
+	}
+}
+
+func augSnapshotRoute() arbitrage.ArbitrageRoute {
+	return arbitrage.ArbitrageRoute{
+		ID:             "aug|exalted->divine",
+		ItemNameEN:     "Orb of Augmentation",
+		ItemNameTW:     "增幅石",
+		BuyCurrency:    "exalted",
+		BuyCurrencyTW:  "崇高石",
+		SellCurrency:   "divine",
+		SellCurrencyTW: "神聖石",
+		RouteKey:       "exalted->divine",
+		RouteLabelTW:   "崇高 → 神聖",
+		BuyLeg: arbitrage.LegSummary{
+			Currency: "exalted", CurrencyTW: "崇高石", VWAP: 3.0 / 17.0,
+			SpreadPct: 4, VolumeItem1h: 36848, AlvaRatio: arbitrage.AlvaRatio{ItemQty: 17, CurrencyQty: 3, Display: "17 : 3"},
+		},
+		SellLeg: arbitrage.LegSummary{
+			Currency: "divine", CurrencyTW: "神聖石", VWAP: 1.0 / 1125.0,
+			SpreadPct: 3, VolumeItem1h: 29246, AlvaRatio: arbitrage.AlvaRatio{ItemQty: 1125, CurrencyQty: 1, Display: "1125 : 1"},
+		},
+		GrossROI1hPct: 12, GrossROI6hPct: 11, GrossROI24hPct: 9, AdverseROI6hPct: 4,
+		SuggestedQty: 6804, SampleBuyExalted: 1200.7, NetProfitExalted: 920,
+		GoldCostSellLeg: 8000, ProfitPer1kGoldStop: 20, ProfitPer1kGoldLoop: 4,
+		LiquidityGrade: "高", StabilityGrade: "穩定", Score: 400,
+		HourlySamples: 6, EdgeSharpe: 2, RoiZScore: 0.2, ParticipationPct: 24, VolumeFadePct: 2,
+	}
+}
+
+func TestSnapshotRecommendsMinTradeNotCapital(t *testing.T) {
+	t.Setenv("POE2_CONFIG_DIR", t.TempDir())
+	srv, err := Start(trade.NewClient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	srv.Arbitrage.FetchOverride = func(ctx context.Context, league string) (*arbitrage.SnapshotResponse, error) {
+		return &arbitrage.SnapshotResponse{
+			OK: true, League: league, LeagueTW: "瓦爾克拉斯征服者",
+			Disclaimer: arbitrage.DisclaimerTW,
+			Routes:     []arbitrage.ArbitrageRoute{augSnapshotRoute()},
+		}, nil
+	}
+
+	resp, err := http.Get(srv.URL() + "/api/arbitrage/snapshot?league=Conquerors+of+Wraeclast")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var unknown arbitrage.SnapshotResponse
+	if err := json.NewDecoder(resp.Body).Decode(&unknown); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if unknown.Recommendation.SuggestedQty != 1139 {
+		t.Fatalf("min-trade qty = %d, want 1139", unknown.Recommendation.SuggestedQty)
+	}
+	if unknown.Recommendation.ScaleMultiple != 6 {
+		t.Fatalf("scale = %d, want 6", unknown.Recommendation.ScaleMultiple)
+	}
+	if !strings.Contains(unknown.Recommendation.SummaryTW, "201 崇高石") {
+		t.Fatalf("must state min-trade capital: %s", unknown.Recommendation.SummaryTW)
+	}
+	if strings.Contains(unknown.Recommendation.SummaryTW, "6804") || strings.Contains(unknown.Recommendation.SummaryTW, "6800") {
+		t.Fatalf("large plan still recommended: %s", unknown.Recommendation.SummaryTW)
+	}
+
+	body, _ := json.Marshal(map[string]any{"arbCapitalExalted": 500})
+	req, _ := http.NewRequest(http.MethodPost, srv.URL()+"/api/config", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", srv.URL())
+	cfgResp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgResp.Body.Close()
+
+	resp, err = http.Get(srv.URL() + "/api/arbitrage/snapshot?league=Conquerors+of+Wraeclast")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sized arbitrage.SnapshotResponse
+	if err := json.NewDecoder(resp.Body).Decode(&sized); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if sized.Recommendation.SuggestedQty != 1139 {
+		t.Fatalf("holdings must not replace min trade: qty=%d", sized.Recommendation.SuggestedQty)
+	}
+	if sized.Recommendation.ScaleMultiple != 6 {
+		t.Fatalf("scale = %d", sized.Recommendation.ScaleMultiple)
+	}
+	if !strings.Contains(sized.Recommendation.SummaryTW, "201 崇高石") {
+		t.Fatalf("summary = %s", sized.Recommendation.SummaryTW)
+	}
+
+	confirmBody, _ := json.Marshal(map[string]any{
+		"league":         arbitrage.DefaultLeague,
+		"recommendation": sized.Recommendation,
+		"routes":         sized.Routes,
+	})
+	cResp, err := http.Post(srv.URL()+"/api/arbitrage/runs", "application/json", bytes.NewReader(confirmBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(cResp.Body)
+	cResp.Body.Close()
+	if cResp.StatusCode != http.StatusOK {
+		t.Fatalf("confirm HTTP %d: %s", cResp.StatusCode, raw)
+	}
+	var confirmed struct {
+		OK  bool                   `json:"ok"`
+		Run arbitrage.ExecutionRun `json:"run"`
+	}
+	if err := json.Unmarshal(raw, &confirmed); err != nil {
+		t.Fatalf("confirm decode: %v body=%s", err, raw)
+	}
+	if !confirmed.OK || confirmed.Run.SuggestedQty != 1139 {
+		t.Fatalf("recorded run qty = %+v", confirmed.Run)
+	}
+	if confirmed.Run.ScaleMultiple != 6 {
+		t.Fatalf("recorded scale = %d", confirmed.Run.ScaleMultiple)
 	}
 }

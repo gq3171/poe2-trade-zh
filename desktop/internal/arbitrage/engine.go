@@ -362,22 +362,13 @@ func ComputeArbitrage(hours []HourSnapshot, metaMap map[string]ItemMeta, resolve
 				liqGrade = "低"
 			}
 
-			// Suggested single-lot quantity: target ~1200 Exalted, capped at <= 25% of 1h buy-leg item volume.
-			itemPriceEx := sBuy1.VWAP * refToExalted[def.Buy]
-			targetQty := 1
-			if itemPriceEx > 0 {
-				targetQty = int(math.Round(1200.0 / itemPriceEx))
-			}
+			// Analytics quantity starts at 25% of 1h buy-leg item volume. The
+			// executable action is later sized down to the minimum profitable Alva trade.
 			maxSafeQty := int(math.Floor(float64(sBuy1.LastVolX) * 0.25))
 			if maxSafeQty < 1 {
 				maxSafeQty = 1
 			}
-			if targetQty < 1 {
-				targetQty = 1
-			}
-			if targetQty > maxSafeQty {
-				targetQty = maxSafeQty
-			}
+			targetQty := maxSafeQty
 
 			fallbackConv := 0.0
 			if refToExalted[def.Buy] > 0 {
@@ -485,6 +476,7 @@ func ComputeArbitrage(hours []HourSnapshot, metaMap map[string]ItemMeta, resolve
 				GrossROI24hPct:      round2(gross24 * 100.0),
 				AdverseROI6hPct:     round2(adverse6 * 100.0),
 				SuggestedQty:        targetQty,
+				RequiredCapital:     RequiredCapitalBuy(targetQty, BestAlvaRatio(sBuy1.VWAP, 100, 0.4)),
 				SampleBuyExalted:    round2(sampleBuyEx),
 				SampleSellProceeds:  round2(sampleSellUnits),
 				SampleReturnExalted: round2(sampleReturnEx),
@@ -500,6 +492,7 @@ func ComputeArbitrage(hours []HourSnapshot, metaMap map[string]ItemMeta, resolve
 				Score:               round2(score),
 			}
 			applyAnalytics(&route, analytics)
+			SizeRouteToMinTrade(&route)
 			route.Advice = AdviseRoute(route)
 			routes = append(routes, route)
 		}
