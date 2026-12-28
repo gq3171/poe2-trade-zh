@@ -39,8 +39,8 @@ func BuildSearchQuery(it Item) ([]byte, error) {
 	}
 
 	typeFilters := map[string]any{}
-	if band := ilvlBand(itemIlvl(it)); band > 0 {
-		typeFilters["ilvl"] = map[string]any{"min": band}
+	if ilvl := itemIlvl(it); ilvl > 0 {
+		typeFilters["ilvl"] = map[string]any{"min": ilvl, "max": ilvl}
 	}
 	typeFilters["rarity"] = map[string]any{"option": "nonunique"}
 

@@ -20,19 +20,45 @@ type marketStats struct {
 	Liq      string
 }
 
-func comparableBase(l Listing) bool {
+func comparableCraftingRarity(rarity string) bool {
+	r := strings.ToLower(strings.TrimSpace(rarity))
+	return r == "normal" || r == "magic"
+}
+
+func listingMatchesItem(l Listing, it Item) bool {
 	if l.Amount <= 0 || l.IsBait {
 		return false
 	}
-	r := strings.ToLower(strings.TrimSpace(l.Rarity))
-	if r == "unique" {
+	if !comparableCraftingRarity(l.Rarity) {
 		return false
 	}
-	if r == "normal" || r == "magic" || r == "" {
-		return true
+	if ilvl := itemIlvl(it); ilvl > 0 {
+		if l.Ilvl != ilvl {
+			return false
+		}
 	}
-	// Rares with almost no crafted mods still trade as bases.
-	return l.ExplicitN <= 2
+	if it.Sockets >= 2 {
+		if l.Sockets < it.Sockets {
+			return false
+		}
+	} else if l.Sockets >= 2 {
+		return false
+	}
+	return true
+}
+
+func filterComparableListings(listings []Listing, it Item) []Listing {
+	out := make([]Listing, 0, len(listings))
+	for _, l := range listings {
+		if listingMatchesItem(l, it) {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+func comparableBase(l Listing) bool {
+	return l.Amount > 0 && !l.IsBait && comparableCraftingRarity(l.Rarity)
 }
 
 func summarizeListings(listings []Listing) marketStats {
@@ -216,13 +242,15 @@ func cheapVendor(st marketStats) bool {
 	return false
 }
 
-func quoteFromStats(league, baseEN, baseTW string, ilvlMin int, st marketStats, at time.Time) Quote {
+func quoteFromStats(league, baseEN, baseTW string, ilvl, sockets int, st marketStats, at time.Time) Quote {
 	return Quote{
-		Key:         quoteKey(league, baseEN, ilvlMin),
+		Key:         quoteKey(league, baseEN, ilvl, sockets),
 		League:      league,
 		BaseEN:      baseEN,
 		BaseTW:      baseTW,
-		IlvlMin:     ilvlMin,
+		Ilvl:        ilvl,
+		IlvlMin:     ilvl,
+		Sockets:     sockets,
 		SampleCount: st.Count,
 		Lowest:      st.Lowest,
 		P10:         st.P10,
@@ -275,19 +303,6 @@ func firstNonEmpty(vs ...string) string {
 	return ""
 }
 
-func quoteKey(league, baseEN string, ilvlMin int) string {
-	return strings.ToLower(strings.TrimSpace(league)) + "|" + strings.ToLower(strings.TrimSpace(baseEN)) + "|" + itoa(ilvlMin)
-}
-
-func ilvlBand(ilvl int) int {
-	switch {
-	case ilvl >= 82:
-		return 82
-	case ilvl >= 81:
-		return 81
-	case ilvl >= 78:
-		return 78
-	default:
-		return 0
-	}
+func quoteKey(league, baseEN string, ilvl, sockets int) string {
+	return strings.ToLower(strings.TrimSpace(league)) + "|" + strings.ToLower(strings.TrimSpace(baseEN)) + "|ilvl=" + itoa(ilvl) + "|sock=" + itoa(sockets)
 }

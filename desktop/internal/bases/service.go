@@ -60,55 +60,67 @@ func (s *Service) Decide(ctx context.Context, searcher Searcher, req DecideReque
 	}
 
 	listings := req.Listings
-	calls := 0
-	usedCache := false
-	rateLimited := false
-	cloudflare := false
+	supplied := len(listings) > 0
+	flags := EvidenceFlags{}
+	if supplied {
+		listings = filterComparableListings(listings, it)
+	}
 
-	if len(listings) == 0 && isBaseCandidate(it) {
-		band := ilvlBand(itemIlvl(it))
+	if !supplied && isBaseCandidate(it) {
+		ilvl := itemIlvl(it)
+		socks := it.Sockets
 		if !req.Refresh && s != nil && s.cache != nil && it.EnBaseType != "" {
-			if q, ok := s.cache.Get(league, it.EnBaseType, band); ok {
+			if q, ok := s.cache.Get(league, it.EnBaseType, ilvl, socks); ok {
 				st := statsFromQuote(q)
-				d := DecideFromEvidence(it, st, true, false, false, 0)
+				d := DecideFromEvidence(it, st, EvidenceFlags{UsedCache: true, TradeCalls: 0})
 				return DecideResponse{OK: true, Decision: d, Quote: &q, Trade2Calls: 0}
 			}
 		}
 		if searcher != nil && canSearch(it) {
 			res := searchBaseListings(ctx, searcher, league, it)
-			calls = res.Calls
+			flags.TradeCalls = res.Calls
 			if res.Err != nil {
 				if errors.Is(res.Err, errRateLimited) {
-					rateLimited = true
-				}
-				if errors.Is(res.Err, errCloudflare) {
-					cloudflare = true
+					flags.RateLimited = true
+				} else if errors.Is(res.Err, errCloudflare) {
+					flags.Cloudflare = true
+				} else {
+					flags.QueryFailed = true
 				}
 			}
 			listings = res.Listings
-			if rateLimited && s != nil && s.cache != nil && it.EnBaseType != "" {
-				if q, ok := s.cache.GetAny(league, it.EnBaseType, band); ok {
+			if flags.RateLimited && s != nil && s.cache != nil && it.EnBaseType != "" {
+				if q, ok := s.cache.GetAny(league, it.EnBaseType, ilvl, socks); ok {
 					st := statsFromQuote(q)
-					d := DecideFromEvidence(it, st, true, true, false, calls)
-					return DecideResponse{OK: true, Decision: d, Quote: &q, Trade2Calls: calls}
+					d := DecideFromEvidence(it, st, EvidenceFlags{UsedCache: true, RateLimited: true, TradeCalls: flags.TradeCalls})
+					return DecideResponse{OK: true, Decision: d, Quote: &q, Trade2Calls: flags.TradeCalls}
 				}
 			}
+			if flags.QueryFailed || flags.Cloudflare {
+				d := DecideFromEvidence(it, marketStats{}, flags)
+				return DecideResponse{OK: true, Decision: d, Trade2Calls: flags.TradeCalls}
+			}
+			listings = filterComparableListings(listings, it)
+			if res.Hits > 0 && len(listings) < MinComparable {
+				flags.Insufficient = true
+			}
 		}
-	} else if len(listings) > 0 {
-		usedCache = false
 	}
 
 	st := summarizeListings(listings)
+	if supplied && st.Count < MinComparable {
+		flags.Insufficient = true
+	}
 	var q *Quote
-	if st.Count > 0 && it.EnBaseType != "" {
-		qq := quoteFromStats(league, it.EnBaseType, displayBaseTW(it), ilvlBand(itemIlvl(it)), st, s.nowTime())
+	if st.Count >= MinComparable && it.EnBaseType != "" && !flags.QueryFailed {
+		qq := quoteFromStats(league, it.EnBaseType, displayBaseTW(it), itemIlvl(it), it.Sockets, st, s.nowTime())
 		if s != nil && s.cache != nil {
 			s.cache.Put(qq)
 		}
 		q = &qq
 	}
-	d := DecideFromEvidence(it, st, usedCache, rateLimited, cloudflare, calls)
-	return DecideResponse{OK: true, Decision: d, Quote: q, Trade2Calls: calls}
+	d := DecideFromEvidence(it, st, flags)
+	return DecideResponse{OK: true, Decision: d, Quote: q, Trade2Calls: flags.TradeCalls}
 }
 
 func (s *Service) nowTime() time.Time {

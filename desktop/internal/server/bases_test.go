@@ -90,7 +90,8 @@ func TestBasesJSShowsOneDecision(t *testing.T) {
 		"/api/bases/decide",
 		"底材規則決策",
 		"__POE2_BASES_LOAD_ITEM__",
-		"不會在背景掃描市集",
+		"看不到地上掉落",
+		"不是這張圖的掉落偵測",
 	} {
 		if !strings.Contains(src, need) {
 			t.Errorf("bases.js missing %q", need)

@@ -26,6 +26,12 @@ func TestRadarMakesZeroTrade2CallsAndDoesNotInventPrice(t *testing.T) {
 	if userJudgmentPhrase(joined) {
 		t.Fatalf("judgment phrase: %s", joined)
 	}
+	if !strings.Contains(joined, "看不到地上掉落") && !strings.Contains(resp.Disclaimer, "看不到地上掉落") {
+		t.Fatal("radar must say it cannot see ground drops")
+	}
+	if strings.Contains(joined, "這張圖地上") && !strings.Contains(joined, "不是這張圖") {
+		t.Fatal("must not claim to have detected the current map")
+	}
 	if resp.Disclaimer != DisclaimerTW {
 		t.Fatal("missing disclaimer")
 	}
@@ -37,7 +43,7 @@ func TestRadarMakesZeroTrade2CallsAndDoesNotInventPrice(t *testing.T) {
 func TestRadarUsesCachedQuotesAsPickupList(t *testing.T) {
 	q := Quote{
 		League: DefaultLeague, BaseEN: "Heavy Belt", BaseTW: "重革腰帶",
-		IlvlMin: 82, SampleCount: 6, Median: 8, Lowest: 5, Currency: "exalted", CurrencyTW: "崇高石",
+		Ilvl: 82, IlvlMin: 82, Sockets: 0, SampleCount: 6, Median: 8, Lowest: 5, Currency: "exalted", CurrencyTW: "崇高石",
 		FetchedAt: time.Now(),
 	}
 	resp := BuildRadar(DefaultLeague, []Quote{q}, time.Now())

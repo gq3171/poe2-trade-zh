@@ -17,6 +17,7 @@ var (
 
 type searchResult struct {
 	Listings []Listing
+	Hits     int
 	Calls    int
 	Err      error
 }
@@ -63,12 +64,13 @@ func searchBaseListings(ctx context.Context, s Searcher, league string, it Item)
 		out.Err = errSearch
 		return out
 	}
+	out.Hits = len(sr.Result)
 	if len(sr.Result) == 0 {
 		return out
 	}
-	ids := sr.Result
-	if len(ids) > 10 {
-		ids = ids[:10]
+	ids := sampleSearchIDs(sr.Result, 10)
+	if len(ids) == 0 {
+		return out
 	}
 	fetchPath := "/api/trade2/fetch/" + strings.Join(ids, ",") + "?query=" + url.QueryEscape(sr.ID) + "&realm=poe2"
 	fst, fb, err := s.TradeDo(ctx, "GET", fetchPath, nil)
@@ -90,6 +92,39 @@ func searchBaseListings(ctx context.Context, s Searcher, league string, it Item)
 		return out
 	}
 	out.Listings = parseFetch(fb)
+	return out
+}
+
+// sampleSearchIDs picks up to n IDs spread through a price-ascending result
+// list so the cheapest page is not treated as the market price.
+func sampleSearchIDs(ids []string, n int) []string {
+	if n <= 0 || len(ids) == 0 {
+		return nil
+	}
+	if len(ids) <= n {
+		return append([]string(nil), ids...)
+	}
+	start := len(ids) / 8
+	if start > len(ids)-n {
+		start = len(ids) - n
+	}
+	if start < 0 {
+		start = 0
+	}
+	span := len(ids) - start
+	out := make([]string, 0, n)
+	seen := map[int]struct{}{}
+	for i := 0; i < n; i++ {
+		idx := start + (i*span)/n
+		if idx >= len(ids) {
+			idx = len(ids) - 1
+		}
+		if _, ok := seen[idx]; ok {
+			continue
+		}
+		seen[idx] = struct{}{}
+		out = append(out, ids[idx])
+	}
 	return out
 }
 

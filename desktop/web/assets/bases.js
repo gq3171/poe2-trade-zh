@@ -121,7 +121,7 @@
       );
     });
     return h('details', { className: 'price-evidence', id: 'bases-pickup-evidence' },
-      h('summary', { className: 'price-evidence-summary' }, '已決定的刷圖撿取規則（不必自己比較）'),
+      h('summary', { className: 'price-evidence-summary' }, '撿取規則與你複製過的底材價格（不是地上偵測）'),
       h('div', { className: 'price-evidence-body' }, rows),
     );
   }
@@ -164,7 +164,7 @@
     nodes.push(h('div', { className: 'arb-header' },
       h('div', { className: 'arb-title-wrap' },
         h('div', { className: 'arb-title' }, '🧱 底材決策'),
-        h('div', { className: 'arb-subtitle' }, '刷圖時照決策撿 · 複製一件再按熱鍵估這件 · 不會在背景掃描市集'),
+        h('div', { className: 'arb-subtitle' }, '撿取規則 · 複製過的底材才有價格 · 看不到地上掉落 · 不讀遊戲記憶體'),
       ),
       h('div', { className: 'arb-header-right' },
         h('button', {
@@ -175,7 +175,7 @@
       ),
     ));
     nodes.push(h('div', { className: 'arb-disclaimer' },
-      '刷圖時照上方決策撿。複製一件底材再按熱鍵，會告訴你這件該掛、留作胚子還是丟商店。不會在背景掃描市集。',
+      '這是撿取規則，不是這張圖的掉落偵測。複製一件普通或魔法底材再按熱鍵，會告訴你這件該掛、留作胚子還是丟商店。稀有成品改走裝備估價。',
     ));
 
     if (basesState.error) {
@@ -209,7 +209,7 @@
     if (pickup) nodes.push(pickup);
 
     nodes.push(h('div', { className: 'field-note' },
-      '熱鍵複製會估你游標上的那一件。這裡不讀遊戲記憶體，也不會改遊戲檔案。',
+      '熱鍵複製會估你游標上的那一件。看不到地上掉落，不讀遊戲記憶體，也不會改遊戲檔案。',
     ));
 
     body.replaceChildren(...nodes);

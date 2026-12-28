@@ -43,3 +43,10 @@ func TestGradeCurrencyIsNotBase(t *testing.T) {
 		t.Fatal("currency is not a base")
 	}
 }
+
+func TestGradeRareIsNotBase(t *testing.T) {
+	it := Item{BaseType: "瓦爾裹手", EnBaseType: "Vaal Gauntlets", Rarity: "Rare", ItemClass: "手套", TradeCategory: "armour.gloves", Ilvl: intPtr(81)}
+	if isBaseCandidate(it) {
+		t.Fatal("rare finished items are not crafting bases")
+	}
+}

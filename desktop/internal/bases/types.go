@@ -21,7 +21,11 @@ const (
 	// CacheTTL is how long a Trade2 base quote may be reused without a new search.
 	CacheTTL = 20 * time.Minute
 
-	DisclaimerTW = "底材在市集以物品掛單成交，不是艾瓦通貨交易所。價格只來自可比掛單；沒有樣本就不會發明數字。刷圖時不會在背景掃 Trade2。"
+	DisclaimerTW = "看不到地上掉落，也不讀遊戲記憶體。這是撿取規則，不是這張圖的偵測。價格只來自你已經複製估過的普通／魔法底材掛單；沒有樣本就不會發明數字。不會在背景掃 Trade2。"
+
+	// MinComparable is how many same-base, same-ilvl, same-socket normal/magic
+	// listings are required before a list price is shown.
+	MinComparable = 2
 )
 
 // Searcher executes Trade2 calls through the overlay's shared client (pacing + 429).
@@ -59,6 +63,18 @@ type Decision struct {
 	Trade2Calls    int      `json:"trade2Calls"`
 	EvidenceNoteTW string   `json:"evidenceNoteTw,omitempty"`
 	Cloudflare     bool     `json:"cloudflare,omitempty"`
+	QueryFailed    bool     `json:"queryFailed,omitempty"`
+	Insufficient   bool     `json:"insufficient,omitempty"`
+}
+
+// EvidenceFlags is how the listing lookup went, not the item itself.
+type EvidenceFlags struct {
+	UsedCache    bool
+	RateLimited  bool
+	Cloudflare   bool
+	QueryFailed  bool
+	Insufficient bool
+	TradeCalls   int
 }
 
 // Quote is one cached Trade2 listing summary for a base type + item-level band.
@@ -67,7 +83,9 @@ type Quote struct {
 	League      string    `json:"league"`
 	BaseEN      string    `json:"baseEn"`
 	BaseTW      string    `json:"baseTw"`
+	Ilvl        int       `json:"ilvl"`
 	IlvlMin     int       `json:"ilvlMin"`
+	Sockets     int       `json:"sockets"`
 	SampleCount int       `json:"sampleCount"`
 	Lowest      float64   `json:"lowest"`
 	P10         float64   `json:"p10"`

@@ -94,22 +94,22 @@ func (c *QuoteCache) persistLocked() {
 	_ = os.Rename(tmp, p)
 }
 
-func (c *QuoteCache) Get(league, baseEN string, ilvlMin int) (Quote, bool) {
-	return c.get(league, baseEN, ilvlMin, CacheTTL)
+func (c *QuoteCache) Get(league, baseEN string, ilvl, sockets int) (Quote, bool) {
+	return c.get(league, baseEN, ilvl, sockets, CacheTTL)
 }
 
 // GetAny returns a quote even if it is older than CacheTTL, for HTTP 429 fallback.
-func (c *QuoteCache) GetAny(league, baseEN string, ilvlMin int) (Quote, bool) {
-	return c.get(league, baseEN, ilvlMin, CacheTTL*6)
+func (c *QuoteCache) GetAny(league, baseEN string, ilvl, sockets int) (Quote, bool) {
+	return c.get(league, baseEN, ilvl, sockets, CacheTTL*6)
 }
 
-func (c *QuoteCache) get(league, baseEN string, ilvlMin int, ttl time.Duration) (Quote, bool) {
+func (c *QuoteCache) get(league, baseEN string, ilvl, sockets int, ttl time.Duration) (Quote, bool) {
 	if c == nil {
 		return Quote{}, false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	q, ok := c.mem[quoteKey(league, baseEN, ilvlMin)]
+	q, ok := c.mem[quoteKey(league, baseEN, ilvl, sockets)]
 	if !ok || q.SampleCount <= 0 {
 		return Quote{}, false
 	}
@@ -124,7 +124,7 @@ func (c *QuoteCache) Put(q Quote) {
 		return
 	}
 	if q.Key == "" {
-		q.Key = quoteKey(q.League, q.BaseEN, q.IlvlMin)
+		q.Key = quoteKey(q.League, q.BaseEN, q.Ilvl, q.Sockets)
 	}
 	if q.FetchedAt.IsZero() {
 		q.FetchedAt = c.now()

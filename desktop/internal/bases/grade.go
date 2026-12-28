@@ -109,8 +109,17 @@ func isUniqueLike(it Item) bool {
 	return strings.EqualFold(strings.TrimSpace(it.Rarity), "Unique")
 }
 
+func isRareLike(it Item) bool {
+	return strings.EqualFold(strings.TrimSpace(it.Rarity), "Rare")
+}
+
+func isCraftingRarity(it Item) bool {
+	r := strings.ToLower(strings.TrimSpace(it.Rarity))
+	return r == "normal" || r == "magic"
+}
+
 func isBaseCandidate(it Item) bool {
-	if isNonEquipment(it) || isUniqueLike(it) {
+	if isNonEquipment(it) || isUniqueLike(it) || isRareLike(it) {
 		return false
 	}
 	if strings.TrimSpace(it.BaseType) == "" && strings.TrimSpace(it.EnBaseType) == "" {

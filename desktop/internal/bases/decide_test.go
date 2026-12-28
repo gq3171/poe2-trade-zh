@@ -8,7 +8,7 @@ import (
 func TestDecidePickupListUsesSamplePrice(t *testing.T) {
 	it := Item{BaseType: "重革腰帶", EnBaseType: "Heavy Belt", Rarity: "Normal", ItemClass: "腰帶", TradeCategory: "accessory.belt", Ilvl: intPtr(82)}
 	st := marketStats{Count: 6, Lowest: 4, P10: 4, P25: 5, Median: 8, P75: 12, Currency: "崇高石", Fresh24h: 3, Liq: "high"}
-	d := DecideFromEvidence(it, st, false, false, false, 1)
+	d := DecideFromEvidence(it, st, EvidenceFlags{TradeCalls: 1})
 	if d.Action != ActionPickupList {
 		t.Fatalf("action = %q, want pickup_list", d.Action)
 	}
@@ -28,7 +28,7 @@ func TestDecidePickupListUsesSamplePrice(t *testing.T) {
 
 func TestDecideDoesNotInventPriceWithoutSamples(t *testing.T) {
 	it := Item{BaseType: "符鍛重革腰帶", EnBaseType: "Runeforged Heavy Belt", Rarity: "Normal", ItemClass: "腰帶", TradeCategory: "accessory.belt", Ilvl: intPtr(82)}
-	d := DecideFromEvidence(it, marketStats{}, false, false, false, 0)
+	d := DecideFromEvidence(it, marketStats{}, EvidenceFlags{})
 	if d.Action != ActionPickupCraft {
 		t.Fatalf("action = %q, want pickup_craft", d.Action)
 	}
@@ -42,7 +42,7 @@ func TestDecideDoesNotInventPriceWithoutSamples(t *testing.T) {
 
 func TestDecideLowIlvlNoSamplesVendors(t *testing.T) {
 	it := Item{BaseType: "粗製弓", EnBaseType: "Crude Bow", Rarity: "Normal", ItemClass: "弓", TradeCategory: "weapon.bow", Ilvl: intPtr(10)}
-	d := DecideFromEvidence(it, marketStats{}, false, false, false, 0)
+	d := DecideFromEvidence(it, marketStats{}, EvidenceFlags{})
 	if d.Action != ActionVendor {
 		t.Fatalf("action = %q, want vendor", d.Action)
 	}
@@ -54,7 +54,7 @@ func TestDecideLowIlvlNoSamplesVendors(t *testing.T) {
 func TestDecideCheapStarterVendors(t *testing.T) {
 	it := Item{BaseType: "拼湊背心", EnBaseType: "Patchwork Vest", Rarity: "Normal", ItemClass: "身體護甲", TradeCategory: "armour.chest", Ilvl: intPtr(20)}
 	st := marketStats{Count: 5, Lowest: 1, Median: 1, Currency: "崇高石", Fresh24h: 2, Liq: "medium"}
-	d := DecideFromEvidence(it, st, false, false, false, 1)
+	d := DecideFromEvidence(it, st, EvidenceFlags{TradeCalls: 1})
 	if d.Action != ActionVendor {
 		t.Fatalf("action = %q, want vendor", d.Action)
 	}
@@ -63,7 +63,7 @@ func TestDecideCheapStarterVendors(t *testing.T) {
 func TestDecideCheapExpertKeepsAsCraftBase(t *testing.T) {
 	it := Item{BaseType: "符鍛重革腰帶", EnBaseType: "Runeforged Heavy Belt", Rarity: "Normal", ItemClass: "腰帶", TradeCategory: "accessory.belt", Ilvl: intPtr(82)}
 	st := marketStats{Count: 5, Lowest: 1, Median: 1, Currency: "崇高石", Fresh24h: 2, Liq: "medium"}
-	d := DecideFromEvidence(it, st, false, false, false, 1)
+	d := DecideFromEvidence(it, st, EvidenceFlags{TradeCalls: 1})
 	if d.Action != ActionPickupCraft {
 		t.Fatalf("action = %q, want pickup_craft", d.Action)
 	}
@@ -73,15 +73,29 @@ func TestDecideCheapExpertKeepsAsCraftBase(t *testing.T) {
 }
 
 func TestDecideUniqueRedirects(t *testing.T) {
-	d := DecideFromEvidence(Item{BaseType: "重革腰帶", Rarity: "Unique", Name: "某傳奇"}, marketStats{}, false, false, false, 0)
+	d := DecideFromEvidence(Item{BaseType: "重革腰帶", Rarity: "Unique", Name: "某傳奇"}, marketStats{}, EvidenceFlags{})
 	if d.Action != ActionNotBase {
 		t.Fatalf("action = %q", d.Action)
 	}
 }
 
+func TestDecideRareRedirectsToAppraisal(t *testing.T) {
+	it := Item{BaseType: "瓦爾裹手", EnBaseType: "Vaal Gauntlets", Rarity: "Rare", ItemClass: "手套", TradeCategory: "armour.gloves", Ilvl: intPtr(81)}
+	d := DecideFromEvidence(it, marketStats{}, EvidenceFlags{})
+	if d.Action != ActionNotBase {
+		t.Fatalf("rare must not be a base decision: %q %s", d.Action, d.SummaryTW)
+	}
+	if strings.Contains(d.SummaryTW, "不夠當終局胚子") {
+		t.Fatalf("rare must not be graded as a starter base: %s", d.SummaryTW)
+	}
+	if !strings.Contains(d.TitleTW, "裝備估價") {
+		t.Fatalf("title = %q", d.TitleTW)
+	}
+}
+
 func TestDecideCloudflareDoesNotInventPrice(t *testing.T) {
 	it := Item{BaseType: "符鍛重革腰帶", EnBaseType: "Runeforged Heavy Belt", Rarity: "Normal", ItemClass: "腰帶", Ilvl: intPtr(82)}
-	d := DecideFromEvidence(it, marketStats{}, false, false, true, 1)
+	d := DecideFromEvidence(it, marketStats{}, EvidenceFlags{Cloudflare: true, TradeCalls: 1})
 	if d.Action != ActionWait {
 		t.Fatalf("action = %q, want wait", d.Action)
 	}
@@ -93,10 +107,41 @@ func TestDecideCloudflareDoesNotInventPrice(t *testing.T) {
 	}
 }
 
+func TestDecideQueryFailedDoesNotVendor(t *testing.T) {
+	it := Item{BaseType: "粗製弓", EnBaseType: "Crude Bow", Rarity: "Normal", ItemClass: "弓", TradeCategory: "weapon.bow", Ilvl: intPtr(12)}
+	d := DecideFromEvidence(it, marketStats{}, EvidenceFlags{QueryFailed: true, TradeCalls: 1})
+	if d.Action == ActionVendor {
+		t.Fatal("HTTP failure must not vendor from a missing price")
+	}
+	if d.Action != ActionWait {
+		t.Fatalf("action = %q, want wait", d.Action)
+	}
+	if d.ListPrice != "" {
+		t.Fatalf("invented price: %s", d.ListPrice)
+	}
+	if !strings.Contains(d.SummaryTW, "尚未查到") && !strings.Contains(d.TitleTW, "尚未查到") {
+		t.Fatalf("must say price was not checked: %s %s", d.TitleTW, d.SummaryTW)
+	}
+}
+
+func TestDecideInsufficientExactListingsDoesNotInventOrVendor(t *testing.T) {
+	it := Item{BaseType: "粗製弓", EnBaseType: "Crude Bow", Rarity: "Normal", ItemClass: "弓", TradeCategory: "weapon.bow", Ilvl: intPtr(12)}
+	d := DecideFromEvidence(it, marketStats{Count: 1, Median: 4, Currency: "崇高石"}, EvidenceFlags{Insufficient: true, TradeCalls: 2})
+	if d.ListPrice != "" {
+		t.Fatalf("must not invent from 1 mixed/insufficient sample: %s", d.ListPrice)
+	}
+	if d.Action == ActionVendor {
+		t.Fatal("insufficient exact listings must not vendor as a priced conclusion")
+	}
+	if d.Action != ActionNoQuote {
+		t.Fatalf("action = %q, want no_quote", d.Action)
+	}
+}
+
 func TestDecideIlliquidKeepCraftsNotLists(t *testing.T) {
 	it := Item{BaseType: "符鍛重革腰帶", EnBaseType: "Runeforged Heavy Belt", Rarity: "Normal", ItemClass: "腰帶", TradeCategory: "accessory.belt", Ilvl: intPtr(82)}
 	st := marketStats{Count: 4, Lowest: 10, Median: 12, Currency: "崇高石", Fresh24h: 0, Stale7d: 4, Liq: "illiquid"}
-	d := DecideFromEvidence(it, st, false, false, false, 1)
+	d := DecideFromEvidence(it, st, EvidenceFlags{TradeCalls: 1})
 	if d.Action != ActionPickupCraft {
 		t.Fatalf("action = %q, want pickup_craft", d.Action)
 	}
@@ -107,7 +152,7 @@ func TestDecideIlliquidKeepCraftsNotLists(t *testing.T) {
 
 func TestDecide429WithoutCacheDoesNotInventPrice(t *testing.T) {
 	it := Item{BaseType: "符鍛重革腰帶", EnBaseType: "Runeforged Heavy Belt", Rarity: "Normal", ItemClass: "腰帶", Ilvl: intPtr(82)}
-	d := DecideFromEvidence(it, marketStats{}, false, true, false, 1)
+	d := DecideFromEvidence(it, marketStats{}, EvidenceFlags{RateLimited: true, TradeCalls: 1})
 	if d.Action != ActionWait {
 		t.Fatalf("action = %q, want wait", d.Action)
 	}
@@ -121,7 +166,7 @@ func TestDecide429WithoutCacheDoesNotInventPrice(t *testing.T) {
 
 func TestDecideNoJudgmentPhrases(t *testing.T) {
 	it := Item{BaseType: "日耀項鍊", EnBaseType: "Solar Amulet", Rarity: "Normal", ItemClass: "項鍊", TradeCategory: "accessory.amulet", Ilvl: intPtr(81)}
-	d := DecideFromEvidence(it, marketStats{}, false, false, false, 0)
+	d := DecideFromEvidence(it, marketStats{}, EvidenceFlags{})
 	joined := d.TitleTW + d.SummaryTW + strings.Join(d.Reasons, "") + strings.Join(d.Steps, "")
 	if userJudgmentPhrase(joined) {
 		t.Fatalf("judgment phrase: %s", joined)
@@ -131,21 +176,35 @@ func TestDecideNoJudgmentPhrases(t *testing.T) {
 	}
 }
 
-func TestSummarizeIgnoresUniquesAndUsesDominantCurrency(t *testing.T) {
+func TestSummarizeIgnoresUniquesRaresAndUsesDominantCurrency(t *testing.T) {
 	st := summarizeListings([]Listing{
-		{Amount: 2, Currency: "exalted", Rarity: "Normal"},
-		{Amount: 3, Currency: "exalted", Rarity: "Magic", ExplicitN: 2},
-		{Amount: 4, Currency: "exalted", Rarity: "Rare", ExplicitN: 1},
-		{Amount: 90, Currency: "divine", Rarity: "Unique"},
-		{Amount: 50, Currency: "exalted", Rarity: "Rare", ExplicitN: 6},
+		{Amount: 2, Currency: "exalted", Rarity: "Normal", Ilvl: 82},
+		{Amount: 3, Currency: "exalted", Rarity: "Magic", ExplicitN: 2, Ilvl: 82},
+		{Amount: 4, Currency: "exalted", Rarity: "Rare", ExplicitN: 1, Ilvl: 82},
+		{Amount: 90, Currency: "divine", Rarity: "Unique", Ilvl: 82},
+		{Amount: 50, Currency: "exalted", Rarity: "Rare", ExplicitN: 6, Ilvl: 82},
 	})
-	if st.Count != 3 {
-		t.Fatalf("count = %d, want 3 comparable bases", st.Count)
+	if st.Count != 2 {
+		t.Fatalf("count = %d, want 2 comparable bases (rares excluded)", st.Count)
 	}
 	if st.Currency != "崇高石" {
 		t.Fatalf("currency = %s", st.Currency)
 	}
-	if st.Median < 2 || st.Median > 4 {
+	if st.Median < 2 || st.Median > 3 {
 		t.Fatalf("median = %g", st.Median)
+	}
+}
+
+func TestFilterComparableRequiresExactIlvlAndSockets(t *testing.T) {
+	it := Item{EnBaseType: "Heavy Belt", Rarity: "Normal", Ilvl: intPtr(82), Sockets: 0}
+	got := filterComparableListings([]Listing{
+		{Amount: 5, Currency: "exalted", Rarity: "Normal", Ilvl: 82, Sockets: 0},
+		{Amount: 6, Currency: "exalted", Rarity: "Normal", Ilvl: 81, Sockets: 0},
+		{Amount: 7, Currency: "exalted", Rarity: "Normal", Ilvl: 82, Sockets: 2},
+		{Amount: 8, Currency: "exalted", Rarity: "Rare", Ilvl: 82, Sockets: 0, ExplicitN: 1},
+		{Amount: 9, Currency: "exalted", Rarity: "Magic", Ilvl: 82, Sockets: 0},
+	}, it)
+	if len(got) != 2 {
+		t.Fatalf("got %d, want 2 exact ilvl/socket normal+magic", len(got))
 	}
 }
