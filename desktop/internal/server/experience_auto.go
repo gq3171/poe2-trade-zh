@@ -176,6 +176,7 @@ func (s *Server) maybeAutoRefreshExperience(league string) {
 		if s.Logf != nil && exp != nil {
 			s.Logf("auto experience refresh league=%s lastSuccess=%s lessons=%d", lg, exp.LastMarketRefresh.Format(time.RFC3339), len(exp.MarketLessons))
 		}
+		s.maybeLearnFromCache(lg)
 	}(league)
 }
 
@@ -193,7 +194,9 @@ func (s *Server) startExperienceAutoWatch() {
 				case <-st.stop:
 					return
 				case <-t.C:
-					s.maybeAutoRefreshExperience(s.currentLeague())
+					lg := s.currentLeague()
+					s.maybeAutoRefreshExperience(lg)
+					s.maybeLearnFromCache(lg)
 				}
 			}
 		}()
@@ -254,6 +257,48 @@ func (s *Server) autoDistillFeedback(league string) {
 			return
 		}
 	}(lg)
+}
+
+// maybeLearnFromCache compares already-cached listings in the background.
+// It never issues Trade2 requests (Trade2LearnMaxRequests = 0) and does not
+// run while a foreground price check is using the shared pacer.
+func (s *Server) maybeLearnFromCache(league string) {
+	if s.Client != nil && s.Client.IsForegroundBusy() {
+		return
+	}
+	league = strings.TrimSpace(league)
+	if league == "" {
+		league = s.currentLeague()
+	}
+	if _, _, err := s.expStore().LearnStalePools(league, s.storedRates(league)); err != nil && s.Logf != nil {
+		s.Logf("listing-compare learn failed league=%s err=%v", league, err)
+	}
+}
+
+func (s *Server) injectLearnedMarket(req *ai.EvaluateRequest) {
+	if req == nil {
+		return
+	}
+	if strings.TrimSpace(req.ExperienceContext) == "" {
+		req.ExperienceContext = s.expStore().BuildPromptContext(req.League, req.Item.ItemClass, req.Item.BaseType)
+	}
+	if len(req.LearnedMarket) == 0 {
+		req.LearnedMarket = s.expStore().LearnedHints(req.League, req.Item.ItemClass, req.Item.BaseType, req.Item.TradeCategory)
+	}
+}
+
+func (s *Server) ingestAndLearnAsync(req ai.EvaluateRequest, adv *ai.Advice) {
+	go func() {
+		listings := append([]ai.ListingPayload(nil), req.Listings...)
+		if adv != nil {
+			for _, st := range adv.Steps {
+				listings = append(listings, st.Listings...)
+			}
+		}
+		if _, _, err := s.expStore().IngestAndLearn(req.League, req.Item.TradeCategory, req.Item.ItemClass, req.Item.BaseType, req.Item.Rarity, req.Item.Name, listings, s.storedRates(req.League)); err != nil && s.Logf != nil {
+			s.Logf("ingest listing-compare cache failed: %v", err)
+		}
+	}()
 }
 
 // recordAgentObservation lets the experience store learn from a normal AI price check

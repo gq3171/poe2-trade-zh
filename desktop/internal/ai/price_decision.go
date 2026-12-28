@@ -153,7 +153,135 @@ func DecidePrice(req EvaluateRequest) PriceDecision {
 	if d.RelaxedNote != "" {
 		d.Reasons = append([]string{"已自動放寬：" + d.RelaxedNote}, d.Reasons...)
 	}
+	d = applyLearnedMarket(d, req, sampleN, lowest, median, p10, p25, liq)
 	return sanitizeDecision(d)
+}
+
+func joinAffixPatterns(pats []string, limit int) string {
+	if limit <= 0 || limit > len(pats) {
+		limit = len(pats)
+	}
+	quoted := make([]string, 0, limit)
+	for i, p := range pats {
+		if i >= limit {
+			break
+		}
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		quoted = append(quoted, "「"+p+"」")
+	}
+	return strings.Join(quoted, "、")
+}
+
+func partitionLearnedPatterns(req EvaluateRequest) (has, missing []string) {
+	seenHas := map[string]bool{}
+	seenMiss := map[string]bool{}
+	for _, h := range req.LearnedMarket {
+		for _, p := range h.Patterns {
+			p = strings.TrimSpace(p)
+			if p == "" {
+				continue
+			}
+			if ItemHasAffixPattern(req.Item, p) {
+				if !seenHas[p] {
+					has = append(has, p)
+					seenHas[p] = true
+				}
+			} else if !seenMiss[p] {
+				missing = append(missing, p)
+				seenMiss[p] = true
+			}
+		}
+	}
+	return has, missing
+}
+
+func partitionLearnedParams(req EvaluateRequest) (premium, cheap []string) {
+	seenP, seenC := map[string]bool{}, map[string]bool{}
+	for _, h := range req.LearnedMarket {
+		for _, d := range h.Params {
+			if d.LabelTW == "" {
+				continue
+			}
+			if ItemMatchesParamPremium(req.Item, d) {
+				if !seenP[d.Key] {
+					premium = append(premium, d.LabelTW)
+					seenP[d.Key] = true
+				}
+			} else if ItemMatchesParamCheap(req.Item, d) {
+				if !seenC[d.Key] {
+					cheap = append(cheap, d.LabelTW)
+					seenC[d.Key] = true
+				}
+			}
+		}
+	}
+	if len(premium) > 3 {
+		premium = premium[:3]
+	}
+	if len(cheap) > 3 {
+		cheap = cheap[:3]
+	}
+	return premium, cheap
+}
+
+// applyLearnedMarket uses stored market regularities (what generally makes
+// similar listings expensive or cheap) to explain and, still inside this
+// search's live samples, bias the list price for the item being appraised.
+func applyLearnedMarket(d PriceDecision, req EvaluateRequest, sampleN int, lowest, median, p10, p25 float64, liq string) PriceDecision {
+	if d.Action != actionList && d.Action != actionImprove && d.Action != actionCraftBase {
+		return d
+	}
+	has, missing := partitionLearnedPatterns(req)
+	premParams, cheapParams := partitionLearnedParams(req)
+	if len(has) == 0 && len(missing) == 0 && len(premParams) == 0 && len(cheapParams) == 0 {
+		return d
+	}
+
+	shifted := false
+	premium := len(has) > 0 || len(premParams) > 0
+	if premium {
+		why := make([]string, 0, 4)
+		if len(premParams) > 0 {
+			why = append(why, strings.Join(premParams, "、"))
+		}
+		if len(has) > 0 {
+			why = append(why, joinAffixPatterns(has, 2))
+		}
+		d.Reasons = appendUnique(d.Reasons, "市集規律：同類高價檔突出"+strings.Join(why, "、")+"。這件具備，故按可比樣本偏高側掛。")
+		if p25 > 0 && d.ListAmount > 0 && d.ListAmount < p25 {
+			capAmt := p25
+			if median > 0 && median < capAmt {
+				capAmt = median
+			}
+			if capAmt > d.ListAmount {
+				d.ListAmount = capAmt
+				shifted = true
+			}
+		}
+	} else {
+		why := make([]string, 0, 4)
+		if len(cheapParams) > 0 {
+			why = append(why, strings.Join(cheapParams, "、"))
+		}
+		if len(missing) > 0 {
+			why = append(why, joinAffixPatterns(missing, 2))
+		}
+		d.Reasons = appendUnique(d.Reasons, "市集規律：同類高價檔突出"+strings.Join(why, "、")+"。這件沒有，故按可比樣本偏低側掛。")
+		if p25 > 0 && median > 0 && d.ListAmount >= median && p25 < d.ListAmount {
+			d.ListAmount = p25
+			shifted = true
+		}
+	}
+	if shifted {
+		d.ListPrice = formatPrice(d.ListAmount, d.Currency)
+		d.TitleTW = listTitle(d.Action, d.ListPrice)
+		d.SummaryTW = listSummary(d, sampleN, lowest, median, liq, req)
+		d.Steps = listSteps(d)
+	}
+	return d
 }
 
 // MergePriceAdvice lets a configured model rewrite the rules decision without inventing

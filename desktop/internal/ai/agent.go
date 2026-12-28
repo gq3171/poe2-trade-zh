@@ -20,7 +20,7 @@ var RoundDelay = 450 * time.Millisecond
 const (
 	MaxSearchRounds = 4
 	AgentTimeout    = 75 * time.Second
-	)
+)
 
 // MarketSearcher executes Trade2 calls through the same transport as the overlay.
 type MarketSearcher interface {
@@ -74,76 +74,76 @@ type pseudoStatPick struct {
 }
 
 type agentAction struct {
-	Action            string          `json:"action"`
-	Strategy          string          `json:"strategy"`
-	Mods              []searchModPick `json:"mods"`
-	IncludeBaseType   bool            `json:"includeBaseType"`
-	UseCategory       bool            `json:"useCategory"`
-	Status            string          `json:"status"`
-	Corrupted         string          `json:"corrupted"`
-	MinTotalDps       float64         `json:"minTotalDps"`
-	MinPdps           float64         `json:"minPdps"`
-	MinEdps           float64         `json:"minEdps"`
-	MinArmour         float64         `json:"minArmour"`
-	MinEvasion        float64         `json:"minEvasion"`
-	MinEs             float64         `json:"minEs"`
-	MinIlvl           float64         `json:"minIlvl"`
-	MinSockets        int             `json:"minSockets"`
-	MinDps            float64         `json:"minDps"`
-	MaxDps            float64         `json:"maxDps"`
-	MaxPdps           float64         `json:"maxPdps"`
-	MaxEdps           float64         `json:"maxEdps"`
-	MaxArmour         float64         `json:"maxArmour"`
-	MaxEvasion        float64         `json:"maxEvasion"`
-	MaxEs             float64         `json:"maxEs"`
-	MinSpirit         float64         `json:"minSpirit"`
-	MaxSpirit         float64         `json:"maxSpirit"`
-	UseType           bool             `json:"useType"`
-	MinQuality        float64          `json:"minQuality"`
-	MinAugmentSockets int              `json:"minAugmentSockets"`
-	Fractured         string           `json:"fractured"`
-	Sanctified        string           `json:"sanctified"`
-	TwiceCorrupted    string           `json:"twiceCorrupted"`
-	Desecrated        string           `json:"desecrated"`
-	Mirrored          string           `json:"mirrored"`
-	Identified        string           `json:"identified"`
-	Mutated           string           `json:"mutated"`
-	MinGemLevel       int              `json:"minGemLevel"`
-	MinGemSockets     int              `json:"minGemSockets"`
-	MinWaystoneTier   int              `json:"minWaystoneTier"`
-	MinMapPackSize    int              `json:"minMapPackSize"`
-	MinMapIIR         int              `json:"minMapIIR"`
-	MinMapRareMonsters int             `json:"minMapRareMonsters"`
-	MinMapRevives     int              `json:"minMapRevives"`
-	MinMapBonus       int              `json:"minMapBonus"`
-	PseudoStats       []pseudoStatPick `json:"pseudoStats"`
-	Collapse          *bool            `json:"collapse"`
-	Indexed           string           `json:"indexed"`
-	Category          string           `json:"category"`
-	BaseType          string           `json:"baseType"`
-	Rarity            string           `json:"rarity"`
-	LowMaxPrice       *float64         `json:"lowMaxPrice"`
-	HighMinPrice      *float64         `json:"highMinPrice"`
-	PriceCurrency     string           `json:"priceCurrency"`
-	BuyerDriver       string           `json:"buyerDriver"`
-	QuickSellPrice    string           `json:"quickSellPrice"`
-	PatientPrice      string           `json:"patientPrice"`
-	Liquidity         string           `json:"liquidity"`
-	SellStrategy      string           `json:"sellStrategy"`
-	QuickSell         string           `json:"quickSell"`
-	Recommended       string          `json:"recommended"`
-	HighBall          string          `json:"highBall"`
-	Confidence        string          `json:"confidence"`
-	PriceFixerWarning string          `json:"priceFixerWarning"`
-	Summary           string          `json:"summary"`
-	KeyMods           []SelectedMod   `json:"-"`
-	VendorTrash       bool            `json:"vendorTrash,omitempty"`
-	ItemNameEN        string          `json:"item_name_en,omitempty"`
-	ItemNameCN        string          `json:"item_name_cn,omitempty"`
-	ItemNameTW        string          `json:"item_name_tw,omitempty"`
-	Reason            string          `json:"reason,omitempty"`
-	MetaSpike         *MetaSpikeInfo  `json:"metaSpike,omitempty"`
-	CraftingAdvice    string          `json:"craftingAdvice,omitempty"`
+	Action             string           `json:"action"`
+	Strategy           string           `json:"strategy"`
+	Mods               []searchModPick  `json:"mods"`
+	IncludeBaseType    bool             `json:"includeBaseType"`
+	UseCategory        bool             `json:"useCategory"`
+	Status             string           `json:"status"`
+	Corrupted          string           `json:"corrupted"`
+	MinTotalDps        float64          `json:"minTotalDps"`
+	MinPdps            float64          `json:"minPdps"`
+	MinEdps            float64          `json:"minEdps"`
+	MinArmour          float64          `json:"minArmour"`
+	MinEvasion         float64          `json:"minEvasion"`
+	MinEs              float64          `json:"minEs"`
+	MinIlvl            float64          `json:"minIlvl"`
+	MinSockets         int              `json:"minSockets"`
+	MinDps             float64          `json:"minDps"`
+	MaxDps             float64          `json:"maxDps"`
+	MaxPdps            float64          `json:"maxPdps"`
+	MaxEdps            float64          `json:"maxEdps"`
+	MaxArmour          float64          `json:"maxArmour"`
+	MaxEvasion         float64          `json:"maxEvasion"`
+	MaxEs              float64          `json:"maxEs"`
+	MinSpirit          float64          `json:"minSpirit"`
+	MaxSpirit          float64          `json:"maxSpirit"`
+	UseType            bool             `json:"useType"`
+	MinQuality         float64          `json:"minQuality"`
+	MinAugmentSockets  int              `json:"minAugmentSockets"`
+	Fractured          string           `json:"fractured"`
+	Sanctified         string           `json:"sanctified"`
+	TwiceCorrupted     string           `json:"twiceCorrupted"`
+	Desecrated         string           `json:"desecrated"`
+	Mirrored           string           `json:"mirrored"`
+	Identified         string           `json:"identified"`
+	Mutated            string           `json:"mutated"`
+	MinGemLevel        int              `json:"minGemLevel"`
+	MinGemSockets      int              `json:"minGemSockets"`
+	MinWaystoneTier    int              `json:"minWaystoneTier"`
+	MinMapPackSize     int              `json:"minMapPackSize"`
+	MinMapIIR          int              `json:"minMapIIR"`
+	MinMapRareMonsters int              `json:"minMapRareMonsters"`
+	MinMapRevives      int              `json:"minMapRevives"`
+	MinMapBonus        int              `json:"minMapBonus"`
+	PseudoStats        []pseudoStatPick `json:"pseudoStats"`
+	Collapse           *bool            `json:"collapse"`
+	Indexed            string           `json:"indexed"`
+	Category           string           `json:"category"`
+	BaseType           string           `json:"baseType"`
+	Rarity             string           `json:"rarity"`
+	LowMaxPrice        *float64         `json:"lowMaxPrice"`
+	HighMinPrice       *float64         `json:"highMinPrice"`
+	PriceCurrency      string           `json:"priceCurrency"`
+	BuyerDriver        string           `json:"buyerDriver"`
+	QuickSellPrice     string           `json:"quickSellPrice"`
+	PatientPrice       string           `json:"patientPrice"`
+	Liquidity          string           `json:"liquidity"`
+	SellStrategy       string           `json:"sellStrategy"`
+	QuickSell          string           `json:"quickSell"`
+	Recommended        string           `json:"recommended"`
+	HighBall           string           `json:"highBall"`
+	Confidence         string           `json:"confidence"`
+	PriceFixerWarning  string           `json:"priceFixerWarning"`
+	Summary            string           `json:"summary"`
+	KeyMods            []SelectedMod    `json:"-"`
+	VendorTrash        bool             `json:"vendorTrash,omitempty"`
+	ItemNameEN         string           `json:"item_name_en,omitempty"`
+	ItemNameCN         string           `json:"item_name_cn,omitempty"`
+	ItemNameTW         string           `json:"item_name_tw,omitempty"`
+	Reason             string           `json:"reason,omitempty"`
+	MetaSpike          *MetaSpikeInfo   `json:"metaSpike,omitempty"`
+	CraftingAdvice     string           `json:"craftingAdvice,omitempty"`
 }
 
 var knownCategories = map[string]bool{
@@ -158,7 +158,7 @@ var knownCategories = map[string]bool{
 	"armour.crestshield": true, "armour.focus": true, "armour.buckler": true,
 	"accessory": true, "accessory.amulet": true, "accessory.belt": true, "accessory.ring": true,
 	"gem": true, "gem.activegem": true, "gem.supportgem": true, "gem.metagem": true,
-	"jewel": true,
+	"jewel":        true,
 	"map.waystone": true, "map.tablet": true, "map.barya": true, "map.ultimatum": true,
 	"map.logbook": true, "map.breachstone": true, "map.fragment": true, "map.bosskey": true,
 	"flask": true, "flask.life": true, "flask.mana": true, "flask.charm": true,
@@ -246,13 +246,14 @@ func ageText(indexed string) string {
 }
 
 type fetchedListing struct {
-	Amount   float64
-	Currency string
-	Indexed  string
-	Account  string
-	Online   bool
-	Instant  bool
+	Amount    float64
+	Currency  string
+	Indexed   string
+	Account   string
+	Online    bool
+	Instant   bool
 	Mods      []string
+	RuneMods  []string
 	DPS       float64
 	PDPS      float64
 	EDPS      float64
@@ -263,6 +264,7 @@ type fetchedListing struct {
 	Corrupted bool
 	Sockets   int
 	Summary   string
+	Params    ListingParams
 }
 
 func modLineText(line any) string {
@@ -296,6 +298,9 @@ func parseFetchListings(body []byte) []fetchedListing {
 				} `json:"account"`
 			} `json:"listing"`
 			Item struct {
+				BaseType       string         `json:"baseType"`
+				TypeLine       string         `json:"typeLine"`
+				Rarity         string         `json:"rarity"`
 				ExplicitMods   []any          `json:"explicitMods"`
 				ImplicitMods   []any          `json:"implicitMods"`
 				RuneMods       []any          `json:"runeMods"`
@@ -304,12 +309,23 @@ func parseFetchListings(body []byte) []fetchedListing {
 				EnchantMods    []any          `json:"enchantMods"`
 				Ilvl           int            `json:"ilvl"`
 				Corrupted      bool           `json:"corrupted"`
+				TwiceCorrupted bool           `json:"twiceCorrupted"`
+				Duplicated     bool           `json:"duplicated"`
+				Mirrored       bool           `json:"mirrored"`
+				Fractured      bool           `json:"fractured"`
+				Sanctified     bool           `json:"sanctified"`
+				Unidentified   bool           `json:"unidentified"`
+				Mutated        bool           `json:"mutated"`
 				Sockets        []any          `json:"sockets"`
 				Extended       map[string]any `json:"extended"`
 				Properties     []struct {
-					Name   string `json:"name"`
+					Name   string  `json:"name"`
 					Values [][]any `json:"values"`
 				} `json:"properties"`
+				Requirements []struct {
+					Name   string  `json:"name"`
+					Values [][]any `json:"values"`
+				} `json:"requirements"`
 			} `json:"item"`
 		} `json:"result"`
 	}
@@ -326,6 +342,12 @@ func parseFetchListings(body []byte) []fetchedListing {
 			acc = r.Listing.Account.Name
 		}
 		mods := []string{}
+		runeMods := []string{}
+		for _, line := range r.Item.RuneMods {
+			if t := modLineText(line); t != "" {
+				runeMods = append(runeMods, t)
+			}
+		}
 		for _, arr := range [][]any{r.Item.ExplicitMods, r.Item.ImplicitMods, r.Item.RuneMods, r.Item.FracturedMods, r.Item.DesecratedMods, r.Item.EnchantMods} {
 			for _, line := range arr {
 				if t := modLineText(line); t != "" {
@@ -333,8 +355,8 @@ func parseFetchListings(body []byte) []fetchedListing {
 				}
 			}
 		}
-		if len(mods) > 5 {
-			mods = mods[:5]
+		if len(mods) > 12 {
+			mods = mods[:12]
 		}
 		row := fetchedListing{
 			Amount:    r.Listing.Price.Amount,
@@ -344,6 +366,7 @@ func parseFetchListings(body []byte) []fetchedListing {
 			Online:    r.Listing.Account.Online != nil,
 			Instant:   r.Listing.Fee != nil || r.Listing.Method == "psapi" || r.Listing.Price.Type == "~b/o",
 			Mods:      mods,
+			RuneMods:  runeMods,
 			Ilvl:      r.Item.Ilvl,
 			Corrupted: r.Item.Corrupted,
 			Sockets:   len(r.Item.Sockets),
@@ -356,6 +379,13 @@ func parseFetchListings(body []byte) []fetchedListing {
 			row.Evasion = asFloat(r.Item.Extended["ev"])
 			row.ES = asFloat(r.Item.Extended["es"])
 		}
+		row.Params = listingParamsFromFetch(r.Item.BaseType, r.Item.TypeLine, r.Item.Rarity, r.Item.Ilvl, r.Item.Corrupted, r.Item.Duplicated || r.Item.Mirrored, r.Item.Fractured, r.Item.Sanctified, len(r.Item.DesecratedMods) > 0, len(r.Item.Sockets), row, r.Item.Properties, r.Item.Requirements, runeMods, mods, listingFetchMeta{
+			TwiceCorrupted: r.Item.TwiceCorrupted,
+			Unidentified:   r.Item.Unidentified,
+			Mutated:        r.Item.Mutated,
+			ImplicitCount:  len(r.Item.ImplicitMods),
+			ExplicitCount:  len(r.Item.ExplicitMods),
+		})
 		row.Summary = formatSampleSummary(row)
 		out = append(out, row)
 	}
@@ -366,6 +396,34 @@ func toPayloads(rows []fetchedListing) []ListingPayload {
 	out := make([]ListingPayload, 0, len(rows))
 	for _, r := range rows {
 		name := currencyTW(r.Currency)
+		p := r.Params
+		if p.Ilvl == 0 {
+			p.Ilvl = r.Ilvl
+		}
+		if p.DPS == 0 {
+			p.DPS = r.DPS
+		}
+		if p.PDPS == 0 {
+			p.PDPS = r.PDPS
+		}
+		if p.EDPS == 0 {
+			p.EDPS = r.EDPS
+		}
+		if p.Armour == 0 {
+			p.Armour = r.Armour
+		}
+		if p.Evasion == 0 {
+			p.Evasion = r.Evasion
+		}
+		if p.ES == 0 {
+			p.ES = r.ES
+		}
+		if p.Sockets == 0 {
+			p.Sockets = r.Sockets
+		}
+		if r.Corrupted {
+			p.Corrupted = true
+		}
 		out = append(out, ListingPayload{
 			Price:    fmt.Sprintf("%g %s", r.Amount, name),
 			Amount:   r.Amount,
@@ -376,7 +434,9 @@ func toPayloads(rows []fetchedListing) []ListingPayload {
 			Online:   r.Online,
 			Instant:  r.Instant,
 			Mods:     r.Mods,
+			RuneMods: r.RuneMods,
 			Summary:  r.Summary,
+			Params:   &p,
 		})
 	}
 	return out
@@ -727,7 +787,8 @@ func agentSystemPrompt() string {
 		"工具 1 — search_market：傳入 strategy、mods（只能用詞綴清單的 index，禁止自造 statId）、includeBaseType、useCategory、status、corrupted，及可選 minDps/maxDps/minPdps/maxPdps/minEdps/maxEdps/minArmour/maxArmour/minEvasion/maxEvasion/minEs/maxEs/minSpirit/maxSpirit/minIlvl/minSockets/minAugmentSockets/minQuality/minGemLevel/minGemSockets/minWaystoneTier/minMapPackSize/minMapIIR/minMapRareMonsters/minMapRevives/minMapBonus/pseudoStats/indexed/collapse。可用官方 pseudo ID：pseudo.pseudo_total_elemental_resistance、pseudo.pseudo_total_resistance、pseudo.pseudo_total_life、pseudo.pseudo_total_attributes、pseudo.pseudo_number_of_empty_prefix_mods、pseudo.pseudo_number_of_empty_suffix_mods、pseudo.pseudo_number_of_uses_remaining。",
 		"工具 2 — compare_tiers：傳入 strategy、category 或 baseType（可選 includeBaseType/rarity/minIlvl/minSockets/corrupted/lowMaxPrice/highMinPrice/priceCurrency/indexed），拉取近期高低價檔並對照詞綴差集。僅在價格跨度大（P75 > 3 倍 P25）、精準搜尋 0 筆或高潛力裝不確定溢價點時使用；垃圾裝與低價過渡裝禁止使用。若有明確發現，final_verdict 須附 buyerDriver（一句繁中「買家溢價關鍵」）。",
 		"工具 3 — research_meta_spike：傳入 item_name_en、item_name_cn（可選）、item_name_tw（可選）、reason。僅在明顯異動訊號時呼叫（24h 新單 ≥ 50% 且新單高於舊單、普通傳奇／底材賣 ≥ 1 神聖石、或與市場經驗落差極大）；明顯 1 崇高石垃圾裝禁止呼叫，整輪最多 1 次。若查到結果，final_verdict 可附 metaSpike：{isSpiking, change7dPct, cause（無證據寫「原因不明」，嚴禁編造）, timingAdvice（「趁熱快出」／「剛需可掛耐心價」／「觀望」）, sources（最多 3 筆，只能使用工具回傳的真實網址）}。",
-		"防 429 紀律：初始掛單已有 ≥ 10 筆同基底傳奇可比樣本時，除非要查高 Roll／汙染／多孔分層，否則無須重複基礎查詢。一旦遇 HTTP 429 立即停止市集查詢，以現有樣本輸出 final_verdict。",
+		"防 429 紀律：初始掛單已有 ≥ 10 筆同基底傳奇可比樣本時，除非要查高 Roll／汙染／多孔分層，否則無須重複基礎查詢。一旦遇 HTTP 429 立即停止市集查詢，以現有樣本輸出 final_verdict。禁止為了學習而每次估價都呼叫 compare_tiers；高低價溢價原因由背景「市集對照」經驗提供。",
+		"【市集對照】是可重用的市集規律：從同類掛單高低價差集歸納目前估價已理解的參數（基底／物品種類、物品等級、稀有度、顯隱性詞綴與其數值、前後綴與空工藝位、物／元／總／裸裝DPS、攻速、暴擊、技能寶石等級、護甲／閃避／能量護盾、生命、抗性、能力值、精魂、移動速度、物品稀有度、插槽與額外瓦爾插槽、符文／靈魂核心膨脹、品質與催化劑、需求等級、賦予技能、已汙染／雙重已汙染／聖化／破裂／褻瀆、換界石階級與地圖詞、碑牌次數、護符欄、寶石插槽等）為何讓同類裝備較貴或較便宜。不是單次估價備註。後續估價須用那些參數原因解釋這件的價格：具備高價檔參數則靠可比樣本偏高側並說明原因；缺少或落在低價檔則靠偏低側。若與本輪即時 Trade2 掛單衝突，一律以即時掛單為準，禁止據此捏造未出現的價格或詞綴。",
 		"final_verdict 欄位：quickSell、recommended、highBall、confidence、priceFixerWarning（繁中提醒或空字串 \"\"，禁止布林值）、summary（必須引用具體輪次與真實掛單數字；0 筆可比時說明查過條件勿編造）、craftingAdvice（可選，一句繁中判斷「值不值得繼續打品／補詞加工或直接出胚子更划算」）。非垃圾裝另須輸出 quickSellPrice（快出價，接近 P10–P20）、patientPrice（耐心價，接近 P40–P60）、liquidity（high／medium／low／illiquid，優先沿用回饋值）、sellStrategy（一句繁中策略）。若系統提示已剔除疑似釣魚低價單，請以剔除後的乾淨分位數為準，切勿被 1 崇高石假單拉低報價。",
 		"價格格式：quickSell、recommended、highBall 必須是帶繁中通貨單位的精簡單行（如「8 崇高石」「1.5 神聖石」），禁止裸數字與括號換算。",
 		"經濟學與微結構：市集掛單是未售出庫存（倖存者偏差），P10–P25 接近實際成交區間，≥7 天舊單是價格天花板而非成交價。中階過渡裝每日貶值應偏 quickSellPrice；稀缺終局底材、已破裂 T1 核心詞綴與頂級傳奇具保值性可採 patientPrice 荷蘭式降價。只有低價掛單至少與其餘樣本一樣強時才算壓價釣魚。",
@@ -1226,7 +1287,6 @@ func (c *Client) EvaluateAgent(ctx context.Context, s Settings, req EvaluateRequ
 	verdict.CurrencyRate = rate
 	return verdict, nil
 }
-
 
 func normalizeHTTPSURL(rawURL string) (string, bool) {
 	u := strings.TrimSpace(rawURL)
