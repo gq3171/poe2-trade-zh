@@ -51,6 +51,8 @@ type EvaluateRequest struct {
 	Stats             StatsPayload     `json:"stats"`
 	Listings          []ListingPayload `json:"listings"`
 	ExperienceContext string           `json:"experienceContext,omitempty"`
+	RelaxedNote       string           `json:"relaxedNote,omitempty"`
+	VendorTrashHint   bool             `json:"vendorTrashHint,omitempty"`
 }
 
 type ItemMetrics struct {
@@ -184,6 +186,7 @@ type StatsPayload struct {
 	P75                 float64              `json:"p75,omitempty"`
 	StaleCount7d        int                  `json:"staleCount7d,omitempty"`
 	FreshCount24h       int                  `json:"freshCount24h,omitempty"`
+	Liquidity           string               `json:"liquidity,omitempty"`
 	Groups              []CurrencyGroupStats `json:"groups,omitempty"`
 }
 
