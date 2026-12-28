@@ -105,14 +105,28 @@ func MinSellableBuyQty(buy, sell AlvaRatio) int {
 	return qty
 }
 
-func volumeSafetyCap(r ArbitrageRoute) (cap int, ok bool) {
-	vol := r.BuyLeg.VolumeItem1h
+func volumeCapFrom1h(vol int64) int {
 	if vol <= 0 {
+		return 0
+	}
+	cap := int(math.Floor(float64(vol) * 0.25))
+	if cap < 1 {
+		return 1
+	}
+	return cap
+}
+
+func volumeSafetyCap(r ArbitrageRoute) (cap int, ok bool) {
+	buyVol := r.BuyLeg.VolumeItem1h
+	sellVol := r.SellLeg.VolumeItem1h
+	if buyVol <= 0 || sellVol <= 0 {
 		return 0, false
 	}
-	cap = int(math.Floor(float64(vol) * 0.25))
-	if cap < 1 {
-		cap = 1
+	buyCap := volumeCapFrom1h(buyVol)
+	sellCap := volumeCapFrom1h(sellVol)
+	cap = buyCap
+	if sellCap < cap {
+		cap = sellCap
 	}
 	return cap, true
 }
@@ -238,15 +252,15 @@ func MinProfitableTrade(r ArbitrageRoute) IntegerTrade {
 
 func scaleMultipleNote(multiple, capQty, minQty int, volOK bool) string {
 	if !volOK {
-		return "缺少近 1 小時成交量，無法估計可放大倍數。"
+		return "缺少近 1 小時買入或賣出腿成交量，無法估計可放大倍數。"
 	}
 	if minQty < 1 {
 		return "沒有最小可成交數量，無法估計可放大倍數。"
 	}
 	if capQty < minQty {
-		return fmt.Sprintf("近 1 小時買入腿成交量 25%% 安全上限只有 %d 件，低於最小一筆 %d 件，無法估計可放大倍數。", capQty, minQty)
+		return fmt.Sprintf("近 1 小時買賣腿成交量 25%% 安全上限只有 %d 件，低於最小一筆 %d 件，無法估計可放大倍數。", capQty, minQty)
 	}
-	return fmt.Sprintf("放大倍數：%d 倍（以近 1 小時買入腿成交量 25%% 為安全上限，約 %d 件）。先做這一筆，不要一次改掛成大單。", multiple, capQty)
+	return fmt.Sprintf("放大倍數：%d 倍（以近 1 小時買入與賣出腿成交量 25%% 的較小值為安全上限，約 %d 件）。先做這一筆，不要一次改掛成大單。", multiple, capQty)
 }
 
 func minLotCapital(buy AlvaRatio) float64 {
@@ -270,7 +284,7 @@ func applyScaleFields(r *ArbitrageRoute, minQty int) {
 }
 
 // SizeRouteToMinTrade sets the executable quantity to the smallest profitable
-// Alva trade and records how many times the 25% 1h volume cap can absorb it.
+// Alva trade and records how many times both 25% 1h volume caps can absorb it.
 func SizeRouteToMinTrade(r *ArbitrageRoute) {
 	if r == nil {
 		return
@@ -285,10 +299,8 @@ func SizeRouteToMinTrade(r *ArbitrageRoute) {
 			r.RequiredCapitalTW = formatCapitalAmount(r.RequiredCapital, r.BuyCurrencyTW)
 		}
 		applyScaleFields(r, r.SuggestedQty)
-		if r.ScaleNoteTW == "" || r.BuyLeg.VolumeItem1h <= 0 {
-			if r.ScaleNoteTW == "" {
-				r.ScaleNoteTW = "缺少艾瓦整數比，無法估計可放大倍數。"
-			}
+		if r.ScaleNoteTW == "" {
+			r.ScaleNoteTW = "缺少艾瓦整數比，無法估計可放大倍數。"
 		}
 		return
 	}

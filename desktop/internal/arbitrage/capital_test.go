@@ -122,13 +122,13 @@ func TestSizeRouteToMinTradeNotLargeCapitalPlan(t *testing.T) {
 	if r.SellQty != 1125 || r.LeftoverQty != 14 {
 		t.Fatalf("sell=%d leftover=%d", r.SellQty, r.LeftoverQty)
 	}
-	if r.ScaleMultiple != 6 {
-		t.Fatalf("scale = %d, want 6 (floor(28000*0.25 / 1139))", r.ScaleMultiple)
+	if r.ScaleMultiple != 1 {
+		t.Fatalf("scale = %d, want 1 (min of buy 7000 and sell 2250, then /1139)", r.ScaleMultiple)
 	}
-	if r.ScaleCapQty != 7000 {
-		t.Fatalf("cap = %d, want 7000", r.ScaleCapQty)
+	if r.ScaleCapQty != 2250 {
+		t.Fatalf("cap = %d, want 2250 (tighter sell-leg 25%% of 9000)", r.ScaleCapQty)
 	}
-	if !strings.Contains(r.ScaleNoteTW, "6 倍") || !strings.Contains(r.ScaleNoteTW, "7000") {
+	if !strings.Contains(r.ScaleNoteTW, "1 倍") || !strings.Contains(r.ScaleNoteTW, "2250") {
 		t.Fatalf("scale note = %q", r.ScaleNoteTW)
 	}
 	if r.CapitalKnown || r.CapitalSized || r.CapitalBlocked {
@@ -150,7 +150,7 @@ func TestSizeRouteToMinTradeNotLargeCapitalPlan(t *testing.T) {
 	if !strings.Contains(blob, "1125") || !strings.Contains(blob, "14 件") {
 		t.Fatalf("missing sell/leftover:\n%s", blob)
 	}
-	if !strings.Contains(blob, "放大倍數") || !strings.Contains(blob, "6 倍") {
+	if !strings.Contains(blob, "放大倍數") || !strings.Contains(blob, "1 倍") {
 		t.Fatalf("missing magnification:\n%s", blob)
 	}
 	if strings.Contains(blob, "6804") || strings.Contains(blob, "6800 件") || strings.Contains(blob, "1200 崇高石") {
@@ -190,7 +190,7 @@ func TestApplyMinTradeIgnoresSavedCapital(t *testing.T) {
 	if resp.Recommendation.SuggestedQty != 1139 {
 		t.Fatalf("qty = %d, want 1139 not 2822", resp.Recommendation.SuggestedQty)
 	}
-	if resp.Recommendation.ScaleMultiple != 6 {
+	if resp.Recommendation.ScaleMultiple != 1 {
 		t.Fatalf("scale = %d", resp.Recommendation.ScaleMultiple)
 	}
 	if !strings.Contains(resp.Recommendation.SummaryTW, "201 崇高石") {
@@ -212,10 +212,74 @@ func TestMissingVolumeHasNoInventedMultiple(t *testing.T) {
 		t.Fatalf("qty = %d", r.SuggestedQty)
 	}
 	if r.ScaleMultiple != 0 {
-		t.Fatalf("scale = %d, want 0 when volume missing", r.ScaleMultiple)
+		t.Fatalf("scale = %d, want 0 when buy volume missing", r.ScaleMultiple)
 	}
-	if !strings.Contains(r.ScaleNoteTW, "缺少近 1 小時成交量") {
+	if !strings.Contains(r.ScaleNoteTW, "缺少近 1 小時買入或賣出腿成交量") {
 		t.Fatalf("note = %q", r.ScaleNoteTW)
+	}
+
+	r = augmentationRoute(6804, 920)
+	r.SellLeg.VolumeItem1h = 0
+	SizeRouteToMinTrade(&r)
+	if r.SuggestedQty != 1139 || r.ScaleMultiple != 0 {
+		t.Fatalf("missing sell volume invented multiple: qty=%d scale=%d", r.SuggestedQty, r.ScaleMultiple)
+	}
+	if !strings.Contains(r.ScaleNoteTW, "缺少近 1 小時買入或賣出腿成交量") {
+		t.Fatalf("sell-missing note = %q", r.ScaleNoteTW)
+	}
+}
+
+func TestScaleMultipleUsesTighterOfBothLegs(t *testing.T) {
+	// Recorded 增幅石 hour epoch 1798437600, Conquerors of Wraeclast.
+	r := augmentationRoute(6804, 920)
+	r.BuyLeg.VolumeItem1h = 36848
+	r.SellLeg.VolumeItem1h = 29246
+	SizeRouteToMinTrade(&r)
+	if r.SuggestedQty != 1139 || r.RequiredCapital != 201 || r.SellQty != 1125 || r.LeftoverQty != 14 {
+		t.Fatalf("min trade changed: qty=%d cost=%v sell=%d leftover=%d", r.SuggestedQty, r.RequiredCapital, r.SellQty, r.LeftoverQty)
+	}
+	buyCap := int(math.Floor(36848 * 0.25))  // 9212 → floor(9212/1139)=8
+	sellCap := int(math.Floor(29246 * 0.25)) // 7311 → floor(7311/1139)=6
+	if buyCap != 9212 || sellCap != 7311 {
+		t.Fatalf("caps = %d / %d, want 9212 / 7311", buyCap, sellCap)
+	}
+	if r.ScaleCapQty != 7311 {
+		t.Fatalf("cap = %d, want tighter sell-leg 7311 not buy-leg 9212", r.ScaleCapQty)
+	}
+	if r.ScaleMultiple != 6 {
+		t.Fatalf("scale = %d, want 6 (min of 8 and 6), not buy-only 8", r.ScaleMultiple)
+	}
+	if strings.Contains(r.ScaleNoteTW, "8 倍") {
+		t.Fatalf("used buy-only multiple:\n%s", r.ScaleNoteTW)
+	}
+
+	r.Advice = AdviseRoute(r)
+	rec := recommendationFromRoute(r)
+	if rec.SuggestedQty != 1139 || rec.ScaleMultiple != 6 {
+		t.Fatalf("recommendation qty=%d scale=%d", rec.SuggestedQty, rec.ScaleMultiple)
+	}
+	run := RunFromDecision(rec, []ArbitrageRoute{r}, DefaultLeague, "瓦爾克拉斯征服者", 1798437600)
+	if run.SuggestedQty != 1139 || run.ScaleMultiple != 6 {
+		t.Fatalf("recorded qty=%d scale=%d", run.SuggestedQty, run.ScaleMultiple)
+	}
+	market := augmentationRoute(6804, 920)
+	market.BuyLeg.VolumeItem1h = 36848
+	market.SellLeg.VolumeItem1h = 29246
+	SizeRouteToMinTrade(&market)
+	market.Advice = AdviseRoute(market)
+	rem := WatchRecordedRun(run, snapWith(market))
+	if rem.Action != WatchContinue {
+		t.Fatalf("action = %s; rem=%+v", rem.Action, rem)
+	}
+	if rem.SuggestedQty != 1139 || rem.ScaleMultiple != 6 {
+		t.Fatalf("reminder qty=%d scale=%d", rem.SuggestedQty, rem.ScaleMultiple)
+	}
+	joined := rem.SummaryTW + strings.Join(rem.Steps, "\n")
+	if !strings.Contains(joined, "1139 件") || !strings.Contains(joined, "6 倍") {
+		t.Fatalf("reminder missing min qty/scale:\n%s", joined)
+	}
+	if strings.Contains(joined, "8 倍") {
+		t.Fatalf("reminder used buy-only 8x:\n%s", joined)
 	}
 }
 
@@ -224,7 +288,7 @@ func TestRecordedRunKeepsMinTradeAndScale(t *testing.T) {
 	SizeRouteToMinTrade(&r)
 	r.Advice = AdviseRoute(r)
 	rec := recommendationFromRoute(r)
-	if rec.SuggestedQty != 1139 || rec.ScaleMultiple != 6 {
+	if rec.SuggestedQty != 1139 || rec.ScaleMultiple != 1 {
 		t.Fatalf("recommendation qty=%d scale=%d", rec.SuggestedQty, rec.ScaleMultiple)
 	}
 	if rec.SellQty != 1125 || rec.LeftoverQty != 14 {
@@ -234,7 +298,7 @@ func TestRecordedRunKeepsMinTradeAndScale(t *testing.T) {
 	if run.SuggestedQty != 1139 {
 		t.Fatalf("recorded qty = %d, want 1139", run.SuggestedQty)
 	}
-	if run.ScaleMultiple != 6 {
+	if run.ScaleMultiple != 1 {
 		t.Fatalf("recorded scale = %d", run.ScaleMultiple)
 	}
 	if run.RequiredCapital != 201 || !strings.Contains(run.RequiredCapitalTW, "201") {
@@ -258,11 +322,11 @@ func TestRecordedRunKeepsMinTradeAndScale(t *testing.T) {
 	if rem.SuggestedQty != 1139 {
 		t.Fatalf("reminder qty = %d, want recorded 1139", rem.SuggestedQty)
 	}
-	if rem.ScaleMultiple != 6 {
+	if rem.ScaleMultiple != 1 {
 		t.Fatalf("reminder scale = %d", rem.ScaleMultiple)
 	}
 	joined := rem.SummaryTW + strings.Join(rem.Steps, "\n")
-	if !strings.Contains(joined, "1139 件") || !strings.Contains(joined, "6 倍") {
+	if !strings.Contains(joined, "1139 件") || !strings.Contains(joined, "1 倍") {
 		t.Fatalf("reminder missing min qty/scale:\n%s", joined)
 	}
 	if strings.Contains(joined, "6804") || strings.Contains(joined, "6800 件") || strings.Contains(joined, "2822") {

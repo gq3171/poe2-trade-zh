@@ -793,11 +793,11 @@ func augSnapshotRoute() arbitrage.ArbitrageRoute {
 		RouteLabelTW:   "崇高 → 神聖",
 		BuyLeg: arbitrage.LegSummary{
 			Currency: "exalted", CurrencyTW: "崇高石", VWAP: 3.0 / 17.0,
-			SpreadPct: 4, VolumeItem1h: 28000, AlvaRatio: arbitrage.AlvaRatio{ItemQty: 17, CurrencyQty: 3, Display: "17 : 3"},
+			SpreadPct: 4, VolumeItem1h: 36848, AlvaRatio: arbitrage.AlvaRatio{ItemQty: 17, CurrencyQty: 3, Display: "17 : 3"},
 		},
 		SellLeg: arbitrage.LegSummary{
 			Currency: "divine", CurrencyTW: "神聖石", VWAP: 1.0 / 1125.0,
-			SpreadPct: 3, VolumeItem1h: 9000, AlvaRatio: arbitrage.AlvaRatio{ItemQty: 1125, CurrencyQty: 1, Display: "1125 : 1"},
+			SpreadPct: 3, VolumeItem1h: 29246, AlvaRatio: arbitrage.AlvaRatio{ItemQty: 1125, CurrencyQty: 1, Display: "1125 : 1"},
 		},
 		GrossROI1hPct: 12, GrossROI6hPct: 11, GrossROI24hPct: 9, AdverseROI6hPct: 4,
 		SuggestedQty: 6804, SampleBuyExalted: 1200.7, NetProfitExalted: 920,
