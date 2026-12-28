@@ -1787,6 +1787,17 @@
   };
   window.__poe2DesktopSetHotkey = (name) => applyHotkeyLabel(String(name || 'Ctrl+3'));
   window.__poe2DesktopToast = (msg, isErr) => showOverlayToast(String(msg || ''), !!isErr);
+  window.__poe2DesktopOpenArbRuns = (rem) => {
+    if (typeof window.__POE2_SWITCH_MODE__ === 'function') {
+      window.__POE2_SWITCH_MODE__('arbitrage');
+    }
+    if (typeof window.__POE2_ARB_SUBTAB__ === 'function') {
+      window.__POE2_ARB_SUBTAB__('runs');
+    }
+    if (rem && typeof window.__poe2ArbRunReminder === 'function') {
+      window.__poe2ArbRunReminder(rem);
+    }
+  };
   window.__poe2DesktopExtensionStatus = (connected) => {
     state.extensionConnected = !!connected;
     state.mode = connected ? 'extension' : (state.verifyReady ? 'webview' : 'direct');

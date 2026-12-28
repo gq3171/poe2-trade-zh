@@ -353,22 +353,33 @@
     arbState.runs.reminders = next;
     if (next.length && nextKey !== prevKey) {
       const rem = next[0];
-      showArbToast((rem.balloonTitle || '套利紀錄提醒') + '：' + (rem.balloonBody || rem.summaryTw || rem.titleTw || ''));
+      const toastBits = [rem.balloonTitle || rem.titleTw || '套利紀錄提醒', rem.changedTw, rem.summaryTw || rem.balloonBody].filter(Boolean);
+      showArbToast(toastBits.join('\n'), rem);
     }
   }
 
-  function showArbToast(text) {
+  function showArbToast(text, rem) {
     let el = document.getElementById('overlay-toast');
     if (!el) {
       el = document.createElement('div');
       el.id = 'overlay-toast';
       document.body.appendChild(el);
     }
-    el.className = 'overlay-toast';
+    el.className = 'overlay-toast arb-corner-bubble';
     el.textContent = text;
     el.style.display = 'block';
+    el.onclick = () => {
+      el.style.display = 'none';
+      arbState.mode = 'arbitrage';
+      arbState.subtab = 'runs';
+      if (rem) applyRunReminders([rem].concat(arbState.runs.reminders || []));
+      renderArbitrage();
+    };
     clearTimeout(el._arbToastTimer);
-    el._arbToastTimer = setTimeout(() => { el.style.display = 'none'; }, 12000);
+    const urgent = rem && (rem.action === 'sell' || rem.action === 'stop' || rem.action === 'wait');
+    if (!urgent) {
+      el._arbToastTimer = setTimeout(() => { el.style.display = 'none'; }, 12000);
+    }
   }
 
   async function loadRuns(quiet) {

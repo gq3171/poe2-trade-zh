@@ -370,6 +370,7 @@ func TestArbitrageJSShowsDecisionNotComparison(t *testing.T) {
 		"dataNoteTw",
 		"hourLabelTw",
 		"snapshotHourTw",
+		"arb-corner-bubble",
 	} {
 		if !strings.Contains(src, need) {
 			t.Errorf("arbitrage.js missing %q", need)
@@ -396,6 +397,45 @@ func TestArbitrageJSShowsDecisionNotComparison(t *testing.T) {
 	}
 	if strings.Contains(src, "行情每 5 分鐘自動更新") {
 		t.Error("header copy must use the configured watch interval, not a hardcoded 5 minutes")
+	}
+}
+
+func TestDesktopCornerBubbleIsScreenWindowNotOverlayToast(t *testing.T) {
+	bubble, err := os.ReadFile(filepath.Join("..", "..", "cmd", "poe2-price-checker", "bubble_windows.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(bubble)
+	for _, need := range []string{
+		"PoE2ArbCornerBubbleClass",
+		"showArbCornerBubble",
+		"wsExTopmost",
+		"wsExNoActivate",
+		"swpNoActivate",
+		"BottomRightRect",
+		"__poe2DesktopOpenArbRuns",
+	} {
+		if !strings.Contains(src, need) {
+			t.Errorf("bubble_windows.go missing %q", need)
+		}
+	}
+	appWin, err := os.ReadFile(filepath.Join("..", "..", "cmd", "poe2-price-checker", "app_windows.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	win := string(appWin)
+	if !strings.Contains(win, "showArbCornerBubble") {
+		t.Error("flushArbitrageNotify must show the screen-corner bubble, not only a tray balloon")
+	}
+	if !strings.Contains(win, "raiseArbCornerBubble") {
+		t.Error("PoE2 foreground poll must keep the corner bubble above the game")
+	}
+	appJS, err := os.ReadFile(filepath.Join("..", "..", "web", "assets", "app.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(appJS), "window.__poe2DesktopOpenArbRuns =") {
+		t.Error("clicking the bubble must open the recorded-run tab")
 	}
 }
 

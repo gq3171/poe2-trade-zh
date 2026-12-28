@@ -22,6 +22,9 @@ func TestP0_DesktopVerifyCallbacksAligned(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read app_windows.go: %v", err)
 	}
+	if extra, err := os.ReadFile(filepath.Join("..", "..", "cmd", "poe2-price-checker", "bubble_windows.go")); err == nil {
+		appWinBytes = append(appWinBytes, extra...)
+	}
 	appJSBytes, err := os.ReadFile(filepath.Join("..", "..", "web", "assets", "app.js"))
 	if err != nil {
 		t.Fatalf("read app.js: %v", err)
