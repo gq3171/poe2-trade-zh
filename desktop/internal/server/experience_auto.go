@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"strings"
 	"sync"
@@ -10,6 +11,7 @@ import (
 	"poe2-price-checker/internal/ai"
 	"poe2-price-checker/internal/config"
 	"poe2-price-checker/internal/experience"
+	"poe2-price-checker/internal/trade"
 )
 
 const (
@@ -21,15 +23,17 @@ const (
 
 // autoExpState tracks background market-experience automation (guarded by autoMu).
 type autoExpState struct {
-	mu              sync.Mutex
-	league          string
-	lastAttempt     map[string]time.Time
-	inFlight        map[string]bool
-	distillInFlight map[string]bool
-	distillPending  map[string]bool
-	reachable       bool
-	watchOnce       sync.Once
-	stop            chan struct{}
+	mu               sync.Mutex
+	league           string
+	lastAttempt      map[string]time.Time
+	inFlight         map[string]bool
+	distillInFlight  map[string]bool
+	distillPending   map[string]bool
+	learnInFlight    map[string]bool
+	lastLearnAttempt map[string]time.Time
+	reachable        bool
+	watchOnce        sync.Once
+	stop             chan struct{}
 }
 
 func (s *Server) autoState() *autoExpState {
@@ -37,12 +41,14 @@ func (s *Server) autoState() *autoExpState {
 	defer s.mu.Unlock()
 	if s.autoExp == nil {
 		s.autoExp = &autoExpState{
-			league:          defaultLeague,
-			lastAttempt:     map[string]time.Time{},
-			inFlight:        map[string]bool{},
-			distillInFlight: map[string]bool{},
-			distillPending:  map[string]bool{},
-			stop:            make(chan struct{}),
+			league:           defaultLeague,
+			lastAttempt:      map[string]time.Time{},
+			inFlight:         map[string]bool{},
+			distillInFlight:  map[string]bool{},
+			distillPending:   map[string]bool{},
+			learnInFlight:    map[string]bool{},
+			lastLearnAttempt: map[string]time.Time{},
+			stop:             make(chan struct{}),
 		}
 	}
 	return s.autoExp
@@ -69,22 +75,17 @@ func (s *Server) currentLeague() string {
 	return st.league
 }
 
-// tradeReachable reports whether Trade2 can plausibly be queried right now:
-// the browser extension bridge is connected, the verify WebView bridge is ready,
-// or a Trade2 request already succeeded in this session.
+// tradeReachable reports whether background Trade2 may run. A connected
+// extension or verify WebView at startup is not enough: verification must
+// have succeeded (SessionOK) or a Trade2 call in this session already worked.
 func (s *Server) tradeReachable() bool {
-	st := s.autoState()
-	st.mu.Lock()
-	seen := st.reachable
-	st.mu.Unlock()
-	if seen {
+	if s.Client != nil && s.Client.SessionOK() {
 		return true
 	}
-	if s.Client == nil {
-		return false
-	}
-	m := s.Client.Mode()
-	return m == "extension" || m == "webview"
+	st := s.autoState()
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.reachable
 }
 
 func (s *Server) autoSyncing(league string) bool {
@@ -106,6 +107,7 @@ func (s *Server) noteTradeReachable(league string) {
 		s.rememberLeague(league)
 	}
 	s.maybeAutoRefreshExperience(s.currentLeague())
+	s.maybeIndependentLearn(s.currentLeague())
 }
 
 // leagueFromTradePath extracts the league segment from /api/trade2/search/poe2/<league>.
@@ -176,6 +178,7 @@ func (s *Server) maybeAutoRefreshExperience(league string) {
 		if s.Logf != nil && exp != nil {
 			s.Logf("auto experience refresh league=%s lastSuccess=%s lessons=%d", lg, exp.LastMarketRefresh.Format(time.RFC3339), len(exp.MarketLessons))
 		}
+		s.maybeLearnFromCache(lg)
 	}(league)
 }
 
@@ -188,12 +191,16 @@ func (s *Server) startExperienceAutoWatch() {
 			t := time.NewTicker(autoWatchInterval)
 			defer t.Stop()
 			s.maybeAutoRefreshExperience(s.currentLeague())
+			s.maybeIndependentLearn(s.currentLeague())
 			for {
 				select {
 				case <-st.stop:
 					return
 				case <-t.C:
-					s.maybeAutoRefreshExperience(s.currentLeague())
+					lg := s.currentLeague()
+					s.maybeAutoRefreshExperience(lg)
+					s.maybeLearnFromCache(lg)
+					s.maybeIndependentLearn(lg)
 				}
 			}
 		}()
@@ -254,6 +261,111 @@ func (s *Server) autoDistillFeedback(league string) {
 			return
 		}
 	}(lg)
+}
+
+// maybeIndependentLearn periodically samples similar market listings (exact
+// base and exact item level when known) in the background. It is not part of a user appraisal. It yields
+// while a foreground price check is busy, shares the Trade2 pacer, and stops
+// on HTTP 429. User-check ingest remains an extra cache source.
+func (s *Server) maybeIndependentLearn(league string) {
+	if s.Client == nil || s.Client.IsForegroundBusy() {
+		return
+	}
+	if !s.tradeReachable() {
+		return
+	}
+	league = strings.TrimSpace(league)
+	if league == "" {
+		league = s.currentLeague()
+	}
+	if !s.expStore().IndependentScanDue(league) {
+		return
+	}
+	st := s.autoState()
+	st.mu.Lock()
+	if st.learnInFlight[league] || time.Since(st.lastLearnAttempt[league]) < experience.LearnScanInterval {
+		st.mu.Unlock()
+		return
+	}
+	st.learnInFlight[league] = true
+	st.lastLearnAttempt[league] = time.Now()
+	st.mu.Unlock()
+
+	go func(lg string) {
+		defer func() {
+			st.mu.Lock()
+			delete(st.learnInFlight, lg)
+			st.mu.Unlock()
+		}()
+		if s.Client != nil && s.Client.IsForegroundBusy() {
+			st.mu.Lock()
+			delete(st.lastLearnAttempt, lg)
+			st.mu.Unlock()
+			return
+		}
+		ctx, cancel := context.WithTimeout(trade.WithBackground(context.Background()), 45*time.Second)
+		defer cancel()
+		res, err := experience.SampleMarketAndLearn(ctx, s.expStore(), s, lg, s.storedRates(lg))
+		if err != nil && s.Logf != nil {
+			if errors.Is(err, trade.ErrBackgroundYielded) || (res.Yielded) {
+				s.Logf("independent market learn yielded league=%s requests=%d", lg, res.Requests)
+			} else if errors.Is(err, ai.ErrTrade2RateLimited) || res.RateLimited {
+				s.Logf("independent market learn stopped on 429 league=%s requests=%d", lg, res.Requests)
+			} else {
+				s.Logf("independent market learn failed league=%s err=%v requests=%d", lg, err, res.Requests)
+			}
+		} else if s.Logf != nil {
+			s.Logf("independent market learn league=%s requests=%d/%d learned=%v base=%s ilvl=%d cat=%s",
+				lg, res.Requests, experience.Trade2LearnMaxRequests, res.Learned, res.Target.BaseType, res.Target.Ilvl, res.Target.Category)
+		}
+		if errors.Is(err, trade.ErrBackgroundYielded) {
+			st.mu.Lock()
+			delete(st.lastLearnAttempt, lg)
+			st.mu.Unlock()
+		}
+	}(league)
+}
+
+// maybeLearnFromCache compares already-cached listings in the background.
+// It does not issue Trade2 requests and does not run while a foreground price
+// check is using the shared pacer.
+func (s *Server) maybeLearnFromCache(league string) {
+	if s.Client != nil && s.Client.IsForegroundBusy() {
+		return
+	}
+	league = strings.TrimSpace(league)
+	if league == "" {
+		league = s.currentLeague()
+	}
+	if _, _, err := s.expStore().LearnStalePools(league, s.storedRates(league)); err != nil && s.Logf != nil {
+		s.Logf("listing-compare learn failed league=%s err=%v", league, err)
+	}
+}
+
+func (s *Server) injectLearnedMarket(req *ai.EvaluateRequest) {
+	if req == nil {
+		return
+	}
+	if strings.TrimSpace(req.ExperienceContext) == "" {
+		req.ExperienceContext = s.expStore().BuildPromptContext(req.League, req.Item)
+	}
+	if len(req.LearnedMarket) == 0 {
+		req.LearnedMarket = s.expStore().LearnedHints(req.League, req.Item)
+	}
+}
+
+func (s *Server) ingestAndLearnAsync(req ai.EvaluateRequest, adv *ai.Advice) {
+	go func() {
+		listings := append([]ai.ListingPayload(nil), req.Listings...)
+		if adv != nil {
+			for _, st := range adv.Steps {
+				listings = append(listings, st.Listings...)
+			}
+		}
+		if _, _, err := s.expStore().IngestAndLearn(req.League, req.Item.TradeCategory, req.Item.ItemClass, req.Item.BaseType, req.Item.Rarity, req.Item.Name, listings, s.storedRates(req.League)); err != nil && s.Logf != nil {
+			s.Logf("ingest listing-compare cache failed: %v", err)
+		}
+	}()
 }
 
 // recordAgentObservation lets the experience store learn from a normal AI price check

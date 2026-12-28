@@ -44,46 +44,57 @@ type TestResult struct {
 	Error     string `json:"error,omitempty"`
 }
 
+// LearnedMarketHint is a stored listing-comparison regularity: which valuation
+// parameters (and affix patterns) make similar listings expensive or cheap.
+type LearnedMarketHint struct {
+	Text          string      `json:"text,omitempty"`
+	Category      string      `json:"category,omitempty"`
+	TradeCategory string      `json:"tradeCategory,omitempty"`
+	Patterns      []string    `json:"patterns,omitempty"`
+	Params        []ParamDiff `json:"params,omitempty"`
+}
+
 // EvaluateRequest is the payload sent by the frontend to /api/ai/evaluate.
 type EvaluateRequest struct {
-	Item              ItemPayload      `json:"item"`
-	League            string           `json:"league"`
-	Stats             StatsPayload     `json:"stats"`
-	Listings          []ListingPayload `json:"listings"`
-	ExperienceContext string           `json:"experienceContext,omitempty"`
-	RelaxedNote       string           `json:"relaxedNote,omitempty"`
-	VendorTrashHint   bool             `json:"vendorTrashHint,omitempty"`
+	Item              ItemPayload         `json:"item"`
+	League            string              `json:"league"`
+	Stats             StatsPayload        `json:"stats"`
+	Listings          []ListingPayload    `json:"listings"`
+	ExperienceContext string              `json:"experienceContext,omitempty"`
+	LearnedMarket     []LearnedMarketHint `json:"learnedMarket,omitempty"`
+	RelaxedNote       string              `json:"relaxedNote,omitempty"`
+	VendorTrashHint   bool                `json:"vendorTrashHint,omitempty"`
 }
 
 type ItemMetrics struct {
-	Pdps     *float64 `json:"pdps,omitempty"`
-	Edps     *float64 `json:"edps,omitempty"`
-	TotalDps *float64 `json:"totalDps,omitempty"`
-	APS      *float64 `json:"aps,omitempty"`
-	Crit     *float64 `json:"crit,omitempty"`
-	Armour   *float64 `json:"armour,omitempty"`
-	Evasion  *float64 `json:"evasion,omitempty"`
-	ES       *float64 `json:"es,omitempty"`
-	ChaosDps *float64 `json:"chaosDps,omitempty"`
-	Block      *float64 `json:"block,omitempty"`
-	Spirit     *float64 `json:"spirit,omitempty"`
-	PdpsAt20   *float64 `json:"pdpsAt20,omitempty"`
-	DpsAt20    *float64 `json:"dpsAt20,omitempty"`
-	ArmourAt20 *float64 `json:"armourAt20,omitempty"`
-	EvasionAt20 *float64 `json:"evasionAt20,omitempty"`
-	ESAt20      *float64 `json:"esAt20,omitempty"`
-	PdpsAt0     *float64 `json:"pdpsAt0,omitempty"`
-	ArmourAt0   *float64 `json:"armourAt0,omitempty"`
-	EvasionAt0  *float64 `json:"evasionAt0,omitempty"`
-	ESAt0       *float64 `json:"esAt0,omitempty"`
-	OverQuality bool     `json:"overQuality,omitempty"`
-	PdpsBare    *float64 `json:"pdpsBare,omitempty"`
-	EdpsBare    *float64 `json:"edpsBare,omitempty"`
-	DpsBare     *float64 `json:"dpsBare,omitempty"`
+	Pdps         *float64 `json:"pdps,omitempty"`
+	Edps         *float64 `json:"edps,omitempty"`
+	TotalDps     *float64 `json:"totalDps,omitempty"`
+	APS          *float64 `json:"aps,omitempty"`
+	Crit         *float64 `json:"crit,omitempty"`
+	Armour       *float64 `json:"armour,omitempty"`
+	Evasion      *float64 `json:"evasion,omitempty"`
+	ES           *float64 `json:"es,omitempty"`
+	ChaosDps     *float64 `json:"chaosDps,omitempty"`
+	Block        *float64 `json:"block,omitempty"`
+	Spirit       *float64 `json:"spirit,omitempty"`
+	PdpsAt20     *float64 `json:"pdpsAt20,omitempty"`
+	DpsAt20      *float64 `json:"dpsAt20,omitempty"`
+	ArmourAt20   *float64 `json:"armourAt20,omitempty"`
+	EvasionAt20  *float64 `json:"evasionAt20,omitempty"`
+	ESAt20       *float64 `json:"esAt20,omitempty"`
+	PdpsAt0      *float64 `json:"pdpsAt0,omitempty"`
+	ArmourAt0    *float64 `json:"armourAt0,omitempty"`
+	EvasionAt0   *float64 `json:"evasionAt0,omitempty"`
+	ESAt0        *float64 `json:"esAt0,omitempty"`
+	OverQuality  bool     `json:"overQuality,omitempty"`
+	PdpsBare     *float64 `json:"pdpsBare,omitempty"`
+	EdpsBare     *float64 `json:"edpsBare,omitempty"`
+	DpsBare      *float64 `json:"dpsBare,omitempty"`
 	ChaosDpsBare *float64 `json:"chaosDpsBare,omitempty"`
-	ArmourBare  *float64 `json:"armourBare,omitempty"`
-	EvasionBare *float64 `json:"evasionBare,omitempty"`
-	ESBare      *float64 `json:"esBare,omitempty"`
+	ArmourBare   *float64 `json:"armourBare,omitempty"`
+	EvasionBare  *float64 `json:"evasionBare,omitempty"`
+	ESBare       *float64 `json:"esBare,omitempty"`
 }
 
 type PseudoSummary struct {
@@ -97,59 +108,59 @@ type PseudoSummary struct {
 }
 
 type ItemPayload struct {
-	RawText       string            `json:"rawText"`
-	Name          string            `json:"name"`
-	EnName        string            `json:"enName,omitempty"`
-	BaseType      string            `json:"baseType"`
-	EnBaseType    string            `json:"enBaseType,omitempty"`
-	Rarity        string            `json:"rarity"`
-	ItemClass     string            `json:"itemClass,omitempty"`
-	TradeCategory string            `json:"tradeCategory,omitempty"`
-	Ilvl          *int              `json:"ilvl,omitempty"`
-	ReqLevel      *int              `json:"reqLevel,omitempty"`
-	Quality       *int              `json:"quality,omitempty"`
-	Corrupted     bool              `json:"corrupted"`
-	Properties    []PropertyPayload `json:"properties,omitempty"`
-	Metrics       ItemMetrics       `json:"metrics,omitempty"`
-	Mods          []ModPayload      `json:"mods,omitempty"`
-	UnmappedMods  []string          `json:"unmappedMods,omitempty"`
-	PrefixCount   int               `json:"prefixCount,omitempty"`
-	SuffixCount   int               `json:"suffixCount,omitempty"`
-	OpenPrefixes  *int              `json:"openPrefixes,omitempty"`
-	OpenSuffixes  *int              `json:"openSuffixes,omitempty"`
-	HasAffixInfo       bool           `json:"hasAffixInfo,omitempty"`
-	Sockets            int            `json:"sockets,omitempty"`
-	QualityType        string         `json:"qualityType,omitempty"`
-	Fractured          bool           `json:"fractured,omitempty"`
-	Sanctified         bool           `json:"sanctified,omitempty"`
-	TwiceCorrupted     bool           `json:"twiceCorrupted,omitempty"`
-	Desecrated         bool           `json:"desecrated,omitempty"`
-	Mirrored           bool           `json:"mirrored,omitempty"`
-	Unidentified       bool           `json:"unidentified,omitempty"`
-	Mutated            bool           `json:"mutated,omitempty"`
-	GrantedSkill       string         `json:"grantedSkill,omitempty"`
-	GrantedSkillLevel  *int           `json:"grantedSkillLevel,omitempty"`
-	GrantedSkillStatID string         `json:"grantedSkillStatId,omitempty"`
-	RuneMods           []string       `json:"runeMods,omitempty"`
-	SocketedCount      int            `json:"socketedCount,omitempty"`
-	GemLevel           *int           `json:"gemLevel,omitempty"`
-	GemSockets         int            `json:"gemSockets,omitempty"`
-	WaystoneTier       *int           `json:"waystoneTier,omitempty"`
-	MapPackSize        *int           `json:"mapPackSize,omitempty"`
-	MapIIR             *int           `json:"mapIIR,omitempty"`
-	MapRareMonsters    *int           `json:"mapRareMonsters,omitempty"`
-	MapRevives         *int           `json:"mapRevives,omitempty"`
-	MapBonus           *int           `json:"mapBonus,omitempty"`
-	TabletUses         *int           `json:"tabletUses,omitempty"`
-	CharmSlots         *int           `json:"charmSlots,omitempty"`
-	Pseudo              *PseudoSummary `json:"pseudo,omitempty"`
-	FracturableModCount int            `json:"fracturableModCount,omitempty"`
-	CanFracture         bool           `json:"canFracture,omitempty"`
-	UniqueRollPct       *int           `json:"uniqueRollPct,omitempty"`
-	WaystoneDeliriumPct *int           `json:"waystoneDeliriumPct,omitempty"`
-	WaystoneBrickMods   []string       `json:"waystoneBrickMods,omitempty"`
-	AnointNotable       string         `json:"anointNotable,omitempty"`
-	AnointSummary       string         `json:"anointSummary,omitempty"`
+	RawText             string            `json:"rawText"`
+	Name                string            `json:"name"`
+	EnName              string            `json:"enName,omitempty"`
+	BaseType            string            `json:"baseType"`
+	EnBaseType          string            `json:"enBaseType,omitempty"`
+	Rarity              string            `json:"rarity"`
+	ItemClass           string            `json:"itemClass,omitempty"`
+	TradeCategory       string            `json:"tradeCategory,omitempty"`
+	Ilvl                *int              `json:"ilvl,omitempty"`
+	ReqLevel            *int              `json:"reqLevel,omitempty"`
+	Quality             *int              `json:"quality,omitempty"`
+	Corrupted           bool              `json:"corrupted"`
+	Properties          []PropertyPayload `json:"properties,omitempty"`
+	Metrics             ItemMetrics       `json:"metrics,omitempty"`
+	Mods                []ModPayload      `json:"mods,omitempty"`
+	UnmappedMods        []string          `json:"unmappedMods,omitempty"`
+	PrefixCount         int               `json:"prefixCount,omitempty"`
+	SuffixCount         int               `json:"suffixCount,omitempty"`
+	OpenPrefixes        *int              `json:"openPrefixes,omitempty"`
+	OpenSuffixes        *int              `json:"openSuffixes,omitempty"`
+	HasAffixInfo        bool              `json:"hasAffixInfo,omitempty"`
+	Sockets             int               `json:"sockets,omitempty"`
+	QualityType         string            `json:"qualityType,omitempty"`
+	Fractured           bool              `json:"fractured,omitempty"`
+	Sanctified          bool              `json:"sanctified,omitempty"`
+	TwiceCorrupted      bool              `json:"twiceCorrupted,omitempty"`
+	Desecrated          bool              `json:"desecrated,omitempty"`
+	Mirrored            bool              `json:"mirrored,omitempty"`
+	Unidentified        bool              `json:"unidentified,omitempty"`
+	Mutated             bool              `json:"mutated,omitempty"`
+	GrantedSkill        string            `json:"grantedSkill,omitempty"`
+	GrantedSkillLevel   *int              `json:"grantedSkillLevel,omitempty"`
+	GrantedSkillStatID  string            `json:"grantedSkillStatId,omitempty"`
+	RuneMods            []string          `json:"runeMods,omitempty"`
+	SocketedCount       int               `json:"socketedCount,omitempty"`
+	GemLevel            *int              `json:"gemLevel,omitempty"`
+	GemSockets          int               `json:"gemSockets,omitempty"`
+	WaystoneTier        *int              `json:"waystoneTier,omitempty"`
+	MapPackSize         *int              `json:"mapPackSize,omitempty"`
+	MapIIR              *int              `json:"mapIIR,omitempty"`
+	MapRareMonsters     *int              `json:"mapRareMonsters,omitempty"`
+	MapRevives          *int              `json:"mapRevives,omitempty"`
+	MapBonus            *int              `json:"mapBonus,omitempty"`
+	TabletUses          *int              `json:"tabletUses,omitempty"`
+	CharmSlots          *int              `json:"charmSlots,omitempty"`
+	Pseudo              *PseudoSummary    `json:"pseudo,omitempty"`
+	FracturableModCount int               `json:"fracturableModCount,omitempty"`
+	CanFracture         bool              `json:"canFracture,omitempty"`
+	UniqueRollPct       *int              `json:"uniqueRollPct,omitempty"`
+	WaystoneDeliriumPct *int              `json:"waystoneDeliriumPct,omitempty"`
+	WaystoneBrickMods   []string          `json:"waystoneBrickMods,omitempty"`
+	AnointNotable       string            `json:"anointNotable,omitempty"`
+	AnointSummary       string            `json:"anointSummary,omitempty"`
 }
 
 type PropertyPayload struct {
@@ -158,18 +169,18 @@ type PropertyPayload struct {
 }
 
 type ModPayload struct {
-	Index   int      `json:"index"`
-	StatID  string   `json:"statId,omitempty"`
-	Text    string   `json:"text"`
-	Group   string   `json:"group,omitempty"`
-	Checked bool     `json:"checked"`
-	Exact   bool     `json:"exact,omitempty"`
-	Value   *float64 `json:"value,omitempty"`
-	Min       string   `json:"min,omitempty"`
-	Max       string   `json:"max,omitempty"`
-	AffixType string   `json:"affixType,omitempty"`
-	Tier      int      `json:"tier,omitempty"`
-	RollRange string   `json:"rollRange,omitempty"`
+	Index          int      `json:"index"`
+	StatID         string   `json:"statId,omitempty"`
+	Text           string   `json:"text"`
+	Group          string   `json:"group,omitempty"`
+	Checked        bool     `json:"checked"`
+	Exact          bool     `json:"exact,omitempty"`
+	Value          *float64 `json:"value,omitempty"`
+	Min            string   `json:"min,omitempty"`
+	Max            string   `json:"max,omitempty"`
+	AffixType      string   `json:"affixType,omitempty"`
+	Tier           int      `json:"tier,omitempty"`
+	RollRange      string   `json:"rollRange,omitempty"`
 	Tags           []string `json:"tags,omitempty"`
 	RollPerfection *int     `json:"rollPerfection,omitempty"`
 	OverMaxRoll    bool     `json:"overMaxRoll,omitempty"`
@@ -200,40 +211,42 @@ type CurrencyGroupStats struct {
 }
 
 type ListingPayload struct {
-	Price    string   `json:"price"`
-	Amount   float64  `json:"amount"`
-	Currency string   `json:"currency"`
-	Age      string   `json:"age"`
-	Indexed  string   `json:"indexed,omitempty"`
-	Account  string   `json:"account,omitempty"`
-	Online   bool     `json:"online"`
-	Instant  bool     `json:"instant"`
-	Mods       []string `json:"mods,omitempty"`
-	Summary    string   `json:"summary,omitempty"`
-	IsBait     bool     `json:"isBait,omitempty"`
-	BaitReason string   `json:"baitReason,omitempty"`
+	Price      string         `json:"price"`
+	Amount     float64        `json:"amount"`
+	Currency   string         `json:"currency"`
+	Age        string         `json:"age"`
+	Indexed    string         `json:"indexed,omitempty"`
+	Account    string         `json:"account,omitempty"`
+	Online     bool           `json:"online"`
+	Instant    bool           `json:"instant"`
+	Mods       []string       `json:"mods,omitempty"`
+	RuneMods   []string       `json:"runeMods,omitempty"`
+	Summary    string         `json:"summary,omitempty"`
+	IsBait     bool           `json:"isBait,omitempty"`
+	BaitReason string         `json:"baitReason,omitempty"`
+	Params     *ListingParams `json:"params,omitempty"`
 }
 
 // Advice is the structured Traditional Chinese pricing recommendation returned to the UI.
 type Advice struct {
-	QuickSell         string        `json:"quickSell"`
-	Recommended       string        `json:"recommended"`
-	HighBall          string        `json:"highBall"`
-	Confidence        string        `json:"confidence"`
-	PriceFixerWarning string        `json:"priceFixerWarning"`
-	Summary           string        `json:"summary"`
-	Model             string        `json:"model,omitempty"`
-	LatencyMs         int64         `json:"latencyMs,omitempty"`
-	NoComps           bool          `json:"noComps"`
-	Steps             []SearchStep  `json:"steps,omitempty"`
-	CurrencyRate      string        `json:"currencyRate,omitempty"`
-	SelectedMods      []SelectedMod `json:"selectedMods,omitempty"`
-	KeyMods           []SelectedMod `json:"-"`
-	VendorTrash       bool          `json:"vendorTrash,omitempty"`
-	BuyerDriver       string        `json:"buyerDriver,omitempty"`
-	QuickSellPrice    string        `json:"quickSellPrice,omitempty"`
-	PatientPrice      string        `json:"patientPrice,omitempty"`
-	Liquidity         string        `json:"liquidity,omitempty"`
+	QuickSell          string         `json:"quickSell"`
+	Recommended        string         `json:"recommended"`
+	HighBall           string         `json:"highBall"`
+	Confidence         string         `json:"confidence"`
+	PriceFixerWarning  string         `json:"priceFixerWarning"`
+	Summary            string         `json:"summary"`
+	Model              string         `json:"model,omitempty"`
+	LatencyMs          int64          `json:"latencyMs,omitempty"`
+	NoComps            bool           `json:"noComps"`
+	Steps              []SearchStep   `json:"steps,omitempty"`
+	CurrencyRate       string         `json:"currencyRate,omitempty"`
+	SelectedMods       []SelectedMod  `json:"selectedMods,omitempty"`
+	KeyMods            []SelectedMod  `json:"-"`
+	VendorTrash        bool           `json:"vendorTrash,omitempty"`
+	BuyerDriver        string         `json:"buyerDriver,omitempty"`
+	QuickSellPrice     string         `json:"quickSellPrice,omitempty"`
+	PatientPrice       string         `json:"patientPrice,omitempty"`
+	Liquidity          string         `json:"liquidity,omitempty"`
 	SellStrategy       string         `json:"sellStrategy,omitempty"`
 	MetaSpike          *MetaSpikeInfo `json:"metaSpike,omitempty"`
 	FilteredBaitCount  int            `json:"filteredBaitCount,omitempty"`

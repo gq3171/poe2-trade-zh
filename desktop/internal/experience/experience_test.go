@@ -89,7 +89,7 @@ func TestCurrencyTrendAndFeedbackRetrieval(t *testing.T) {
 		t.Fatalf("unexpected currency trend: %q", trend)
 	}
 
-	ctxText := st.BuildPromptContext(league, "靴子", "精細脛甲")
+	ctxText := st.BuildPromptContext(league, ai.ItemPayload{ItemClass: "靴子", BaseType: "精細脛甲"})
 	if !strings.Contains(ctxText, "一律以即時掛單為準") {
 		t.Fatalf("missing live-verification disclaimer: %q", ctxText)
 	}

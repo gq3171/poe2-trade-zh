@@ -13,7 +13,9 @@ import (
 	"sync"
 	"time"
 
+	"poe2-price-checker/internal/ai"
 	"poe2-price-checker/internal/config"
+	"poe2-price-checker/internal/gamedict"
 )
 
 const (
@@ -21,24 +23,53 @@ const (
 	SourceUserFeedback   = "user_feedback"
 	SourceManual         = "manual"
 	SourceAgentObserve   = "agent_observation"
+	SourceMarketCompare  = "market_compare"
 
-	DefaultRefreshMaxAge = 48 * time.Hour
-	MaxFeedbackEntries   = 200
-	MaxCurrencyPoints    = 30
-	AutoDistillThreshold = 2
-	MaxAgentObservations = 12
-	MaxPromptLessons     = 10
-	MaxPromptCases       = 3
-	MaxPromptRunes       = 1600
+	DefaultRefreshMaxAge    = 48 * time.Hour
+	MaxFeedbackEntries      = 200
+	MaxCurrencyPoints       = 30
+	AutoDistillThreshold    = 2
+	MaxAgentObservations    = 12
+	MaxMarketCompareLessons = 16
+	MaxPromptLessons        = 10
+	MaxPromptCases          = 3
+	MaxPromptRunes          = 1600
 )
 
 // Lesson is one distilled market or user-feedback experience bullet.
 type Lesson struct {
-	ID        string    `json:"id"`
-	Text      string    `json:"text"`
-	Category  string    `json:"category,omitempty"`
-	UpdatedAt time.Time `json:"updatedAt"`
-	Source    string    `json:"source"` // "market_snapshot" | "user_feedback" | "manual"
+	ID            string         `json:"id"`
+	Text          string         `json:"text"`
+	Category      string         `json:"category,omitempty"`
+	UpdatedAt     time.Time      `json:"updatedAt"`
+	Source        string         `json:"source"` // "market_snapshot" | "user_feedback" | "manual" | "market_compare" | "agent_observation"
+	ItemClass     string         `json:"itemClass,omitempty"`
+	BaseType      string         `json:"baseType,omitempty"`
+	Ilvl          int            `json:"ilvl,omitempty"`
+	Rarity        string         `json:"rarity,omitempty"`
+	PoolKey       string         `json:"poolKey,omitempty"`
+	TradeCategory string         `json:"tradeCategory,omitempty"`
+	Patterns      []string       `json:"patterns,omitempty"`
+	Params        []ai.ParamDiff `json:"params,omitempty"`
+}
+
+// CachedListing is a Trade2 listing kept for high/low comparison. Independent
+// market samples and user price-check ingest both write here.
+type CachedListing struct {
+	At            time.Time         `json:"at"`
+	Key           string            `json:"key"`
+	TradeCategory string            `json:"tradeCategory,omitempty"`
+	ItemClass     string            `json:"itemClass,omitempty"`
+	BaseType      string            `json:"baseType,omitempty"`
+	Amount        float64           `json:"amount"`
+	Currency      string            `json:"currency"`
+	Price         string            `json:"price,omitempty"`
+	Account       string            `json:"account,omitempty"`
+	Mods          []string          `json:"mods,omitempty"`
+	RuneMods      []string          `json:"runeMods,omitempty"`
+	Summary       string            `json:"summary,omitempty"`
+	IsBait        bool              `json:"isBait,omitempty"`
+	Params        *ai.ListingParams `json:"params,omitempty"`
 }
 
 // CurrencyPoint records a timestamped multi-currency exchange rate snapshot.
@@ -69,13 +100,19 @@ type FeedbackEntry struct {
 
 // LeagueExperience is the persisted per-league experience & feedback store.
 type LeagueExperience struct {
-	League               string          `json:"league"`
-	LastMarketRefresh    time.Time       `json:"lastMarketRefresh,omitempty"`
-	MarketLessons        []Lesson        `json:"marketLessons"`
-	CurrencySnapshot     []CurrencyPoint `json:"currencySnapshot,omitempty"`
-	FeedbackLog          []FeedbackEntry `json:"feedbackLog,omitempty"`
-	LastDistilledAt      time.Time       `json:"lastDistilledAt,omitempty"`
-	PendingFeedbackCount int             `json:"pendingFeedbackCount"`
+	League               string               `json:"league"`
+	LastMarketRefresh    time.Time            `json:"lastMarketRefresh,omitempty"`
+	MarketLessons        []Lesson             `json:"marketLessons"`
+	CurrencySnapshot     []CurrencyPoint      `json:"currencySnapshot,omitempty"`
+	FeedbackLog          []FeedbackEntry      `json:"feedbackLog,omitempty"`
+	LastDistilledAt      time.Time            `json:"lastDistilledAt,omitempty"`
+	PendingFeedbackCount int                  `json:"pendingFeedbackCount"`
+	ListingPool          []CachedListing      `json:"listingPool,omitempty"`
+	LastListingLearn     time.Time            `json:"lastListingLearn,omitempty"`
+	ListingLearnAt       map[string]time.Time `json:"listingLearnAt,omitempty"`
+	LastIndependentScan  time.Time            `json:"lastIndependentScan,omitempty"`
+	LearnCursor          int                  `json:"learnCursor,omitempty"`
+	LearnQueue           []string             `json:"learnQueue,omitempty"`
 }
 
 // Store persists LeagueExperience JSON files atomically under a directory.
@@ -166,7 +203,40 @@ func (s *Store) loadLocked(league string) (*LeagueExperience, error) {
 		exp.MarketLessons = pruned
 		_ = s.saveLocked(&exp)
 	}
+	if sanitizeLegacyListingPool(&exp) {
+		_ = s.saveLocked(&exp)
+	}
 	return &exp, nil
+}
+
+func sanitizeLegacyListingPool(exp *LeagueExperience) bool {
+	if exp == nil || len(exp.ListingPool) == 0 {
+		return false
+	}
+	dirty := false
+	for i, c := range exp.ListingPool {
+		if c.Params == nil || !c.Params.ParsedMods {
+			dirty = true
+		}
+		mods := make([]string, 0, len(c.Mods))
+		for _, m := range c.Mods {
+			if s := gamedict.ListingModTW(m); s != "" {
+				mods = append(mods, s)
+			} else if gamedict.HasCJK(strings.TrimSpace(m)) {
+				mods = append(mods, strings.TrimSpace(m))
+			} else if strings.TrimSpace(m) != "" {
+				dirty = true
+			}
+		}
+		if len(mods) != len(c.Mods) {
+			dirty = true
+		}
+		p := ai.EffectiveListingParams(ai.ListingPayload{Mods: mods, RuneMods: c.RuneMods, Params: c.Params})
+		c.Mods = mods
+		c.Params = &p
+		exp.ListingPool[i] = c
+	}
+	return dirty
 }
 
 func (s *Store) saveLocked(exp *LeagueExperience) error {
@@ -495,7 +565,7 @@ func FindSimilarFeedback(exp *LeagueExperience, itemClass, baseType string, limi
 }
 
 // BuildPromptContext formats a compact, token-budgeted experience block for SelectMods / EvaluateAgent.
-func (s *Store) BuildPromptContext(league, itemClass, baseType string) string {
+func (s *Store) BuildPromptContext(league string, item ai.ItemPayload) string {
 	if s == nil {
 		return ""
 	}
@@ -503,18 +573,20 @@ func (s *Store) BuildPromptContext(league, itemClass, baseType string) string {
 	if err != nil || exp == nil {
 		return ""
 	}
-	return FormatPromptContext(exp, itemClass, baseType)
+	return FormatPromptContext(exp, item)
 }
 
 // FormatPromptContext builds the prompt block from an in-memory LeagueExperience.
-func FormatPromptContext(exp *LeagueExperience, itemClass, baseType string) string {
+func FormatPromptContext(exp *LeagueExperience, item ai.ItemPayload) string {
 	if exp == nil {
 		return ""
 	}
+	itemClass := item.ItemClass
+	baseType := item.BaseType
 	trend := CurrencyTrendText(exp)
 	similar := FindSimilarFeedback(exp, itemClass, baseType, MaxPromptCases)
 
-	var manual, fbLessons, market []Lesson
+	var manual, fbLessons, compareMatch, compareOther, market []Lesson
 	for _, l := range exp.MarketLessons {
 		if strings.TrimSpace(l.Text) == "" {
 			continue
@@ -524,6 +596,12 @@ func FormatPromptContext(exp *LeagueExperience, itemClass, baseType string) stri
 			manual = append(manual, l)
 		case SourceUserFeedback:
 			fbLessons = append(fbLessons, l)
+		case SourceMarketCompare:
+			if lessonMatchesItem(l, item) {
+				compareMatch = append(compareMatch, l)
+			} else {
+				compareOther = append(compareOther, l)
+			}
 		default:
 			market = append(market, l)
 		}
@@ -539,14 +617,16 @@ func FormatPromptContext(exp *LeagueExperience, itemClass, baseType string) stri
 	}
 	appendCapped(manual)
 	appendCapped(fbLessons)
+	appendCapped(compareMatch)
 	appendCapped(market)
+	_ = compareOther
 
 	if trend == "" && len(selected) == 0 && len(similar) == 0 {
 		return ""
 	}
 
 	var b strings.Builder
-	b.WriteString("【賽季市場經驗與本地實戰紀錄（僅作背景提示；若與本輪即時 Trade2 掛單結果衝突，一律以即時掛單為準）】\n")
+	b.WriteString("【賽季市場經驗與本地實戰紀錄（僅作背景提示；若與本輪即時 Trade2 掛單結果衝突，一律以即時掛單為準。「市集對照」是先前從真實高低價掛單歸納的可重用屬性規律，只適用於同基底同物品等級；請用那些屬性原因判斷這件的價格，禁止據此捏造未出現的價格或詞綴）】\n")
 	if trend != "" {
 		b.WriteString("- " + trend + "\n")
 	}
@@ -557,6 +637,8 @@ func FormatPromptContext(exp *LeagueExperience, itemClass, baseType string) stri
 			tag = "自訂"
 		case SourceUserFeedback:
 			tag = "實戰"
+		case SourceMarketCompare:
+			tag = "市集對照"
 		}
 		line := fmt.Sprintf("- [%s] %s\n", tag, l.Text)
 		if len([]rune(b.String()))+len([]rune(line)) > MaxPromptRunes-260 {
@@ -594,4 +676,104 @@ func FormatPromptContext(exp *LeagueExperience, itemClass, baseType string) stri
 		}
 	}
 	return strings.TrimRight(b.String(), "\n")
+}
+
+func itemPoolKeys(item ai.ItemPayload) []string {
+	ilvl := itemGroupingIlvl(item)
+	seen := map[string]bool{}
+	var out []string
+	add := func(base, name string) {
+		k := poolKey(base, item.Rarity, name, ilvl)
+		if k == "" || seen[k] {
+			return
+		}
+		seen[k] = true
+		out = append(out, k)
+	}
+	for _, base := range []string{item.BaseType, item.EnBaseType} {
+		for _, name := range []string{item.Name, item.EnName} {
+			add(base, name)
+		}
+	}
+	return out
+}
+
+func lessonMatchesItem(l Lesson, item ai.ItemPayload) bool {
+	got := lessonPoolKey(l)
+	if got == "" {
+		return false
+	}
+	for _, want := range itemPoolKeys(item) {
+		if got == want {
+			return true
+		}
+	}
+	ilvl := itemGroupingIlvl(item)
+	if l.Ilvl <= 0 || ilvl <= 0 || l.Ilvl != ilvl {
+		return false
+	}
+	lb := strings.TrimSpace(l.BaseType)
+	if lb == "" {
+		return false
+	}
+	if normalizedRarity(l.Rarity) != normalizedRarity(item.Rarity) {
+		return false
+	}
+	id := gamedict.IdentityBase(lb)
+	return strings.EqualFold(lb, strings.TrimSpace(item.BaseType)) ||
+		strings.EqualFold(lb, strings.TrimSpace(item.EnBaseType)) ||
+		(id != "" && (strings.EqualFold(id, gamedict.IdentityBase(item.BaseType)) ||
+			strings.EqualFold(id, gamedict.IdentityBase(item.EnBaseType))))
+}
+
+// LearnedHints returns stored market-compare lessons for this exact base and
+// exact item level. Other bases or other item levels are not reused.
+func (s *Store) LearnedHints(league string, item ai.ItemPayload) []ai.LearnedMarketHint {
+	if s == nil {
+		return nil
+	}
+	exp, err := s.Load(league)
+	if err != nil || exp == nil {
+		return nil
+	}
+	return learnedHintsFromExp(exp, item)
+}
+
+func learnedHintsFromExp(exp *LeagueExperience, item ai.ItemPayload) []ai.LearnedMarketHint {
+	if exp == nil {
+		return nil
+	}
+	out := make([]ai.LearnedMarketHint, 0, 8)
+	for _, l := range exp.MarketLessons {
+		if l.Source != SourceMarketCompare || strings.TrimSpace(l.Text) == "" {
+			continue
+		}
+		if !lessonMatchesItem(l, item) {
+			continue
+		}
+		params := make([]ai.ParamDiff, 0, len(l.Params))
+		for _, d := range l.Params {
+			if ai.IsGroupingParam(d.Key) {
+				continue
+			}
+			params = append(params, d)
+		}
+		out = append(out, ai.LearnedMarketHint{
+			Text:          l.Text,
+			Category:      firstNonEmpty(l.Category, l.ItemClass),
+			TradeCategory: l.TradeCategory,
+			Patterns:      append([]string(nil), l.Patterns...),
+			Params:        params,
+		})
+	}
+	return out
+}
+
+func firstNonEmpty(vs ...string) string {
+	for _, v := range vs {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
 }

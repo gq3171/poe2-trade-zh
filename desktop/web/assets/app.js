@@ -64,7 +64,7 @@
     settingsOpen: false,
     arbWatchMinutes: 10,
     reqSeq: 0,
-    appVersion: '3.1.15',
+    appVersion: '3.1.16',
     fbVerdict: '',
     fbActualPrice: '',
     fbSaving: false,
@@ -1400,6 +1400,77 @@
     return true;
   }
 
+  function listingPropNumber(prop) {
+    const raw = prop && prop.values && prop.values[0] && prop.values[0][0];
+    const n = parseFloat(String(raw || '').replace(/[+%,]/g, ''));
+    return Number.isFinite(n) ? n : 0;
+  }
+
+  function listingItemParams(it) {
+    const ext = it.extended || {};
+    const socks = Array.isArray(it.sockets) ? it.sockets.length : 0;
+    const implicitN = Array.isArray(it.implicitMods) ? it.implicitMods.length : 0;
+    const explicitN = Array.isArray(it.explicitMods) ? it.explicitMods.length : 0;
+    const params = {
+      baseType: it.baseType || it.typeLine || '',
+      rarity: it.rarity || '',
+      ilvl: Number(it.ilvl || 0) || 0,
+      sockets: socks,
+      extraVaalSockets: socks >= 2 ? socks : 0,
+      corrupted: !!it.corrupted,
+      fractured: !!it.fractured,
+      sanctified: !!it.sanctified,
+      desecrated: Array.isArray(it.desecratedMods) && it.desecratedMods.length > 0,
+      mirrored: !!(it.duplicated || it.mirrored),
+      twiceCorrupted: !!it.twiceCorrupted,
+      unidentified: !!it.unidentified,
+      mutated: !!it.mutated,
+      implicitCount: implicitN,
+      explicitCount: explicitN,
+      dps: Number(ext.dps || 0) || 0,
+      pdps: Number(ext.pdps || 0) || 0,
+      edps: Number(ext.edps || 0) || 0,
+      armour: Number(ext.ar || 0) || 0,
+      evasion: Number(ext.ev || 0) || 0,
+      es: Number(ext.es || 0) || 0,
+      runeCount: Array.isArray(it.runeMods) ? it.runeMods.length : 0,
+      socketedCount: Array.isArray(it.runeMods) ? it.runeMods.length : 0,
+    };
+    for (const prop of it.properties || []) {
+      const name = String(prop.name || '');
+      const v = listingPropNumber(prop);
+      if (/^Quality\s*\(/i.test(name)) {
+        params.qualityType = name.replace(/^Quality\s*\(|\)$/g, '');
+        if (v) params.quality = v;
+      } else if (/^Quality/i.test(name) && v) params.quality = v;
+      else if (/Armour|護甲/i.test(name) && v && !params.armour) params.armour = v;
+      else if (/Evasion|閃避/i.test(name) && v && !params.evasion) params.evasion = v;
+      else if (/Energy Shield|能量護盾/i.test(name) && v && !params.es) params.es = v;
+      else if (/Attacks per Second|每秒攻擊/i.test(name) && v) params.aps = v;
+      else if (/Critical|暴擊/i.test(name) && v) params.crit = v;
+      else if (/Block|格擋/i.test(name) && v) params.block = v;
+      else if (/^(Spirit|精魂)$/i.test(name) && v) params.spirit = v;
+      else if (/Waystone.*Tier|換界石階級|地圖階級|Map Tier/i.test(name) && v) params.waystoneTier = v;
+      else if (/Monster Pack|怪物群/i.test(name) && v) params.mapPackSize = v;
+      else if (/Item Rarity|物品稀有度/i.test(name) && v) params.mapIir = v;
+      else if (/Rare Monsters|稀有怪物/i.test(name) && v) params.mapRareMonsters = v;
+      else if (/Revives|復活/i.test(name) && v) params.mapRevives = v;
+      else if (/Waystone Drop|換界石掉落/i.test(name) && v) params.mapBonus = v;
+      else if (/Charm Slot|護符欄/i.test(name) && v) params.charmSlots = v;
+      else if (/Uses Remaining|剩餘.*次/i.test(name) && v) params.tabletUses = v;
+      else if (/Gem Socket|寶石插槽|輔助寶石/i.test(name) && v) params.gemSockets = v;
+      else if (/Deliri|譫妄/i.test(name) && v) params.waystoneDelirium = v;
+      else if (/^(Level|等級)$/i.test(name) && v && !params.gemLevel) params.gemLevel = v;
+    }
+    for (const req of it.requirements || []) {
+      if (/^(Level|等級)$/i.test(String(req.name || ''))) {
+        const v = listingPropNumber(req);
+        if (v) params.reqLevel = v;
+      }
+    }
+    return params;
+  }
+
   function buildEvaluatePayload() {
     const item = state.item;
     const res = state.result;
@@ -1415,6 +1486,10 @@
           for (const line of arr) modLines.push(P.translateModLine(line));
         }
       }
+      const runeLines = [];
+      if (Array.isArray(it.runeMods)) {
+        for (const line of it.runeMods) runeLines.push(P.translateModLine(line));
+      }
       return {
         price: p.amount != null ? (fmtNum(p.amount) + ' ' + P.currencyName(p.currency || '')) : '未標價',
         amount: Number(p.amount || 0),
@@ -1424,9 +1499,11 @@
         account: acc.lastCharacterName || acc.name || '',
         online: !!acc.online,
         instant: !!(lst.fee || lst.method === 'psapi' || p.type === '~b/o'),
-        mods: modLines.slice(0, 5),
+        mods: modLines.slice(0, 12),
+        runeMods: runeLines.slice(0, 6),
         isBait: !!(baitFlagsForAI[idx] && baitFlagsForAI[idx].isBait),
         baitReason: (baitFlagsForAI[idx] && baitFlagsForAI[idx].baitReason) || '',
+        params: listingItemParams(it),
       };
     });
     return {
@@ -1976,6 +2053,7 @@
       if (src === 'manual') return { text: '自訂', cls: 'exp-tag manual' };
       if (src === 'user_feedback') return { text: '實戰', cls: 'exp-tag feedback' };
       if (src === 'agent_observation') return { text: '查價觀察', cls: 'exp-tag market' };
+      if (src === 'market_compare') return { text: '市集對照', cls: 'exp-tag market' };
       return { text: '市場', cls: 'exp-tag market' };
     };
     for (const l of lessons) {

@@ -143,7 +143,7 @@ func TestComputeTierComparisonAffixDiff(t *testing.T) {
 		if d.Pattern == "增加 #% 移動速度" && d.HighCount == 4 && d.LowCount == 1 {
 			foundSpeed = true
 		}
-		if d.Pattern == "+# 最大生命" && d.HighAvgVal > d.LowAvgVal*1.8 {
+		if strings.Contains(d.Pattern, "最大生命") && d.HighAvgVal > d.LowAvgVal*1.8 {
 			foundLifeMag = true
 		}
 	}

@@ -600,7 +600,7 @@ func (s *Server) handleAISelectMods(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.TrimSpace(req.ExperienceContext) == "" {
-		req.ExperienceContext = s.expStore().BuildPromptContext(req.League, req.Item.ItemClass, req.Item.BaseType)
+		req.ExperienceContext = s.expStore().BuildPromptContext(req.League, req.Item)
 	}
 	res, err := s.AIClient.SelectMods(r.Context(), ai.FromConfig(cfg), req)
 	if err != nil {
@@ -633,9 +633,7 @@ func (s *Server) handleAIEvaluate(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if strings.TrimSpace(req.ExperienceContext) == "" {
-		req.ExperienceContext = s.expStore().BuildPromptContext(req.League, req.Item.ItemClass, req.Item.BaseType)
-	}
+	s.injectLearnedMarket(&req)
 	if s.Client != nil {
 		done := s.Client.BeginForeground()
 		defer done()
@@ -643,6 +641,7 @@ func (s *Server) handleAIEvaluate(w http.ResponseWriter, r *http.Request) {
 	adv, err := s.AIClient.EvaluateAgent(r.Context(), ai.FromConfig(cfg), req, s)
 	if err == nil {
 		s.recordAgentObservation(req, adv)
+		s.ingestAndLearnAsync(req, adv)
 	}
 	if err != nil {
 		w.WriteHeader(http.StatusBadGateway)
@@ -673,9 +672,12 @@ func (s *Server) handlePriceDecide(w http.ResponseWriter, r *http.Request) {
 		writeJSONErr(w, http.StatusBadRequest, "估價資料格式錯誤", false)
 		return
 	}
+	s.injectLearnedMarket(&req)
+	decision := ai.DecidePrice(req)
+	s.ingestAndLearnAsync(req, nil)
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"ok":       true,
-		"decision": ai.DecidePrice(req),
+		"decision": decision,
 	})
 }
 

@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"poe2-price-checker/internal/gamedict"
 )
 
 // TierStats summarizes numeric stats and price band for one price tier.
@@ -46,6 +48,7 @@ type TierComparison struct {
 	High        TierStats        `json:"high"`
 	Low         TierStats        `json:"low"`
 	DiffMods    []AffixDiff      `json:"diffMods,omitempty"`
+	DiffParams  []ParamDiff      `json:"diffParams,omitempty"`
 	HighSamples []ListingPayload `json:"highSamples,omitempty"`
 	LowSamples  []ListingPayload `json:"lowSamples,omitempty"`
 	SummaryText string           `json:"summaryText,omitempty"`
@@ -53,7 +56,7 @@ type TierComparison struct {
 
 var (
 	reModTagPrefix = regexp.MustCompile(`^\[[^\]]+\]\s*`)
-	reModNumber    = regexp.MustCompile(`\d+(?:\.\d+)?`)
+	reModNumber    = regexp.MustCompile(`[+-]?\d+(?:\.\d+)?`)
 	reMultiSpace   = regexp.MustCompile(`\s+`)
 )
 
@@ -184,7 +187,13 @@ func computeTierComparison(highRows, lowRows []fetchedListing, rates CurrencyRat
 			seen := map[string]bool{}
 			for _, m := range r.Mods {
 				pat, val, hasVal := normalizeModPattern(m)
-				if pat == "" || seen[pat] {
+				if pat == "" {
+					continue
+				}
+				if tw := gamedict.ModPatternTW(pat); tw != "" {
+					pat = tw
+				}
+				if seen[pat] {
 					continue
 				}
 				seen[pat] = true
@@ -267,12 +276,23 @@ func computeTierComparison(highRows, lowRows []fetchedListing, rates CurrencyRat
 		diffs = diffs[:8]
 	}
 	cmp.DiffMods = diffs
+	cmp.DiffParams = CompareListingParams(toPayloads(highRows), toPayloads(lowRows))
 
 	var sb strings.Builder
 	if cmp.High.Count > 0 && cmp.Low.Count > 0 {
 		fmt.Fprintf(&sb, "高價檔(%d筆)中位 %g %s vs 低價檔(%d筆)中位 %g %s",
 			cmp.High.Count, cmp.High.Median, cmp.High.Currency,
 			cmp.Low.Count, cmp.Low.Median, cmp.Low.Currency)
+		if len(cmp.DiffParams) > 0 {
+			top := make([]string, 0, 3)
+			for i, d := range cmp.DiffParams {
+				if i >= 3 {
+					break
+				}
+				top = append(top, d.LabelTW)
+			}
+			sb.WriteString("｜高價檔估價參數差：" + strings.Join(top, "、"))
+		}
 		if len(diffs) > 0 {
 			top := make([]string, 0, 3)
 			for i, d := range diffs {
