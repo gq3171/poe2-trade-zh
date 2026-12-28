@@ -60,7 +60,7 @@
     aiError: null,
     settingsOpen: false,
     reqSeq: 0,
-    appVersion: '3.1.5',
+    appVersion: '3.1.6',
     fbVerdict: '',
     fbActualPrice: '',
     fbSaving: false,
@@ -146,14 +146,15 @@
     });
   }
 
-  function updateVerifyButtonVisibility(extConnected) {
-    if (extConnected == null) {
-      extConnected = !!(state.extensionConnected || state.mode === 'extension');
-    }
-    // Keep the built-in verify window reachable even while the extension is linked.
-    // A linked extension can still be challenged, and its challenge used to hide this button.
+  function updateVerifyButtonVisibility() {
+    // Hide the header/in-page verify CTAs only when the built-in verify window
+    // is already connected (footer: 「驗證已連線」) and this check is not blocked
+    // by Cloudflare. A linked extension must not hide these controls: v3.1.5 kept
+    // them visible so a challenged extension can still open the verify window.
+    const verifyConnected = !!(state.verifyReady || state.mode === 'webview');
+    const hide = verifyConnected && !state.cloudflareRequired;
     document.querySelectorAll('#btn-verify, .verify-action').forEach((el) => {
-      el.style.display = '';
+      el.style.display = hide ? 'none' : '';
     });
   }
 
@@ -173,7 +174,7 @@
     const hkEl = document.getElementById('footer-hotkey');
     const extConnected = !!(state.extensionConnected || state.mode === 'extension');
     if (dot) dot.className = 'brand-dot' + (state.cloudflareRequired ? ' cf' : '');
-    updateVerifyButtonVisibility(extConnected);
+    updateVerifyButtonVisibility();
     if (hkEl) hkEl.textContent = '熱鍵 ' + (state.hotkey || 'Ctrl+3');
     if (modeEl) {
       if (extConnected) {
