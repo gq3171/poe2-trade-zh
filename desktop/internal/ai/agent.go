@@ -273,7 +273,10 @@ func modLineText(line any) string {
 	case string:
 		return v
 	case map[string]any:
-		if d, ok := v["description"].(string); ok {
+		if d, ok := v["description"].(string); ok && strings.TrimSpace(d) != "" {
+			return d
+		}
+		if d, ok := v["text"].(string); ok && strings.TrimSpace(d) != "" {
 			return d
 		}
 	}
@@ -380,7 +383,22 @@ func parseFetchListings(body []byte) []fetchedListing {
 			row.Evasion = asFloat(r.Item.Extended["ev"])
 			row.ES = asFloat(r.Item.Extended["es"])
 		}
-		prefixN, suffixN, slotsOK := affixSlotsFromExtended(r.Item.Extended)
+		prefixN, suffixN, slotsOK := affixSlotsFromModLines(r.Item.ExplicitMods)
+		p2, s2, ok2 := affixSlotsFromModLines(r.Item.FracturedMods)
+		p3, s3, ok3 := affixSlotsFromModLines(r.Item.DesecratedMods)
+		if ok2 {
+			prefixN += p2
+			suffixN += s2
+			slotsOK = true
+		}
+		if ok3 {
+			prefixN += p3
+			suffixN += s3
+			slotsOK = true
+		}
+		if !slotsOK {
+			prefixN, suffixN, slotsOK = affixSlotsFromExtended(r.Item.Extended)
+		}
 		row.Params = listingParamsFromFetch(r.Item.BaseType, r.Item.TypeLine, r.Item.Rarity, r.Item.Ilvl, r.Item.Corrupted, r.Item.Duplicated || r.Item.Mirrored, r.Item.Fractured, r.Item.Sanctified, len(r.Item.DesecratedMods) > 0, len(r.Item.Sockets), row, r.Item.Properties, r.Item.Requirements, runeMods, mods, listingFetchMeta{
 			TwiceCorrupted: r.Item.TwiceCorrupted,
 			Unidentified:   r.Item.Unidentified,

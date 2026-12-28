@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -376,23 +377,59 @@ func TestDecidePriceDoesNotTreatPresentEnglishAffixAsMissing(t *testing.T) {
 	}
 }
 
+func realTrade2QuinnFetchBody(account string, amount float64, currency string, high bool) []byte {
+	life, fire, skill := "+40 to maximum Life", "+12% to Fire Resistance", ""
+	lifeTier, fireTier := "P7", "S6"
+	if high {
+		life, fire, skill = "+150 to maximum Life", "+37% to Fire Resistance", "+2 to Level of all Melee Skills"
+		lifeTier, fireTier = "P3", "S2"
+	}
+	explicit := []any{
+		map[string]any{
+			"description": life,
+			"hash":        "explicit.stat_3299347043",
+			"mods":        []any{map[string]any{"name": "Hale", "tier": lifeTier, "magnitudes": []any{map[string]any{"hash": "explicit.stat_3299347043", "min": "150", "max": "150"}}}},
+		},
+		map[string]any{
+			"description": fire,
+			"hash":        "explicit.stat_3372524247",
+			"mods":        []any{map[string]any{"name": "of the Magma", "tier": fireTier, "magnitudes": []any{map[string]any{"hash": "explicit.stat_3372524247", "min": "37", "max": "37"}}}},
+		},
+	}
+	if skill != "" {
+		explicit = append(explicit, map[string]any{
+			"description": skill,
+			"hash":        "explicit.stat_9187492",
+			"mods":        []any{map[string]any{"name": "of the Maelstrom", "tier": "S1", "magnitudes": []any{map[string]any{"hash": "explicit.stat_9187492", "min": "2", "max": "2"}}}},
+		})
+		explicit = append(explicit, map[string]any{
+			"description": "36% increased Evasion and Energy Shield",
+			"hash":        "explicit.stat_1999113824",
+			"mods":        []any{map[string]any{"tier": "P2"}},
+		})
+	}
+	body, _ := json.Marshal(map[string]any{
+		"result": []any{map[string]any{
+			"listing": map[string]any{
+				"indexed": "2026-12-28T00:00:00Z",
+				"price":   map[string]any{"amount": amount, "currency": currency},
+				"account": map[string]any{"name": account, "lastCharacterName": account},
+			},
+			"item": map[string]any{
+				"baseType":     "Vaal Wraps",
+				"typeLine":     "Vaal Wraps",
+				"rarity":       "Rare",
+				"ilvl":         81,
+				"explicitMods": explicit,
+				"extended":     map[string]any{"ev": 147, "es": 44, "hashes": map[string]any{"explicit": []any{[]any{"stat_3299347043", []any{0}}}}},
+			},
+		}},
+	})
+	return body
+}
+
 func TestParseFetchListingsEnglishTrade2QuinnGloves(t *testing.T) {
-	body := []byte(`{"result":[{
-		"listing":{"indexed":"2026-12-28T00:00:00Z","price":{"amount":6,"currency":"divine"},"account":{"name":"a","lastCharacterName":"SellerA"}},
-		"item":{
-			"baseType":"Vaal Wraps","typeLine":"Vaal Wraps","rarity":"Rare","ilvl":81,
-			"explicitMods":[
-				"+150 to maximum Life",
-				"36% increased Evasion and Energy Shield",
-				"+37% to Fire Resistance",
-				"+2 to Level of all Melee Skills",
-				"Gain 33 Mana per enemy killed"
-			],
-			"extended":{"ev":147,"es":44,"mods":{"explicit":[
-				{"tier":"P1"},{"tier":"P2"},{"tier":"S1"},{"tier":"S2"},{"tier":"P3"},{"tier":"S3"}
-			]}}
-		}
-	}]}`)
+	body := realTrade2QuinnFetchBody("SellerA", 6, "divine", true)
 	rows := parseFetchListings(body)
 	if len(rows) != 1 {
 		t.Fatalf("rows = %d", len(rows))
@@ -410,11 +447,8 @@ func TestParseFetchListingsEnglishTrade2QuinnGloves(t *testing.T) {
 	if p.SkillLevel != 2 {
 		t.Fatalf("SkillLevel = %d", p.SkillLevel)
 	}
-	if p.PrefixCount != 3 || p.SuffixCount != 3 {
-		t.Fatalf("prefix/suffix from extended.mods tiers = %d/%d", p.PrefixCount, p.SuffixCount)
-	}
-	if p.OpenAffixes != 0 {
-		t.Fatalf("full rare should have no open affixes, got %d", p.OpenAffixes)
+	if p.PrefixCount != 2 || p.SuffixCount != 2 {
+		t.Fatalf("prefix/suffix from explicitMods[].mods[].tier = %d/%d, want 2/2 (P3+P2 / S2+S1)", p.PrefixCount, p.SuffixCount)
 	}
 	for _, m := range rows[0].Mods {
 		if strings.Contains(m, "maximum Life") || strings.Contains(m, "Fire Resistance") || strings.Contains(m, "Melee Skills") || strings.Contains(m, "Evasion and Energy Shield") {
@@ -426,7 +460,7 @@ func TestParseFetchListingsEnglishTrade2QuinnGloves(t *testing.T) {
 func TestParseFetchListingsDoesNotInventAffixTiers(t *testing.T) {
 	body := []byte(`{"result":[{
 		"listing":{"price":{"amount":1,"currency":"exalted"},"account":{"name":"b"}},
-		"item":{"baseType":"Vaal Wraps","rarity":"Rare","ilvl":81,"explicitMods":["+40 to maximum Life"]}
+		"item":{"baseType":"Vaal Wraps","rarity":"Rare","ilvl":81,"explicitMods":["+40 to maximum Life"],"extended":{"hashes":{"explicit":[["stat_3299347043",[0]]]}}}
 	}]}`)
 	rows := parseFetchListings(body)
 	if len(rows) != 1 {
@@ -435,5 +469,64 @@ func TestParseFetchListingsDoesNotInventAffixTiers(t *testing.T) {
 	p := rows[0].Params
 	if p.PrefixCount != 0 || p.SuffixCount != 0 {
 		t.Fatalf("must not invent prefix/suffix without extended.mods tiers: %+v", p)
+	}
+}
+
+func TestReuseDoesNotDoubleCountLifeAndEleRes(t *testing.T) {
+	rows := parseFetchListings(realTrade2QuinnFetchBody("a", 6, "divine", true))
+	if len(rows) != 1 {
+		t.Fatal(rows)
+	}
+	first := rows[0].Params.Life
+	if first != 150 {
+		t.Fatalf("parsed Life = %g, want 150", first)
+	}
+	payloads := toPayloads(rows)
+	again := EffectiveListingParams(payloads[0])
+	third := EffectiveListingParams(ListingPayload{Amount: 6, Currency: "divine", Mods: payloads[0].Mods, Params: &again})
+	if again.Life != 150 || third.Life != 150 {
+		t.Fatalf("reuse accumulated Life %g then %g, want 150", again.Life, third.Life)
+	}
+	if again.EleRes != 37 || third.EleRes != 37 {
+		t.Fatalf("reuse accumulated EleRes %g then %g, want 37", again.EleRes, third.EleRes)
+	}
+}
+
+func TestItemParamValueMeleeSkillFromClipboard(t *testing.T) {
+	it := ItemPayload{
+		BaseType: "瓦爾裹手", Rarity: "Rare",
+		Mods: []ModPayload{
+			{Text: "+156 最大生命"},
+			{Text: "+37% 火焰抗性"},
+			{Text: "全部近戰技能的等級+2"},
+		},
+	}
+	v, ok := ItemParamValue(it, "skill_level")
+	if !ok || v != 2 {
+		t.Fatalf("skill_level = %g ok=%v, want 2 from 全部近戰技能的等級+2", v, ok)
+	}
+	g, _ := ItemParamValue(it, "granted_skill")
+	if g != 0 {
+		t.Fatalf("melee skill level is not a granted skill, got %g", g)
+	}
+}
+
+func TestGrantedSkillOnlyFromGrantsSkillLine(t *testing.T) {
+	high := []ListingPayload{
+		{Amount: 6, Currency: "divine", Mods: []string{"+2 to Level of all Melee Skills", "+150 to maximum Life"}, Params: &ListingParams{Ilvl: 81, Rarity: "Rare"}},
+		{Amount: 7, Currency: "divine", Mods: []string{"+2 to Level of all Melee Skills", "+140 to maximum Life"}, Params: &ListingParams{Ilvl: 81, Rarity: "Rare"}},
+		{Amount: 8, Currency: "divine", Mods: []string{"+2 to Level of all Melee Skills", "+160 to maximum Life"}, Params: &ListingParams{Ilvl: 81, Rarity: "Rare"}},
+		{Amount: 5, Currency: "divine", Mods: []string{"+2 to Level of all Melee Skills", "+155 to maximum Life"}, Params: &ListingParams{Ilvl: 81, Rarity: "Rare"}},
+	}
+	low := []ListingPayload{
+		{Amount: 12, Currency: "exalted", Mods: []string{"+40 to maximum Life"}, Params: &ListingParams{Ilvl: 81, Rarity: "Rare"}},
+		{Amount: 15, Currency: "exalted", Mods: []string{"+45 to maximum Life"}, Params: &ListingParams{Ilvl: 81, Rarity: "Rare"}},
+		{Amount: 18, Currency: "exalted", Mods: []string{"+50 to maximum Life"}, Params: &ListingParams{Ilvl: 81, Rarity: "Rare"}},
+		{Amount: 20, Currency: "exalted", Mods: []string{"+35 to maximum Life"}, Params: &ListingParams{Ilvl: 81, Rarity: "Rare"}},
+	}
+	for _, d := range CompareListingParams(high, low) {
+		if d.Key == "granted_skill" {
+			t.Fatalf("melee skill level must not be reported as 賦予技能: %+v", d)
+		}
 	}
 }

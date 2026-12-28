@@ -1,6 +1,9 @@
 package gamedict
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestCanonicalBaseIsVaalWrapsNotGauntlets(t *testing.T) {
 	if CanonicalBaseEN("瓦爾裹手") != "Vaal Wraps" {
@@ -27,11 +30,20 @@ func TestModLineTWOfficialNames(t *testing.T) {
 	cases := []struct {
 		en, want string
 	}{
-		{"+150 to maximum Life", "150最大生命"},
-		{"+37% to Fire Resistance", "37%火焰抗性"},
-		{"+2 to Level of all Melee Skills", "全部近戰技能的等級2"},
+		{"+150 to maximum Life", "+150最大生命"},
+		{"+37% to Fire Resistance", "+37%火焰抗性"},
+		{"+2 to Level of all Melee Skills", "全部近戰技能的等級+2"},
 		{"36% increased Evasion and Energy Shield", "增加36%閃避和能量護盾"},
 		{"Gain 33 Mana per enemy killed", "每個被擊殺的敵人，獲得33魔力"},
+		{"-10% to Fire Resistance", "-10%火焰抗性"},
+		{"5% increased Attack Speed per 20 Dexterity", "每20點敏捷，增加5%攻擊速度"},
+		{"5% increased Attack Speed per 25 Dexterity", "每25點敏捷，增加5%攻擊速度"},
+		{"Gain 8% of damage as Fire damage per 2% Chance to Block", "每擁有2%格擋率，獲得等同於8%傷害的火焰傷害"},
+		{"3% of Armour also applies to Lightning Damage", "3%的護甲值也會套用至閃電傷害"},
+		{"Every 3 seconds, Consume a nearby Corpse to Recover 10% of maximum Life", "每3秒，消耗附近屍體恢復10%生命"},
+		{"12% increased Evasion Rating", "增加12%閃避值"},
+		{"12% increased Evasion Rating (Local)", "增加12%閃避值 (部分)"},
+		{"Allocates Stormcharged", "配置雷霆充能"},
 	}
 	for _, c := range cases {
 		got := ModLineTW(c.en)
@@ -52,5 +64,23 @@ func TestAffixKeysMatchEnglishAndTW(t *testing.T) {
 		if !AffixKeysMatch(p[0], p[1]) {
 			t.Errorf("expected match %q ↔ %q (keys %q / %q)", p[0], p[1], MatchKey(ModLineTW(p[0])), MatchKey(ModLineTW(p[1])))
 		}
+	}
+}
+
+func TestModLineTWDoesNotPresentUnknownEnglishAsTW(t *testing.T) {
+	got := ModLineTW("Regenerate 5.2 Life per second")
+	if HasCJK(got) {
+		t.Fatalf("no dictionary line for that regen; got %q", got)
+	}
+	if !strings.Contains(got, "Regenerate") {
+		t.Fatalf("untranslated English should stay English, got %q", got)
+	}
+	per10 := ModLineTW("5% increased Attack Speed per 20 Dexterity")
+	if strings.Contains(per10, "每10點") {
+		t.Fatalf("must keep per-20, not collapse to per-10: %q", per10)
+	}
+	armour := ModLineTW("3% of Armour also applies to Lightning Damage")
+	if strings.Contains(armour, "100%") {
+		t.Fatalf("must not fill the +100%% armour-to-lightning template: %q", armour)
 	}
 }

@@ -33,12 +33,23 @@ const (
 // poolKey groups listings that may be compared: exact base type (or unique
 // name) and exact item level. Requirement level is not part of the key.
 // Class or trade-category pools are never used — different bases stay apart.
+func normalizedRarity(rarity string) string {
+	r := strings.ToLower(strings.TrimSpace(rarity))
+	switch r {
+	case "unique", "magic", "normal", "rare":
+		return r
+	default:
+		return "rare"
+	}
+}
+
 func poolKey(baseType, rarity, name string, ilvl int) string {
 	if ilvl <= 0 {
 		return ""
 	}
+	rar := normalizedRarity(rarity)
 	suffix := "|ilvl:" + strconv.Itoa(ilvl)
-	if strings.EqualFold(strings.TrimSpace(rarity), "unique") {
+	if rar == "unique" {
 		n := gamedict.IdentityUnique(name)
 		if n == "" {
 			n = gamedict.IdentityBase(baseType)
@@ -50,7 +61,7 @@ func poolKey(baseType, rarity, name string, ilvl int) string {
 		return ""
 	}
 	if b := strings.ToLower(gamedict.IdentityBase(baseType)); b != "" {
-		return "base:" + b + suffix
+		return "base:" + b + "|rarity:" + rar + suffix
 	}
 	return ""
 }
@@ -71,6 +82,11 @@ func parseLearnToken(token string) LearnTarget {
 	if ilvl <= 0 {
 		return LearnTarget{}
 	}
+	rarity := "rare"
+	if i := strings.LastIndex(strings.ToLower(token), "|rarity:"); i >= 0 {
+		rarity = normalizedRarity(token[i+len("|rarity:"):])
+		token = strings.TrimSpace(token[:i])
+	}
 	low := strings.ToLower(token)
 	if strings.HasPrefix(low, "class:") {
 		return LearnTarget{}
@@ -90,7 +106,7 @@ func parseLearnToken(token string) LearnTarget {
 	if base == "" {
 		return LearnTarget{}
 	}
-	return LearnTarget{BaseType: gamedict.IdentityBase(base), Rarity: "rare", Ilvl: ilvl}
+	return LearnTarget{BaseType: gamedict.IdentityBase(base), Rarity: rarity, Ilvl: ilvl}
 }
 
 func itemGroupingIlvl(item ai.ItemPayload) int {
@@ -254,7 +270,7 @@ func lessonsFromComparison(key, label, itemClass, baseType, tradeCategory string
 			break
 		}
 		pat := gamedict.ModPatternTW(strings.TrimSpace(d.Pattern))
-		if pat == "" {
+		if pat == "" || !gamedict.HasCJK(pat) {
 			continue
 		}
 		part := fmt.Sprintf("「%s」（%d/%d vs %d/%d）", pat, d.HighCount, d.HighTotal, d.LowCount, d.LowTotal)
@@ -292,6 +308,7 @@ func lessonsFromComparison(key, label, itemClass, baseType, tradeCategory string
 		ItemClass:     itemClass,
 		BaseType:      firstNonEmpty(gamedict.BaseTW(baseType), baseType),
 		Ilvl:          ilvl,
+		Rarity:        rarityFromPoolKey(key),
 		PoolKey:       key,
 		TradeCategory: tradeCategory,
 		Patterns:      patterns,
@@ -414,11 +431,26 @@ func learnKeyFromPoolLocked(exp *LeagueExperience, key string, rates ai.Currency
 	return true
 }
 
+func rarityFromPoolKey(key string) string {
+	low := strings.ToLower(key)
+	if strings.HasPrefix(low, "unique:") {
+		return "unique"
+	}
+	if i := strings.Index(low, "|rarity:"); i >= 0 {
+		rest := key[i+len("|rarity:"):]
+		if j := strings.Index(rest, "|"); j >= 0 {
+			rest = rest[:j]
+		}
+		return normalizedRarity(rest)
+	}
+	return "rare"
+}
+
 func lessonPoolKey(l Lesson) string {
 	if k := strings.TrimSpace(l.PoolKey); k != "" {
 		return k
 	}
-	return poolKey(l.BaseType, "", "", l.Ilvl)
+	return poolKey(l.BaseType, l.Rarity, "", l.Ilvl)
 }
 
 func ilvlFromPoolKey(key string) int {

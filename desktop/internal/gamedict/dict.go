@@ -20,12 +20,14 @@ type bundle struct {
 	uniqueTW  map[string]string
 	revUnique map[string]string
 	byId      map[string]string
+	enById    map[string]string
 	modIndex  map[string][]modCand
 }
 
 type modCand struct {
-	id    string
-	group string
+	id       string
+	group    string
+	template string
 }
 
 type rawBundle struct {
@@ -69,6 +71,7 @@ func loadFromFS(fsys fs.FS) *bundle {
 		uniqueTW:  map[string]string{},
 		revUnique: map[string]string{},
 		byId:      map[string]string{},
+		enById:    map[string]string{},
 		modIndex:  map[string][]modCand{},
 	}
 	if fsys == nil {
@@ -125,21 +128,30 @@ func loadFromFS(fsys fs.FS) *bundle {
 	if parsed.Stats.ByID != nil {
 		b.byId = parsed.Stats.ByID
 	}
+	if parsed.Stats.EnByID != nil {
+		b.enById = parsed.Stats.EnByID
+	}
 	add := func(text, id string) {
 		if text == "" || id == "" {
 			return
 		}
-		k := MatchKey(text)
-		if k == "" {
-			return
-		}
 		group := strings.Split(id, ".")[0]
-		for _, c := range b.modIndex[k] {
-			if c.id == id {
-				return
+		c := modCand{id: id, group: group, template: text}
+		for _, k := range []string{indexKey(text), MatchKey(text)} {
+			if k == "" {
+				continue
+			}
+			dup := false
+			for _, existing := range b.modIndex[k] {
+				if existing.id == id && existing.template == text {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				b.modIndex[k] = append(b.modIndex[k], c)
 			}
 		}
-		b.modIndex[k] = append(b.modIndex[k], modCand{id: id, group: group})
 	}
 	for id, tw := range parsed.Stats.ByID {
 		add(tw, id)
@@ -295,8 +307,7 @@ func stripMarkup(s string) string {
 	return s
 }
 
-// MatchKey is the language-agnostic affix key used for bilingual matching.
-func MatchKey(s string) string {
+func foldLookup(s string) string {
 	t := stripMarkup(s)
 	t = strings.ReplaceAll(t, "\r", "")
 	t = strings.ReplaceAll(t, "\uFF0B", "+")
@@ -304,13 +315,27 @@ func MatchKey(s string) string {
 	t = strings.ReplaceAll(t, "\u2212", "-")
 	t = strings.ReplaceAll(t, "\uFF05", "%")
 	t = strings.ReplaceAll(t, "\uFF03", "#")
-	t = reLocal.ReplaceAllString(t, "")
+	t = reLocal.ReplaceAllString(t, " (local)")
 	t = strings.ToLower(strings.TrimSpace(t))
+	t = strings.ReplaceAll(t, ",", "、")
+	t = strings.ReplaceAll(t, "，", "、")
+	return t
+}
+
+func indexKey(s string) string {
+	t := foldLookup(s)
+	t = strings.ReplaceAll(t, " ", "")
+	return t
+}
+
+// MatchKey is the language-agnostic affix key used for bilingual matching.
+// Numbers collapse to #; local/global markers stay so local and global stats
+// do not share a key.
+func MatchKey(s string) string {
+	t := foldLookup(s)
 	t = reNum.ReplaceAllString(t, "#")
 	t = strings.ReplaceAll(t, "+#", "#")
 	t = strings.ReplaceAll(t, " ", "")
-	t = strings.ReplaceAll(t, ",", "、")
-	t = strings.ReplaceAll(t, "，", "、")
 	return t
 }
 
@@ -334,7 +359,7 @@ func pickCand(cands []modCand) modCand {
 	return best
 }
 
-func lookupStat(text string) (id, tw string) {
+func lookupStat(text string) (id, tw, tmpl string) {
 	b := get()
 	tries := []string{text}
 	low := strings.ToLower(text)
@@ -344,35 +369,141 @@ func lookupStat(text string) (id, tw string) {
 	if strings.Contains(text, "減少") {
 		tries = append(tries, strings.ReplaceAll(text, "減少", "增加"))
 	}
+	srcEN := !HasCJK(text)
 	for _, t := range tries {
-		cands := b.modIndex[MatchKey(t)]
+		var cands []modCand
+		cands = append(cands, b.modIndex[indexKey(t)]...)
+		cands = append(cands, b.modIndex[MatchKey(t)]...)
+		cands = filterTemplateMatch(cands, t, srcEN)
 		if len(cands) == 0 {
 			continue
 		}
 		c := pickCand(cands)
-		return c.id, b.byId[c.id]
+		return c.id, b.byId[c.id], c.template
 	}
-	return "", ""
+	return "", "", ""
 }
 
-func extractAbsNumbers(s string) []string {
-	ms := reNum.FindAllString(s, -1)
-	out := make([]string, 0, len(ms))
-	for _, m := range ms {
-		v, err := strconv.ParseFloat(m, 64)
-		if err != nil {
+func filterTemplateMatch(cands []modCand, source string, preferEN bool) []modCand {
+	if len(cands) == 0 {
+		return nil
+	}
+	src := foldLookup(source)
+	match := func(langOnly bool) []modCand {
+		var hit []modCand
+		seen := map[string]bool{}
+		for _, c := range cands {
+			key := c.id + "\n" + c.template
+			if seen[key] {
+				continue
+			}
+			if langOnly {
+				if preferEN && HasCJK(c.template) {
+					continue
+				}
+				if !preferEN && !HasCJK(c.template) {
+					continue
+				}
+			}
+			if !templateMatches(c.template, src) {
+				continue
+			}
+			seen[key] = true
+			hit = append(hit, c)
+		}
+		return hit
+	}
+	if hit := match(true); len(hit) > 0 {
+		return hit
+	}
+	return match(false)
+}
+
+func templateMatches(tmpl, foldedSrc string) bool {
+	re := templateRegex(tmpl)
+	if re == nil {
+		return false
+	}
+	return re.MatchString(foldedSrc)
+}
+
+func templateRegex(tmpl string) *regexp.Regexp {
+	t := foldLookup(tmpl)
+	if t == "" {
+		return nil
+	}
+	var b strings.Builder
+	b.WriteString("(?i)^")
+	for i := 0; i < len(t); {
+		if t[i] == '#' {
+			// Accept a filled magnitude or another "#" placeholder so
+			// English Trade2 templates match Traditional Chinese clipboard lines.
+			b.WriteString(`([+-]?(?:\d+(?:\.\d+)?|#))`)
+			i++
 			continue
 		}
-		if v < 0 {
-			v = -v
+		j := i + 1
+		for j < len(t) && t[j] != '#' {
+			j++
 		}
-		if v == float64(int(v)) {
-			out = append(out, strconv.Itoa(int(v)))
-		} else {
-			out = append(out, strconv.FormatFloat(v, 'f', -1, 64))
-		}
+		b.WriteString(regexp.QuoteMeta(t[i:j]))
+		i = j
+	}
+	b.WriteString("$")
+	re, err := regexp.Compile(b.String())
+	if err != nil {
+		return nil
+	}
+	return re
+}
+
+func numbersForHashes(tmpl, source string) []string {
+	re := templateRegex(tmpl)
+	if re == nil {
+		return nil
+	}
+	m := re.FindStringSubmatch(foldLookup(source))
+	if len(m) < 2 {
+		return nil
+	}
+	out := make([]string, 0, len(m)-1)
+	for _, g := range m[1:] {
+		out = append(out, formatFilledNumber(g))
 	}
 	return out
+}
+
+func formatFilledNumber(raw string) string {
+	v, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		return raw
+	}
+	sign := ""
+	if v < 0 {
+		sign = "-"
+		v = -v
+	} else if strings.HasPrefix(strings.TrimSpace(raw), "+") {
+		sign = "+"
+	}
+	if v == float64(int(v)) {
+		return sign + strconv.Itoa(int(v))
+	}
+	return sign + strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+func fillHashes(tw string, nums []string) string {
+	out := strings.ReplaceAll(tw, "+#", "#")
+	i := 0
+	var b strings.Builder
+	for _, r := range out {
+		if r == '#' && i < len(nums) {
+			b.WriteString(nums[i])
+			i++
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // ModLineTW renders an English or Chinese listing mod in official Traditional Chinese.
@@ -384,23 +515,17 @@ func ModLineTW(line string) string {
 	if HasCJK(s) {
 		return s
 	}
-	id, tw := lookupStat(s)
+	id, tw, tmpl := lookupStat(s)
 	if tw == "" {
 		return s
 	}
-	nums := extractAbsNumbers(s)
-	i := 0
-	out := strings.ReplaceAll(tw, "+#", "#")
-	var b strings.Builder
-	for _, r := range out {
-		if r == '#' && i < len(nums) {
-			b.WriteString(nums[i])
-			i++
-			continue
+	nums := numbersForHashes(tmpl, s)
+	if len(nums) == 0 && tmpl != "" {
+		if en := get().enById[id]; en != "" {
+			nums = numbersForHashes(en, s)
 		}
-		b.WriteRune(r)
 	}
-	out = b.String()
+	out := fillHashes(tw, nums)
 	low := strings.ToLower(s)
 	if strings.Contains(low, "reduced") {
 		out = strings.Replace(out, "增加", "減少", 1)
@@ -408,7 +533,6 @@ func ModLineTW(line string) string {
 	if strings.Contains(low, "less") {
 		out = strings.Replace(out, "更多", "更少", 1)
 	}
-	_ = id
 	return strings.TrimSpace(out)
 }
 
@@ -418,8 +542,8 @@ func ModPatternTW(pattern string) string {
 		return ""
 	}
 	tw := ModLineTW(pat)
-	if tw == "" {
-		return pat
+	if tw == "" || !HasCJK(tw) {
+		return tw
 	}
 	return strings.TrimSpace(reNum.ReplaceAllString(tw, "#"))
 }

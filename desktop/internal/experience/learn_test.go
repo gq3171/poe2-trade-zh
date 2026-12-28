@@ -56,6 +56,7 @@ func vaalGauntlet(account string, amount float64, currency string, ilvl int, hig
 			Life:       life,
 			EleRes:     ele,
 			SkillLevel: skill,
+			ParsedMods: true,
 		},
 	}
 }
@@ -87,6 +88,12 @@ func TestPoolKeyUsesExactBaseAndExactIlvl(t *testing.T) {
 	}
 	if poolKey("瓦爾裹手", "Rare", "", 81) != poolKey("Vaal Wraps", "Rare", "", 81) {
 		t.Fatalf("Chinese and English names must be one pool: %q vs %q", poolKey("瓦爾裹手", "Rare", "", 81), poolKey("Vaal Wraps", "Rare", "", 81))
+	}
+	if poolKey("瓦爾裹手", "Rare", "", 81) == poolKey("瓦爾裹手", "Magic", "", 81) {
+		t.Fatal("rare and magic must not share a pool")
+	}
+	if poolKey("瓦爾裹手", "Rare", "", 81) == poolKey("瓦爾裹手", "Unique", "惡行", 81) {
+		t.Fatal("rare and unique must not share a pool")
 	}
 	u := poolKey("Vaal Wraps", "Unique", "Headhunter", 81)
 	if !strings.HasPrefix(u, "unique:") || !strings.Contains(u, "81") {
@@ -332,4 +339,140 @@ func poolKeys(exp *LeagueExperience) map[string]int {
 		keys[c.Key]++
 	}
 	return keys
+}
+
+func TestQuinnClipboardNotClassedCheapAndRarityStaysRare(t *testing.T) {
+	st := NewStore(t.TempDir())
+	rates := ai.CurrencyRates{DivineToExalted: 100, DivineToChaos: 50, ChaosToExalted: 2}
+	var listings []ai.ListingPayload
+	for i, acc := range []string{"a", "b", "c", "d"} {
+		listings = append(listings, ai.ListingPayload{
+			Amount: 6 + float64(i), Currency: "divine", Account: acc,
+			Mods:   []string{"+150 to maximum Life", "+37% to Fire Resistance", "+2 to Level of all Melee Skills"},
+			Params: &ai.ListingParams{BaseType: "Vaal Wraps", Rarity: "Rare", Ilvl: 81, Life: 150, EleRes: 37, SkillLevel: 2, ExplicitCount: 3, ParsedMods: true},
+		})
+		listings = append(listings, ai.ListingPayload{
+			Amount: 12 + float64(i), Currency: "exalted", Account: acc + "x",
+			Mods:   []string{"+40 to maximum Life", "+12% to Fire Resistance"},
+			Params: &ai.ListingParams{BaseType: "Vaal Wraps", Rarity: "Rare", Ilvl: 81, Life: 40, EleRes: 12, ExplicitCount: 2, ParsedMods: true},
+		})
+	}
+	exp, learned, err := st.IngestAndLearn("Conquerors of Wraeclast", "armour.gloves", "手套", "瓦爾裹手", "Rare", "", listings, rates)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !learned {
+		t.Fatalf("expected learn, lessons=%+v", exp.MarketLessons)
+	}
+	var cmp Lesson
+	for _, l := range exp.MarketLessons {
+		if l.Source == SourceMarketCompare {
+			cmp = l
+			break
+		}
+	}
+	for _, p := range cmp.Params {
+		if p.Key == "life" && p.HighAvg > 200 {
+			t.Fatalf("Life was accumulated on reuse: high %g vs low %g", p.HighAvg, p.LowAvg)
+		}
+		if p.Key == "ele_res" && p.HighAvg > 80 {
+			t.Fatalf("EleRes was accumulated on reuse: high %g vs low %g", p.HighAvg, p.LowAvg)
+		}
+		if p.Key == "granted_skill" {
+			t.Fatalf("melee +2 skill level must not be 賦予技能: %+v", p)
+		}
+	}
+	if strings.Contains(cmp.Text, "Regenerate") || strings.Contains(cmp.Text, "Allocates") && !strings.Contains(cmp.Text, "配置") {
+		t.Fatalf("lesson presented English: %q", cmp.Text)
+	}
+
+	ilvl81 := 81
+	item := ai.ItemPayload{
+		Name: "惡行", BaseType: "瓦爾裹手", EnBaseType: "Vaal Wraps",
+		ItemClass: "手套", Rarity: "Rare", Ilvl: &ilvl81,
+		Mods: []ai.ModPayload{
+			{Text: "+156 最大生命"},
+			{Text: "+37% 火焰抗性"},
+			{Text: "全部近戰技能的等級+2"},
+		},
+		Pseudo: &ai.PseudoSummary{TotalLife: 156, TotalEleRes: 37},
+	}
+	hints := st.LearnedHints("Conquerors of Wraeclast", item)
+	if len(hints) == 0 {
+		t.Fatal("rare 瓦爾裹手 ilvl 81 must receive the rare lesson")
+	}
+	uniqueItem := item
+	uniqueItem.Rarity = "Unique"
+	if n := st.LearnedHints("Conquerors of Wraeclast", uniqueItem); len(n) != 0 {
+		t.Fatalf("unique item must not reuse a rare lesson: %+v", n)
+	}
+	magicItem := item
+	magicItem.Rarity = "Magic"
+	if n := st.LearnedHints("Conquerors of Wraeclast", magicItem); len(n) != 0 {
+		t.Fatalf("magic item must not reuse a rare lesson: %+v", n)
+	}
+
+	req := ai.EvaluateRequest{
+		Item: item,
+		Stats: ai.StatsPayload{
+			Total: 8, P10: 8, P25: 12, P75: 18, FreshCount24h: 3, Liquidity: ai.LiquidityHigh,
+			Groups: []ai.CurrencyGroupStats{{Currency: "exalted", Name: "崇高石", Count: 8, Lowest: 7, Median: 14}},
+		},
+		Listings: []ai.ListingPayload{
+			{Amount: 7, Currency: "exalted"},
+			{Amount: 10, Currency: "exalted"},
+			{Amount: 14, Currency: "exalted"},
+		},
+		LearnedMarket: hints,
+	}
+	d := ai.DecidePrice(req)
+	joined := strings.Join(d.Reasons, " ")
+	if strings.Contains(joined, "這件沒有") {
+		t.Fatalf("Quinn gloves have the premium attributes; must not say they lack them: %v list=%g", d.Reasons, d.ListAmount)
+	}
+	if d.ListAmount == 12 && strings.Contains(joined, "偏低側") {
+		t.Fatalf("must not lower 14 to P25 12 for a false missing-attribute reason: %v", d.Reasons)
+	}
+}
+
+func TestLessonSkipsUntranslatedEnglishAndKeepsAllocatesTW(t *testing.T) {
+	st := NewStore(t.TempDir())
+	rates := ai.CurrencyRates{DivineToExalted: 100, DivineToChaos: 50, ChaosToExalted: 2}
+	var listings []ai.ListingPayload
+	for i, acc := range []string{"a", "b", "c", "d"} {
+		listings = append(listings, ai.ListingPayload{
+			Amount: 6 + float64(i), Currency: "divine", Account: acc,
+			Mods: []string{
+				"+150 to maximum Life",
+				"Allocates Stormcharged",
+				"Regenerate 5.2 Life per second",
+			},
+			Params: &ai.ListingParams{BaseType: "Vaal Wraps", Rarity: "Rare", Ilvl: 81, Life: 150, ParsedMods: true},
+		})
+		listings = append(listings, ai.ListingPayload{
+			Amount: 12 + float64(i), Currency: "exalted", Account: acc + "x",
+			Mods:   []string{"+40 to maximum Life"},
+			Params: &ai.ListingParams{BaseType: "Vaal Wraps", Rarity: "Rare", Ilvl: 81, Life: 40, ParsedMods: true},
+		})
+	}
+	exp, learned, err := st.IngestAndLearn("Conquerors of Wraeclast", "armour.gloves", "手套", "瓦爾裹手", "Rare", "", listings, rates)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !learned {
+		t.Fatalf("expected learn, lessons=%+v", exp.MarketLessons)
+	}
+	var cmp Lesson
+	for _, l := range exp.MarketLessons {
+		if l.Source == SourceMarketCompare {
+			cmp = l
+			break
+		}
+	}
+	if strings.Contains(cmp.Text, "Regenerate") {
+		t.Fatalf("untranslated English must not be a learned reason: %q", cmp.Text)
+	}
+	if strings.Contains(cmp.Text, "Allocates") && !strings.Contains(cmp.Text, "配置") {
+		t.Fatalf("Allocates must be shown in Traditional Chinese: %q", cmp.Text)
+	}
 }

@@ -169,7 +169,7 @@ func joinAffixPatterns(pats []string, limit int) string {
 			break
 		}
 		p = gamedict.ModPatternTW(strings.TrimSpace(p))
-		if p == "" {
+		if p == "" || !gamedict.HasCJK(p) {
 			continue
 		}
 		quoted = append(quoted, "「"+p+"」")
@@ -875,16 +875,9 @@ func itemHasSkillMod(it ItemPayload) bool {
 	if strings.TrimSpace(it.GrantedSkill) != "" {
 		return true
 	}
-	if it.GrantedSkillLevel != nil && *it.GrantedSkillLevel > 0 {
-		return true
-	}
 	for _, m := range it.Mods {
 		t := m.Text
-		if strings.Contains(t, "技能等級") {
-			return true
-		}
-		low := strings.ToLower(t)
-		if strings.Contains(low, "skill") && (strings.Contains(low, "level") || strings.Contains(t, "+")) {
+		if strings.Contains(t, "賦予技能") || strings.Contains(strings.ToLower(t), "grants skill") {
 			return true
 		}
 	}

@@ -82,6 +82,10 @@ type ListingParams struct {
 	EleRes      float64 `json:"eleRes,omitempty"`
 	ChaosRes    float64 `json:"chaosRes,omitempty"`
 	Attributes  float64 `json:"attributes,omitempty"`
+
+	// ParsedMods is set after Life/EleRes/etc. have been read from listing
+	// mods once. Reuse must not add those values again.
+	ParsedMods bool `json:"parsedMods,omitempty"`
 }
 
 // ParamDiff is one reusable market regularity: a valuation parameter that
@@ -196,7 +200,7 @@ var valuationParamSpecs = []paramSpec{
 		return 0
 	}},
 	{key: "granted_skill", label: "賦予技能", kind: paramKindRate, get: func(p ListingParams) float64 {
-		if strings.TrimSpace(p.GrantedSkill) != "" || p.SkillLevel > 0 {
+		if strings.TrimSpace(p.GrantedSkill) != "" {
 			return 1
 		}
 		return 0
@@ -281,7 +285,10 @@ func EffectiveListingParams(l ListingPayload) ListingParams {
 	if l.Params != nil {
 		p = *l.Params
 	}
-	enrichParamsFromMods(&p, l.Mods, l.RuneMods)
+	if !p.ParsedMods {
+		enrichParamsFromMods(&p, l.Mods, l.RuneMods)
+		p.ParsedMods = true
+	}
 	if p.OpenAffixes == 0 {
 		p.OpenAffixes = p.OpenPrefixes + p.OpenSuffixes
 	}
@@ -357,11 +364,11 @@ func applyModPatternToParams(p *ListingParams, pat string, val float64, raw stri
 		p.ItemRarity += int(val)
 	case strings.Contains(pat, "全部能力") || strings.Contains(pat, "全能力") || strings.Contains(lowPat, "all attributes"):
 		p.Attributes += val * 3
-	case (strings.Contains(pat, "力量") || strings.Contains(lowPat, "strength")) && !strings.Contains(pat, "需求") && !strings.Contains(lowPat, "requirement"):
+	case (strings.Contains(pat, "力量") || strings.Contains(lowPat, "strength")) && !strings.Contains(pat, "需求") && !strings.Contains(lowPat, "requirement") && !strings.Contains(pat, "每") && !strings.Contains(lowPat, "per "):
 		p.Attributes += val
-	case (strings.Contains(pat, "敏捷") || strings.Contains(lowPat, "dexterity")) && !strings.Contains(pat, "需求") && !strings.Contains(lowPat, "requirement"):
+	case (strings.Contains(pat, "敏捷") || strings.Contains(lowPat, "dexterity")) && !strings.Contains(pat, "需求") && !strings.Contains(lowPat, "requirement") && !strings.Contains(pat, "每") && !strings.Contains(lowPat, "per "):
 		p.Attributes += val
-	case (strings.Contains(pat, "智慧") || strings.Contains(lowPat, "intelligence")) && !strings.Contains(pat, "需求") && !strings.Contains(lowPat, "requirement"):
+	case (strings.Contains(pat, "智慧") || strings.Contains(lowPat, "intelligence")) && !strings.Contains(pat, "需求") && !strings.Contains(lowPat, "requirement") && !strings.Contains(pat, "每") && !strings.Contains(lowPat, "per "):
 		p.Attributes += val
 	case strings.Contains(pat, "技能等級") || strings.Contains(pat, "技能的等級") || strings.Contains(lowRaw, "level of all") || strings.Contains(lowPat, "level of all"):
 		if int(val) > p.SkillLevel {
@@ -542,8 +549,10 @@ func ItemParamValue(it ItemPayload, key string) (float64, bool) {
 		if it.GrantedSkillLevel != nil {
 			return float64(*it.GrantedSkillLevel), true
 		}
-		if v, ok := maxModPatternValue(it, "技能等級"); ok {
-			return v, true
+		for _, needle := range []string{"技能的等級", "技能等級", "Level of all", "level of all"} {
+			if v, ok := maxModPatternValue(it, needle); ok {
+				return v, true
+			}
 		}
 	case "open_affixes":
 		n := openAffixCount(it)
@@ -565,6 +574,9 @@ func ItemParamValue(it ItemPayload, key string) (float64, bool) {
 		return float64(n), n > 0
 	case "explicit_count":
 		n := countModsByGroup(it, "explicit")
+		if n == 0 {
+			n = countExplicitMods(it)
+		}
 		return float64(n), n > 0
 	case "waystone_tier":
 		if it.WaystoneTier != nil {
@@ -698,6 +710,21 @@ func ItemParamValue(it ItemPayload, key string) (float64, bool) {
 	case "ele_res":
 		if it.Pseudo != nil && it.Pseudo.TotalEleRes > 0 {
 			return float64(it.Pseudo.TotalEleRes), true
+		}
+		sum := 0.0
+		found := false
+		for _, needle := range []string{"火焰抗性", "冰冷抗性", "閃電抗性", "Fire Resistance", "Cold Resistance", "Lightning Resistance"} {
+			if v, ok := sumModPatternValue(it, needle); ok {
+				sum += v
+				found = true
+			}
+		}
+		if v, ok := sumModPatternValue(it, "全部元素抗性"); ok {
+			sum += v * 3
+			found = true
+		}
+		if found {
+			return sum, true
 		}
 	case "chaos_res":
 		if it.Pseudo != nil && it.Pseudo.TotalChaosRes > 0 {
@@ -836,6 +863,31 @@ type listingFetchMeta struct {
 	HasAffixSlots  bool
 }
 
+func affixSlotsFromModLines(lines []any) (prefix, suffix int, ok bool) {
+	for _, line := range lines {
+		m, isMap := line.(map[string]any)
+		if !isMap {
+			continue
+		}
+		nested, _ := m["mods"].([]any)
+		for _, raw := range nested {
+			nm, _ := raw.(map[string]any)
+			if nm == nil {
+				continue
+			}
+			tier := strings.ToUpper(strings.TrimSpace(fmt.Sprint(nm["tier"])))
+			if isLetterTier(tier, 'P') {
+				prefix++
+				ok = true
+			} else if isLetterTier(tier, 'S') {
+				suffix++
+				ok = true
+			}
+		}
+	}
+	return prefix, suffix, ok
+}
+
 func affixSlotsFromExtended(ext map[string]any) (prefix, suffix int, ok bool) {
 	if ext == nil {
 		return 0, 0, false
@@ -846,6 +898,13 @@ func affixSlotsFromExtended(ext map[string]any) (prefix, suffix int, ok bool) {
 	}
 	for _, bucket := range []string{"explicit", "fractured", "desecrated"} {
 		arr, _ := mods[bucket].([]any)
+		p, s, hit := affixSlotsFromModLines(arr)
+		if hit {
+			prefix += p
+			suffix += s
+			ok = true
+			continue
+		}
 		for _, raw := range arr {
 			m, _ := raw.(map[string]any)
 			if m == nil {
@@ -934,6 +993,7 @@ func listingParamsFromFetch(baseType, typeLine, rarity string, ilvl int, corrupt
 			p.OpenAffixes = p.OpenPrefixes + p.OpenSuffixes
 		}
 	}
+	p.ParsedMods = true
 	return p
 }
 

@@ -46,6 +46,7 @@ type Lesson struct {
 	ItemClass     string         `json:"itemClass,omitempty"`
 	BaseType      string         `json:"baseType,omitempty"`
 	Ilvl          int            `json:"ilvl,omitempty"`
+	Rarity        string         `json:"rarity,omitempty"`
 	PoolKey       string         `json:"poolKey,omitempty"`
 	TradeCategory string         `json:"tradeCategory,omitempty"`
 	Patterns      []string       `json:"patterns,omitempty"`
@@ -680,6 +681,9 @@ func lessonMatchesItem(l Lesson, item ai.ItemPayload) bool {
 	}
 	lb := strings.TrimSpace(l.BaseType)
 	if lb == "" {
+		return false
+	}
+	if normalizedRarity(l.Rarity) != normalizedRarity(item.Rarity) {
 		return false
 	}
 	id := gamedict.IdentityBase(lb)
