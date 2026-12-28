@@ -65,6 +65,7 @@ func (s *Server) handleBasesDecide(w http.ResponseWriter, r *http.Request) {
 		req.Rates = bases.CurrencyRates{
 			DivineToExalted: lr.DivineToExalted,
 			ChaosToExalted:  lr.ChaosToExalted,
+			Extra:           lr.Extra,
 		}
 	}
 	out := s.basesSvc().Decide(ctx, searcher, req)

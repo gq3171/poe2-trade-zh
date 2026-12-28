@@ -18,10 +18,12 @@ import (
 const EconomyCacheTTL = 15 * time.Minute
 
 // CurrencyQuote holds Divine/Exalted/Chaos cross rates for a league (zero GGG Trade2 quota).
+// Extra maps other currency ids (regal, alchemy, …) to exalted per 1 of that currency.
 type CurrencyQuote struct {
 	DivineToExalted float64
 	DivineToChaos   float64
 	ChaosToExalted  float64
+	Extra           map[string]float64
 	Source          string
 }
 
@@ -156,10 +158,57 @@ func (r *Researcher) ninjaCurrencyRates(ctx context.Context, league string) (Cur
 	}
 	q.DivineToExalted = round2e(q.DivineToExalted)
 	q.DivineToChaos = round2e(q.DivineToChaos)
+	q.Extra = ninjaExtraRates(ov, q.DivineToExalted)
 	if !q.valid() {
 		return CurrencyQuote{}, errors.New("poe.ninja currency overview has no rates")
 	}
 	return q, nil
+}
+
+func ninjaCurrencyID(id string) string {
+	switch strings.ToLower(strings.TrimSpace(id)) {
+	case "alch", "alchemy", "orb of alchemy":
+		return "alchemy"
+	case "regal", "regal orb":
+		return "regal"
+	default:
+		return strings.ToLower(strings.TrimSpace(id))
+	}
+}
+
+func ninjaExtraRates(ov ninjaCurrencyOverview, divineToExalted float64) map[string]float64 {
+	if divineToExalted <= 0 {
+		return nil
+	}
+	extra := map[string]float64{}
+	if ov.Core.Rates != nil && (ov.Core.Primary == "" || strings.EqualFold(ov.Core.Primary, "divine")) {
+		for id, perDivine := range ov.Core.Rates {
+			cid := ninjaCurrencyID(id)
+			if cid == "" || cid == "exalted" || cid == "divine" || cid == "chaos" {
+				continue
+			}
+			if perDivine > 0 {
+				extra[cid] = round2e(divineToExalted / perDivine)
+			}
+		}
+	}
+	for _, ln := range ov.Lines {
+		if ln.PrimaryValue <= 0 {
+			continue
+		}
+		cid := ninjaCurrencyID(ln.ID)
+		if cid == "" || cid == "exalted" || cid == "divine" || cid == "chaos" {
+			continue
+		}
+		if extra[cid] > 0 {
+			continue
+		}
+		extra[cid] = round2e(ln.PrimaryValue * divineToExalted)
+	}
+	if len(extra) == 0 {
+		return nil
+	}
+	return extra
 }
 
 func (r *Researcher) scoutCurrencyRates(ctx context.Context, league string) (CurrencyQuote, error) {

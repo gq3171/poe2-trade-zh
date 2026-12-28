@@ -15,17 +15,6 @@ func defaultRates() CurrencyRates {
 	return CurrencyRates{DivineToExalted: 370, ChaosToExalted: 16}
 }
 
-func (r CurrencyRates) withDefaults() CurrencyRates {
-	out := r
-	if out.DivineToExalted <= 0 {
-		out.DivineToExalted = 370
-	}
-	if out.ChaosToExalted <= 0 {
-		out.ChaosToExalted = 16
-	}
-	return out
-}
-
 func currencyID(cur string) string {
 	switch strings.ToLower(strings.TrimSpace(cur)) {
 	case "divine", "divine orb", "神聖石":
@@ -54,15 +43,20 @@ func toExalted(amount float64, currency string, rates CurrencyRates) (float64, b
 	if amount <= 0 {
 		return 0, false
 	}
-	rates = rates.withDefaults()
 	id := currencyID(currency)
 	switch id {
 	case "exalted":
 		return amount, true
 	case "divine":
-		return amount * rates.DivineToExalted, true
+		if rates.DivineToExalted > 0 {
+			return amount * rates.DivineToExalted, true
+		}
+		return 0, false
 	case "chaos":
-		return amount * rates.ChaosToExalted, true
+		if rates.ChaosToExalted > 0 {
+			return amount * rates.ChaosToExalted, true
+		}
+		return 0, false
 	default:
 		if r := extraRate(rates, id); r > 0 {
 			return amount * r, true

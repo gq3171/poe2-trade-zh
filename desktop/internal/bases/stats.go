@@ -62,11 +62,10 @@ func comparableBase(l Listing) bool {
 }
 
 func summarizeListings(listings []Listing) marketStats {
-	return summarizeListingsRates(listings, defaultRates())
+	return summarizeListingsRates(listings, CurrencyRates{})
 }
 
 func summarizeListingsRates(listings []Listing, rates CurrencyRates) marketStats {
-	rates = rates.withDefaults()
 	var comps []Listing
 	for _, l := range listings {
 		if comparableBase(l) {

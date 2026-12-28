@@ -13,10 +13,11 @@ import (
 
 // CurrencyRates holds live cross-currency conversion ratios for a league.
 type CurrencyRates struct {
-	DivineToExalted float64 `json:"divineToExalted"`
-	DivineToChaos   float64 `json:"divineToChaos"`
-	ChaosToExalted  float64 `json:"chaosToExalted"`
-	Text            string  `json:"text"`
+	DivineToExalted float64            `json:"divineToExalted"`
+	DivineToChaos   float64            `json:"divineToChaos"`
+	ChaosToExalted  float64            `json:"chaosToExalted"`
+	Extra           map[string]float64 `json:"extra,omitempty"`
+	Text            string             `json:"text"`
 }
 
 // MarketDist holds unified cross-currency distribution percentiles and listing-age signals.
@@ -321,6 +322,7 @@ func (c *Client) FetchCurrencyRatesStruct(ctx context.Context, searcher MarketSe
 		DivineToExalted: q.DivineToExalted,
 		DivineToChaos:   q.DivineToChaos,
 		ChaosToExalted:  q.ChaosToExalted,
+		Extra:           q.Extra,
 	}.normalizeMissing()
 }
 

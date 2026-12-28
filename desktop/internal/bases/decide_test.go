@@ -241,20 +241,51 @@ func TestFilterComparableRejectsOtherCraftingRarity(t *testing.T) {
 }
 
 func TestSummarizeConvertsDivineInsteadOfDropping(t *testing.T) {
-	st := summarizeListings([]Listing{
+	st := summarizeListingsRates([]Listing{
 		{Amount: 1, Currency: "exalted", Rarity: "Normal", Ilvl: 82},
 		{Amount: 2, Currency: "exalted", Rarity: "Normal", Ilvl: 82},
 		{Amount: 1, Currency: "divine", Rarity: "Normal", Ilvl: 82},
 		{Amount: 1.2, Currency: "divine", Rarity: "Normal", Ilvl: 82},
-	})
+	}, CurrencyRates{DivineToExalted: 370, ChaosToExalted: 16})
 	if st.Count != 4 {
 		t.Fatalf("count = %d, want 4 (divine converted, not dropped)", st.Count)
 	}
 	if st.Median < 10 {
 		t.Fatalf("median = %g; dropping divine would leave only the cheap exalted end (~1.5)", st.Median)
 	}
+	if !st.HasMedian {
+		t.Fatal("live rates must keep HasMedian")
+	}
 	if st.Currency != "崇高石" {
 		t.Fatalf("currency = %s, want 崇高石 after conversion", st.Currency)
+	}
+}
+
+func TestSummarizeMixedWithoutLiveRatesIsNotMedian(t *testing.T) {
+	st := summarizeListings([]Listing{
+		{Amount: 1, Currency: "exalted", Rarity: "Normal", Ilvl: 82},
+		{Amount: 2, Currency: "exalted", Rarity: "Normal", Ilvl: 82},
+		{Amount: 1, Currency: "divine", Rarity: "Normal", Ilvl: 82},
+		{Amount: 0.5, Currency: "chaos", Rarity: "Normal", Ilvl: 82},
+	})
+	if st.HasMedian {
+		t.Fatalf("missing live rates must not label mixed currency as a median: %+v", st)
+	}
+}
+
+func TestFormatPriceSmallNonzero(t *testing.T) {
+	got := formatPrice(0.01, "崇高石")
+	if got == "0 崇高石" || strings.Contains(got, " 0 ") {
+		t.Fatalf("tiny price rounded to zero: %q", got)
+	}
+	if !strings.Contains(got, "0.01") {
+		t.Fatalf("want a small nonzero price, got %q", got)
+	}
+	it := Item{BaseType: "重革腰帶", EnBaseType: "Heavy Belt", Rarity: "Normal", ItemClass: "腰帶", TradeCategory: "accessory.belt", Ilvl: intPtr(82)}
+	d := DecideFromEvidence(it, marketStats{RangeLow: 0.01, RangeHigh: 5, Currency: "崇高石"}, EvidenceFlags{WideMarket: true, RangeOnly: true, TradeCalls: 6})
+	joined := d.TitleTW + d.SummaryTW + d.EvidenceNoteTW
+	if strings.Contains(joined, "低價約 0 崇高石") {
+		t.Fatalf("range note rounded 0.01 to 0: %s", joined)
 	}
 }
 

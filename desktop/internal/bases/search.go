@@ -48,7 +48,7 @@ type pageSearch struct {
 }
 
 func searchBaseListings(ctx context.Context, s Searcher, league string, it Item) searchResult {
-	return searchBaseListingsRates(ctx, s, league, it, defaultRates())
+	return searchBaseListingsRates(ctx, s, league, it, CurrencyRates{})
 }
 
 func searchBaseListingsRates(ctx context.Context, s Searcher, league string, it Item, rates CurrencyRates) searchResult {
@@ -60,7 +60,6 @@ func searchBaseListingsRates(ctx context.Context, s Searcher, league string, it 
 	if league == "" {
 		league = DefaultLeague
 	}
-	rates = rates.withDefaults()
 
 	asc := postSearch(ctx, s, league, it, "asc", priceFilter{})
 	out.Calls += asc.Calls
@@ -211,41 +210,61 @@ func probeMedianPrice(ctx context.Context, s Searcher, league string, it Item, t
 	if hiP <= 0 {
 		return 0, false, calls, nil
 	}
-	if loP <= 0 {
-		tol := total / 10
-		if tol < 25 {
-			tol = 25
-		}
-		if absInt(hiT-target) <= tol {
+	tol := total / 10
+	if tol < 25 {
+		tol = 25
+	}
+	nearMiddle := absInt(hiT-target) <= tol
+	wholeMarket := hiT >= total
+	// No probe counted listings below the halfway rank. hiP is then an upper
+	// bound (often the whole book), not a median, unless its count is
+	// actually near T/2.
+	if loT == 0 || loP <= 0 {
+		if nearMiddle && !wholeMarket {
 			return round2(hiP), true, calls, nil
 		}
 		return 0, false, calls, nil
 	}
-	if loT == 0 || (loT*2 < target && hiP <= loP*8) {
+	if loT < target && hiT >= target {
+		if wholeMarket && hiP > loP*8 {
+			return 0, false, calls, nil
+		}
+		// A tiny loT means almost all of the jump landed at hiP (a price pile).
+		// Log-interpolating from ~0 would sit on the cheap edge of that pile.
+		if loT < 25 {
+			return round2(hiP), true, calls, nil
+		}
+		span := float64(hiT - loT)
+		if span <= 0 {
+			if nearMiddle {
+				return round2(hiP), true, calls, nil
+			}
+			return 0, false, calls, nil
+		}
+		frac := float64(target-loT) / span
+		if frac < 0 {
+			frac = 0
+		}
+		if frac > 1 {
+			frac = 1
+		}
+		m := math.Exp(math.Log(math.Max(loP, 0.1)) + frac*(math.Log(hiP)-math.Log(math.Max(loP, 0.1))))
+		return round2(m), true, calls, nil
+	}
+	if nearMiddle {
 		return round2(hiP), true, calls, nil
 	}
-	span := float64(hiT - loT)
-	if span <= 0 {
-		return round2(hiP), true, calls, nil
-	}
-	frac := float64(target-loT) / span
-	if frac < 0 {
-		frac = 0
-	}
-	if frac > 1 {
-		frac = 1
-	}
-	m := math.Exp(math.Log(math.Max(loP, 0.1)) + frac*(math.Log(hiP)-math.Log(math.Max(loP, 0.1))))
-	return round2(m), true, calls, nil
+	return 0, false, calls, nil
 }
 
 func fetchMiddleWindow(ctx context.Context, s Searcher, league string, it Item, m float64, marketTotal, budget int, rates CurrencyRates) ([]Listing, int, bool, error) {
 	if m <= 0 || budget < 2 {
 		return nil, 0, false, nil
 	}
+	target := (marketTotal + 1) / 2
 	bands := [][2]float64{{0.95, 1.06}, {0.97, 1.03}}
 	calls := 0
-	for i, b := range bands {
+	for _, b := range bands {
 		if budget-calls < 2 {
 			break
 		}
@@ -264,7 +283,20 @@ func fetchMiddleWindow(ctx context.Context, s Searcher, league string, it Item, 
 			continue
 		}
 		complete := win.Total <= len(win.IDs)
-		if !complete && i+1 < len(bands) && budget-calls >= 4 {
+		nearPage := win.Total <= len(win.IDs)+len(win.IDs)/5
+		if budget-calls < 2 {
+			break
+		}
+		belowMax := round2(m * b[0] * 0.999)
+		if belowMax < 0.1 {
+			belowMax = 0.1
+		}
+		below := postSearch(ctx, s, league, it, "asc", priceFilter{Max: belowMax})
+		calls += below.Calls
+		if below.Err != nil {
+			return nil, calls, false, below.Err
+		}
+		if below.Total >= target || below.Total+win.Total < target {
 			continue
 		}
 		mid, fc, ferr := fetchListedIDs(ctx, s, win.ID, sampleSearchIDs(win.IDs, endSampleN))
@@ -272,10 +304,13 @@ func fetchMiddleWindow(ctx context.Context, s Searcher, league string, it Item, 
 		if ferr != nil {
 			return nil, calls, false, ferr
 		}
-		if len(mid) < MinComparable || !allListingsConvertible(mid, rates) {
+		if len(mid) < MinComparable {
 			continue
 		}
-		if complete || listingsFlatExalted(mid, rates) {
+		if !allListingsConvertible(mid, rates) {
+			return nil, calls, false, nil
+		}
+		if complete || nearPage || listingsFlatExalted(mid, rates) {
 			return mid, calls, true, nil
 		}
 	}

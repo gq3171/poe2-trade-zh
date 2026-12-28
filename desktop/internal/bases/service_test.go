@@ -303,6 +303,14 @@ type marketSearcher struct {
 	status            int
 	failOnCall        int32
 	capTotal          int
+	equiv             CurrencyRates
+}
+
+func (m *marketSearcher) tradeFx() CurrencyRates {
+	if m.equiv.DivineToExalted > 0 || m.equiv.ChaosToExalted > 0 || len(m.equiv.Extra) > 0 {
+		return m.equiv
+	}
+	return defaultRates()
 }
 
 func (m *marketSearcher) page() int {
@@ -346,18 +354,15 @@ func parseTradePriceFilter(body []byte) (min, max float64, option string, desc b
 
 func (m *marketSearcher) matching(min, max float64, option string) []pricedRow {
 	out := make([]pricedRow, 0, len(m.rows))
-	wantCur := currencyID(option)
+	wantCur := ""
+	if strings.TrimSpace(option) != "" {
+		wantCur = currencyID(option)
+	}
 	for _, r := range m.rows {
-		if wantCur != "" && wantCur != "exalted" {
-			if currencyID(r.currency) != wantCur {
-				continue
-			}
-		} else if wantCur == "exalted" {
-			if currencyID(r.currency) != "exalted" {
-				continue
-			}
+		if wantCur != "" && currencyID(r.currency) != wantCur {
+			continue
 		}
-		ex, ok := toExalted(r.amount, r.currency, defaultRates())
+		ex, ok := toExalted(r.amount, r.currency, m.tradeFx())
 		if !ok {
 			if wantCur != "" && currencyID(r.currency) == wantCur {
 				ex = r.amount
@@ -468,11 +473,47 @@ func lognormalMarket(n int, median, sigma float64) []pricedRow {
 }
 
 func decideHeavyBelt(svc *Service, s Searcher) DecideResponse {
+	return decideHeavyBeltRates(svc, s, CurrencyRates{})
+}
+
+func decideHeavyBeltRates(svc *Service, s Searcher, rates CurrencyRates) DecideResponse {
 	ilvl := 82
 	return svc.Decide(context.Background(), s, DecideRequest{
 		League: DefaultLeague,
 		Item:   Item{BaseType: "重革腰帶", EnBaseType: "Heavy Belt", Rarity: "Normal", ItemClass: "腰帶", TradeCategory: "accessory.belt", Ilvl: &ilvl},
+		Rates:  rates,
 	})
+}
+
+func stackedMarket(ns []int, prices []float64) []pricedRow {
+	n := 0
+	for _, c := range ns {
+		n += c
+	}
+	rows := make([]pricedRow, 0, n)
+	id := 0
+	for i, c := range ns {
+		p := prices[i]
+		for j := 0; j < c; j++ {
+			rows = append(rows, pricedRow{id: "id" + itoa(id), amount: p, currency: "exalted"})
+			id++
+		}
+	}
+	return rows
+}
+
+func mustNotLabelMedian(t *testing.T, out DecideResponse, bad float64) {
+	t.Helper()
+	joined := out.Decision.TitleTW + out.Decision.SummaryTW + out.Decision.EvidenceNoteTW
+	if out.Decision.ListPrice != "" && (out.Decision.ListAmount > bad*0.9 && out.Decision.ListAmount < bad*1.1) {
+		t.Fatalf("quoted upper bound %g as 中位: %+v", out.Decision.ListAmount, out.Decision)
+	}
+	if strings.Contains(joined, "中位 "+formatPrice(bad, "崇高石")) {
+		t.Fatalf("labelled %g as 中位: %s", bad, joined)
+	}
+	if out.Decision.MiddleSampled && out.Decision.ListAmount > bad*0.5 {
+		t.Fatalf("middle sample must not sit on the expensive pile: %+v", out.Decision)
+	}
 }
 
 func TestDecideSkewedMarketSamplesMiddleNotEnds(t *testing.T) {
@@ -531,13 +572,14 @@ func TestDecideMixedCurrencyConvertsDearEnd(t *testing.T) {
 	for i := 0; i < 500; i++ {
 		ex := 2.0 + float64(i)*0.01
 		if i >= 250 {
-			rows[i] = pricedRow{id: "id" + itoa(i), amount: round2(ex / 370), currency: "divine"}
+			rows[i] = pricedRow{id: "id" + itoa(i), amount: ex / 370, currency: "divine"}
 		} else {
 			rows[i] = pricedRow{id: "id" + itoa(i), amount: round2(ex), currency: "exalted"}
 		}
 	}
-	ms := &marketSearcher{pageSize: 50, rows: rows}
-	out := decideHeavyBelt(svc, ms)
+	live := CurrencyRates{DivineToExalted: 370, ChaosToExalted: 16}
+	ms := &marketSearcher{pageSize: 50, rows: rows, equiv: live}
+	out := decideHeavyBeltRates(svc, ms, live)
 	if ms.calls.Load() > maxDecideCalls {
 		t.Fatalf("calls = %d", ms.calls.Load())
 	}
@@ -616,8 +658,9 @@ func TestDecideRangeFallbackConvertsDearDivine(t *testing.T) {
 			rows[i] = pricedRow{id: "id" + itoa(i), amount: 1 + float64(i-100)*0.01, currency: "divine"}
 		}
 	}
-	ms := &marketSearcher{pageSize: 50, rows: rows, ignorePriceFilter: true}
-	out := decideHeavyBelt(svc, ms)
+	live := CurrencyRates{DivineToExalted: 370, ChaosToExalted: 16}
+	ms := &marketSearcher{pageSize: 50, rows: rows, ignorePriceFilter: true, equiv: live}
+	out := decideHeavyBeltRates(svc, ms, live)
 	if out.Decision.ListPrice != "" {
 		t.Fatalf("unfilterable market must not invent a median: %+v", out.Decision)
 	}
@@ -723,8 +766,9 @@ func TestDecideMixedChaosMiddleUsesEquivalent(t *testing.T) {
 			rows[i].amount = round2(rows[i].amount / 16)
 		}
 	}
-	ms := &marketSearcher{pageSize: 50, rows: rows}
-	out := decideHeavyBelt(svc, ms)
+	live := CurrencyRates{DivineToExalted: 370, ChaosToExalted: 16}
+	ms := &marketSearcher{pageSize: 50, rows: rows, equiv: live}
+	out := decideHeavyBeltRates(svc, ms, live)
 	if ms.calls.Load() > maxDecideCalls {
 		t.Fatalf("calls = %d", ms.calls.Load())
 	}
@@ -746,6 +790,106 @@ func TestDecideUnconvertedRegalIsNotMedian(t *testing.T) {
 	out := decideHeavyBelt(svc, ms)
 	if out.Decision.ListPrice != "" && out.Decision.MiddleSampled {
 		t.Fatalf("unconverted regal must not be a median: %+v", out.Decision)
+	}
+}
+
+func TestDecideBimodal20And250IsNotUpperBound(t *testing.T) {
+	cases := []struct {
+		ns      []int
+		prices  []float64
+		trueMed float64
+	}{
+		{[]int{600, 400}, []float64{20, 250}, 20},
+		{[]int{3000, 2000}, []float64{20, 250}, 20},
+		{[]int{600, 200, 200}, []float64{20, 100, 250}, 20},
+	}
+	for _, tc := range cases {
+		svc := NewService(t.TempDir())
+		ms := &marketSearcher{pageSize: 50, rows: stackedMarket(tc.ns, tc.prices)}
+		out := decideHeavyBelt(svc, ms)
+		if ms.calls.Load() > maxDecideCalls {
+			t.Fatalf("%v calls = %d", tc.ns, ms.calls.Load())
+		}
+		mustNotLabelMedian(t, out, 250)
+		if out.Decision.ListPrice != "" && out.Decision.ListAmount > 40 {
+			t.Fatalf("%v quoted %g; true median %g", tc.ns, out.Decision.ListAmount, tc.trueMed)
+		}
+		joined := out.Decision.TitleTW + out.Decision.SummaryTW + out.Decision.EvidenceNoteTW
+		if out.Decision.ListPrice == "" && !out.Decision.RangeOnly && !strings.Contains(joined, "中段") && !strings.Contains(joined, "不是中位") {
+			t.Fatalf("%v: say the median was not obtained: %s", tc.ns, joined)
+		}
+	}
+}
+
+type regalFirstFetchSearcher struct {
+	inner   *marketSearcher
+	fetches atomic.Int32
+}
+
+func (r *regalFirstFetchSearcher) TradeDo(ctx context.Context, method, path string, body []byte) (int, []byte, error) {
+	st, resp, err := r.inner.TradeDo(ctx, method, path, body)
+	if strings.Contains(path, "/fetch/") && r.fetches.Add(1) == 1 {
+		resp = []byte(strings.Replace(string(resp), `"currency":"exalted"`, `"currency":"regal"`, 1))
+	}
+	return st, resp, err
+}
+
+func TestDecideRegalInFirstWindowIsNotMedian(t *testing.T) {
+	svc := NewService(t.TempDir())
+	inner := &marketSearcher{pageSize: 50, rows: lognormalMarket(1000, 5, 1.6)}
+	out := decideHeavyBelt(svc, &regalFirstFetchSearcher{inner: inner})
+	if inner.calls.Load() > maxDecideCalls {
+		t.Fatalf("calls = %d", inner.calls.Load())
+	}
+	if out.Decision.ListPrice != "" && strings.Contains(out.Decision.EvidenceNoteTW, "中位") {
+		t.Fatalf("must not quote 中位 after dropping unconverted regal: %+v", out.Decision)
+	}
+	if out.Decision.MiddleSampled {
+		t.Fatalf("first window had regal; later exalted-only sample is not a median: %+v", out.Decision)
+	}
+}
+
+func TestDecideMissingLiveRatesMixedIsNotMedian(t *testing.T) {
+	svc := NewService(t.TempDir())
+	rows := lognormalMarket(1000, 5, 1.6)
+	for i := range rows {
+		rows[i].currency = "chaos"
+		rows[i].amount = rows[i].amount / 10
+	}
+	site := CurrencyRates{DivineToExalted: 250, ChaosToExalted: 10}
+	ms := &marketSearcher{pageSize: 50, rows: rows, equiv: site}
+	out := decideHeavyBeltRates(svc, ms, CurrencyRates{})
+	if out.Decision.ListPrice != "" && strings.Contains(out.Decision.EvidenceNoteTW, "中位") {
+		t.Fatalf("mixed currency without live rates must not be labelled 中位: %+v", out.Decision)
+	}
+	if out.Decision.MiddleSampled {
+		t.Fatalf("defaults must not convert chaos into a median: %+v", out.Decision)
+	}
+	if out.Decision.ListAmount > 6 {
+		t.Fatalf("defaults 16 would quote ~7.6; got %g", out.Decision.ListAmount)
+	}
+}
+
+func TestDecideLiveRates250And10NearTrueMedian(t *testing.T) {
+	svc := NewService(t.TempDir())
+	rows := lognormalMarket(1000, 5, 1.6)
+	for i := range rows {
+		if i%2 == 1 {
+			rows[i].currency = "chaos"
+			rows[i].amount = rows[i].amount / 10
+		}
+	}
+	live := CurrencyRates{DivineToExalted: 250, ChaosToExalted: 10}
+	ms := &marketSearcher{pageSize: 50, rows: rows, equiv: live}
+	out := decideHeavyBeltRates(svc, ms, live)
+	if ms.calls.Load() > maxDecideCalls {
+		t.Fatalf("calls = %d", ms.calls.Load())
+	}
+	if out.Decision.MiddleSampled && (out.Decision.ListAmount < 2.5 || out.Decision.ListAmount > 7.5) {
+		t.Fatalf("live 10 chaos should quote near 5, not defaults-16 ~7.6; got %g", out.Decision.ListAmount)
+	}
+	if out.Decision.ListAmount > 7 {
+		t.Fatalf("quoted %g; site chaos 10 should stay near 5, defaults 16 quoted ~7.6", out.Decision.ListAmount)
 	}
 }
 

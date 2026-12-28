@@ -15,7 +15,7 @@ func TestLeagueCurrencyRatesNinjaThenScoutFallback(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"core":{"primary":"divine","rates":{"exalted":354.4,"chaos":24.66}},"lines":[]}`))
+		_, _ = w.Write([]byte(`{"core":{"primary":"divine","rates":{"exalted":354.4,"chaos":24.66,"regal":50,"alch":20}},"lines":[]}`))
 	}))
 	defer ninja.Close()
 	scout := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -34,6 +34,12 @@ func TestLeagueCurrencyRatesNinjaThenScoutFallback(t *testing.T) {
 	}
 	if q.ChaosToExalted < 14.3 || q.ChaosToExalted > 14.4 {
 		t.Fatalf("chaos->exalted = %v", q.ChaosToExalted)
+	}
+	if q.Extra["regal"] < 7.0 || q.Extra["regal"] > 7.2 {
+		t.Fatalf("regal extra = %v, want ~7.09 (354.4/50)", q.Extra["regal"])
+	}
+	if q.Extra["alchemy"] < 17.6 || q.Extra["alchemy"] > 17.8 {
+		t.Fatalf("alchemy extra = %v, want ~17.72 (354.4/20)", q.Extra["alchemy"])
 	}
 	q2 := r.LeagueCurrencyRates(context.Background(), "Broken League")
 	if q2.Source != "poe2scout" || q2.DivineToExalted != 200 || q2.DivineToChaos != 10 || q2.ChaosToExalted != 20 {

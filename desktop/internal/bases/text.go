@@ -39,6 +39,13 @@ func formatPrice(amount float64, currency string) string {
 	if currency == "" {
 		currency = "崇高石"
 	}
+	if amount > 0 && amount < 0.1 {
+		rounded := math.Round(amount*100) / 100
+		if rounded < 0.01 {
+			rounded = 0.01
+		}
+		return fmt.Sprintf("%g %s", rounded, currency)
+	}
 	rounded := math.Round(amount*10) / 10
 	if math.Abs(rounded-math.Round(rounded)) < 0.05 {
 		return fmt.Sprintf("%g %s", math.Round(rounded), currency)

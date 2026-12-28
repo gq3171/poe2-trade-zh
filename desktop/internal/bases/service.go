@@ -77,7 +77,7 @@ func (s *Service) Decide(ctx context.Context, searcher Searcher, req DecideReque
 			}
 		}
 		if searcher != nil && canSearch(it) {
-			rates := req.Rates.withDefaults()
+			rates := req.Rates
 			res := searchBaseListingsRates(ctx, searcher, league, it, rates)
 			flags.TradeCalls = res.Calls
 			flags.WideMarket = res.WideMarket
@@ -144,7 +144,7 @@ func (s *Service) Decide(ctx context.Context, searcher Searcher, req DecideReque
 		}
 	}
 
-	st := summarizeListingsRates(listings, req.Rates.withDefaults())
+	st := summarizeListingsRates(listings, req.Rates)
 	if supplied && st.Count < MinComparable {
 		flags.Insufficient = true
 	}
