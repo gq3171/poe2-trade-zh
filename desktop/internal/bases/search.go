@@ -287,16 +287,18 @@ func fetchMiddleWindow(ctx context.Context, s Searcher, league string, it Item, 
 		if budget-calls < 2 {
 			break
 		}
-		belowMax := round2(m * b[0] * 0.999)
-		if belowMax < 0.1 {
-			belowMax = 0.1
+		winMin := round2(m * b[0])
+		belowMax := windowBelowMax(winMin)
+		belowTotal := 0
+		if belowMax > 0 {
+			below := postSearch(ctx, s, league, it, "asc", priceFilter{Max: belowMax})
+			calls += below.Calls
+			if below.Err != nil {
+				return nil, calls, false, below.Err
+			}
+			belowTotal = below.Total
 		}
-		below := postSearch(ctx, s, league, it, "asc", priceFilter{Max: belowMax})
-		calls += below.Calls
-		if below.Err != nil {
-			return nil, calls, false, below.Err
-		}
-		if below.Total >= target || below.Total+win.Total < target {
+		if belowTotal >= target || belowTotal+win.Total < target {
 			continue
 		}
 		mid, fc, ferr := fetchListedIDs(ctx, s, win.ID, sampleSearchIDs(win.IDs, endSampleN))
@@ -315,6 +317,23 @@ func fetchMiddleWindow(ctx context.Context, s Searcher, league string, it Item, 
 		}
 	}
 	return nil, calls, false, nil
+}
+
+// windowBelowMax is an inclusive price.max that still excludes every listing at
+// winMin. Trade2's max filter is inclusive, and round2(winMin*0.999) equals
+// winMin whenever winMin < 5 (the 0.1% gap is smaller than 0.005).
+func windowBelowMax(winMin float64) float64 {
+	if winMin <= 0 {
+		return 0
+	}
+	below := math.Min(round2(winMin*0.999), round2(winMin-0.01))
+	if below >= winMin {
+		below = round2(winMin - 0.01)
+	}
+	if below <= 0 {
+		return 0
+	}
+	return below
 }
 
 func absInt(n int) int {

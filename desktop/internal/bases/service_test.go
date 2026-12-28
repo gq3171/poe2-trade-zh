@@ -485,6 +485,33 @@ func decideHeavyBeltRates(svc *Service, s Searcher, rates CurrencyRates) DecideR
 	})
 }
 
+func stepTailMarket(heads []pricedRow, tailFrom, tailTo float64, total int) []pricedRow {
+	used := len(heads)
+	rows := append([]pricedRow(nil), heads...)
+	var steps []float64
+	for p := tailFrom; p <= tailTo+1e-9; p += 0.5 {
+		steps = append(steps, round2(p))
+	}
+	remain := total - used
+	if remain < 0 || len(steps) == 0 {
+		return rows
+	}
+	base := remain / len(steps)
+	extra := remain % len(steps)
+	id := used
+	for i, p := range steps {
+		n := base
+		if i < extra {
+			n++
+		}
+		for j := 0; j < n; j++ {
+			rows = append(rows, pricedRow{id: "id" + itoa(id), amount: p, currency: "exalted"})
+			id++
+		}
+	}
+	return rows
+}
+
 func stackedMarket(ns []int, prices []float64) []pricedRow {
 	n := 0
 	for _, c := range ns {
@@ -818,6 +845,72 @@ func TestDecideBimodal20And250IsNotUpperBound(t *testing.T) {
 		if out.Decision.ListPrice == "" && !out.Decision.RangeOnly && !strings.Contains(joined, "中段") && !strings.Contains(joined, "不是中位") {
 			t.Fatalf("%v: say the median was not obtained: %s", tc.ns, joined)
 		}
+	}
+}
+
+func TestWindowBelowMaxExcludesWinMin(t *testing.T) {
+	if round2(1.5*0.999) != 1.5 {
+		t.Fatal("expected round2(1.5*0.999) to collide with 1.5; the below probe must not rely on 0.1%")
+	}
+	for _, winMin := range []float64{0.1, 0.5, 1, 1.5, 2, 4.27, 4.75} {
+		below := windowBelowMax(winMin)
+		if below >= winMin {
+			t.Fatalf("windowBelowMax(%g)=%g must be strictly less than winMin", winMin, below)
+		}
+	}
+	if got := windowBelowMax(1.5); got != 1.49 {
+		t.Fatalf("windowBelowMax(1.5)=%g, want 1.49", got)
+	}
+}
+
+func TestDecideHalfStep7036DoesNotQuote1Point5(t *testing.T) {
+	heads := stackedMarket(
+		[]int{1181, 1277, 590, 388, 289},
+		[]float64{0.1, 0.5, 1, 1.5, 2},
+	)
+	rows := stepTailMarket(heads, 2.5, 40, 7036)
+	if len(rows) != 7036 {
+		t.Fatalf("rows = %d, want 7036", len(rows))
+	}
+	svc := NewService(t.TempDir())
+	ms := &marketSearcher{pageSize: 50, rows: rows}
+	out := decideHeavyBelt(svc, ms)
+	joined := out.Decision.TitleTW + out.Decision.SummaryTW + out.Decision.EvidenceNoteTW
+	if strings.Contains(joined, "中位 "+formatPrice(1.5, "崇高石")) {
+		t.Fatalf("double-counted winMin 1.5 as 中位; true median is 2: %s", joined)
+	}
+	if out.Decision.ListPrice != "" && out.Decision.ListAmount >= 1.4 && out.Decision.ListAmount < 1.7 {
+		t.Fatalf("quoted %g as 中位; window of 1.5 ended before halfway rank 3518", out.Decision.ListAmount)
+	}
+	if ms.calls.Load() > maxDecideCalls {
+		t.Fatalf("calls = %d", ms.calls.Load())
+	}
+}
+
+func TestDecideHalfStep4347DoesNotQuote1Point5(t *testing.T) {
+	heads := stackedMarket(
+		[]int{700, 800, 400, 239, 200},
+		[]float64{0.1, 0.5, 1, 1.5, 2},
+	)
+	if n := 700 + 800 + 400 + 239; n != 2139 {
+		t.Fatalf("listings <= 1.5 = %d, want 2139", n)
+	}
+	rows := stepTailMarket(heads, 2.5, 40, 4347)
+	if len(rows) != 4347 {
+		t.Fatalf("rows = %d, want 4347", len(rows))
+	}
+	svc := NewService(t.TempDir())
+	ms := &marketSearcher{pageSize: 50, rows: rows}
+	out := decideHeavyBelt(svc, ms)
+	joined := out.Decision.TitleTW + out.Decision.SummaryTW + out.Decision.EvidenceNoteTW
+	if strings.Contains(joined, "中位 "+formatPrice(1.5, "崇高石")) {
+		t.Fatalf("quoted 1.5 as 中位; 2139 listings <= 1.5, halfway rank 2174, true median 2: %s", joined)
+	}
+	if out.Decision.ListPrice != "" && out.Decision.ListAmount >= 1.4 && out.Decision.ListAmount < 1.7 {
+		t.Fatalf("quoted %g as 中位; 1.5 ended before the halfway rank", out.Decision.ListAmount)
+	}
+	if ms.calls.Load() > maxDecideCalls {
+		t.Fatalf("calls = %d", ms.calls.Load())
 	}
 }
 
