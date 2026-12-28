@@ -110,8 +110,6 @@ type desktopApp struct {
 	lastSearchBlockedAt time.Time
 	verifyNavMu         sync.Mutex
 	lastVerifyNav       time.Time
-	verifyNavWait       chan struct{}
-	lastVerifyReload    time.Time
 }
 
 var globalApp *desktopApp
@@ -849,7 +847,7 @@ const verifyBridgeInitScript = `
     } else if (state === 'challenged') {
       bar.textContent = '尚未通過驗證：請在此視窗完成 Cloudflare 檢查或登入國際服帳號。通過後會顯示成功提示。';
     } else if (state === 'search-blocked') {
-      bar.textContent = '列表可讀取，但查價搜尋 POST 仍被攔截。會重新載入此市集頁再試一次。若沒有可點的檢查，無法只靠重試恢復查價。不要關閉。';
+      bar.textContent = '列表可讀取，但查價仍被攔截。請在此視窗完成檢查。不要關閉。';
     } else {
       bar.textContent = '正在以查價搜尋確認國際服市集連線…完成 Cloudflare 驗證或登入後會顯示成功提示。';
     }
@@ -1019,15 +1017,7 @@ func (a *desktopApp) ensureVerifyWebView() bool {
 			debugLog("verify navigation completed")
 			a.verifyNavMu.Lock()
 			a.lastVerifyNav = time.Now()
-			ch := a.verifyNavWait
-			a.verifyNavWait = nil
 			a.verifyNavMu.Unlock()
-			if ch != nil {
-				select {
-				case ch <- struct{}{}:
-				default:
-				}
-			}
 			// Register the fetch bridge so Trade2 calls use this profile instead of
 			// via=direct. Do NOT tell the overlay the session is verified yet: a
 			// Cloudflare interstitial also fires NavigationCompleted (see 10:29:36).
@@ -1118,54 +1108,11 @@ func (a *desktopApp) recoverBlockedSearch(kind string) {
 	if !a.ensureVerifyWebView() {
 		return
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-		defer cancel()
-		reloaded := a.reloadVerifySearchPageIfStale(ctx)
-		debugLog("blocked-search recovery kind=%s reloaded=%v (fresh Navigate is the 10:52 working condition)", kind, reloaded)
-		a.probeVerifySession()
-	}()
-}
-
-func (a *desktopApp) reloadVerifySearchPageIfStale(ctx context.Context) bool {
-	a.verifyNavMu.Lock()
-	age := time.Since(a.lastVerifyNav)
-	fresh := !a.lastVerifyNav.IsZero() && age < 30*time.Second
-	recentReload := !a.lastVerifyReload.IsZero() && time.Since(a.lastVerifyReload) < 8*time.Second
-	a.verifyNavMu.Unlock()
-	if a.verifyWV == nil {
-		return false
-	}
-	if fresh {
-		debugLog("verify document navigated %s ago; POST 403 is not a stale-document case, skip reload", age)
-		return false
-	}
-	if recentReload {
-		debugLog("verify reload skipped (already reloaded recently)")
-		return false
-	}
-
-	ch := make(chan struct{}, 1)
-	a.verifyNavMu.Lock()
-	a.verifyNavWait = ch
-	a.lastVerifyReload = time.Now()
-	a.verifyNavMu.Unlock()
-	debugLog("verify reload trade search page (recreate 10:52 fresh-Navigate condition)")
-	a.dispatch(func() {
-		if a.verifyWV != nil {
-			a.verifyWV.Navigate("https://www.pathofexile.com/trade2/search/poe2/Conquerors%20of%20Wraeclast")
-		}
-	})
-	select {
-	case <-ch:
-		return true
-	case <-ctx.Done():
-		debugLog("verify reload wait: %v", ctx.Err())
-		return false
-	case <-time.After(8 * time.Second):
-		debugLog("verify reload wait timed out")
-		return false
-	}
+	// 11:10:32 search succeeded ~12.5 min after Navigate; 11:32 opening the
+	// verify window (Show, no Navigate) plus leagues GET 200 still left search
+	// 403. Do not reload as a recovery.
+	debugLog("blocked-search kind=%s: probe search without reload", kind)
+	a.probeVerifySession()
 }
 
 func (a *desktopApp) applySessionProbe(ok bool, challenged bool, status int, errMsg string) {
@@ -1223,7 +1170,13 @@ func (a *desktopApp) handleVerifyMessage(raw string) {
 	a.bridgeMu.Unlock()
 	if ok {
 		if payload.Status >= 400 {
-			debugLog("verify fetch %s status=%d ct=%s cf-mitigated=%s page=%s pageChallenged=%v body=%s", payload.ID, payload.Status, payload.ContentType, payload.CfMitigated, payload.Page, payload.PageChallenged, clipDebug(payload.Body, 240))
+			navAge := "unknown"
+			a.verifyNavMu.Lock()
+			if !a.lastVerifyNav.IsZero() {
+				navAge = time.Since(a.lastVerifyNav).String()
+			}
+			a.verifyNavMu.Unlock()
+			debugLog("verify fetch %s status=%d ct=%s cf-mitigated=%s page=%s pageChallenged=%v navAge=%s body=%s", payload.ID, payload.Status, payload.ContentType, payload.CfMitigated, payload.Page, payload.PageChallenged, navAge, clipDebug(payload.Body, 240))
 		}
 		ch <- bridgeResult{
 			ID:             payload.ID,
@@ -1242,17 +1195,7 @@ func (a *desktopApp) handleVerifyMessage(raw string) {
 }
 
 func (a *desktopApp) executeViaVerifyWebViewWithHeaders(ctx context.Context, method, pathWithQuery string, body []byte) (int, string, []byte, http.Header, error) {
-	st, ct, respBody, hdr, err := a.evalVerifyFetch(ctx, method, pathWithQuery, body)
-	if err != nil {
-		return st, ct, respBody, hdr, err
-	}
-	if method == http.MethodPost && strings.Contains(pathWithQuery, "/api/trade2/search/") && (st == http.StatusForbidden || st == http.StatusServiceUnavailable) {
-		if a.reloadVerifySearchPageIfStale(ctx) {
-			debugLog("verify POST retry after fresh Navigate path=%s", pathWithQuery)
-			return a.evalVerifyFetch(ctx, method, pathWithQuery, body)
-		}
-	}
-	return st, ct, respBody, hdr, nil
+	return a.evalVerifyFetch(ctx, method, pathWithQuery, body)
 }
 
 func (a *desktopApp) evalVerifyFetch(ctx context.Context, method, pathWithQuery string, body []byte) (int, string, []byte, http.Header, error) {

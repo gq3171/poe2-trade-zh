@@ -544,7 +544,7 @@ func (c *Client) normalizeResponse(status int, contentType string, body []byte, 
 	if kind == KindCloudflare {
 		base.Status = http.StatusForbidden
 		base.ContentType = "application/json; charset=utf-8"
-		base.Body = mustJSONError("國際服市集搜尋 POST 被攔截。會先重新載入驗證視窗的市集頁再試一次；若頁面沒有可點的檢查，這次無法只靠重試恢復查價。", true)
+		base.Body = mustJSONError("國際服市集查價被攔截。請在驗證視窗完成檢查。", true)
 		base.CloudflareRequired = true
 		return &base
 	}

@@ -114,7 +114,7 @@ func TestOverlayClearsCloudflareOnlyAfterSearch(t *testing.T) {
 	}
 }
 
-func TestBlockedSearchAutoRecoversWithoutAskingUserToGuess(t *testing.T) {
+func TestBlockedSearchDoesNotPretendReloadRestoresSearch(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join("..", "..", "cmd", "poe2-price-checker", "app_windows.go"))
 	if err != nil {
 		t.Fatal(err)
@@ -123,18 +123,28 @@ func TestBlockedSearchAutoRecoversWithoutAskingUserToGuess(t *testing.T) {
 	if !strings.Contains(src, "func (a *desktopApp) recoverBlockedSearch(") {
 		t.Fatal("missing recoverBlockedSearch")
 	}
-	if !strings.Contains(src, "reloadVerifySearchPageIfStale") {
-		t.Error("blocked search must reload the trade page (the 10:52 fresh-Navigate condition) before retrying POST")
+	if strings.Contains(src, "reloadVerifySearchPageIfStale") || strings.Contains(src, "age < 30*time.Second") {
+		t.Error("11:10:32 succeeded ~12.5 min after Navigate; do not use a 30s fresh-document reload rule")
 	}
-	if !strings.Contains(src, "evalVerifyFetch") {
-		t.Error("webview POST 403 must retry from a freshly navigated document")
+	if strings.Contains(src, "fresh Navigate") || strings.Contains(src, "recreate 10:52") {
+		t.Error("do not claim that recreating the 10:52 Navigate restores search")
+	}
+	present := extractFunc(src, "func (a *desktopApp) presentVerifyWindow()")
+	if present == "" {
+		t.Fatal("missing presentVerifyWindow")
+	}
+	if strings.Contains(present, "Navigate(") {
+		t.Error("opening the verify window must not Navigate; 11:32 Show + leagues 200 still left search 403")
 	}
 	script := extractVerifyBridgeInitScript(src)
 	if strings.Contains(script, "watchUntilSearchWorks") {
-		t.Error("do not poll POST every 3s on a page that is not an interactive challenge")
+		t.Error("do not poll search every 3s on a page that is not an interactive challenge")
 	}
 	if strings.Contains(script, "請點「") {
 		t.Error("verify window must not tell the user to click around to recover")
+	}
+	if strings.Contains(script, "查價搜尋 POST") || strings.Contains(script, "發 POST") {
+		t.Error("user-facing verify banner must not say 查價搜尋 POST")
 	}
 
 	js, err := os.ReadFile(filepath.Join("..", "..", "web", "assets", "app.js"))
@@ -143,6 +153,9 @@ func TestBlockedSearchAutoRecoversWithoutAskingUserToGuess(t *testing.T) {
 	}
 	if strings.Contains(string(js), "已自動開啟驗證視窗") {
 		t.Error("do not claim that opening the verify window restores search")
+	}
+	if strings.Contains(string(js), "查價搜尋 POST") || strings.Contains(string(js), "發 POST") {
+		t.Error("overlay must not put 查價搜尋 POST in the user-facing banner")
 	}
 	if strings.Contains(string(js), "再點「我已驗證，重新查價」") {
 		t.Error("overlay must not ask the user to guess a second button")
@@ -163,20 +176,14 @@ func TestRecoveryDoesNotCreateTradeTabs(t *testing.T) {
 	}
 }
 
-func TestFreshNavigateRetryIsTheWorkingCondition(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "..", "cmd", "poe2-price-checker", "app_windows.go"))
+func TestUserFacingCloudflareCopyOmitsInternalPOSTWording(t *testing.T) {
+	clientSrc, err := os.ReadFile(filepath.Join("..", "..", "internal", "trade", "client.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	src := string(b)
-	if !strings.Contains(src, "age < 30*time.Second") {
-		t.Error("must skip reload when the document was just navigated (10:52-like); a 403 then is not stale-document")
-	}
-	if !strings.Contains(src, "POST 403 is not a stale-document case") {
-		t.Error("must log when a fresh document still 403s, so we do not pretend reload restores search")
-	}
-	if !strings.Contains(src, "verify POST retry after fresh Navigate") {
-		t.Error("the same search POST must retry after the 10:52 Navigate, not a new poll")
+	// Overlay JSON from normalizeResponse is shown to the user.
+	if strings.Contains(string(clientSrc), "搜尋 POST 被攔截") || strings.Contains(string(clientSrc), "會先重新載入驗證視窗") {
+		t.Error("normalized Cloudflare JSON must not tell the user about POST or a reload recovery")
 	}
 }
 
