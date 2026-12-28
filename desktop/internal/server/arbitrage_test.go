@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"poe2-price-checker/internal/ai"
 	"poe2-price-checker/internal/arbitrage"
@@ -344,12 +345,17 @@ func TestArbitrageJSShowsDecisionNotComparison(t *testing.T) {
 		"id: 'arb-decision'",
 		"/api/arbitrage/recommend",
 		"/api/arbitrage/runs",
-		"ARB_AUTO_REFRESH_MS = 5 * 60 * 1000",
+		"ARB_WATCH_MIN_MINUTES = 5",
+		"ARB_WATCH_DEFAULT_MINUTES = 10",
+		"applyArbWatchMinutes",
+		"__POE2_SET_ARB_WATCH_MINUTES__",
 		"確認按此執行",
 		"執行紀錄",
 		"__poe2ArbRunReminder",
 		"ensureAutoRefresh",
 		"針對已記錄的套利",
+		"reminderIsMaterial",
+		"collectMaterialReminders",
 		"你只負責在艾瓦按建議下單",
 		"系統已比較",
 		"無需自行挑選",
@@ -370,6 +376,145 @@ func TestArbitrageJSShowsDecisionNotComparison(t *testing.T) {
 	if !strings.Contains(src, "h('span', { className: 'arb-item-name' }, displayItemNameTw(r))") &&
 		!strings.Contains(src, "displayItemNameTw(r)") {
 		t.Error("collapsed route list must display Traditional Chinese names, not raw itemNameEn fallback")
+	}
+	if strings.Contains(src, "r.action !== 'continue'") || strings.Contains(src, `r.action !== "continue"`) {
+		t.Error("applyRunReminders must not drop continue reminders that update a recorded plan")
+	}
+	if strings.Contains(src, "lastReminder.action !== 'continue'") {
+		t.Error("execution record must still show a continue reminder when ratios or quantity changed")
+	}
+	if strings.Contains(src, "ARB_AUTO_REFRESH_MS = 5 * 60 * 1000") {
+		t.Error("overlay must not hardcode a 5-minute refresh; use the configurable watch interval")
+	}
+	if strings.Contains(src, "行情每 5 分鐘自動更新") {
+		t.Error("header copy must use the configured watch interval, not a hardcoded 5 minutes")
+	}
+}
+
+func TestSettingsDrawerHasArbWatchInterval(t *testing.T) {
+	html, err := os.ReadFile(filepath.Join("..", "..", "web", "assets", "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := string(html)
+	for _, need := range []string{
+		"套利自動刷新間隔",
+		`id="setting-arb-watch"`,
+		`min="5"`,
+		"最短 5 分鐘，預設 10 分鐘",
+		"背景盯盤與浮窗刷新",
+	} {
+		if !strings.Contains(page, need) {
+			t.Errorf("index.html missing %q", need)
+		}
+	}
+	app, err := os.ReadFile(filepath.Join("..", "..", "web", "assets", "app.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	js := string(app)
+	for _, need := range []string{
+		"arbWatchMinutes",
+		"clampArbWatchMinutes",
+		"__POE2_SET_ARB_WATCH_MINUTES__",
+		"pushArbWatchMinutes",
+		"__POE2_ARB_WATCH_MINUTES__",
+	} {
+		if !strings.Contains(js, need) {
+			t.Errorf("app.js missing %q", need)
+		}
+	}
+}
+
+func TestArbWatchMinutesConfigurableAndApplied(t *testing.T) {
+	t.Setenv("POE2_CONFIG_DIR", t.TempDir())
+	srv, err := Start(trade.NewClient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	cfgResp, err := http.Get(srv.URL() + "/api/config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfgGot map[string]any
+	if err := json.NewDecoder(cfgResp.Body).Decode(&cfgGot); err != nil {
+		t.Fatal(err)
+	}
+	cfgResp.Body.Close()
+	if cfgGot["arbWatchMinutes"] != float64(10) {
+		t.Fatalf("default arbWatchMinutes = %v, want 10", cfgGot["arbWatchMinutes"])
+	}
+	if cfgGot["arbWatchMinMinutes"] != float64(5) {
+		t.Fatalf("arbWatchMinMinutes = %v, want 5", cfgGot["arbWatchMinMinutes"])
+	}
+	if cfgGot["arbWatchDefaultMinutes"] != float64(10) {
+		t.Fatalf("arbWatchDefaultMinutes = %v, want 10", cfgGot["arbWatchDefaultMinutes"])
+	}
+	if srv.arbWatchInterval() != 10*time.Minute {
+		t.Fatalf("server watch interval = %s, want 10m", srv.arbWatchInterval())
+	}
+
+	post := func(mins int) map[string]any {
+		t.Helper()
+		body, _ := json.Marshal(map[string]any{"arbWatchMinutes": mins})
+		req, _ := http.NewRequest(http.MethodPost, srv.URL()+"/api/config", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", srv.URL())
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var out map[string]any
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != http.StatusOK || out["ok"] != true {
+			t.Fatalf("POST arbWatchMinutes=%d: status=%d body=%v", mins, resp.StatusCode, out)
+		}
+		return out
+	}
+
+	if got := post(3)["arbWatchMinutes"]; got != float64(5) {
+		t.Fatalf("saved 3 minutes, got %v, want clamped 5", got)
+	}
+	if srv.arbWatchInterval() != 5*time.Minute {
+		t.Fatalf("server watch interval after clamp = %s, want 5m", srv.arbWatchInterval())
+	}
+	if got := post(15)["arbWatchMinutes"]; got != float64(15) {
+		t.Fatalf("saved 15 minutes, got %v", got)
+	}
+	if srv.arbWatchInterval() != 15*time.Minute {
+		t.Fatalf("server watch interval = %s, want 15m", srv.arbWatchInterval())
+	}
+
+	srv.Arbitrage.FetchOverride = func(ctx context.Context, league string) (*arbitrage.SnapshotResponse, error) {
+		return &arbitrage.SnapshotResponse{OK: true, League: league}, nil
+	}
+	snapResp, err := http.Get(srv.URL() + "/api/arbitrage/snapshot?league=Conquerors+of+Wraeclast")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snap arbitrage.SnapshotResponse
+	if err := json.NewDecoder(snapResp.Body).Decode(&snap); err != nil {
+		t.Fatal(err)
+	}
+	snapResp.Body.Close()
+	if snap.WatchIntervalMinutes != 15 {
+		t.Fatalf("snapshot watchIntervalMinutes = %d, want 15", snap.WatchIntervalMinutes)
+	}
+
+	watchSrc, err := os.ReadFile(filepath.Join("arb_watch.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(watchSrc), "time.NewTicker(arbitrage.AutoRefreshInterval)") {
+		t.Error("server watch loop still uses a hardcoded AutoRefreshInterval ticker")
+	}
+	if !strings.Contains(string(watchSrc), "s.arbWatchInterval()") {
+		t.Error("server watch loop must read arbWatchInterval from config")
 	}
 }
 
@@ -483,5 +628,150 @@ func TestArbitrageConfirmRunPersistsAndWatchReminds(t *testing.T) {
 	}
 	if len(notified) == 0 {
 		t.Fatal("desktop notify handler was not called for the recorded-plan change")
+	}
+}
+
+func TestArbitrageContinueRatioChangeRemindsRecordedRun(t *testing.T) {
+	t.Setenv("POE2_CONFIG_DIR", t.TempDir())
+	srv, err := Start(trade.NewClient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	good := hysteriaRouteFixture()
+	var notified []string
+	srv.SetNotifyHandler(func(title, body string, extra json.RawMessage) {
+		notified = append(notified, title+"|"+body)
+	})
+	srv.Arbitrage.FetchOverride = func(ctx context.Context, league string) (*arbitrage.SnapshotResponse, error) {
+		r := good
+		r.Advice = arbitrage.RouteAdvice{}
+		return &arbitrage.SnapshotResponse{
+			OK: true, League: league, LeagueTW: "瓦爾克拉斯征服者",
+			Routes: []arbitrage.ArbitrageRoute{r},
+		}, nil
+	}
+	snapResp, err := http.Get(srv.URL() + "/api/arbitrage/snapshot?league=Conquerors+of+Wraeclast")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snap arbitrage.SnapshotResponse
+	if err := json.NewDecoder(snapResp.Body).Decode(&snap); err != nil {
+		t.Fatal(err)
+	}
+	snapResp.Body.Close()
+	body, _ := json.Marshal(map[string]any{
+		"league":         arbitrage.DefaultLeague,
+		"recommendation": snap.Recommendation,
+		"routes":         snap.Routes,
+	})
+	cResp, err := http.Post(srv.URL()+"/api/arbitrage/runs", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var confirmed struct {
+		OK  bool                   `json:"ok"`
+		Run arbitrage.ExecutionRun `json:"run"`
+	}
+	if err := json.NewDecoder(cResp.Body).Decode(&confirmed); err != nil {
+		t.Fatal(err)
+	}
+	cResp.Body.Close()
+	if !confirmed.OK {
+		t.Fatalf("confirm failed: %+v", confirmed)
+	}
+
+	// Seed lastWatch as the silent first continue.
+	seedResp, err := http.Get(srv.URL() + "/api/arbitrage/runs?league=Conquerors+of+Wraeclast")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seeded arbitrage.RunListResponse
+	if err := json.NewDecoder(seedResp.Body).Decode(&seeded); err != nil {
+		t.Fatal(err)
+	}
+	seedResp.Body.Close()
+	if len(seeded.Reminders) != 0 {
+		t.Fatalf("first unchanged continue must stay silent, got %+v", seeded.Reminders)
+	}
+
+	updated := hysteriaRouteFixture()
+	updated.BuyLeg.VWAP = 150
+	updated.BuyLeg.AlvaRatio = arbitrage.BestAlvaRatio(150, 100, 0.4)
+	updated.Advice = arbitrage.RouteAdvice{}
+	srv.Arbitrage.FetchOverride = func(ctx context.Context, league string) (*arbitrage.SnapshotResponse, error) {
+		return &arbitrage.SnapshotResponse{
+			OK: true, League: league, LeagueTW: "瓦爾克拉斯征服者",
+			Routes: []arbitrage.ArbitrageRoute{updated},
+		}, nil
+	}
+	refresh, err := http.Get(srv.URL() + "/api/arbitrage/snapshot?league=Conquerors+of+Wraeclast&refresh=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var after arbitrage.SnapshotResponse
+	if err := json.NewDecoder(refresh.Body).Decode(&after); err != nil {
+		t.Fatal(err)
+	}
+	refresh.Body.Close()
+	if len(after.RunReminders) == 0 {
+		t.Fatalf("continue-with-new-ratio must stay in runReminders: %+v", after)
+	}
+	rem := after.RunReminders[0]
+	if rem.Action != arbitrage.WatchContinue {
+		t.Fatalf("action = %s, want continue", rem.Action)
+	}
+	if rem.RunID != confirmed.Run.ID {
+		t.Fatalf("reminder is not about the saved run: %+v", rem)
+	}
+	blob := rem.TitleTW + rem.ChangedTW + rem.SummaryTW + strings.Join(rem.Steps, "")
+	if !strings.Contains(blob, "浮誇精髓") || !strings.Contains(blob, "紀錄") {
+		t.Fatalf("must name the recorded plan:\n%s", blob)
+	}
+	if !strings.Contains(rem.ChangedTW, "買入比") {
+		t.Fatalf("must say the ratio changed:\n%s", rem.ChangedTW)
+	}
+	if rem.BuyRatio == confirmed.Run.BuyRatio {
+		t.Fatalf("buy ratio did not update: %s", rem.BuyRatio)
+	}
+	if len(notified) == 0 {
+		t.Fatal("desktop notify must fire for a recorded continue with new ratios")
+	}
+
+	// Quiet poll must still include that continue reminder so the overlay can show it.
+	quiet, err := http.Get(srv.URL() + "/api/arbitrage/snapshot?league=Conquerors+of+Wraeclast")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var held arbitrage.SnapshotResponse
+	if err := json.NewDecoder(quiet.Body).Decode(&held); err != nil {
+		t.Fatal(err)
+	}
+	quiet.Body.Close()
+	if len(held.RunReminders) == 0 || held.RunReminders[0].Action != arbitrage.WatchContinue {
+		t.Fatalf("quiet poll dropped the recorded continue update: %+v", held.RunReminders)
+	}
+
+	runsResp, err := http.Get(srv.URL() + "/api/arbitrage/runs?league=Conquerors+of+Wraeclast")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed arbitrage.RunListResponse
+	if err := json.NewDecoder(runsResp.Body).Decode(&listed); err != nil {
+		t.Fatal(err)
+	}
+	runsResp.Body.Close()
+	if len(listed.Reminders) == 0 || listed.Reminders[0].Action != arbitrage.WatchContinue {
+		t.Fatalf("execution-record API dropped continue update: %+v", listed.Reminders)
+	}
+	if len(listed.Runs) == 0 || listed.Runs[0].LastReminder == nil {
+		t.Fatal("saved run missing lastReminder after continue update")
+	}
+	if listed.Runs[0].LastReminder.Action != arbitrage.WatchContinue {
+		t.Fatalf("lastReminder action = %s", listed.Runs[0].LastReminder.Action)
+	}
+	if listed.Runs[0].LastReminder.BuyRatio == confirmed.Run.BuyRatio {
+		t.Fatalf("lastReminder buy ratio stuck at confirmed %s", confirmed.Run.BuyRatio)
 	}
 }

@@ -14,10 +14,12 @@ const (
 	// DefaultCacheTTL is the in-memory snapshot cache lifetime per league.
 	DefaultCacheTTL = 12 * time.Minute
 
-	// AutoRefreshInterval is how often the live decision is recomputed from
-	// upstream market data. Shorter than DefaultCacheTTL so a stale cache
-	// cannot freeze an execute card until someone clicks refresh.
-	AutoRefreshInterval = 5 * time.Minute
+	// MinWatchInterval is the shortest allowed auto-refresh / recorded-run
+	// watch period. The live interval is user-configurable (default 10 minutes).
+	MinWatchInterval = 5 * time.Minute
+
+	// DefaultWatchInterval is used when the user has not set a watch period.
+	DefaultWatchInterval = 10 * time.Minute
 
 	// DisclaimerTW is shown prominently on the Currency Arbitrage panel.
 	DisclaimerTW = "提示：以下價差基於交易所「歷史成交均價（VWAP）」，非即時掛單簿買賣價。實際掛單時請以遊戲內艾瓦 Market Ratio 為準。"
@@ -203,22 +205,23 @@ type RadarItem struct {
 
 // SnapshotResponse is the payload served by GET /api/arbitrage/snapshot.
 type SnapshotResponse struct {
-	OK             bool             `json:"ok"`
-	League         string           `json:"league"`
-	LeagueTW       string           `json:"leagueTw"`
-	Source         string           `json:"source"`
-	UpdatedAt      string           `json:"updatedAt"`
-	SnapshotEpoch  int64            `json:"snapshotEpoch"`
-	HoursLoaded    int              `json:"hoursLoaded"`
-	Disclaimer     string           `json:"disclaimer"`
-	Rates          CurrencyRates    `json:"rates"`
-	Routes         []ArbitrageRoute `json:"routes"`
-	Recommendation Recommendation   `json:"recommendation"`
-	Radar          []RadarItem      `json:"radar"`
-	Warnings       []string         `json:"warnings,omitempty"`
-	Stale          bool             `json:"stale,omitempty"`
-	Runs           []ExecutionRun   `json:"runs,omitempty"`
-	RunReminders   []RunReminder    `json:"runReminders,omitempty"`
+	OK                   bool             `json:"ok"`
+	League               string           `json:"league"`
+	LeagueTW             string           `json:"leagueTw"`
+	Source               string           `json:"source"`
+	UpdatedAt            string           `json:"updatedAt"`
+	SnapshotEpoch        int64            `json:"snapshotEpoch"`
+	HoursLoaded          int              `json:"hoursLoaded"`
+	Disclaimer           string           `json:"disclaimer"`
+	Rates                CurrencyRates    `json:"rates"`
+	Routes               []ArbitrageRoute `json:"routes"`
+	Recommendation       Recommendation   `json:"recommendation"`
+	Radar                []RadarItem      `json:"radar"`
+	Warnings             []string         `json:"warnings,omitempty"`
+	Stale                bool             `json:"stale,omitempty"`
+	Runs                 []ExecutionRun   `json:"runs,omitempty"`
+	RunReminders         []RunReminder    `json:"runReminders,omitempty"`
+	WatchIntervalMinutes int              `json:"watchIntervalMinutes,omitempty"`
 }
 
 // CalcRequest is the input to POST /api/arbitrage/calc.

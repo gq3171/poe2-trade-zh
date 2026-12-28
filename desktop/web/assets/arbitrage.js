@@ -3,7 +3,8 @@
 
   const CURRENCY_TW = { exalted: '崇高石', chaos: '混沌石', divine: '神聖石' };
   const CURRENCY_SHORT = { exalted: '崇高', chaos: '混沌', divine: '神聖' };
-  const ARB_AUTO_REFRESH_MS = 5 * 60 * 1000;
+  const ARB_WATCH_MIN_MINUTES = 5;
+  const ARB_WATCH_DEFAULT_MINUTES = 10;
   const ARB_UI_POLL_MS = 60 * 1000;
 
   const arbState = {
@@ -20,6 +21,7 @@
     radarExplain: {}, // key -> { loading, error, result }
     reco: { token: 0, loading: false, error: null, data: null },
     runs: { loaded: false, loading: false, error: null, confirming: false, items: [], reminders: [] },
+    watchMinutes: 10,
     refreshTimer: 0,
     pollTimer: 0,
     scanOpen: false,
@@ -201,8 +203,9 @@
       arbState.runs.items = data.runs;
       arbState.runs.loaded = true;
     }
-    if (Array.isArray(data.runReminders)) {
-      applyRunReminders(data.runReminders);
+    applyRunReminders(Array.isArray(data.runReminders) ? data.runReminders : []);
+    if (data.watchIntervalMinutes) {
+      applyArbWatchMinutes(data.watchIntervalMinutes, false);
     }
     const decided = routeForDecision(arbState.reco.data, data.routes);
     if (!arbState.calc.result && decided) {
@@ -235,12 +238,34 @@
     }
   }
 
+  function clampWatchMinutes(n) {
+    const v = parseInt(n, 10);
+    if (!Number.isFinite(v) || v <= 0) return ARB_WATCH_DEFAULT_MINUTES;
+    if (v < ARB_WATCH_MIN_MINUTES) return ARB_WATCH_MIN_MINUTES;
+    return v;
+  }
+
+  function arbWatchMs() {
+    return clampWatchMinutes(arbState.watchMinutes) * 60 * 1000;
+  }
+
+  function applyArbWatchMinutes(mins, restart) {
+    const n = clampWatchMinutes(mins);
+    const changed = n !== clampWatchMinutes(arbState.watchMinutes);
+    arbState.watchMinutes = n;
+    if (!arbState.refreshTimer) return;
+    if (!changed && !restart) return;
+    clearInterval(arbState.refreshTimer);
+    arbState.refreshTimer = 0;
+    ensureAutoRefresh();
+  }
+
   function ensureAutoRefresh() {
     if (!arbState.refreshTimer) {
       arbState.refreshTimer = setInterval(() => {
         if (arbState.loading) return;
         loadSnapshot(true, { quiet: true });
-      }, ARB_AUTO_REFRESH_MS);
+      }, arbWatchMs());
     }
     if (!arbState.pollTimer) {
       arbState.pollTimer = setInterval(() => {
@@ -250,6 +275,10 @@
       }, ARB_UI_POLL_MS);
     }
   }
+
+  window.__POE2_SET_ARB_WATCH_MINUTES__ = function (mins) {
+    applyArbWatchMinutes(mins, true);
+  };
 
   function routeForDecision(reco, routes) {
     const list = Array.isArray(routes) ? routes : ((arbState.snapshot && arbState.snapshot.routes) || []);
@@ -279,8 +308,45 @@
       (r.itemNameTw && reco.itemNameTw && r.itemNameTw === reco.itemNameTw && r.buyCurrency === reco.buyCurrency && r.sellCurrency === reco.sellCurrency)) || null;
   }
 
+  function originalContinueKey(run) {
+    if (!run) return '';
+    return 'continue|' + (run.buyRatio || '') + '|' + (run.sellRatio || '') + '|' + Number(run.suggestedQty || 0);
+  }
+
+  // First unchanged 繼續 after confirm stays silent. 繼續 with new ratios,
+  // quantity, or steps is still a recorded-plan reminder and must be shown.
+  function reminderIsMaterial(rem, run) {
+    if (!rem || !rem.action) return false;
+    if (rem.action !== 'continue') return true;
+    const key = rem.key || ('continue|' + (rem.buyRatio || '') + '|' + (rem.sellRatio || '') + '|' + Number(rem.suggestedQty || 0));
+    if (run && key === originalContinueKey(run)) return false;
+    return true;
+  }
+
+  function collectMaterialReminders(list) {
+    const runs = arbState.runs.items || [];
+    const byId = {};
+    runs.forEach((run) => { if (run && run.id) byId[run.id] = run; });
+    const out = [];
+    const seen = {};
+    function push(rem) {
+      if (!rem || !rem.action) return;
+      const run = byId[rem.runId];
+      if (!reminderIsMaterial(rem, run)) return;
+      const k = rem.key || rem.runId || '';
+      if (!k || seen[k]) return;
+      seen[k] = true;
+      out.push(rem);
+    }
+    if (Array.isArray(list)) list.forEach(push);
+    runs.forEach((run) => {
+      if (run && run.status === 'open' && run.lastReminder) push(run.lastReminder);
+    });
+    return out;
+  }
+
   function applyRunReminders(list) {
-    const next = Array.isArray(list) ? list.filter((r) => r && r.action && r.action !== 'continue') : [];
+    const next = collectMaterialReminders(list);
     const prevKey = (arbState.runs.reminders || []).map((r) => r.key || r.runId).join('|');
     const nextKey = next.map((r) => r.key || r.runId).join('|');
     arbState.runs.reminders = next;
@@ -831,7 +897,7 @@
     return h('div', { className: 'arb-header' },
       h('div', { className: 'arb-title-wrap' },
         h('div', { className: 'arb-title' }, '⚖️ 通貨套利'),
-        h('div', { className: 'arb-subtitle' }, '你只負責在艾瓦按建議下單 · 行情每 5 分鐘自動更新 · ' + metaText),
+        h('div', { className: 'arb-subtitle' }, '你只負責在艾瓦按建議下單 · 行情每 ' + clampWatchMinutes(arbState.watchMinutes) + ' 分鐘自動更新 · ' + metaText),
       ),
       h('div', { className: 'arb-header-right' },
         h('span', { className: 'arb-rate-pill' }, rateText),
@@ -1619,12 +1685,15 @@
     const open = items.filter((r) => r.status === 'open');
     const closed = items.filter((r) => r.status !== 'open');
     const renderRun = (run) => {
-      const rem = (run.lastReminder && run.lastReminder.action && run.lastReminder.action !== 'continue')
+      const rem = reminderIsMaterial(run.lastReminder, run)
         ? run.lastReminder
-        : (arbState.runs.reminders || []).find((x) => x.runId === run.id);
+        : (arbState.runs.reminders || []).find((x) => x.runId === run.id && reminderIsMaterial(x, run));
       const steps = Array.isArray(run.steps) ? run.steps : [];
       const stepList = h('ol', { className: 'arb-decision-steps' });
       for (const s of steps) stepList.appendChild(h('li', null, s));
+      const nowSteps = (rem && Array.isArray(rem.steps)) ? rem.steps : [];
+      const nowList = h('ol', { className: 'arb-decision-steps' });
+      for (const s of nowSteps) nowList.appendChild(h('li', null, s));
       const actions = [];
       if (run.status === 'open') {
         actions.push(h('button', {
@@ -1647,6 +1716,10 @@
       if (rem && rem.titleTw) {
         kids.push(h('div', { className: 'arb-run-inline-watch' },
           '這筆紀錄目前：' + (rem.actionTw || '') + ' — ' + (rem.changedTw || rem.summaryTw || rem.titleTw)));
+      }
+      if (nowSteps.length) {
+        kids.push(h('div', { className: 'arb-decision-label' }, '現在請按這個'));
+        kids.push(nowList);
       }
       if (steps.length) {
         kids.push(h('div', { className: 'arb-decision-label' }, '當時確認的執行步驟'));
@@ -1718,6 +1791,9 @@
       applyRunReminders([rem].concat(arbState.runs.reminders || []));
       if (arbState.mode === 'arbitrage') renderArbitrage();
     };
+    if (typeof window.__POE2_ARB_WATCH_MINUTES__ === 'number') {
+      applyArbWatchMinutes(window.__POE2_ARB_WATCH_MINUTES__, false);
+    }
   }
 
   if (document.readyState === 'loading') {

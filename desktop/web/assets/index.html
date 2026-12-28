@@ -20,7 +20,7 @@
         </div>
       </div>
       <div class="topbar-actions" id="header-actions">
-        <button class="icon-btn" id="btn-settings" type="button" title="設定（快捷鍵 / 透明度 / AI 模型）">⚙️</button>
+        <button class="icon-btn" id="btn-settings" type="button" title="設定（快捷鍵 / 透明度 / 套利刷新 / AI 模型）">⚙️</button>
         <button class="icon-btn verify-btn" id="btn-verify" type="button" title="驗證／登入國際服市集（解決 Cloudflare）">🔐 驗證</button>
         <button class="icon-btn close" id="btn-close" type="button" title="隱藏浮窗 (Esc)">×</button>
       </div>
@@ -61,6 +61,18 @@
           </div>
           <input id="setting-opacity" type="range" min="75" max="100" step="1" value="93" class="range-ctrl" />
           <div class="field-note">即時套用至 Windows 浮窗並自動儲存。</div>
+        </section>
+
+        <section class="settings-section" id="settings-arb-watch-section">
+          <div class="section-label-row">
+            <span class="section-label">套利自動刷新間隔</span>
+            <span class="opacity-val" id="setting-arb-watch-val">10 分鐘</span>
+          </div>
+          <div class="arb-watch-row">
+            <input id="setting-arb-watch" type="number" min="5" step="1" value="10" class="input-ctrl" />
+            <span>分鐘</span>
+          </div>
+          <div class="field-note">最短 5 分鐘，預設 10 分鐘。低於 5 分鐘會當成 5 分鐘。背景盯盤與浮窗刷新都會用這個間隔。</div>
         </section>
 
         <label class="field-group toggle-row">

@@ -69,6 +69,11 @@ func reminderKey(action, buyRatio, sellRatio string, qty int) string {
 	return fmt.Sprintf("%s|%s|%s|%d", action, buyRatio, sellRatio, qty)
 }
 
+// ReminderKey is the exported fingerprint of a recorded-plan watch result.
+func ReminderKey(action, buyRatio, sellRatio string, qty int) string {
+	return reminderKey(action, buyRatio, sellRatio, qty)
+}
+
 func clipBalloon(s string, maxRunes int) string {
 	rs := []rune(strings.TrimSpace(s))
 	if maxRunes < 8 {

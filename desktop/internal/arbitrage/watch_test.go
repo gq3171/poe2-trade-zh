@@ -3,6 +3,7 @@ package arbitrage
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func recordedHysteriaRun() ExecutionRun {
@@ -192,11 +193,17 @@ func TestRunStorePersistsAcrossRestart(t *testing.T) {
 	}
 }
 
-func TestAutoRefreshShorterThanCache(t *testing.T) {
-	if AutoRefreshInterval >= DefaultCacheTTL {
-		t.Fatalf("AutoRefreshInterval %s should be shorter than cache TTL %s", AutoRefreshInterval, DefaultCacheTTL)
+func TestWatchIntervalBoundsVsCache(t *testing.T) {
+	if MinWatchInterval >= DefaultCacheTTL {
+		t.Fatalf("MinWatchInterval %s should be shorter than cache TTL %s", MinWatchInterval, DefaultCacheTTL)
 	}
-	if AutoRefreshInterval.Minutes() != 5 {
-		t.Fatalf("AutoRefreshInterval = %s, want 5 minutes", AutoRefreshInterval)
+	if DefaultWatchInterval >= DefaultCacheTTL {
+		t.Fatalf("DefaultWatchInterval %s should be shorter than cache TTL %s", DefaultWatchInterval, DefaultCacheTTL)
+	}
+	if MinWatchInterval != 5*time.Minute {
+		t.Fatalf("MinWatchInterval = %s, want 5 minutes", MinWatchInterval)
+	}
+	if DefaultWatchInterval != 10*time.Minute {
+		t.Fatalf("DefaultWatchInterval = %s, want 10 minutes", DefaultWatchInterval)
 	}
 }

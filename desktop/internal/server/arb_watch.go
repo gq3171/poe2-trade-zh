@@ -17,6 +17,7 @@ type arbWatchState struct {
 	live     bool
 	inFlight bool
 	stop     chan struct{}
+	kick     chan struct{}
 	once     sync.Once
 }
 
@@ -24,7 +25,10 @@ func (s *Server) arbWatchState() *arbWatchState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.arbWatch == nil {
-		s.arbWatch = &arbWatchState{stop: make(chan struct{})}
+		s.arbWatch = &arbWatchState{
+			stop: make(chan struct{}),
+			kick: make(chan struct{}, 1),
+		}
 	}
 	return s.arbWatch
 }
@@ -63,10 +67,27 @@ func (s *Server) emitArbitrageNotify(rem arbitrage.RunReminder) {
 	fn(rem.BalloonTitle, rem.BalloonBody, raw)
 }
 
+func (s *Server) arbWatchInterval() time.Duration {
+	d := config.LoadConfig().ArbWatchDuration()
+	if d < config.MinArbWatchMinutes*time.Minute {
+		d = time.Duration(config.MinArbWatchMinutes) * time.Minute
+	}
+	return d
+}
+
+func (s *Server) kickArbitrageWatchInterval() {
+	st := s.arbWatchState()
+	select {
+	case st.kick <- struct{}{}:
+	default:
+	}
+}
+
 func (s *Server) decorateSnapshot(snap *arbitrage.SnapshotResponse, notify bool) {
 	if snap == nil {
 		return
 	}
+	snap.WatchIntervalMinutes = config.ClampArbWatchMinutes(config.LoadConfig().ArbWatchMinutes)
 	store := s.arbitrageRuns()
 	league := snap.League
 	if league == "" {
@@ -88,7 +109,10 @@ func (s *Server) decorateSnapshot(snap *arbitrage.SnapshotResponse, notify bool)
 				run.LastReminder = &cp
 			}
 		}
-		if rem.Action != arbitrage.WatchContinue || fire {
+		silentFirstContinue := rem.Action == arbitrage.WatchContinue &&
+			rem.Key == arbitrage.ReminderKey(arbitrage.WatchContinue, run.BuyRatio, run.SellRatio, run.SuggestedQty) &&
+			!fire
+		if !silentFirstContinue {
 			reminders = append(reminders, rem)
 		}
 		if fire {
@@ -159,14 +183,23 @@ func (s *Server) startArbitrageAutoWatch() {
 			go s.refreshArbitrageWatch()
 		}
 		go func() {
-			t := time.NewTicker(arbitrage.AutoRefreshInterval)
-			defer t.Stop()
+			timer := time.NewTimer(s.arbWatchInterval())
+			defer timer.Stop()
 			for {
 				select {
 				case <-st.stop:
 					return
-				case <-t.C:
+				case <-st.kick:
+					if !timer.Stop() {
+						select {
+						case <-timer.C:
+						default:
+						}
+					}
+					timer.Reset(s.arbWatchInterval())
+				case <-timer.C:
 					s.refreshArbitrageWatch()
+					timer.Reset(s.arbWatchInterval())
 				}
 			}
 		}()

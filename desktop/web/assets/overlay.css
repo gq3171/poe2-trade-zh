@@ -1020,6 +1020,19 @@ html, body {
   color: var(--gold-bright);
 }
 
+.arb-watch-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-soft);
+}
+
+.arb-watch-row .input-ctrl {
+  width: 88px;
+  flex: 0 0 auto;
+}
+
 .field-group {
   display: flex;
   flex-direction: column;
