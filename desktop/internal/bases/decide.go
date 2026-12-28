@@ -145,7 +145,7 @@ func DecideFromEvidence(it Item, st marketStats, flags EvidenceFlags) Decision {
 	} else if flags.RangeOnly {
 		low := formatPrice(st.RangeLow, firstNonEmpty(st.Currency, "崇高石"))
 		note := "市集" + rtw + "掛單很多，不是可比掛單不足。中段價格沒有取到，不會把高低價兩端混成中位。"
-		if st.RangeLow > 0 && st.RangeHigh > st.RangeLow {
+		if st.RangeLow > 0 && st.RangeHigh > 0 {
 			note += " 低價約 " + low + "、高價約 " + formatPrice(st.RangeHigh, firstNonEmpty(st.Currency, "崇高石")) + "，這是區間不是中位。"
 		} else if st.RangeLow > 0 {
 			note += " 低價約 " + low + "，高價端未取到。"

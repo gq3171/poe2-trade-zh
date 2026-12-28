@@ -136,10 +136,11 @@ type RadarResponse struct {
 
 // DecideRequest is POST /api/bases/decide.
 type DecideRequest struct {
-	League   string    `json:"league"`
-	Refresh  bool      `json:"refresh,omitempty"`
-	Item     Item      `json:"item"`
-	Listings []Listing `json:"listings,omitempty"`
+	League   string        `json:"league"`
+	Refresh  bool          `json:"refresh,omitempty"`
+	Item     Item          `json:"item"`
+	Listings []Listing     `json:"listings,omitempty"`
+	Rates    CurrencyRates `json:"-"`
 }
 
 // DecideResponse is the payload for a copied item.

@@ -77,7 +77,8 @@ func (s *Service) Decide(ctx context.Context, searcher Searcher, req DecideReque
 			}
 		}
 		if searcher != nil && canSearch(it) {
-			res := searchBaseListingsRates(ctx, searcher, league, it, defaultRates())
+			rates := req.Rates.withDefaults()
+			res := searchBaseListingsRates(ctx, searcher, league, it, rates)
 			flags.TradeCalls = res.Calls
 			flags.WideMarket = res.WideMarket
 			flags.EndsMissing = res.EndsMissing
@@ -86,14 +87,17 @@ func (s *Service) Decide(ctx context.Context, searcher Searcher, req DecideReque
 			if res.Err != nil {
 				if errors.Is(res.Err, errRateLimited) {
 					flags.RateLimited = true
+					flags.RangeOnly = false
+					flags.MiddleSampled = false
 				} else if errors.Is(res.Err, errCloudflare) {
 					flags.Cloudflare = true
+					flags.RangeOnly = false
 				} else {
 					flags.QueryFailed = true
 				}
 			}
 			listings = res.Listings
-			if res.EndsMissing || res.RangeOnly {
+			if res.EndsMissing || flags.RangeOnly || flags.RateLimited {
 				listings = nil
 			}
 			if flags.RateLimited && s != nil && s.cache != nil && it.EnBaseType != "" {
@@ -103,7 +107,7 @@ func (s *Service) Decide(ctx context.Context, searcher Searcher, req DecideReque
 					return DecideResponse{OK: true, Decision: d, Quote: &q, Trade2Calls: flags.TradeCalls}
 				}
 			}
-			if flags.QueryFailed || flags.Cloudflare {
+			if flags.RateLimited || flags.QueryFailed || flags.Cloudflare {
 				d := DecideFromEvidence(it, marketStats{}, flags)
 				return DecideResponse{OK: true, Decision: d, Trade2Calls: flags.TradeCalls}
 			}
@@ -123,10 +127,24 @@ func (s *Service) Decide(ctx context.Context, searcher Searcher, req DecideReque
 			if !res.WideMarket && res.Hits > 0 && len(listings) < MinComparable {
 				flags.Insufficient = true
 			}
+			st := summarizeListingsRates(listings, rates)
+			if supplied && st.Count < MinComparable {
+				flags.Insufficient = true
+			}
+			var q *Quote
+			if st.HasMedian && st.Count >= MinComparable && it.EnBaseType != "" && !flags.QueryFailed && !flags.Insufficient && !flags.EndsMissing && !flags.RangeOnly {
+				qq := quoteFromStats(league, it.EnBaseType, displayBaseTW(it), it.Rarity, itemIlvl(it), it.Sockets, st, s.nowTime())
+				if s != nil && s.cache != nil {
+					s.cache.Put(qq)
+				}
+				q = &qq
+			}
+			d := DecideFromEvidence(it, st, flags)
+			return DecideResponse{OK: true, Decision: d, Quote: q, Trade2Calls: flags.TradeCalls}
 		}
 	}
 
-	st := summarizeListings(listings)
+	st := summarizeListingsRates(listings, req.Rates.withDefaults())
 	if supplied && st.Count < MinComparable {
 		flags.Insufficient = true
 	}

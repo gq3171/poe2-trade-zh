@@ -56,6 +56,17 @@ func (s *Server) handleBasesDecide(w http.ResponseWriter, r *http.Request) {
 	if needSearch {
 		searcher = s
 	}
+	if s.AIClient != nil {
+		league := strings.TrimSpace(req.League)
+		if league == "" {
+			league = bases.DefaultLeague
+		}
+		lr := s.AIClient.FetchCurrencyRatesStruct(ctx, s, league)
+		req.Rates = bases.CurrencyRates{
+			DivineToExalted: lr.DivineToExalted,
+			ChaosToExalted:  lr.ChaosToExalted,
+		}
+	}
 	out := s.basesSvc().Decide(ctx, searcher, req)
 	_ = json.NewEncoder(w).Encode(out)
 }

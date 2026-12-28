@@ -21,6 +21,7 @@ const (
 	maxFetchIDs     = 10
 	maxBinaryProbes = 3
 	maxDecideCalls  = 8
+	tradeTotalCap   = 10000
 )
 
 type searchResult struct {
@@ -86,126 +87,199 @@ func searchBaseListingsRates(ctx context.Context, s Searcher, league string, it 
 	}
 
 	out.WideMarket = true
-	budget := maxDecideCalls - out.Calls
-	m, n, err := probeMedianPrice(ctx, s, league, it, out.Total, 0.1, budget-2)
+	if out.Total >= tradeTotalCap {
+		return rangeFallback(ctx, s, league, it, asc, &out, rates)
+	}
+
+	m, bracketed, n, err := probeMedianPrice(ctx, s, league, it, out.Total, maxDecideCalls-out.Calls-2)
 	out.Calls += n
 	if err != nil {
 		out.Err = err
-		if errors.Is(err, errRateLimited) || errors.Is(err, errCloudflare) {
+		return out
+	}
+
+	if bracketed && m > 0 && out.Calls+2 <= maxDecideCalls {
+		mid, n, ok, werr := fetchMiddleWindow(ctx, s, league, it, m, out.Total, maxDecideCalls-out.Calls, rates)
+		out.Calls += n
+		if werr != nil {
+			out.Err = werr
+			return out
+		}
+		if ok {
+			out.Listings = mid
+			out.MiddleOK = true
 			return out
 		}
 	}
 
-	if m > 0 && out.Calls+2 <= maxDecideCalls {
-		win := postSearch(ctx, s, league, it, "asc", priceFilter{
-			Min: m * 0.75, Max: m * 1.4, Currency: "exalted",
-		})
-		out.Calls += win.Calls
-		filterWorked := win.Err == nil && len(win.IDs) > 0 && win.Total > 0 && win.Total < out.Total
-		if filterWorked {
-			mid, fc, ferr := fetchListedIDs(ctx, s, win.ID, sampleSearchIDs(win.IDs, endSampleN))
-			out.Calls += fc
-			if ferr == nil && len(mid) >= MinComparable {
-				out.Listings = mid
-				out.MiddleOK = true
-				return out
-			}
-			if ferr != nil {
-				out.Err = ferr
-			}
-		} else if win.Err != nil {
-			out.Err = win.Err
-		}
-	}
+	return rangeFallback(ctx, s, league, it, asc, &out, rates)
+}
 
+func rangeFallback(ctx context.Context, s Searcher, league string, it Item, asc pageSearch, out *searchResult, rates CurrencyRates) searchResult {
 	out.RangeOnly = true
 	out.Listings = nil
 	if out.Calls+1 > maxDecideCalls {
-		return out
+		return *out
 	}
 
 	cheap, calls, err := fetchListedIDs(ctx, s, asc.ID, sampleSearchIDs(asc.IDs, endSampleN))
 	out.Calls += calls
 	if err != nil {
 		out.Err = err
+		if errors.Is(err, errRateLimited) || errors.Is(err, errCloudflare) {
+			out.RangeOnly = false
+			return *out
+		}
 		out.EndsMissing = true
 		out.RangeOnly = false
-		return out
+		return *out
 	}
 	out.RangeLow = minListingExalted(cheap, rates)
 	out.RangeCurrency = "崇高石"
 
 	if out.Calls+2 > maxDecideCalls {
-		return out
+		return *out
 	}
 	desc := postSearch(ctx, s, league, it, "desc", priceFilter{})
 	out.Calls += desc.Calls
 	if desc.Err != nil {
 		out.Err = desc.Err
-		return out
+		if errors.Is(desc.Err, errRateLimited) || errors.Is(desc.Err, errCloudflare) {
+			out.RangeOnly = false
+		}
+		return *out
 	}
 	dearIDs := idsNotIn(sampleSearchIDs(desc.IDs, endSampleN), sampleSearchIDs(asc.IDs, endSampleN))
 	dear, fc, ferr := fetchListedIDs(ctx, s, desc.ID, dearIDs)
 	out.Calls += fc
 	if ferr != nil {
 		out.Err = ferr
-		return out
+		if errors.Is(ferr, errRateLimited) || errors.Is(ferr, errCloudflare) {
+			out.RangeOnly = false
+		}
+		return *out
 	}
 	if len(dear) > 0 {
-		out.RangeHigh = maxListingExalted(dear, rates)
+		if hi := maxListingExalted(dear, rates); hi > 0 {
+			out.RangeHigh = hi
+		}
 	}
-	return out
+	return *out
 }
 
-func probeMedianPrice(ctx context.Context, s Searcher, league string, it Item, total int, lo float64, probesLeft int) (float64, int, error) {
+func probeMedianPrice(ctx context.Context, s Searcher, league string, it Item, total, probesLeft int) (float64, bool, int, error) {
 	if probesLeft < 1 || total < 2 {
-		return 0, 0, nil
+		return 0, false, 0, nil
 	}
 	n := probesLeft
 	if n > maxBinaryProbes {
 		n = maxBinaryProbes
 	}
-	if lo < 0.1 {
-		lo = 0.1
-	}
-	hi := lo * 64
-	if hi < 20 {
-		hi = 20
-	}
 	target := (total + 1) / 2
-	tol := total / 10
-	if tol < 25 {
-		tol = 25
-	}
+	p := 1.0
+	var loP, hiP float64
+	var loT, hiT int
 	calls := 0
-	best := 0.0
 	for i := 0; i < n; i++ {
-		mid := math.Sqrt(lo * hi)
-		if mid < 0.1 {
-			mid = 0.1
+		if i == n-1 && hiP == 0 && loP > 0 {
+			p = loP * 32
 		}
-		page := postSearch(ctx, s, league, it, "asc", priceFilter{Max: round2(mid), Currency: "exalted"})
+		if p < 0.1 {
+			p = 0.1
+		}
+		page := postSearch(ctx, s, league, it, "asc", priceFilter{Max: round2(p)})
 		calls += page.Calls
 		if page.Err != nil {
-			return 0, calls, page.Err
+			return 0, false, calls, page.Err
 		}
 		if page.Total >= target {
-			hi = mid
-			best = mid
-			if absInt(page.Total-target) <= tol {
-				return round2(mid), calls, nil
+			hiP, hiT = p, page.Total
+			if loP > 0 {
+				p = (loP + hiP) / 2
+			} else {
+				p = p / 8
 			}
 		} else {
-			lo = mid
-			if hi < mid*8 {
-				hi = mid * 8
+			loP, loT = p, page.Total
+			if hiP > 0 {
+				p = (loP + hiP) / 2
+			} else {
+				p = p * 8
 			}
 		}
 	}
-	if best > 0 {
-		return round2(best), calls, nil
+	if hiP <= 0 {
+		return 0, false, calls, nil
 	}
-	return round2(hi), calls, nil
+	if loP <= 0 {
+		tol := total / 10
+		if tol < 25 {
+			tol = 25
+		}
+		if absInt(hiT-target) <= tol {
+			return round2(hiP), true, calls, nil
+		}
+		return 0, false, calls, nil
+	}
+	if loT == 0 || (loT*2 < target && hiP <= loP*8) {
+		return round2(hiP), true, calls, nil
+	}
+	span := float64(hiT - loT)
+	if span <= 0 {
+		return round2(hiP), true, calls, nil
+	}
+	frac := float64(target-loT) / span
+	if frac < 0 {
+		frac = 0
+	}
+	if frac > 1 {
+		frac = 1
+	}
+	m := math.Exp(math.Log(math.Max(loP, 0.1)) + frac*(math.Log(hiP)-math.Log(math.Max(loP, 0.1))))
+	return round2(m), true, calls, nil
+}
+
+func fetchMiddleWindow(ctx context.Context, s Searcher, league string, it Item, m float64, marketTotal, budget int, rates CurrencyRates) ([]Listing, int, bool, error) {
+	if m <= 0 || budget < 2 {
+		return nil, 0, false, nil
+	}
+	bands := [][2]float64{{0.95, 1.06}, {0.97, 1.03}}
+	calls := 0
+	for i, b := range bands {
+		if budget-calls < 2 {
+			break
+		}
+		win := postSearch(ctx, s, league, it, "asc", priceFilter{Min: m * b[0], Max: m * b[1]})
+		calls += win.Calls
+		if win.Err != nil {
+			return nil, calls, false, win.Err
+		}
+		if win.Total >= marketTotal {
+			break
+		}
+		if win.Total <= 0 {
+			break
+		}
+		if len(win.IDs) < MinComparable {
+			continue
+		}
+		complete := win.Total <= len(win.IDs)
+		if !complete && i+1 < len(bands) && budget-calls >= 4 {
+			continue
+		}
+		mid, fc, ferr := fetchListedIDs(ctx, s, win.ID, sampleSearchIDs(win.IDs, endSampleN))
+		calls += fc
+		if ferr != nil {
+			return nil, calls, false, ferr
+		}
+		if len(mid) < MinComparable || !allListingsConvertible(mid, rates) {
+			continue
+		}
+		if complete || listingsFlatExalted(mid, rates) {
+			return mid, calls, true, nil
+		}
+	}
+	return nil, calls, false, nil
 }
 
 func absInt(n int) int {

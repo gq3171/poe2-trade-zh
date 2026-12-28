@@ -278,3 +278,37 @@ func TestDecideRangeOnlyIsNotAMedian(t *testing.T) {
 		t.Fatal("expected rangeOnly")
 	}
 }
+
+func TestDecideEqualRangeDoesNotSayDearMissing(t *testing.T) {
+	it := Item{BaseType: "重革腰帶", EnBaseType: "Heavy Belt", Rarity: "Normal", ItemClass: "腰帶", TradeCategory: "accessory.belt", Ilvl: intPtr(82)}
+	d := DecideFromEvidence(it, marketStats{RangeLow: 5, RangeHigh: 5, Currency: "崇高石"}, EvidenceFlags{WideMarket: true, RangeOnly: true, TradeCalls: 6})
+	joined := d.TitleTW + d.SummaryTW + d.EvidenceNoteTW
+	if strings.Contains(joined, "高價端未取到") {
+		t.Fatalf("expensive end was fetched at the same price: %s", joined)
+	}
+	if !strings.Contains(joined, "區間不是中位") {
+		t.Fatalf("must still say the number is a range: %s", joined)
+	}
+	if d.ListPrice != "" {
+		t.Fatalf("must not quote a median: %s", d.ListPrice)
+	}
+}
+
+func TestSummarizeUnconvertedCurrencyRefusesMedian(t *testing.T) {
+	st := summarizeListings([]Listing{
+		{Amount: 4, Currency: "exalted", Rarity: "Normal", Ilvl: 82},
+		{Amount: 5, Currency: "exalted", Rarity: "Normal", Ilvl: 82},
+		{Amount: 2, Currency: "regal", Rarity: "Normal", Ilvl: 82},
+	})
+	if st.HasMedian {
+		t.Fatalf("must not call the remainder a median after dropping regal: %+v", st)
+	}
+	st2 := summarizeListingsRates([]Listing{
+		{Amount: 4, Currency: "exalted", Rarity: "Normal", Ilvl: 82},
+		{Amount: 2, Currency: "regal", Rarity: "Normal", Ilvl: 82},
+		{Amount: 2, Currency: "regal", Rarity: "Normal", Ilvl: 82},
+	}, CurrencyRates{DivineToExalted: 370, ChaosToExalted: 16, Extra: map[string]float64{"regal": 8}})
+	if !st2.HasMedian || st2.Count != 3 {
+		t.Fatalf("with a regal rate, all three should convert: %+v", st2)
+	}
+}

@@ -61,7 +61,7 @@ func TestBuildSearchQueryExactSocketsAndMagicRarity(t *testing.T) {
 }
 
 func TestBuildSearchQueryPriceFilter(t *testing.T) {
-	raw, err := buildSearchQuery(Item{EnBaseType: "Heavy Belt", Rarity: "Normal", Ilvl: intPtr(82)}, "asc", priceFilter{Min: 3.75, Max: 7, Currency: "exalted"})
+	raw, err := buildSearchQuery(Item{EnBaseType: "Heavy Belt", Rarity: "Normal", Ilvl: intPtr(82)}, "asc", priceFilter{Min: 3.75, Max: 7})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,8 +71,8 @@ func TestBuildSearchQueryPriceFilter(t *testing.T) {
 	}
 	tf := wrap["query"].(map[string]any)["filters"].(map[string]any)["trade_filters"].(map[string]any)["filters"].(map[string]any)
 	price := tf["price"].(map[string]any)
-	if price["option"] != "exalted" {
-		t.Fatalf("price option = %#v", price["option"])
+	if _, ok := price["option"]; ok {
+		t.Fatalf("price option = %#v; omit it so Trade2 uses exalted equivalent, not exalted-only", price["option"])
 	}
 	if price["min"].(float64) != 3.75 || price["max"].(float64) != 7 {
 		t.Fatalf("price window = %#v", price)

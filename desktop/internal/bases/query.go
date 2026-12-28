@@ -58,7 +58,13 @@ func buildSearchQuery(it Item, sortDir string, pf priceFilter) ([]byte, error) {
 
 	trade := map[string]any{"collapse": map[string]any{"option": "true"}}
 	if pf.Min > 0 || pf.Max > 0 {
-		price := map[string]any{"option": firstNonEmpty(pf.Currency, "exalted")}
+		// Omit option so Trade2 uses exalted-orb equivalent (all currencies
+		// converted). option "exalted" is Exalted Orb only, which would miss
+		// chaos/divine listings and bias the middle rank.
+		price := map[string]any{}
+		if strings.TrimSpace(pf.Currency) != "" {
+			price["option"] = pf.Currency
+		}
 		if pf.Min > 0 {
 			price["min"] = round2(pf.Min)
 		}

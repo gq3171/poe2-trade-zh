@@ -78,11 +78,12 @@ func summarizeListingsRates(listings []Listing, rates CurrencyRates) marketStats
 	}
 
 	vals := make([]float64, 0, len(comps))
-	fresh, stale := 0, 0
+	fresh, stale, skipped := 0, 0, 0
 	now := time.Now()
 	for _, l := range comps {
 		ex, ok := listingExalted(l, rates)
 		if !ok {
+			skipped++
 			continue
 		}
 		vals = append(vals, ex)
@@ -106,7 +107,7 @@ func summarizeListingsRates(listings []Listing, rates CurrencyRates) marketStats
 		P25:       percentile(vals, 0.25),
 		Median:    percentile(vals, 0.50),
 		P75:       percentile(vals, 0.75),
-		HasMedian: true,
+		HasMedian: skipped == 0,
 		Currency:  "崇高石",
 		Fresh24h:  fresh,
 		Stale7d:   stale,
