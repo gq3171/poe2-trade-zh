@@ -69,7 +69,9 @@ type Response struct {
 // Client handles PoE2 trade2 API requests with shared pacing, 429 Retry-After backoff,
 // foreground-over-background priority, and optional WebView2/extension bridge fallback.
 type Client struct {
-	lastVia string
+	lastVia   string
+	lastRoute RouteRecord
+	logf      func(format string, args ...any)
 
 	BaseURL    string
 	UserAgent  string
@@ -237,10 +239,38 @@ func (c *Client) LastVia() string {
 	return c.lastVia
 }
 
-func (c *Client) setVia(v string) {
+// LastRoute returns the hop trail of the most recent Trade2 call.
+func (c *Client) LastRoute() RouteRecord {
 	c.mu.Lock()
-	c.lastVia = v
+	defer c.mu.Unlock()
+	return c.lastRoute
+}
+
+// SetLogger records every Trade2 hop (success and failure) without cookies or tokens.
+func (c *Client) SetLogger(fn func(format string, args ...any)) {
+	c.mu.Lock()
+	c.logf = fn
 	c.mu.Unlock()
+}
+
+func (c *Client) finishRoute(ctx context.Context, rec RouteRecord) {
+	if rec.Src == "" {
+		rec.Src = RouteSrc(ctx)
+	}
+	if rec.Via == "" {
+		rec.Via = "direct"
+	}
+	if rec.Hops != nil {
+		rec.Hops = append([]Hop(nil), rec.Hops...)
+	}
+	c.mu.Lock()
+	c.lastVia = rec.Via
+	c.lastRoute = rec
+	logf := c.logf
+	c.mu.Unlock()
+	if logf != nil {
+		logf("%s", FormatRouteLog(rec))
+	}
 }
 
 func (c *Client) Mode() string {
@@ -389,8 +419,31 @@ func (c *Client) doOnce(ctx context.Context, method, pathWithQuery string, body 
 	bridgeHdr := c.bridgeHdr
 	c.mu.Unlock()
 
+	var hops []Hop
+	done := func(via string, resp *Response, wait time.Duration, err error) (*Response, time.Duration, error) {
+		rec := RouteRecord{
+			Method: method,
+			Path:   pathWithQuery,
+			Via:    via,
+			Hops:   hops,
+		}
+		if err != nil {
+			rec.Err = err.Error()
+		}
+		if resp != nil {
+			rec.Status = resp.Status
+			rec.Cloudflare = resp.CloudflareRequired
+		}
+		c.finishRoute(ctx, rec)
+		return resp, wait, err
+	}
+
 	// Priority 1: Browser Extension WebSocket Bridge (zero-login, shares Edge/Chrome session)
-	if (extBridgeHdr != nil || extBridge != nil) && (extConn == nil || extConn()) {
+	extRegistered := extBridgeHdr != nil || extBridge != nil
+	extConnected := extRegistered && (extConn == nil || extConn())
+	if !extConnected {
+		hops = append(hops, Hop{Via: "bridge", Connected: "false"})
+	} else {
 		var (
 			status   int
 			ct       string
@@ -410,11 +463,24 @@ func (c *Client) doOnce(ctx context.Context, method, pathWithQuery string, body 
 			// A Cloudflare challenge from the extension must not end the request.
 			// The built-in verify window is a separate WebView2 profile, and it was
 			// never consulted while the extension stayed connected and returned 403.
-			if !isCloudflareChallenge(status, ct, respBody, hdr.Get("cf-mitigated")) {
-				c.setVia("bridge")
+			cf := isCloudflareChallenge(status, ct, respBody, hdr.Get("cf-mitigated"))
+			if !cf {
+				hops = append(hops, Hop{Via: "bridge", Connected: "true", Status: status})
 				retryWait := c.updateRateLimit(status, hdr, respBody)
-				return c.normalizeResponse(status, ct, respBody, hdr.Get("cf-mitigated")), retryWait, nil
+				return done("bridge", c.normalizeResponse(status, ct, respBody, hdr.Get("cf-mitigated")), retryWait, nil)
 			}
+			hops = append(hops, Hop{Via: "bridge", Connected: "true", Status: status, Cloudflare: true})
+		} else {
+			hop := Hop{Via: "bridge", Connected: "true"}
+			if err != nil {
+				hop.Err = err.Error()
+			} else {
+				hop.Skipped = "empty"
+			}
+			if status > 0 {
+				hop.Status = status
+			}
+			hops = append(hops, hop)
 		}
 	}
 
@@ -433,19 +499,41 @@ func (c *Client) doOnce(ctx context.Context, method, pathWithQuery string, body 
 			status, ct, respBody, err = bridge(ctx, method, pathWithQuery, body)
 		}
 		if err == nil && status > 0 {
-			c.setVia("webview")
 			if hdr == nil {
 				hdr = http.Header{}
 			}
 			retryWait := c.updateRateLimit(status, hdr, respBody)
 			resp := c.normalizeResponse(status, ct, respBody, hdr.Get("cf-mitigated"))
+			cf := resp != nil && resp.CloudflareRequired
+			hops = append(hops, Hop{Via: "webview", Status: status, Cloudflare: cf})
 			c.MarkSessionOK(resp != nil && !resp.CloudflareRequired)
-			return resp, retryWait, nil
+			return done("webview", resp, retryWait, nil)
 		}
+		hop := Hop{Via: "webview"}
+		if err != nil {
+			hop.Err = err.Error()
+		} else {
+			hop.Skipped = "empty"
+		}
+		if status > 0 {
+			hop.Status = status
+		}
+		hops = append(hops, hop)
+	} else {
+		hops = append(hops, Hop{Via: "webview", Skipped: "unavailable"})
 	}
 
-	c.setVia("direct")
-	return c.doDirectWithBackoff(ctx, method, pathWithQuery, body)
+	resp, wait, err := c.doDirectWithBackoff(ctx, method, pathWithQuery, body)
+	hop := Hop{Via: "direct"}
+	if err != nil {
+		hop.Err = err.Error()
+	}
+	if resp != nil {
+		hop.Status = resp.Status
+		hop.Cloudflare = resp.CloudflareRequired
+	}
+	hops = append(hops, hop)
+	return done("direct", resp, wait, err)
 }
 
 func (c *Client) doDirectWithBackoff(ctx context.Context, method, pathWithQuery string, body []byte) (*Response, time.Duration, error) {
@@ -655,7 +743,20 @@ func mustJSONError(msg string, cf bool) []byte {
 
 // DoDirect bypasses the extension and WebView bridges.
 func (c *Client) DoDirect(ctx context.Context, method, pathWithQuery string, body []byte) (*Response, error) {
-	c.setVia("direct")
 	resp, _, err := c.doDirectWithBackoff(ctx, method, pathWithQuery, body)
+	hop := Hop{Via: "direct"}
+	rec := RouteRecord{Method: method, Path: pathWithQuery, Via: "direct"}
+	if err != nil {
+		hop.Err = err.Error()
+		rec.Err = err.Error()
+	}
+	if resp != nil {
+		hop.Status = resp.Status
+		hop.Cloudflare = resp.CloudflareRequired
+		rec.Status = resp.Status
+		rec.Cloudflare = resp.CloudflareRequired
+	}
+	rec.Hops = []Hop{hop}
+	c.finishRoute(ctx, rec)
 	return resp, err
 }

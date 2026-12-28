@@ -13,6 +13,8 @@ func (s *Server) TradeDo(ctx context.Context, method, path string, body []byte) 
 	if s.Client == nil {
 		return 0, nil, fmt.Errorf("trade client unavailable")
 	}
+	s.syncTradeLogger()
+	ctx = trade.WithRouteSrc(ctx, "agent")
 	resp, err := s.Client.Do(ctx, method, path, body)
 	if err != nil {
 		return 0, nil, err

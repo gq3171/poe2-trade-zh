@@ -686,16 +686,26 @@ func (s *Server) handleTradeProxy(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write(body)
+			s.logTradeRoute(trade.RouteRecord{
+				Src:    "overlay",
+				Method: http.MethodGet,
+				Path:   pathWithQuery,
+				Status: http.StatusOK,
+				Via:    "cache",
+				Hops:   []trade.Hop{{Via: "cache", Status: http.StatusOK}},
+			})
 			return
 		}
 		s.leaguesMu.Unlock()
 	}
 
+	s.syncTradeLogger()
+	ctx := trade.WithRouteSrc(r.Context(), "overlay")
 	if s.Client != nil {
 		done := s.Client.BeginForeground()
 		defer done()
 	}
-	resp, err := s.Client.Do(r.Context(), r.Method, pathWithQuery, body)
+	resp, err := s.Client.Do(ctx, r.Method, pathWithQuery, body)
 	if err != nil {
 		writeJSONErr(w, http.StatusBadGateway, "無法連線至國際服市集："+err.Error(), false)
 		return
@@ -714,23 +724,16 @@ func (s *Server) handleTradeProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	if resp != nil && strings.Contains(pathWithQuery, "/api/trade2/search/") && resp.Status == http.StatusBadRequest && strings.Contains(string(resp.Body), "Invalid query") {
 		if fixed := rewriteUnknownLeague(pathWithQuery); fixed != pathWithQuery {
-			if retry, rerr := s.Client.Do(r.Context(), r.Method, fixed, body); rerr == nil && retry != nil {
+			if retry, rerr := s.Client.Do(ctx, r.Method, fixed, body); rerr == nil && retry != nil {
 				pathWithQuery = fixed
 				resp = retry
 			}
 		}
 	}
 	if resp != nil && strings.Contains(pathWithQuery, "/api/trade2/search/") && resp.Status == http.StatusBadRequest && strings.Contains(string(resp.Body), "Invalid query") && len(body) > 0 && s.Client != nil && s.Client.LastVia() != "direct" {
-		if retry, rerr := s.Client.DoDirect(r.Context(), r.Method, pathWithQuery, body); rerr == nil && retry != nil && retry.Status >= 200 && retry.Status < 300 {
+		if retry, rerr := s.Client.DoDirect(ctx, r.Method, pathWithQuery, body); rerr == nil && retry != nil && retry.Status >= 200 && retry.Status < 300 {
 			resp = retry
 		}
-	}
-	if resp != nil && resp.Status >= 400 && strings.Contains(pathWithQuery, "/api/trade2/") && s.Logf != nil {
-		via := "direct"
-		if s.Client != nil {
-			via = s.Client.LastVia()
-		}
-		s.Logf("trade search http=%d via=%s path=%s bodyLen=%d req=%s resp=%s", resp.Status, via, pathWithQuery, len(body), clipLog(string(body), 400), clipLog(string(resp.Body), 300))
 	}
 
 	w.Header().Set("Content-Type", resp.ContentType)
@@ -749,13 +752,18 @@ func writeJSONErr(w http.ResponseWriter, status int, msg string, cf bool) {
 	})
 }
 
-func clipLog(s string, n int) string {
-	s = strings.ReplaceAll(s, "\n", " ")
-	s = strings.ReplaceAll(s, "\r", " ")
-	if len(s) <= n {
-		return s
+func (s *Server) syncTradeLogger() {
+	if s.Client == nil {
+		return
 	}
-	return s[:n]
+	s.Client.SetLogger(s.Logf)
+}
+
+func (s *Server) logTradeRoute(rec trade.RouteRecord) {
+	if s.Logf == nil {
+		return
+	}
+	s.Logf("%s", trade.FormatRouteLog(rec))
 }
 
 func normalizeTradeLeaguePath(pathWithQuery string) string {

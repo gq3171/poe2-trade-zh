@@ -64,6 +64,9 @@ func TestV317RestoreVerifyWindowPolicy(t *testing.T) {
 		"probeVerifySession",
 		"sessionProbe",
 		"verify session probe",
+		`Src:        "probe"`,
+		`Path:       "/api/trade2/data/leagues"`,
+		`Via:        "webview"`,
 	} {
 		if !strings.Contains(src, needle) {
 			t.Errorf("app_windows.go missing %q", needle)

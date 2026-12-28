@@ -162,6 +162,9 @@ func runDesktopApp() {
 	if err == nil && srv.AIClient != nil {
 		srv.AIClient.Logf = debugLog
 		srv.Logf = debugLog
+		if srv.Client != nil {
+			srv.Client.SetLogger(debugLog)
+		}
 	}
 	if err != nil {
 		showInfoBox("流亡估價師 - 啟動失敗", "無法啟動本機服務："+err.Error())
@@ -837,7 +840,7 @@ const verifyBridgeInitScript = `
     try {
       if (pageLooksChallenged()) {
         setVerifyBanner('challenged');
-        postProbe({ type: 'sessionProbe', ok: false, challenged: true, status: 403 });
+        postProbe({ type: 'sessionProbe', ok: false, challenged: true, status: 403, fetched: false });
         watchChallengeClear();
         return;
       }
@@ -855,11 +858,11 @@ const verifyBridgeInitScript = `
       if (ok) setVerifyBanner('success');
       else if (challenged) setVerifyBanner('challenged');
       else setVerifyBanner('pending');
-      postProbe({ type: 'sessionProbe', ok: ok, challenged: challenged, status: resp.status });
+      postProbe({ type: 'sessionProbe', ok: ok, challenged: challenged, status: resp.status, fetched: true });
       if (challenged) watchChallengeClear();
     } catch (e) {
       setVerifyBanner('pending');
-      postProbe({ type: 'sessionProbe', ok: false, err: String(e && e.message || e) });
+      postProbe({ type: 'sessionProbe', ok: false, err: String(e && e.message || e), fetched: false });
     }
   };
 
@@ -1024,9 +1027,25 @@ func (a *desktopApp) activateVerifyBridge() {
 	}
 }
 
-func (a *desktopApp) applySessionProbe(ok bool, challenged bool, status int, errMsg string) {
+func (a *desktopApp) applySessionProbe(ok bool, challenged bool, status int, errMsg string, fetched bool) {
 	a.client.MarkSessionOK(ok)
-	debugLog("verify session probe ok=%v challenged=%v status=%d err=%s sessionOK=%v", ok, challenged, status, errMsg, a.client.SessionOK())
+	hop := trade.Hop{Via: "webview", Status: status, Cloudflare: challenged}
+	if !fetched && challenged {
+		hop.Skipped = "page_challenged"
+	}
+	if errMsg != "" {
+		hop.Err = errMsg
+	}
+	debugLog("%s sessionOK=%v", trade.FormatRouteLog(trade.RouteRecord{
+		Src:        "probe",
+		Method:     "GET",
+		Path:       "/api/trade2/data/leagues",
+		Status:     status,
+		Via:        "webview",
+		Hops:       []trade.Hop{hop},
+		Cloudflare: challenged,
+		Err:        errMsg,
+	}), a.client.SessionOK())
 	if a.overlayWV == nil {
 		return
 	}
@@ -1050,12 +1069,13 @@ func (a *desktopApp) handleVerifyMessage(raw string) {
 		RateLimitState string `json:"rateLimitState"`
 		OK             bool   `json:"ok"`
 		Challenged     bool   `json:"challenged"`
+		Fetched        bool   `json:"fetched"`
 	}
 	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
 		return
 	}
 	if payload.Type == "sessionProbe" {
-		a.applySessionProbe(payload.OK, payload.Challenged, payload.Status, payload.Err)
+		a.applySessionProbe(payload.OK, payload.Challenged, payload.Status, payload.Err, payload.Fetched)
 		return
 	}
 	if payload.Type != "fetchResult" || payload.ID == "" {
