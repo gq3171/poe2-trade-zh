@@ -61,25 +61,25 @@ func BuildRadar(league string, quotes []Quote, now time.Time) RadarResponse {
 		{
 			Action: ActionPickupCraft, ActionTW: actionTW(ActionPickupCraft),
 			NameTW: "符煉底材", NameEN: "Runemastered", IlvlMin: 70,
-			ReasonTW: "名稱帶「符煉」的普通／魔法裝備底材，刷到就撿，留作終局胚子。",
+			ReasonTW: "名稱帶「符煉」的普通或魔法裝備底材，刷到就撿，留作終局胚子。掛價依稀有度分開估。",
 			Source:   "craft_rule",
 		},
 		{
 			Action: ActionPickupCraft, ActionTW: actionTW(ActionPickupCraft),
 			NameTW: "符鍛底材", NameEN: "Runeforged", IlvlMin: 70,
-			ReasonTW: "名稱帶「符鍛」的普通／魔法裝備底材，刷到就撿，留作終局胚子。",
+			ReasonTW: "名稱帶「符鍛」的普通或魔法裝備底材，刷到就撿，留作終局胚子。掛價依稀有度分開估。",
 			Source:   "craft_rule",
 		},
 		{
 			Action: ActionPickupCraft, ActionTW: actionTW(ActionPickupCraft),
 			NameTW: "高物等飾品", IlvlMin: 81,
-			ReasonTW: "物品等級 81 以上的普通／魔法項鍊、戒指、腰帶撿起來當胚子。",
+			ReasonTW: "物品等級 81 以上的普通或魔法項鍊、戒指、腰帶撿起來當胚子。掛價依稀有度分開估。",
 			Source:   "craft_rule",
 		},
 		{
 			Action: ActionPickupCraft, ActionTW: actionTW(ActionPickupCraft),
 			NameTW: "高物等武器／護甲", IlvlMin: 82,
-			ReasonTW: "物品等級 82 以上的普通／魔法武器與護甲撿起來當胚子。",
+			ReasonTW: "物品等級 82 以上的普通或魔法武器與護甲撿起來當胚子。掛價依稀有度分開估。",
 			Source:   "craft_rule",
 		},
 		{
@@ -113,11 +113,12 @@ func BuildRadar(league string, quotes []Quote, now time.Time) RadarResponse {
 		if q.Sockets >= 2 {
 			sockNote = fmt.Sprintf("、%d 插槽", q.Sockets)
 		}
+		rtw := rarityTW(q.Rarity)
 		priced = append(priced, PickupKind{
 			Action: ActionPickupList, ActionTW: actionTW(ActionPickupList),
 			NameTW: nameTW, NameEN: q.BaseEN, IlvlMin: ilvl,
 			ListPrice: price,
-			ReasonTW:  fmt.Sprintf("你複製過的這件（%d 筆可比掛單，中位 %s%s%s）。再刷到同基底、同物品等級的普通／魔法底材可以掛這個價。不是地上掉落偵測。", q.SampleCount, price, ilvlNote, sockNote),
+			ReasonTW:  fmt.Sprintf("你複製過的這件%s（%d 筆可比掛單，中位 %s%s%s）。再刷到同基底、同物品等級的%s底材可以掛這個價。魔法帶詞綴，不和普通共用這個價。不是地上掉落偵測。", rtw, q.SampleCount, price, ilvlNote, sockNote, rtw),
 			Source:    SourceCache,
 		})
 		if len(priced) >= 4 {
@@ -138,7 +139,7 @@ func BuildRadar(league string, quotes []Quote, now time.Time) RadarResponse {
 		rec.Action = ActionPickupList
 		rec.ActionTW = actionTW(ActionPickupList)
 		rec.TitleTW = "撿取規則：你複製過的「" + top.NameTW + "」可掛 " + top.ListPrice
-		rec.SummaryTW = fmt.Sprintf("看不到地上掉落，也不讀遊戲記憶體。你已經複製估過的「%s」中位 %s。再刷到同基底、同物品等級的普通／魔法底材就撿並掛單；符鍛／符煉與高物等飾品也撿；其餘低物等白裝丟商店。稀有成品改用裝備估價。", top.NameTW, top.ListPrice)
+		rec.SummaryTW = fmt.Sprintf("看不到地上掉落，也不讀遊戲記憶體。你已經複製估過的「%s」中位 %s。再刷到同基底、同物品等級、同稀有度的底材就撿並掛單；普通與魔法分開估。符鍛／符煉與高物等飾品也撿；其餘低物等白裝丟商店。稀有成品改用裝備估價。", top.NameTW, top.ListPrice)
 		rec.ListPrice = top.ListPrice
 		rec.BaseNameTW = top.NameTW
 		rec.BaseNameEN = top.NameEN
@@ -153,8 +154,8 @@ func BuildRadar(league string, quotes []Quote, now time.Time) RadarResponse {
 			"沒有複製過的種類不會發明價格。",
 		}
 		rec.Steps = []string{
-			"再刷到「" + top.NameTW + "」、同物品等級的普通／魔法底材就撿，回城後以 " + top.ListPrice + " 掛出。",
-			"看到名稱帶「符鍛」或「符煉」的普通／魔法裝備也撿，先留著當胚子。",
+			"再刷到「" + top.NameTW + "」、同物品等級、同稀有度的底材就撿，回城後以 " + top.ListPrice + " 掛出。普通與魔法分開估。",
+			"看到名稱帶「符鍛」或「符煉」的普通或魔法裝備也撿，先留著當胚子。",
 			"物品等級 81 以上的項鍊／戒指／腰帶、82 以上的武器護甲也撿。",
 			"其餘低物等白裝直接丟商店。稀有成品複製後會改走裝備估價。",
 			"複製一件再按熱鍵，我會告訴你這件該掛、留還是丟。",
@@ -173,7 +174,7 @@ func BuildRadar(league string, quotes []Quote, now time.Time) RadarResponse {
 			"低物等普通白裝丟商店。稀有成品改用裝備估價。",
 		}
 		rec.Steps = []string{
-			"看到名稱帶「符鍛」或「符煉」的普通／魔法裝備就撿。",
+			"看到名稱帶「符鍛」或「符煉」的普通或魔法裝備就撿。掛價依稀有度分開估。",
 			"物品等級 81 以上的項鍊、戒指、腰帶也撿。",
 			"物品等級 82 以上的武器與護甲也撿。",
 			"其餘低物等白裝直接丟商店。稀有成品不要當底材。",

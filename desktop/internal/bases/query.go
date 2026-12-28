@@ -23,9 +23,13 @@ func isASCIIBaseType(value string) bool {
 	return hasLetter
 }
 
-// BuildSearchQuery builds a Trade2 item-listing query for the same base type.
+// BuildSearchQuery builds an ascending Trade2 item-listing query for the same base.
 // It does not search the currency exchange.
 func BuildSearchQuery(it Item) ([]byte, error) {
+	return buildSearchQuery(it, "asc")
+}
+
+func buildSearchQuery(it Item, sortDir string) ([]byte, error) {
 	q := map[string]any{
 		"status": map[string]any{"option": "securable"},
 		"stats":  []any{map[string]any{"type": "and", "filters": []any{}}},
@@ -42,9 +46,8 @@ func BuildSearchQuery(it Item) ([]byte, error) {
 	if ilvl := itemIlvl(it); ilvl > 0 {
 		typeFilters["ilvl"] = map[string]any{"min": ilvl, "max": ilvl}
 	}
-	// Trade2 has no combined normal+magic option (only normal, magic, rare,
-	// unique, uniquefoil, nonunique). nonunique lets rares occupy the page.
-	// Query the copied crafting rarity so the sample is comparable bases.
+	// Trade2 has no combined normal+magic option. nonunique lets rares occupy
+	// the page. Query the copied crafting rarity; magic affixes are a different market.
 	typeFilters["rarity"] = map[string]any{"option": craftingRarityOption(it)}
 
 	filters := map[string]any{
@@ -57,14 +60,42 @@ func BuildSearchQuery(it Item) ([]byte, error) {
 		},
 	}
 	q["filters"] = filters
-	return json.Marshal(map[string]any{"query": q, "sort": map[string]any{"price": "asc"}})
+	dir := "asc"
+	if strings.EqualFold(sortDir, "desc") {
+		dir = "desc"
+	}
+	return json.Marshal(map[string]any{"query": q, "sort": map[string]any{"price": dir}})
+}
+
+func rarityKey(r string) string {
+	switch strings.ToLower(strings.TrimSpace(r)) {
+	case "magic":
+		return "magic"
+	default:
+		return "normal"
+	}
+}
+
+func listingRarityKey(r string) string {
+	switch strings.ToLower(strings.TrimSpace(r)) {
+	case "magic":
+		return "magic"
+	case "normal":
+		return "normal"
+	default:
+		return ""
+	}
+}
+
+func rarityTW(r string) string {
+	if rarityKey(r) == "magic" {
+		return "魔法"
+	}
+	return "普通"
 }
 
 func craftingRarityOption(it Item) string {
-	if strings.EqualFold(strings.TrimSpace(it.Rarity), "Magic") {
-		return "magic"
-	}
-	return "normal"
+	return rarityKey(it.Rarity)
 }
 
 func canSearch(it Item) bool {

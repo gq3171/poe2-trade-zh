@@ -213,6 +213,7 @@ func TestFilterComparableRequiresExactIlvlAndSockets(t *testing.T) {
 	it := Item{EnBaseType: "Heavy Belt", Rarity: "Normal", Ilvl: intPtr(82), Sockets: 0}
 	got := filterComparableListings([]Listing{
 		{Amount: 5, Currency: "exalted", Rarity: "Normal", Ilvl: 82, Sockets: 0},
+		{Amount: 5.5, Currency: "exalted", Rarity: "Normal", Ilvl: 82, Sockets: 0},
 		{Amount: 6, Currency: "exalted", Rarity: "Normal", Ilvl: 81, Sockets: 0},
 		{Amount: 7, Currency: "exalted", Rarity: "Normal", Ilvl: 82, Sockets: 2},
 		{Amount: 6.5, Currency: "exalted", Rarity: "Normal", Ilvl: 82, Sockets: 1},
@@ -220,6 +221,21 @@ func TestFilterComparableRequiresExactIlvlAndSockets(t *testing.T) {
 		{Amount: 9, Currency: "exalted", Rarity: "Magic", Ilvl: 82, Sockets: 0},
 	}, it)
 	if len(got) != 2 {
-		t.Fatalf("got %d, want 2 exact ilvl/socket normal+magic", len(got))
+		t.Fatalf("got %d, want 2 exact ilvl/socket/rarity normals (magic excluded)", len(got))
+	}
+}
+
+func TestFilterComparableRejectsOtherCraftingRarity(t *testing.T) {
+	it := Item{EnBaseType: "Heavy Belt", Rarity: "Magic", Ilvl: intPtr(82), Sockets: 0}
+	got := filterComparableListings([]Listing{
+		{Amount: 13, Currency: "exalted", Rarity: "Normal", Ilvl: 82, Sockets: 0},
+		{Amount: 43, Currency: "exalted", Rarity: "Magic", Ilvl: 82, Sockets: 0},
+		{Amount: 44, Currency: "exalted", Rarity: "Magic", Ilvl: 82, Sockets: 0},
+	}, it)
+	if len(got) != 2 {
+		t.Fatalf("got %d, want 2 magic only", len(got))
+	}
+	if got[0].Amount < 40 {
+		t.Fatalf("normal listing leaked into magic sample: %+v", got)
 	}
 }

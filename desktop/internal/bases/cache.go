@@ -54,7 +54,7 @@ func (c *QuoteCache) load() {
 	if json.Unmarshal(raw, &d) != nil {
 		return
 	}
-	if d.Version < 2 {
+	if d.Version < 3 {
 		return
 	}
 	now := c.now()
@@ -75,7 +75,7 @@ func (c *QuoteCache) persistLocked() {
 		return
 	}
 	_ = os.MkdirAll(c.dir, 0o755)
-	d := quoteDisk{Version: 2}
+	d := quoteDisk{Version: 3}
 	now := c.now()
 	for _, q := range c.mem {
 		if !quoteIsExact(q) {
@@ -97,22 +97,22 @@ func (c *QuoteCache) persistLocked() {
 	_ = os.Rename(tmp, p)
 }
 
-func (c *QuoteCache) Get(league, baseEN string, ilvl, sockets int) (Quote, bool) {
-	return c.get(league, baseEN, ilvl, sockets, CacheTTL)
+func (c *QuoteCache) Get(league, baseEN string, ilvl, sockets int, rarity string) (Quote, bool) {
+	return c.get(league, baseEN, ilvl, sockets, rarity, CacheTTL)
 }
 
 // GetAny returns a quote even if it is older than CacheTTL, for HTTP 429 fallback.
-func (c *QuoteCache) GetAny(league, baseEN string, ilvl, sockets int) (Quote, bool) {
-	return c.get(league, baseEN, ilvl, sockets, CacheTTL*6)
+func (c *QuoteCache) GetAny(league, baseEN string, ilvl, sockets int, rarity string) (Quote, bool) {
+	return c.get(league, baseEN, ilvl, sockets, rarity, CacheTTL*6)
 }
 
-func (c *QuoteCache) get(league, baseEN string, ilvl, sockets int, ttl time.Duration) (Quote, bool) {
+func (c *QuoteCache) get(league, baseEN string, ilvl, sockets int, rarity string, ttl time.Duration) (Quote, bool) {
 	if c == nil {
 		return Quote{}, false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	q, ok := c.mem[quoteKey(league, baseEN, ilvl, sockets)]
+	q, ok := c.mem[quoteKey(league, baseEN, ilvl, sockets, rarity)]
 	if !ok || !quoteIsExact(q) {
 		return Quote{}, false
 	}
@@ -126,8 +126,11 @@ func (c *QuoteCache) Put(q Quote) {
 	if c == nil || q.SampleCount <= 0 || strings.TrimSpace(q.BaseEN) == "" {
 		return
 	}
+	if strings.TrimSpace(q.Rarity) == "" {
+		q.Rarity = "Normal"
+	}
 	if q.Key == "" {
-		q.Key = quoteKey(q.League, q.BaseEN, q.Ilvl, q.Sockets)
+		q.Key = quoteKey(q.League, q.BaseEN, q.Ilvl, q.Sockets, q.Rarity)
 	}
 	if !quoteIsExact(q) {
 		return
@@ -169,8 +172,8 @@ func (c *QuoteCache) Count(league string) int {
 	return len(c.FreshForLeague(league))
 }
 
-// quoteIsExact reports a quote keyed to one base, one item level, and one socket count.
-// Old unreleased band keys like "league|base|82" must not be shown as exact ilvl prices.
+// quoteIsExact reports a quote keyed to one base, one item level, one socket count, and one rarity.
+// Old unreleased band keys and keys without rarity must not be shown as exact prices.
 func quoteIsExact(q Quote) bool {
 	if q.SampleCount <= 0 || strings.TrimSpace(q.BaseEN) == "" {
 		return false
@@ -183,7 +186,7 @@ func quoteIsExact(q Quote) bool {
 	}
 	k := q.Key
 	if k == "" {
-		k = quoteKey(q.League, q.BaseEN, q.Ilvl, q.Sockets)
+		k = quoteKey(q.League, q.BaseEN, q.Ilvl, q.Sockets, q.Rarity)
 	}
-	return strings.Contains(k, "|ilvl=") && strings.Contains(k, "|sock=")
+	return strings.Contains(k, "|ilvl=") && strings.Contains(k, "|sock=") && strings.Contains(k, "|rarity=")
 }

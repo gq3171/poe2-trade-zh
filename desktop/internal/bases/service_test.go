@@ -2,6 +2,7 @@ package bases
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -11,10 +12,17 @@ import (
 type countingSearcher struct {
 	calls      atomic.Int32
 	status     int
+	descStatus int
 	body       []byte
 	lastPath   string
 	searchBody []byte
+	searchDesc []byte
 	fetchBody  []byte
+	fetchDesc  []byte
+}
+
+func isDescSort(body []byte) bool {
+	return strings.Contains(string(body), `"price":"desc"`)
 }
 
 func (c *countingSearcher) TradeDo(ctx context.Context, method, path string, body []byte) (int, []byte, error) {
@@ -24,21 +32,51 @@ func (c *countingSearcher) TradeDo(ctx context.Context, method, path string, bod
 	if st == 0 {
 		st = 200
 	}
-	b := c.body
-	if strings.Contains(path, "/search/") && c.searchBody != nil {
-		b = c.searchBody
+	if strings.Contains(path, "/search/") && isDescSort(body) && c.descStatus != 0 {
+		st = c.descStatus
 	}
-	if strings.Contains(path, "/fetch/") && c.fetchBody != nil {
-		b = c.fetchBody
+	b := c.body
+	if strings.Contains(path, "/search/") {
+		if isDescSort(body) && c.searchDesc != nil {
+			b = c.searchDesc
+		} else if c.searchBody != nil {
+			b = c.searchBody
+		}
+	}
+	if strings.Contains(path, "/fetch/") {
+		if strings.Contains(path, "query=q-desc") && c.fetchDesc != nil {
+			b = c.fetchDesc
+		} else if c.fetchBody != nil {
+			b = c.fetchBody
+		}
 	}
 	if b == nil {
 		if strings.Contains(path, "/search/") {
 			b = []byte(`{"id":"q1","total":2,"result":["a","b"]}`)
 		} else {
-			b = []byte(`{"result":[{"listing":{"price":{"amount":6,"currency":"exalted"},"indexed":"2026-12-28T08:00:00Z"},"item":{"rarity":"Normal","ilvl":82,"explicitMods":[]}},{"listing":{"price":{"amount":8,"currency":"exalted"},"indexed":"2026-12-28T07:00:00Z"},"item":{"rarity":"Magic","ilvl":82,"explicitMods":["+1"]}}]}`)
+			b = []byte(`{"result":[{"listing":{"price":{"amount":6,"currency":"exalted"},"indexed":"2026-12-28T08:00:00Z"},"item":{"rarity":"Normal","ilvl":82,"explicitMods":[]}},{"listing":{"price":{"amount":8,"currency":"exalted"},"indexed":"2026-12-28T07:00:00Z"},"item":{"rarity":"Normal","ilvl":82,"explicitMods":[]}}]}`)
 		}
 	}
 	return st, b, nil
+}
+
+func searchJSON(id string, total, n int, prefix string) []byte {
+	ids := make([]string, n)
+	for i := 0; i < n; i++ {
+		ids[i] = `"` + prefix + itoa(i) + `"`
+	}
+	return []byte(`{"id":"` + id + `","total":` + itoa(total) + `,"result":[` + strings.Join(ids, ",") + `]}`)
+}
+
+func fetchJSON(rarity string, amounts []float64) []byte {
+	parts := make([]string, 0, len(amounts))
+	for _, a := range amounts {
+		parts = append(parts, fmt.Sprintf(
+			`{"listing":{"price":{"amount":%g,"currency":"exalted"},"indexed":"2026-12-28T08:00:00Z"},"item":{"rarity":%q,"ilvl":82,"explicitMods":[]}}`,
+			a, rarity,
+		))
+	}
+	return []byte(`{"result":[` + strings.Join(parts, ",") + `]}`)
 }
 
 func TestRadarServiceMakesZeroTrade2Calls(t *testing.T) {
@@ -244,32 +282,110 @@ func TestRadarUsesFreshCachedQuotesWithoutTrade2(t *testing.T) {
 	}
 }
 
-func TestDecideIncompletePageDoesNotQuoteCheapEnd(t *testing.T) {
+func TestDecideLargeMarketQuotesBothPriceEnds(t *testing.T) {
 	svc := NewService(t.TempDir())
-	ids := make([]string, 10)
-	for i := range ids {
-		ids[i] = "c" + itoa(i)
-	}
+	cheap := []float64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
+	dear := []float64{91, 92, 93, 94, 95, 96, 97, 98, 99, 100}
 	cs := &countingSearcher{
-		searchBody: []byte(`{"id":"q1","total":50,"result":["c0","c1","c2","c3","c4","c5","c6","c7","c8","c9"]}`),
-		fetchBody:  []byte(`{"result":[{"listing":{"price":{"amount":1,"currency":"exalted"}},"item":{"rarity":"Normal","ilvl":82}}]}`),
+		searchBody: searchJSON("q-asc", 51, 50, "c"),
+		searchDesc: searchJSON("q-desc", 51, 50, "d"),
+		fetchBody:  fetchJSON("Normal", cheap),
+		fetchDesc:  fetchJSON("Normal", dear),
 	}
 	ilvl := 82
 	out := svc.Decide(context.Background(), cs, DecideRequest{
 		League: DefaultLeague,
 		Item:   Item{BaseType: "重革腰帶", EnBaseType: "Heavy Belt", Rarity: "Normal", ItemClass: "腰帶", TradeCategory: "accessory.belt", Ilvl: &ilvl},
 	})
-	if cs.calls.Load() != 1 {
-		t.Fatalf("incomplete page must not fetch the cheap end, calls=%d", cs.calls.Load())
+	if cs.calls.Load() != 4 {
+		t.Fatalf("large market should be 2 searches + 2 fetches, calls=%d", cs.calls.Load())
+	}
+	if out.Decision.Insufficient || strings.Contains(out.Decision.SummaryTW, "可比掛單不足") || strings.Contains(out.Decision.EvidenceNoteTW, "可比掛單不足") {
+		t.Fatalf("large market must not be called thin: %+v", out.Decision)
+	}
+	if out.Decision.ListPrice == "" || out.Decision.Action != ActionPickupList {
+		t.Fatalf("should quote from both ends: %+v", out.Decision)
+	}
+	if out.Decision.ListAmount < 45 || out.Decision.ListAmount > 55 {
+		t.Fatalf("both-end median = %g, want ~50 not the cheap page", out.Decision.ListAmount)
+	}
+	if !out.Decision.WideMarket {
+		t.Fatal("expected wideMarket")
+	}
+}
+
+func TestDecideWideMarketMissingEndDoesNotSayThin(t *testing.T) {
+	svc := NewService(t.TempDir())
+	cs := &countingSearcher{
+		searchBody: searchJSON("q-asc", 5000, 50, "c"),
+		searchDesc: searchJSON("q-desc", 5000, 0, "d"),
+		fetchBody:  fetchJSON("Normal", []float64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}),
+	}
+	ilvl := 82
+	out := svc.Decide(context.Background(), cs, DecideRequest{
+		League: DefaultLeague,
+		Item:   Item{BaseType: "重革腰帶", EnBaseType: "High Belt", Rarity: "Normal", ItemClass: "腰帶", TradeCategory: "accessory.belt", Ilvl: &ilvl},
+	})
+	joined := out.Decision.TitleTW + out.Decision.SummaryTW + out.Decision.EvidenceNoteTW
+	if out.Decision.Insufficient || out.Decision.TitleTW == "可比掛單不足，不報價" {
+		t.Fatalf("large market must not be called thin: %+v", out.Decision)
+	}
+	if !strings.Contains(joined, "不是可比掛單不足") {
+		t.Fatalf("should say the market is not thin: %s", joined)
 	}
 	if out.Decision.ListPrice != "" {
-		t.Fatalf("quoted cheap-end sample %s", out.Decision.ListPrice)
+		t.Fatalf("must not quote cheap end only: %s", out.Decision.ListPrice)
 	}
-	if out.Decision.Action == ActionPickupList {
-		t.Fatal("must not list from an incomplete cheap page")
+	if !out.Decision.EndsMissing {
+		t.Fatalf("expected endsMissing, got %+v", out.Decision)
 	}
-	if !out.Decision.Insufficient {
-		t.Fatal("expected insufficient representative listings")
+}
+
+func TestDecideCacheDoesNotReuseOtherRarity(t *testing.T) {
+	svc := NewService(t.TempDir())
+	svc.now = func() time.Time { return time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC) }
+	svc.cache.Put(Quote{
+		League: DefaultLeague, BaseEN: "Heavy Belt", BaseTW: "重革腰帶",
+		Rarity: "Normal", Ilvl: 82, IlvlMin: 82, Sockets: 0,
+		SampleCount: 6, Median: 13, Lowest: 10, P25: 12, Currency: "exalted", CurrencyTW: "崇高石",
+		FetchedAt: svc.now(),
+	})
+	cs := &countingSearcher{
+		fetchBody: fetchJSON("Magic", []float64{40, 43, 46}),
+	}
+	ilvl := 82
+	out := svc.Decide(context.Background(), cs, DecideRequest{
+		League: DefaultLeague,
+		Item:   Item{BaseType: "重革腰帶", EnBaseType: "Heavy Belt", Rarity: "Magic", ItemClass: "腰帶", TradeCategory: "accessory.belt", Ilvl: &ilvl},
+	})
+	if cs.calls.Load() == 0 {
+		t.Fatal("magic item reused the normal cache")
+	}
+	if out.Decision.UsedCache {
+		t.Fatal("used normal cache for a magic base")
+	}
+	if out.Decision.ListAmount < 40 || out.Decision.ListAmount > 46 {
+		t.Fatalf("magic quote %g, want ~43 not the cached 13", out.Decision.ListAmount)
+	}
+
+	svc2 := NewService(t.TempDir())
+	svc2.now = svc.now
+	svc2.cache.Put(Quote{
+		League: DefaultLeague, BaseEN: "Heavy Belt", BaseTW: "重革腰帶",
+		Rarity: "Magic", Ilvl: 82, IlvlMin: 82, Sockets: 0,
+		SampleCount: 6, Median: 43, Lowest: 40, P25: 42, Currency: "exalted", CurrencyTW: "崇高石",
+		FetchedAt: svc2.now(),
+	})
+	cs2 := &countingSearcher{}
+	out2 := svc2.Decide(context.Background(), cs2, DecideRequest{
+		League: DefaultLeague,
+		Item:   Item{BaseType: "重革腰帶", EnBaseType: "Heavy Belt", Rarity: "Normal", ItemClass: "腰帶", TradeCategory: "accessory.belt", Ilvl: &ilvl},
+	})
+	if cs2.calls.Load() == 0 {
+		t.Fatal("normal item reused the magic cache")
+	}
+	if out2.Decision.ListAmount >= 40 {
+		t.Fatalf("reused magic list price %g", out2.Decision.ListAmount)
 	}
 }
 

@@ -25,6 +25,20 @@ func TestQuoteCacheLoadSkipsUnreleasedBandVersion(t *testing.T) {
 	}
 }
 
+func TestQuoteCacheLoadSkipsVersion2WithoutRarity(t *testing.T) {
+	dir := t.TempDir()
+	raw := []byte(`{"version":2,"quotes":[{"key":"conquerors of wraeclast|heavy belt|ilvl=82|sock=0","league":"Conquerors of Wraeclast","baseEn":"Heavy Belt","baseTw":"重革腰帶","ilvl":82,"ilvlMin":82,"sockets":0,"sampleCount":6,"median":13,"lowest":10,"currency":"exalted","currencyTw":"崇高石","fetchedAt":"2026-12-28T12:00:00Z"}]}`)
+	if err := os.WriteFile(filepath.Join(dir, quotesFileName), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(dir)
+	svc.now = func() time.Time { return time.Date(2026, 12, 28, 12, 5, 0, 0, time.UTC) }
+	resp := svc.Radar(DefaultLeague)
+	if resp.Recommendation.Action == ActionPickupList {
+		t.Fatalf("v2 quote without rarity shown as exact price: %+v", resp.Recommendation)
+	}
+}
+
 func TestQuoteCacheLoadSkipsOldKeyOnVersion2Disk(t *testing.T) {
 	dir := t.TempDir()
 	raw := []byte(`{"version":2,"quotes":[{"key":"conquerors of wraeclast|heavy belt|82","league":"Conquerors of Wraeclast","baseEn":"Heavy Belt","baseTw":"重革腰帶","ilvl":82,"ilvlMin":82,"sockets":0,"sampleCount":6,"median":50,"lowest":20,"currency":"exalted","currencyTw":"崇高石","fetchedAt":"2026-12-28T12:00:00Z"}]}`)

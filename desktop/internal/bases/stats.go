@@ -29,7 +29,8 @@ func listingMatchesItem(l Listing, it Item) bool {
 	if l.Amount <= 0 || l.IsBait {
 		return false
 	}
-	if !comparableCraftingRarity(l.Rarity) {
+	lr := listingRarityKey(l.Rarity)
+	if lr == "" || lr != craftingRarityOption(it) {
 		return false
 	}
 	if ilvl := itemIlvl(it); ilvl > 0 {
@@ -195,12 +196,13 @@ func cheapVendor(st marketStats) bool {
 	return false
 }
 
-func quoteFromStats(league, baseEN, baseTW string, ilvl, sockets int, st marketStats, at time.Time) Quote {
+func quoteFromStats(league, baseEN, baseTW, rarity string, ilvl, sockets int, st marketStats, at time.Time) Quote {
 	return Quote{
-		Key:         quoteKey(league, baseEN, ilvl, sockets),
+		Key:         quoteKey(league, baseEN, ilvl, sockets, rarity),
 		League:      league,
 		BaseEN:      baseEN,
 		BaseTW:      baseTW,
+		Rarity:      rarity,
 		Ilvl:        ilvl,
 		IlvlMin:     ilvl,
 		Sockets:     sockets,
@@ -256,6 +258,6 @@ func firstNonEmpty(vs ...string) string {
 	return ""
 }
 
-func quoteKey(league, baseEN string, ilvl, sockets int) string {
-	return strings.ToLower(strings.TrimSpace(league)) + "|" + strings.ToLower(strings.TrimSpace(baseEN)) + "|ilvl=" + itoa(ilvl) + "|sock=" + itoa(sockets)
+func quoteKey(league, baseEN string, ilvl, sockets int, rarity string) string {
+	return strings.ToLower(strings.TrimSpace(league)) + "|" + strings.ToLower(strings.TrimSpace(baseEN)) + "|ilvl=" + itoa(ilvl) + "|sock=" + itoa(sockets) + "|rarity=" + rarityKey(rarity)
 }

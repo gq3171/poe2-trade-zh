@@ -37,6 +37,8 @@ func DecideFromEvidence(it Item, st marketStats, flags EvidenceFlags) Decision {
 		Cloudflare:   flags.Cloudflare,
 		QueryFailed:  flags.QueryFailed,
 		Insufficient: flags.Insufficient,
+		WideMarket:   flags.WideMarket,
+		EndsMissing:  flags.EndsMissing,
 		BaseNameTW:   displayBaseTW(it),
 		BaseNameEN:   displayBaseEN(it),
 		Ilvl:         itemIlvl(it),
@@ -118,7 +120,8 @@ func DecideFromEvidence(it Item, st marketStats, flags EvidenceFlags) Decision {
 		return sanitizeDecision(d)
 	}
 
-	enough := st.Count >= MinComparable && !flags.Insufficient
+	rtw := rarityTW(it.Rarity)
+	enough := st.Count >= MinComparable && !flags.Insufficient && !flags.EndsMissing
 	if enough {
 		amt := pickListAmount(st)
 		if amt > 0 {
@@ -126,33 +129,55 @@ func DecideFromEvidence(it Item, st marketStats, flags EvidenceFlags) Decision {
 			d.Currency = st.Currency
 			d.ListPrice = formatPrice(amt, st.Currency)
 		}
-		d.EvidenceNoteTW = fmt.Sprintf("同基底、同物品等級可比掛單 %d 筆，最低 %s、中位 %s。",
-			st.Count, formatPrice(st.Lowest, st.Currency), formatPrice(st.Median, st.Currency))
+		if flags.WideMarket {
+			d.EvidenceNoteTW = fmt.Sprintf("市集%s掛單很多，這次取了低價與高價兩端。同基底、同物品等級可比樣本 %d 筆，最低 %s、中位 %s。",
+				rtw, st.Count, formatPrice(st.Lowest, st.Currency), formatPrice(st.Median, st.Currency))
+		} else {
+			d.EvidenceNoteTW = fmt.Sprintf("同基底、同物品等級的%s掛單 %d 筆，最低 %s、中位 %s。",
+				rtw, st.Count, formatPrice(st.Lowest, st.Currency), formatPrice(st.Median, st.Currency))
+		}
 		d.Reasons = append(d.Reasons, d.EvidenceNoteTW)
 		if st.Fresh24h > 0 || st.Stale7d > 0 {
 			d.Reasons = append(d.Reasons, fmt.Sprintf("近 24 小時新單 %d 筆、超過 7 天未售 %d 筆。", st.Fresh24h, st.Stale7d))
 		}
+	} else if flags.EndsMissing {
+		d.EvidenceNoteTW = "市集" + rtw + "掛單很多，不是可比掛單不足。這次沒有取到低價與高價兩端，先不報價。"
+		d.Reasons = append(d.Reasons, d.EvidenceNoteTW)
 	} else if flags.Insufficient || st.Count > 0 {
 		d.Insufficient = true
-		d.EvidenceNoteTW = "同基底、同物品等級的普通／魔法掛單不足，不報價，也不會用其他物等來發明價格。"
+		d.EvidenceNoteTW = "同基底、同物品等級的" + rtw + "掛單不足，不報價，也不會用其他物等或其他稀有度來發明價格。"
 		d.Reasons = append(d.Reasons, d.EvidenceNoteTW)
 	} else {
-		d.EvidenceNoteTW = "沒有可比底材掛單，不會發明價格。"
+		d.EvidenceNoteTW = "沒有可比的" + rtw + "底材掛單，不會發明價格。"
 		d.Reasons = append(d.Reasons, d.EvidenceNoteTW)
 	}
 
 	switch {
+	case flags.EndsMissing:
+		if g.Keep {
+			d.Action = ActionPickupCraft
+			d.TitleTW = "撿起來當胚子，先不報價"
+			d.SummaryTW = "這件" + g.TierTW + "值得留作做裝。市集" + rtw + "掛單很多，但這次沒取到高低價兩端，現在不報價。"
+			d.Steps = []string{"撿起來放進倉庫當胚子。", "稍後再複製一次，取到高低價兩端再報價。"}
+		} else {
+			d.Action = ActionNoQuote
+			d.TitleTW = "市集很大，這次沒取到高低價兩端"
+			d.SummaryTW = "同基底、同物品等級的" + rtw + "掛單很多，不是可比掛單不足。高低價兩端沒有都取到，現在不報價。"
+			d.Steps = []string{"先留在背包。", "稍後再複製一次。"}
+		}
+		d.ListPrice = ""
+		d.ListAmount = 0
 	case d.Insufficient:
 		if g.Keep {
 			d.Action = ActionPickupCraft
 			d.TitleTW = "撿起來當胚子，先不報價"
-			d.SummaryTW = "這件" + g.TierTW + "值得留作做裝。同基底同物品等級的可比掛單不足，現在不報價、不掛單。"
-			d.Steps = []string{"撿起來放進倉庫當胚子。", "現在不要用其他物等的掛單來報價。"}
+			d.SummaryTW = "這件" + g.TierTW + "值得留作做裝。同基底同物品等級的" + rtw + "掛單不足，現在不報價、不掛單。"
+			d.Steps = []string{"撿起來放進倉庫當胚子。", "現在不要用其他物等或其他稀有度的掛單來報價。"}
 		} else {
 			d.Action = ActionNoQuote
 			d.TitleTW = "可比掛單不足，不報價"
-			d.SummaryTW = "同基底、同物品等級的普通／魔法掛單不夠，現在不報價。這不是「查到沒人買」的丟商店結論。"
-			d.Steps = []string{"先留在背包或地上再看。", "不要用其他物品等級的掛單來發明價格。"}
+			d.SummaryTW = "同基底、同物品等級的" + rtw + "掛單不夠，現在不報價。這不是「查到沒人買」的丟商店結論。"
+			d.Steps = []string{"先留在背包或地上再看。", "不要用其他物品等級或其他稀有度的掛單來發明價格。"}
 		}
 		d.ListPrice = ""
 		d.ListAmount = 0
@@ -187,7 +212,7 @@ func DecideFromEvidence(it Item, st marketStats, flags EvidenceFlags) Decision {
 	case enough && d.ListPrice != "":
 		d.Action = ActionPickupList
 		d.TitleTW = "撿起來掛 " + d.ListPrice
-		d.SummaryTW = fmt.Sprintf("這件「%s」按同基底、同物品等級的可比底材掛單掛 %s。", nameOf(it), d.ListPrice)
+		d.SummaryTW = fmt.Sprintf("這件「%s」按同基底、同物品等級的%s掛單掛 %s。", nameOf(it), rtw, d.ListPrice)
 		if g.Keep {
 			d.SummaryTW += g.TierTW + "，刷到就撿。"
 		}

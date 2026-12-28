@@ -21,9 +21,9 @@ const (
 	// CacheTTL is how long a Trade2 base quote may be reused without a new search.
 	CacheTTL = 20 * time.Minute
 
-	DisclaimerTW = "看不到地上掉落，也不讀遊戲記憶體。這是撿取規則，不是這張圖的偵測。價格只來自你已經複製估過的普通／魔法底材掛單；沒有樣本就不會發明數字。不會在背景掃 Trade2。"
+	DisclaimerTW = "看不到地上掉落，也不讀遊戲記憶體。這是撿取規則，不是這張圖的偵測。價格只來自你已經複製估過的同稀有度底材掛單；普通與魔法分開估，因為魔法底材帶詞綴。沒有樣本就不會發明數字。不會在背景掃 Trade2。"
 
-	// MinComparable is how many same-base, same-ilvl, same-socket normal/magic
+	// MinComparable is how many same-base, same-ilvl, same-socket, same-rarity
 	// listings are required before a list price is shown.
 	MinComparable = 2
 )
@@ -65,6 +65,8 @@ type Decision struct {
 	Cloudflare     bool     `json:"cloudflare,omitempty"`
 	QueryFailed    bool     `json:"queryFailed,omitempty"`
 	Insufficient   bool     `json:"insufficient,omitempty"`
+	WideMarket     bool     `json:"wideMarket,omitempty"`
+	EndsMissing    bool     `json:"endsMissing,omitempty"`
 }
 
 // EvidenceFlags is how the listing lookup went, not the item itself.
@@ -74,15 +76,18 @@ type EvidenceFlags struct {
 	Cloudflare   bool
 	QueryFailed  bool
 	Insufficient bool
+	WideMarket   bool
+	EndsMissing  bool
 	TradeCalls   int
 }
 
-// Quote is one cached Trade2 listing summary for a base type, exact item level, and socket count.
+// Quote is one cached Trade2 listing summary for a base, exact item level, socket count, and rarity.
 type Quote struct {
 	Key         string    `json:"key"`
 	League      string    `json:"league"`
 	BaseEN      string    `json:"baseEn"`
 	BaseTW      string    `json:"baseTw"`
+	Rarity      string    `json:"rarity,omitempty"`
 	Ilvl        int       `json:"ilvl"`
 	IlvlMin     int       `json:"ilvlMin"`
 	Sockets     int       `json:"sockets"`

@@ -26,6 +26,9 @@ func TestRadarMakesZeroTrade2CallsAndDoesNotInventPrice(t *testing.T) {
 	if userJudgmentPhrase(joined) {
 		t.Fatalf("judgment phrase: %s", joined)
 	}
+	if strings.Contains(joined, "普通／魔法") {
+		t.Fatal("radar must not treat normal and magic as one priced market")
+	}
 	if !strings.Contains(joined, "看不到地上掉落") && !strings.Contains(resp.Disclaimer, "看不到地上掉落") {
 		t.Fatal("radar must say it cannot see ground drops")
 	}
@@ -43,7 +46,7 @@ func TestRadarMakesZeroTrade2CallsAndDoesNotInventPrice(t *testing.T) {
 func TestRadarUsesCachedQuotesAsPickupList(t *testing.T) {
 	q := Quote{
 		League: DefaultLeague, BaseEN: "Heavy Belt", BaseTW: "重革腰帶",
-		Ilvl: 82, IlvlMin: 82, Sockets: 0, SampleCount: 6, Median: 8, Lowest: 5, Currency: "exalted", CurrencyTW: "崇高石",
+		Rarity: "Normal", Ilvl: 82, IlvlMin: 82, Sockets: 0, SampleCount: 6, Median: 8, Lowest: 5, Currency: "exalted", CurrencyTW: "崇高石",
 		FetchedAt: time.Now(),
 	}
 	resp := BuildRadar(DefaultLeague, []Quote{q}, time.Now())
@@ -58,6 +61,13 @@ func TestRadarUsesCachedQuotesAsPickupList(t *testing.T) {
 	}
 	if strings.Contains(resp.Recommendation.TitleTW, "Heavy Belt") {
 		t.Fatal("must not display English as the item name")
+	}
+	joined := resp.Recommendation.SummaryTW + strings.Join(resp.Recommendation.Steps, "") + strings.Join(resp.Recommendation.Reasons, "")
+	if strings.Contains(joined, "普通／魔法") {
+		t.Fatal("priced radar must not treat normal and magic as one market")
+	}
+	if !strings.Contains(joined, "普通") {
+		t.Fatal("normal cached quote should name 普通")
 	}
 	if resp.Trade2Calls != 0 {
 		t.Fatal("radar must not query Trade2")

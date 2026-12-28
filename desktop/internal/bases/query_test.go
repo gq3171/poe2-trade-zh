@@ -60,6 +60,20 @@ func TestBuildSearchQueryExactSocketsAndMagicRarity(t *testing.T) {
 	}
 }
 
+func TestBuildSearchQueryDescendingSort(t *testing.T) {
+	raw, err := buildSearchQuery(Item{EnBaseType: "Heavy Belt", Rarity: "Normal", Ilvl: intPtr(82)}, "desc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(raw)
+	if !strings.Contains(s, `"price":"desc"`) {
+		t.Fatalf("desc search must sort price desc: %s", s)
+	}
+	if strings.Contains(s, `"price":"asc"`) {
+		t.Fatal("desc search still sorts asc")
+	}
+}
+
 func TestBuildSearchQueryFiltersLowIlvlExactly(t *testing.T) {
 	raw, err := BuildSearchQuery(Item{EnBaseType: "Crude Bow", Ilvl: intPtr(12)})
 	if err != nil {

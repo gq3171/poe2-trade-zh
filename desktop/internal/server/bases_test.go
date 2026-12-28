@@ -96,6 +96,7 @@ func TestBasesJSShowsOneDecision(t *testing.T) {
 		"sendCopiedItemToAppraisal",
 		"__poe2DesktopLoadItem",
 		"物品等級",
+		"分開估",
 	} {
 		if !strings.Contains(src, need) {
 			t.Errorf("bases.js missing %q", need)

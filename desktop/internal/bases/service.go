@@ -70,7 +70,7 @@ func (s *Service) Decide(ctx context.Context, searcher Searcher, req DecideReque
 		ilvl := itemIlvl(it)
 		socks := it.Sockets
 		if !req.Refresh && s != nil && s.cache != nil && it.EnBaseType != "" {
-			if q, ok := s.cache.Get(league, it.EnBaseType, ilvl, socks); ok {
+			if q, ok := s.cache.Get(league, it.EnBaseType, ilvl, socks, it.Rarity); ok {
 				st := statsFromQuote(q)
 				d := DecideFromEvidence(it, st, EvidenceFlags{UsedCache: true, TradeCalls: 0})
 				return DecideResponse{OK: true, Decision: d, Quote: &q, Trade2Calls: 0}
@@ -79,6 +79,8 @@ func (s *Service) Decide(ctx context.Context, searcher Searcher, req DecideReque
 		if searcher != nil && canSearch(it) {
 			res := searchBaseListings(ctx, searcher, league, it)
 			flags.TradeCalls = res.Calls
+			flags.WideMarket = res.WideMarket
+			flags.EndsMissing = res.EndsMissing
 			if res.Err != nil {
 				if errors.Is(res.Err, errRateLimited) {
 					flags.RateLimited = true
@@ -89,12 +91,11 @@ func (s *Service) Decide(ctx context.Context, searcher Searcher, req DecideReque
 				}
 			}
 			listings = res.Listings
-			if res.Incomplete {
-				flags.Insufficient = true
+			if res.EndsMissing {
 				listings = nil
 			}
 			if flags.RateLimited && s != nil && s.cache != nil && it.EnBaseType != "" {
-				if q, ok := s.cache.GetAny(league, it.EnBaseType, ilvl, socks); ok {
+				if q, ok := s.cache.GetAny(league, it.EnBaseType, ilvl, socks, it.Rarity); ok {
 					st := statsFromQuote(q)
 					d := DecideFromEvidence(it, st, EvidenceFlags{UsedCache: true, RateLimited: true, TradeCalls: flags.TradeCalls})
 					return DecideResponse{OK: true, Decision: d, Quote: &q, Trade2Calls: flags.TradeCalls}
@@ -104,11 +105,13 @@ func (s *Service) Decide(ctx context.Context, searcher Searcher, req DecideReque
 				d := DecideFromEvidence(it, marketStats{}, flags)
 				return DecideResponse{OK: true, Decision: d, Trade2Calls: flags.TradeCalls}
 			}
-			if !flags.Insufficient {
-				listings = filterComparableListings(listings, it)
-				if res.Hits > 0 && len(listings) < MinComparable {
-					flags.Insufficient = true
-				}
+			if flags.EndsMissing {
+				d := DecideFromEvidence(it, marketStats{}, flags)
+				return DecideResponse{OK: true, Decision: d, Trade2Calls: flags.TradeCalls}
+			}
+			listings = filterComparableListings(listings, it)
+			if !res.WideMarket && res.Hits > 0 && len(listings) < MinComparable {
+				flags.Insufficient = true
 			}
 		}
 	}
@@ -118,8 +121,8 @@ func (s *Service) Decide(ctx context.Context, searcher Searcher, req DecideReque
 		flags.Insufficient = true
 	}
 	var q *Quote
-	if st.Count >= MinComparable && it.EnBaseType != "" && !flags.QueryFailed && !flags.Insufficient {
-		qq := quoteFromStats(league, it.EnBaseType, displayBaseTW(it), itemIlvl(it), it.Sockets, st, s.nowTime())
+	if st.Count >= MinComparable && it.EnBaseType != "" && !flags.QueryFailed && !flags.Insufficient && !flags.EndsMissing {
+		qq := quoteFromStats(league, it.EnBaseType, displayBaseTW(it), it.Rarity, itemIlvl(it), it.Sockets, st, s.nowTime())
 		if s != nil && s.cache != nil {
 			s.cache.Put(qq)
 		}
