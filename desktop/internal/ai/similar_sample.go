@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"poe2-price-checker/internal/gamedict"
 )
 
 // ErrTrade2RateLimited is returned when a learning sample hits HTTP 429.
@@ -114,10 +116,10 @@ func buildSimilarQuery(q SimilarQuery, high bool) ([]byte, error) {
 	query := map[string]any{
 		"status": map[string]any{"option": "online"},
 	}
-	if name := strings.TrimSpace(q.Name); name != "" {
+	if name := gamedict.EnglishTradeName(q.Name); name != "" {
 		query["name"] = name
 	}
-	if base := strings.TrimSpace(q.BaseType); base != "" {
+	if base := gamedict.EnglishTradeType(q.BaseType); base != "" {
 		query["type"] = base
 	}
 

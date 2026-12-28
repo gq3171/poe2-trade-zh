@@ -1,10 +1,13 @@
 package ai
 
 import (
+	"fmt"
 	"math"
 	"sort"
 	"strconv"
 	"strings"
+
+	"poe2-price-checker/internal/gamedict"
 )
 
 // ListingParams holds the valuation fields the desktop app already uses when
@@ -294,58 +297,73 @@ func enrichParamsFromMods(p *ListingParams, mods, runeMods []string) {
 	}
 	runeSet := map[string]bool{}
 	for _, r := range runeMods {
+		tw := gamedict.ModLineTW(strings.TrimSpace(r))
 		runeSet[strings.TrimSpace(r)] = true
+		if tw != "" {
+			runeSet[tw] = true
+		}
 	}
 	for _, raw := range mods {
 		s := strings.TrimSpace(raw)
 		if s == "" {
 			continue
 		}
-		if runeSet[s] || strings.Contains(s, "[符文]") || strings.Contains(s, "[符]") {
+		tw := gamedict.ModLineTW(s)
+		if runeSet[s] || runeSet[tw] || strings.Contains(s, "[符文]") || strings.Contains(s, "[符]") || strings.Contains(strings.ToLower(s), "(rune)") {
 			if p.RuneCount == 0 {
 				p.RuneCount++
 			}
 			continue
 		}
-		pat, val, ok := normalizeModPattern(s)
+		line := s
+		if tw != "" {
+			line = tw
+		}
+		pat, val, ok := normalizeModPattern(line)
+		if !ok {
+			pat, val, ok = normalizeModPattern(s)
+			line = s
+		}
 		if !ok {
 			continue
 		}
-		applyModPatternToParams(p, pat, val, s)
+		applyModPatternToParams(p, pat, val, line)
 	}
 }
 
 func applyModPatternToParams(p *ListingParams, pat string, val float64, raw string) {
+	lowPat := strings.ToLower(pat)
+	lowRaw := strings.ToLower(raw)
 	switch {
-	case strings.Contains(pat, "移動速度"):
+	case strings.Contains(pat, "移動速度") || strings.Contains(lowPat, "movement speed"):
 		if int(val) > p.MoveSpeed {
 			p.MoveSpeed = int(val)
 		}
-	case strings.Contains(pat, "最大生命") && !strings.Contains(pat, "%"):
+	case (strings.Contains(pat, "最大生命") || strings.Contains(lowPat, "maximum life")) && !strings.Contains(pat, "%") && !strings.Contains(lowPat, "%"):
 		p.Life += val
-	case strings.Contains(pat, "全部元素抗性") || (strings.Contains(pat, "元素抗性") && strings.Contains(pat, "全部")):
+	case strings.Contains(pat, "全部元素抗性") || (strings.Contains(pat, "元素抗性") && strings.Contains(pat, "全部")) || strings.Contains(lowPat, "all elemental resistances"):
 		p.EleRes += val * 3
-	case strings.Contains(pat, "火焰抗性") && !strings.Contains(pat, "最大"):
+	case (strings.Contains(pat, "火焰抗性") || strings.Contains(lowPat, "fire resistance")) && !strings.Contains(pat, "最大") && !strings.Contains(lowPat, "maximum"):
 		p.EleRes += val
-	case strings.Contains(pat, "冰冷抗性") && !strings.Contains(pat, "最大"):
+	case (strings.Contains(pat, "冰冷抗性") || strings.Contains(lowPat, "cold resistance")) && !strings.Contains(pat, "最大") && !strings.Contains(lowPat, "maximum"):
 		p.EleRes += val
-	case strings.Contains(pat, "閃電抗性") && !strings.Contains(pat, "最大"):
+	case (strings.Contains(pat, "閃電抗性") || strings.Contains(lowPat, "lightning resistance")) && !strings.Contains(pat, "最大") && !strings.Contains(lowPat, "maximum"):
 		p.EleRes += val
-	case strings.Contains(pat, "混沌抗性") && !strings.Contains(pat, "最大"):
+	case (strings.Contains(pat, "混沌抗性") || strings.Contains(lowPat, "chaos resistance")) && !strings.Contains(pat, "最大") && !strings.Contains(lowPat, "maximum"):
 		p.ChaosRes += val
-	case strings.Contains(pat, "精魂"):
+	case strings.Contains(pat, "精魂") || (strings.Contains(lowPat, "spirit") && !strings.Contains(lowPat, "inspiration")):
 		p.Spirit += val
-	case strings.Contains(pat, "物品稀有度"):
+	case strings.Contains(pat, "物品稀有度") || strings.Contains(lowPat, "item rarity") || strings.Contains(lowPat, "rarity of items"):
 		p.ItemRarity += int(val)
-	case strings.Contains(pat, "全部能力") || strings.Contains(pat, "全能力"):
+	case strings.Contains(pat, "全部能力") || strings.Contains(pat, "全能力") || strings.Contains(lowPat, "all attributes"):
 		p.Attributes += val * 3
-	case strings.Contains(pat, "力量") && !strings.Contains(pat, "需求"):
+	case (strings.Contains(pat, "力量") || strings.Contains(lowPat, "strength")) && !strings.Contains(pat, "需求") && !strings.Contains(lowPat, "requirement"):
 		p.Attributes += val
-	case strings.Contains(pat, "敏捷") && !strings.Contains(pat, "需求"):
+	case (strings.Contains(pat, "敏捷") || strings.Contains(lowPat, "dexterity")) && !strings.Contains(pat, "需求") && !strings.Contains(lowPat, "requirement"):
 		p.Attributes += val
-	case strings.Contains(pat, "智慧") && !strings.Contains(pat, "需求"):
+	case (strings.Contains(pat, "智慧") || strings.Contains(lowPat, "intelligence")) && !strings.Contains(pat, "需求") && !strings.Contains(lowPat, "requirement"):
 		p.Attributes += val
-	case strings.Contains(pat, "技能等級"):
+	case strings.Contains(pat, "技能等級") || strings.Contains(pat, "技能的等級") || strings.Contains(lowRaw, "level of all") || strings.Contains(lowPat, "level of all"):
 		if int(val) > p.SkillLevel {
 			p.SkillLevel = int(val)
 		}
@@ -813,6 +831,49 @@ type listingFetchMeta struct {
 	Mutated        bool
 	ImplicitCount  int
 	ExplicitCount  int
+	PrefixCount    int
+	SuffixCount    int
+	HasAffixSlots  bool
+}
+
+func affixSlotsFromExtended(ext map[string]any) (prefix, suffix int, ok bool) {
+	if ext == nil {
+		return 0, 0, false
+	}
+	mods, _ := ext["mods"].(map[string]any)
+	if mods == nil {
+		return 0, 0, false
+	}
+	for _, bucket := range []string{"explicit", "fractured", "desecrated"} {
+		arr, _ := mods[bucket].([]any)
+		for _, raw := range arr {
+			m, _ := raw.(map[string]any)
+			if m == nil {
+				continue
+			}
+			tier := strings.ToUpper(strings.TrimSpace(fmt.Sprint(m["tier"])))
+			if isLetterTier(tier, 'P') {
+				prefix++
+				ok = true
+			} else if isLetterTier(tier, 'S') {
+				suffix++
+				ok = true
+			}
+		}
+	}
+	return prefix, suffix, ok
+}
+
+func isLetterTier(tier string, letter byte) bool {
+	if len(tier) < 2 || tier[0] != letter {
+		return false
+	}
+	for i := 1; i < len(tier); i++ {
+		if tier[i] < '0' || tier[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func listingParamsFromFetch(baseType, typeLine, rarity string, ilvl int, corrupted, duplicated, fractured, sanctified, desecrated bool, sockets int, row fetchedListing, properties, requirements []struct {
@@ -820,7 +881,7 @@ func listingParamsFromFetch(baseType, typeLine, rarity string, ilvl int, corrupt
 	Values [][]any `json:"values"`
 }, runeMods, mods []string, meta listingFetchMeta) ListingParams {
 	p := ListingParams{
-		BaseType:       strings.TrimSpace(baseType),
+		BaseType:       gamedict.IdentityBase(baseType),
 		Rarity:         rarity,
 		Ilvl:           ilvl,
 		Sockets:        sockets,
@@ -842,9 +903,11 @@ func listingParamsFromFetch(baseType, typeLine, rarity string, ilvl int, corrupt
 		SocketedCount:  len(runeMods),
 		ImplicitCount:  meta.ImplicitCount,
 		ExplicitCount:  meta.ExplicitCount,
+		PrefixCount:    meta.PrefixCount,
+		SuffixCount:    meta.SuffixCount,
 	}
 	if p.BaseType == "" {
-		p.BaseType = strings.TrimSpace(typeLine)
+		p.BaseType = gamedict.IdentityBase(typeLine)
 	}
 	for _, prop := range properties {
 		applyListingProperty(&p, prop.Name, parsePropNumber(prop.Values))
@@ -857,6 +920,19 @@ func listingParamsFromFetch(baseType, typeLine, rarity string, ilvl int, corrupt
 	enrichParamsFromMods(&p, mods, runeMods)
 	if p.Sockets >= 2 {
 		p.ExtraVaalSockets = p.Sockets
+	}
+	if meta.HasAffixSlots {
+		p.PrefixCount = meta.PrefixCount
+		p.SuffixCount = meta.SuffixCount
+		if strings.EqualFold(p.Rarity, "rare") {
+			if p.PrefixCount <= 3 {
+				p.OpenPrefixes = 3 - p.PrefixCount
+			}
+			if p.SuffixCount <= 3 {
+				p.OpenSuffixes = 3 - p.SuffixCount
+			}
+			p.OpenAffixes = p.OpenPrefixes + p.OpenSuffixes
+		}
 	}
 	return p
 }

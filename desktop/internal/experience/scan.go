@@ -36,11 +36,10 @@ type ScanResult struct {
 // rows sample one comparable base (the grouping used for pricing).
 var independentSeeds = []LearnTarget{
 	{Category: "armour.boots", Rarity: "rare"},
-	{BaseType: "Slink Greaves", Category: "armour.boots", Rarity: "rare"},
 	{Category: "armour.helmet", Rarity: "rare"},
 	{Category: "armour.chest", Rarity: "rare"},
 	{Category: "armour.gloves", Rarity: "rare"},
-	{BaseType: "Vaal Gauntlets", Category: "armour.gloves", Rarity: "rare", Ilvl: 81},
+	{BaseType: "Vaal Wraps", Category: "armour.gloves", Rarity: "rare", Ilvl: 81},
 	{Category: "accessory.ring", Rarity: "rare"},
 	{Category: "accessory.amulet", Rarity: "rare"},
 	{Category: "accessory.belt", Rarity: "rare"},
@@ -83,6 +82,7 @@ func SampleMarketAndLearn(ctx context.Context, st *Store, searcher ai.MarketSear
 		Name:     target.Name,
 		Indexed:  "3days",
 	}
+	// Category-only discovery may omit type; never send a CJK `type`.
 	if target.Ilvl > 0 {
 		q.MinIlvl = target.Ilvl
 		q.MaxIlvl = target.Ilvl

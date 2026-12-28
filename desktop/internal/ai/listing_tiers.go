@@ -3,6 +3,8 @@ package ai
 import (
 	"sort"
 	"strings"
+
+	"poe2-price-checker/internal/gamedict"
 )
 
 const (
@@ -150,20 +152,17 @@ func ItemHasAffixPattern(item ItemPayload, pattern string) bool {
 		return false
 	}
 	for _, m := range item.Mods {
-		p, _, ok := normalizeModPattern(m.Text)
-		if ok && p == pat {
+		if gamedict.AffixKeysMatch(m.Text, pat) {
 			return true
 		}
 	}
 	for _, u := range item.UnmappedMods {
-		p, _, ok := normalizeModPattern(u)
-		if ok && p == pat {
+		if gamedict.AffixKeysMatch(u, pat) {
 			return true
 		}
 	}
 	for _, u := range item.RuneMods {
-		p, _, ok := normalizeModPattern(u)
-		if ok && p == pat {
+		if gamedict.AffixKeysMatch(u, pat) {
 			return true
 		}
 	}

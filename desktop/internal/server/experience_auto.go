@@ -75,22 +75,17 @@ func (s *Server) currentLeague() string {
 	return st.league
 }
 
-// tradeReachable reports whether Trade2 can plausibly be queried right now:
-// the browser extension bridge is connected, the verify WebView bridge is ready,
-// or a Trade2 request already succeeded in this session.
+// tradeReachable reports whether background Trade2 may run. A connected
+// extension or verify WebView at startup is not enough: verification must
+// have succeeded (SessionOK) or a Trade2 call in this session already worked.
 func (s *Server) tradeReachable() bool {
-	st := s.autoState()
-	st.mu.Lock()
-	seen := st.reachable
-	st.mu.Unlock()
-	if seen {
+	if s.Client != nil && s.Client.SessionOK() {
 		return true
 	}
-	if s.Client == nil {
-		return false
-	}
-	m := s.Client.Mode()
-	return m == "extension" || m == "webview"
+	st := s.autoState()
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.reachable
 }
 
 func (s *Server) autoSyncing(league string) bool {

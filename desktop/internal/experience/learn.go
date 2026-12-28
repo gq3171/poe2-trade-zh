@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"poe2-price-checker/internal/ai"
+	"poe2-price-checker/internal/gamedict"
 )
 
 const (
@@ -38,16 +39,17 @@ func poolKey(baseType, rarity, name string, ilvl int) string {
 	}
 	suffix := "|ilvl:" + strconv.Itoa(ilvl)
 	if strings.EqualFold(strings.TrimSpace(rarity), "unique") {
-		n := strings.ToLower(strings.TrimSpace(name))
+		n := gamedict.IdentityUnique(name)
 		if n == "" {
-			n = strings.ToLower(strings.TrimSpace(baseType))
+			n = gamedict.IdentityBase(baseType)
 		}
+		n = strings.ToLower(strings.TrimSpace(n))
 		if n != "" {
 			return "unique:" + n + suffix
 		}
 		return ""
 	}
-	if b := strings.ToLower(strings.TrimSpace(baseType)); b != "" {
+	if b := strings.ToLower(gamedict.IdentityBase(baseType)); b != "" {
 		return "base:" + b + suffix
 	}
 	return ""
@@ -78,6 +80,7 @@ func parseLearnToken(token string) LearnTarget {
 		if n == "" {
 			return LearnTarget{}
 		}
+		n = gamedict.IdentityUnique(n)
 		return LearnTarget{BaseType: n, Name: n, Rarity: "unique", Ilvl: ilvl}
 	}
 	base := token
@@ -87,7 +90,7 @@ func parseLearnToken(token string) LearnTarget {
 	if base == "" {
 		return LearnTarget{}
 	}
-	return LearnTarget{BaseType: base, Rarity: "rare", Ilvl: ilvl}
+	return LearnTarget{BaseType: gamedict.IdentityBase(base), Rarity: "rare", Ilvl: ilvl}
 }
 
 func itemGroupingIlvl(item ai.ItemPayload) int {
@@ -115,7 +118,10 @@ func distinctAccounts(pool []CachedListing) int {
 }
 
 func similarLabel(baseType string, ilvl int) string {
-	core := strings.TrimSpace(baseType)
+	core := gamedict.BaseTW(baseType)
+	if core == "" {
+		core = strings.TrimSpace(baseType)
+	}
 	if core == "" {
 		core = "裝備"
 	}
@@ -135,7 +141,7 @@ func cachedFromPayload(key, tradeCategory, itemClass, baseType string, l ai.List
 	}
 	mods := make([]string, 0, len(l.Mods))
 	for _, m := range l.Mods {
-		if s := strings.TrimSpace(m); s != "" {
+		if s := gamedict.ModLineTW(strings.TrimSpace(m)); s != "" {
 			mods = append(mods, s)
 		}
 	}
@@ -143,12 +149,20 @@ func cachedFromPayload(key, tradeCategory, itemClass, baseType string, l ai.List
 		mods = mods[:12]
 	}
 	p := ai.EffectiveListingParams(l)
+	p.BaseType = gamedict.IdentityBase(p.BaseType)
+	if p.BaseType == "" {
+		p.BaseType = gamedict.IdentityBase(baseType)
+	}
+	display := gamedict.BaseTW(baseType)
+	if display == "" {
+		display = baseType
+	}
 	return CachedListing{
 		At:            now,
 		Key:           key,
 		TradeCategory: tradeCategory,
 		ItemClass:     itemClass,
-		BaseType:      baseType,
+		BaseType:      display,
 		Amount:        l.Amount,
 		Currency:      l.Currency,
 		Price:         l.Price,
@@ -239,7 +253,7 @@ func lessonsFromComparison(key, label, itemClass, baseType, tradeCategory string
 		if i >= 3 {
 			break
 		}
-		pat := strings.TrimSpace(d.Pattern)
+		pat := gamedict.ModPatternTW(strings.TrimSpace(d.Pattern))
 		if pat == "" {
 			continue
 		}
@@ -276,7 +290,7 @@ func lessonsFromComparison(key, label, itemClass, baseType, tradeCategory string
 		UpdatedAt:     now,
 		Source:        SourceMarketCompare,
 		ItemClass:     itemClass,
-		BaseType:      baseType,
+		BaseType:      firstNonEmpty(gamedict.BaseTW(baseType), baseType),
 		Ilvl:          ilvl,
 		PoolKey:       key,
 		TradeCategory: tradeCategory,
@@ -377,7 +391,7 @@ func learnKeyFromPoolLocked(exp *LeagueExperience, key string, rates ai.Currency
 			itemClass = c.ItemClass
 			baseType = gotBase
 			tradeCat = c.TradeCategory
-		} else if !strings.EqualFold(gotBase, baseType) {
+		} else if !strings.EqualFold(gamedict.IdentityBase(gotBase), gamedict.IdentityBase(baseType)) {
 			return false
 		}
 	}
@@ -421,9 +435,9 @@ func ilvlFromPoolKey(key string) int {
 
 func listingPoolIdentity(fallbackCat, fallbackClass, fallbackBase, rarity, name string, l ai.ListingPayload) (key, base, class, cat, rar string, ilvl int) {
 	p := ai.EffectiveListingParams(l)
-	base = strings.TrimSpace(p.BaseType)
+	base = gamedict.IdentityBase(p.BaseType)
 	if base == "" {
-		base = strings.TrimSpace(fallbackBase)
+		base = gamedict.IdentityBase(fallbackBase)
 	}
 	class = strings.TrimSpace(p.ItemClass)
 	if class == "" {
@@ -435,6 +449,7 @@ func listingPoolIdentity(fallbackCat, fallbackClass, fallbackBase, rarity, name 
 		rar = rarity
 	}
 	ilvl = p.Ilvl
+	name = gamedict.IdentityUnique(name)
 	key = poolKey(base, rar, name, ilvl)
 	return key, base, class, cat, rar, ilvl
 }

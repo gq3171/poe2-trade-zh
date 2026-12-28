@@ -282,3 +282,158 @@ func TestListingParamsFromWaystoneProperties(t *testing.T) {
 		t.Fatalf("explicit count = %d", p.ExplicitCount)
 	}
 }
+
+func TestEnrichParamsFromEnglishTrade2Mods(t *testing.T) {
+	l := ListingPayload{
+		Amount:   6,
+		Currency: "divine",
+		Mods: []string{
+			"+150 to maximum Life",
+			"+37% to Fire Resistance",
+			"+2 to Level of all Melee Skills",
+			"36% increased Evasion and Energy Shield",
+			"Gain 33 Mana per enemy killed",
+		},
+		Params: &ListingParams{Ilvl: 81, Rarity: "Rare", BaseType: "Vaal Wraps"},
+	}
+	p := EffectiveListingParams(l)
+	if p.Life != 150 {
+		t.Fatalf("Life = %g, want 150 from English Trade2 text", p.Life)
+	}
+	if p.EleRes != 37 {
+		t.Fatalf("EleRes = %g, want 37", p.EleRes)
+	}
+	if p.SkillLevel != 2 {
+		t.Fatalf("SkillLevel = %d, want 2", p.SkillLevel)
+	}
+}
+
+func TestItemHasAffixPatternMatchesEnglishLessonAgainstTWClipboard(t *testing.T) {
+	item := ItemPayload{
+		BaseType: "瓦爾裹手",
+		Mods: []ModPayload{
+			{Text: "+156 最大生命"},
+			{Text: "+37% 火焰抗性"},
+			{Text: "全部近戰技能的等級 +2"},
+			{Text: "增加 36% 閃避和能量護盾"},
+		},
+	}
+	for _, pat := range []string{
+		"+# to maximum Life",
+		"#% to Fire Resistance",
+		"# to Level of all Melee Skills",
+		"#% increased Evasion and Energy Shield",
+		"增加 #% 閃避和能量護盾",
+	} {
+		if !ItemHasAffixPattern(item, pat) {
+			t.Errorf("item has affix but pattern %q missed", pat)
+		}
+	}
+}
+
+func TestDecidePriceDoesNotTreatPresentEnglishAffixAsMissing(t *testing.T) {
+	ilvl := 81
+	req := EvaluateRequest{
+		Item: ItemPayload{
+			Name: "惡行", BaseType: "瓦爾裹手", EnBaseType: "Vaal Wraps",
+			Rarity: "Rare", ItemClass: "手套", TradeCategory: "armour.gloves",
+			Ilvl: &ilvl,
+			Mods: []ModPayload{
+				{Text: "+156 最大生命"},
+				{Text: "增加 36% 閃避和能量護盾"},
+				{Text: "+37% 火焰抗性"},
+				{Text: "全部近戰技能的等級 +2"},
+			},
+		},
+		Stats: StatsPayload{
+			Total: 8, P10: 8, P25: 12, P75: 18, FreshCount24h: 3, Liquidity: LiquidityHigh,
+			Groups: []CurrencyGroupStats{{Currency: "exalted", Name: "崇高石", Count: 8, Lowest: 7, Median: 14}},
+		},
+		Listings: []ListingPayload{
+			{Amount: 7, Currency: "exalted"},
+			{Amount: 10, Currency: "exalted"},
+			{Amount: 14, Currency: "exalted"},
+		},
+		LearnedMarket: []LearnedMarketHint{{
+			Text:     "市集規律：同基底同物品等級高價檔閃避能量護盾較高",
+			Category: "瓦爾裹手 · 物品等級 81",
+			Patterns: []string{"#% increased Evasion and Energy Shield", "+# to maximum Life"},
+			Params: []ParamDiff{
+				{Key: "life", LabelTW: "生命", Kind: "avg", HighAvg: 150, LowAvg: 40},
+			},
+		}},
+	}
+	d := DecidePrice(req)
+	joined := strings.Join(d.Reasons, " ")
+	if strings.Contains(joined, "這件沒有") {
+		t.Fatalf("item has the learned affixes; must not hang cheap: %v", d.Reasons)
+	}
+	if !strings.Contains(joined, "這件具備") {
+		t.Fatalf("expected premium-side reason, got %v", d.Reasons)
+	}
+	if strings.Contains(joined, "increased Evasion") || strings.Contains(joined, "maximum Life") {
+		t.Fatalf("decision reasons must be Traditional Chinese, got %v", d.Reasons)
+	}
+}
+
+func TestParseFetchListingsEnglishTrade2QuinnGloves(t *testing.T) {
+	body := []byte(`{"result":[{
+		"listing":{"indexed":"2026-12-28T00:00:00Z","price":{"amount":6,"currency":"divine"},"account":{"name":"a","lastCharacterName":"SellerA"}},
+		"item":{
+			"baseType":"Vaal Wraps","typeLine":"Vaal Wraps","rarity":"Rare","ilvl":81,
+			"explicitMods":[
+				"+150 to maximum Life",
+				"36% increased Evasion and Energy Shield",
+				"+37% to Fire Resistance",
+				"+2 to Level of all Melee Skills",
+				"Gain 33 Mana per enemy killed"
+			],
+			"extended":{"ev":147,"es":44,"mods":{"explicit":[
+				{"tier":"P1"},{"tier":"P2"},{"tier":"S1"},{"tier":"S2"},{"tier":"P3"},{"tier":"S3"}
+			]}}
+		}
+	}]}`)
+	rows := parseFetchListings(body)
+	if len(rows) != 1 {
+		t.Fatalf("rows = %d", len(rows))
+	}
+	p := rows[0].Params
+	if p.BaseType != "Vaal Wraps" {
+		t.Fatalf("canonical base = %q, want Vaal Wraps", p.BaseType)
+	}
+	if p.Life != 150 {
+		t.Fatalf("Life = %g", p.Life)
+	}
+	if p.EleRes != 37 {
+		t.Fatalf("EleRes = %g", p.EleRes)
+	}
+	if p.SkillLevel != 2 {
+		t.Fatalf("SkillLevel = %d", p.SkillLevel)
+	}
+	if p.PrefixCount != 3 || p.SuffixCount != 3 {
+		t.Fatalf("prefix/suffix from extended.mods tiers = %d/%d", p.PrefixCount, p.SuffixCount)
+	}
+	if p.OpenAffixes != 0 {
+		t.Fatalf("full rare should have no open affixes, got %d", p.OpenAffixes)
+	}
+	for _, m := range rows[0].Mods {
+		if strings.Contains(m, "maximum Life") || strings.Contains(m, "Fire Resistance") || strings.Contains(m, "Melee Skills") || strings.Contains(m, "Evasion and Energy Shield") {
+			t.Fatalf("stored listing mods must be Traditional Chinese, got %q", m)
+		}
+	}
+}
+
+func TestParseFetchListingsDoesNotInventAffixTiers(t *testing.T) {
+	body := []byte(`{"result":[{
+		"listing":{"price":{"amount":1,"currency":"exalted"},"account":{"name":"b"}},
+		"item":{"baseType":"Vaal Wraps","rarity":"Rare","ilvl":81,"explicitMods":["+40 to maximum Life"]}
+	}]}`)
+	rows := parseFetchListings(body)
+	if len(rows) != 1 {
+		t.Fatal(rows)
+	}
+	p := rows[0].Params
+	if p.PrefixCount != 0 || p.SuffixCount != 0 {
+		t.Fatalf("must not invent prefix/suffix without extended.mods tiers: %+v", p)
+	}
+}

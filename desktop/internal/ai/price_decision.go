@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"poe2-price-checker/internal/gamedict"
 )
 
 // PriceDecision is the single executable action shown at the top of a price-check result.
@@ -166,7 +168,7 @@ func joinAffixPatterns(pats []string, limit int) string {
 		if i >= limit {
 			break
 		}
-		p = strings.TrimSpace(p)
+		p = gamedict.ModPatternTW(strings.TrimSpace(p))
 		if p == "" {
 			continue
 		}
@@ -202,7 +204,7 @@ func partitionLearnedParams(req EvaluateRequest) (premium, cheap []string) {
 	seenP, seenC := map[string]bool{}, map[string]bool{}
 	for _, h := range req.LearnedMarket {
 		for _, d := range h.Params {
-			if d.LabelTW == "" {
+			if d.LabelTW == "" || IsGroupingParam(d.Key) {
 				continue
 			}
 			if ItemMatchesParamPremium(req.Item, d) {

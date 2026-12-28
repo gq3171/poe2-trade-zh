@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"poe2-price-checker/internal/gamedict"
 	"poe2-price-checker/internal/meta"
 )
 
@@ -344,13 +345,13 @@ func parseFetchListings(body []byte) []fetchedListing {
 		mods := []string{}
 		runeMods := []string{}
 		for _, line := range r.Item.RuneMods {
-			if t := modLineText(line); t != "" {
+			if t := gamedict.ModLineTW(modLineText(line)); t != "" {
 				runeMods = append(runeMods, t)
 			}
 		}
 		for _, arr := range [][]any{r.Item.ExplicitMods, r.Item.ImplicitMods, r.Item.RuneMods, r.Item.FracturedMods, r.Item.DesecratedMods, r.Item.EnchantMods} {
 			for _, line := range arr {
-				if t := modLineText(line); t != "" {
+				if t := gamedict.ModLineTW(modLineText(line)); t != "" {
 					mods = append(mods, t)
 				}
 			}
@@ -379,12 +380,16 @@ func parseFetchListings(body []byte) []fetchedListing {
 			row.Evasion = asFloat(r.Item.Extended["ev"])
 			row.ES = asFloat(r.Item.Extended["es"])
 		}
+		prefixN, suffixN, slotsOK := affixSlotsFromExtended(r.Item.Extended)
 		row.Params = listingParamsFromFetch(r.Item.BaseType, r.Item.TypeLine, r.Item.Rarity, r.Item.Ilvl, r.Item.Corrupted, r.Item.Duplicated || r.Item.Mirrored, r.Item.Fractured, r.Item.Sanctified, len(r.Item.DesecratedMods) > 0, len(r.Item.Sockets), row, r.Item.Properties, r.Item.Requirements, runeMods, mods, listingFetchMeta{
 			TwiceCorrupted: r.Item.TwiceCorrupted,
 			Unidentified:   r.Item.Unidentified,
 			Mutated:        r.Item.Mutated,
 			ImplicitCount:  len(r.Item.ImplicitMods),
 			ExplicitCount:  len(r.Item.ExplicitMods),
+			PrefixCount:    prefixN,
+			SuffixCount:    suffixN,
+			HasAffixSlots:  slotsOK,
 		})
 		row.Summary = formatSampleSummary(row)
 		out = append(out, row)
@@ -788,7 +793,7 @@ func agentSystemPrompt() string {
 		"工具 2 — compare_tiers：傳入 strategy、category 或 baseType（可選 includeBaseType/rarity/minIlvl/minSockets/corrupted/lowMaxPrice/highMinPrice/priceCurrency/indexed），拉取近期高低價檔並對照詞綴差集。僅在價格跨度大（P75 > 3 倍 P25）、精準搜尋 0 筆或高潛力裝不確定溢價點時使用；垃圾裝與低價過渡裝禁止使用。若有明確發現，final_verdict 須附 buyerDriver（一句繁中「買家溢價關鍵」）。",
 		"工具 3 — research_meta_spike：傳入 item_name_en、item_name_cn（可選）、item_name_tw（可選）、reason。僅在明顯異動訊號時呼叫（24h 新單 ≥ 50% 且新單高於舊單、普通傳奇／底材賣 ≥ 1 神聖石、或與市場經驗落差極大）；明顯 1 崇高石垃圾裝禁止呼叫，整輪最多 1 次。若查到結果，final_verdict 可附 metaSpike：{isSpiking, change7dPct, cause（無證據寫「原因不明」，嚴禁編造）, timingAdvice（「趁熱快出」／「剛需可掛耐心價」／「觀望」）, sources（最多 3 筆，只能使用工具回傳的真實網址）}。",
 		"防 429 紀律：初始掛單已有 ≥ 10 筆同基底傳奇可比樣本時，除非要查高 Roll／汙染／多孔分層，否則無須重複基礎查詢。一旦遇 HTTP 429 立即停止市集查詢，以現有樣本輸出 final_verdict。禁止為了學習而每次估價都呼叫 compare_tiers；高低價溢價原因由背景「市集對照」經驗提供。",
-		"【市集對照】是可重用的市集規律：從同類掛單高低價差集歸納目前估價已理解的參數（基底／物品種類、物品等級、稀有度、顯隱性詞綴與其數值、前後綴與空工藝位、物／元／總／裸裝DPS、攻速、暴擊、技能寶石等級、護甲／閃避／能量護盾、生命、抗性、能力值、精魂、移動速度、物品稀有度、插槽與額外瓦爾插槽、符文／靈魂核心膨脹、品質與催化劑、需求等級、賦予技能、已汙染／雙重已汙染／聖化／破裂／褻瀆、換界石階級與地圖詞、碑牌次數、護符欄、寶石插槽等）為何讓同類裝備較貴或較便宜。不是單次估價備註。後續估價須用那些參數原因解釋這件的價格：具備高價檔參數則靠可比樣本偏高側並說明原因；缺少或落在低價檔則靠偏低側。若與本輪即時 Trade2 掛單衝突，一律以即時掛單為準，禁止據此捏造未出現的價格或詞綴。",
+		"【市集對照】只對照同基底同物品等級的掛單。基底與物品等級是分組條件，不是價格原因。可重用規律來自高低價檔在屬性上的差異：顯隱性詞綴與其數值、前後綴與空工藝位、物／元／總／裸裝DPS、攻速、暴擊、技能寶石等級、護甲／閃避／能量護盾、生命、抗性、能力值、精魂、移動速度、物品稀有度、插槽與額外瓦爾插槽、符文／靈魂核心膨脹、品質與催化劑、需求等級、賦予技能、已汙染／雙重已汙染／聖化／破裂／褻瀆、換界石階級與地圖詞、碑牌次數、護符欄、寶石插槽等。不是單次估價備註。後續估價須用那些屬性原因解釋這件的價格：具備高價檔屬性則靠可比樣本偏高側並說明原因；缺少或落在低價檔則靠偏低側。若與本輪即時 Trade2 掛單衝突，一律以即時掛單為準，禁止據此捏造未出現的價格或詞綴。",
 		"final_verdict 欄位：quickSell、recommended、highBall、confidence、priceFixerWarning（繁中提醒或空字串 \"\"，禁止布林值）、summary（必須引用具體輪次與真實掛單數字；0 筆可比時說明查過條件勿編造）、craftingAdvice（可選，一句繁中判斷「值不值得繼續打品／補詞加工或直接出胚子更划算」）。非垃圾裝另須輸出 quickSellPrice（快出價，接近 P10–P20）、patientPrice（耐心價，接近 P40–P60）、liquidity（high／medium／low／illiquid，優先沿用回饋值）、sellStrategy（一句繁中策略）。若系統提示已剔除疑似釣魚低價單，請以剔除後的乾淨分位數為準，切勿被 1 崇高石假單拉低報價。",
 		"價格格式：quickSell、recommended、highBall 必須是帶繁中通貨單位的精簡單行（如「8 崇高石」「1.5 神聖石」），禁止裸數字與括號換算。",
 		"經濟學與微結構：市集掛單是未售出庫存（倖存者偏差），P10–P25 接近實際成交區間，≥7 天舊單是價格天花板而非成交價。中階過渡裝每日貶值應偏 quickSellPrice；稀缺終局底材、已破裂 T1 核心詞綴與頂級傳奇具保值性可採 patientPrice 荷蘭式降價。只有低價掛單至少與其餘樣本一樣強時才算壓價釣魚。",

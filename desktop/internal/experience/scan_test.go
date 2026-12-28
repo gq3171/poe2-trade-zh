@@ -33,9 +33,9 @@ func sampleFetchBody(base string, startAmount float64, currency string, n int) [
 	results := make([]map[string]any, 0, n)
 	for i := 0; i < n; i++ {
 		acc := fmt.Sprintf("seller-%d", i)
-		mods := []any{"增加 35% 移動速度", "+110 最大生命"}
+		mods := []any{"+150 to maximum Life", "+37% to Fire Resistance", "+2 to Level of all Melee Skills"}
 		if startAmount < 30 {
-			mods = []any{"+40 最大生命"}
+			mods = []any{"+40 to maximum Life"}
 		}
 		results = append(results, map[string]any{
 			"listing": map[string]any{
@@ -47,13 +47,25 @@ func sampleFetchBody(base string, startAmount float64, currency string, n int) [
 				"baseType":     base,
 				"typeLine":     base,
 				"rarity":       "Rare",
-				"ilvl":         82,
+				"ilvl":         81,
 				"explicitMods": mods,
 			},
 		})
 	}
 	b, _ := json.Marshal(map[string]any{"result": results})
 	return b
+}
+
+func TestIndependentSeedsUseOfficialEnglishBases(t *testing.T) {
+	for _, s := range independentSeeds {
+		low := strings.ToLower(s.BaseType)
+		if strings.Contains(low, "vaal gauntlets") {
+			t.Fatalf("seed uses unofficial English base %q; dictionary maps 瓦爾裹手 to Vaal Wraps", s.BaseType)
+		}
+		if strings.Contains(low, "slink greaves") {
+			t.Fatalf("seed %q is not in the official base dictionary", s.BaseType)
+		}
+	}
 }
 
 func TestSampleMarketAndLearnIsIndependentAndBounded(t *testing.T) {
@@ -71,9 +83,9 @@ func TestSampleMarketAndLearnIsIndependentAndBounded(t *testing.T) {
 			return 200, b, nil
 		}
 		if n <= 2 {
-			return 200, sampleFetchBody("Slink Greaves", 6, "divine", 10), nil
+			return 200, sampleFetchBody("Vaal Wraps", 6, "divine", 10), nil
 		}
-		return 200, sampleFetchBody("Slink Greaves", 12, "exalted", 10), nil
+		return 200, sampleFetchBody("Vaal Wraps", 12, "exalted", 10), nil
 	}}
 	res, err := SampleMarketAndLearn(context.Background(), st, search, "Conquerors of Wraeclast", ai.CurrencyRates{
 		DivineToExalted: 100, DivineToChaos: 50, ChaosToExalted: 2,
@@ -137,7 +149,7 @@ func TestSampleMarketAndLearnQueriesExactBaseAndIlvl(t *testing.T) {
 			b, _ := json.Marshal(map[string]any{"id": "q", "total": 3, "result": ids})
 			return 200, b, nil
 		}
-		return 200, sampleFetchBody("Vaal Gauntlets", 6, "divine", 3), nil
+		return 200, sampleFetchBody("Vaal Wraps", 6, "divine", 3), nil
 	}}
 	res, err := SampleMarketAndLearn(context.Background(), st, search, "Conquerors of Wraeclast", ai.CurrencyRates{
 		DivineToExalted: 100, DivineToChaos: 50, ChaosToExalted: 2,
@@ -145,16 +157,16 @@ func TestSampleMarketAndLearnQueriesExactBaseAndIlvl(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Target.BaseType != "瓦爾裹手" || res.Target.Ilvl != 81 {
-		t.Fatalf("target = %+v, want 瓦爾裹手 ilvl 81", res.Target)
+	if res.Target.BaseType != "Vaal Wraps" || res.Target.Ilvl != 81 {
+		t.Fatalf("target = %+v, want Vaal Wraps ilvl 81", res.Target)
 	}
 	var payload map[string]any
 	if err := json.Unmarshal(searchBody, &payload); err != nil {
 		t.Fatal(err)
 	}
 	q := payload["query"].(map[string]any)
-	if q["type"] != "瓦爾裹手" {
-		t.Fatalf("Trade2 type = %#v", q["type"])
+	if q["type"] != "Vaal Wraps" {
+		t.Fatalf("Trade2 type = %#v, want ASCII Vaal Wraps", q["type"])
 	}
 	ilvl := q["filters"].(map[string]any)["type_filters"].(map[string]any)["filters"].(map[string]any)["ilvl"].(map[string]any)
 	if ilvl["min"] != float64(81) || ilvl["max"] != float64(81) {

@@ -7,7 +7,7 @@ import (
 
 func TestBuildSimilarQueryPinsExactBaseAndIlvl(t *testing.T) {
 	body, err := buildSimilarQuery(SimilarQuery{
-		BaseType: "Vaal Gauntlets",
+		BaseType: "Vaal Wraps",
 		Rarity:   "rare",
 		MinIlvl:  81,
 		MaxIlvl:  81,
@@ -21,8 +21,8 @@ func TestBuildSimilarQueryPinsExactBaseAndIlvl(t *testing.T) {
 		t.Fatal(err)
 	}
 	q := payload["query"].(map[string]any)
-	if q["type"] != "Vaal Gauntlets" {
-		t.Fatalf("type = %#v, want exact Vaal Gauntlets", q["type"])
+	if q["type"] != "Vaal Wraps" {
+		t.Fatalf("type = %#v, want exact Vaal Wraps", q["type"])
 	}
 	filters := q["filters"].(map[string]any)
 	typeFilters := filters["type_filters"].(map[string]any)["filters"].(map[string]any)
@@ -32,5 +32,20 @@ func TestBuildSimilarQueryPinsExactBaseAndIlvl(t *testing.T) {
 	}
 	if _, ok := typeFilters["category"]; ok {
 		t.Fatal("exact-base sample must not broaden to the glove category")
+	}
+}
+
+func TestBuildSimilarQueryNormalisesChineseBaseToEnglish(t *testing.T) {
+	body, err := buildSimilarQuery(SimilarQuery{BaseType: "瓦爾裹手", Rarity: "rare", MinIlvl: 81, MaxIlvl: 81}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(body, &payload); err != nil {
+		t.Fatal(err)
+	}
+	q := payload["query"].(map[string]any)
+	if q["type"] != "Vaal Wraps" {
+		t.Fatalf("type = %#v, want Vaal Wraps (not CJK, not Vaal Gauntlets)", q["type"])
 	}
 }

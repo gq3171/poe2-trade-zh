@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"poe2-price-checker/internal/gamedict"
 )
 
 // TierStats summarizes numeric stats and price band for one price tier.
@@ -185,7 +187,13 @@ func computeTierComparison(highRows, lowRows []fetchedListing, rates CurrencyRat
 			seen := map[string]bool{}
 			for _, m := range r.Mods {
 				pat, val, hasVal := normalizeModPattern(m)
-				if pat == "" || seen[pat] {
+				if pat == "" {
+					continue
+				}
+				if tw := gamedict.ModPatternTW(pat); tw != "" {
+					pat = tw
+				}
+				if seen[pat] {
 					continue
 				}
 				seen[pat] = true

@@ -15,6 +15,7 @@ import (
 
 	"poe2-price-checker/internal/ai"
 	"poe2-price-checker/internal/config"
+	"poe2-price-checker/internal/gamedict"
 )
 
 const (
@@ -681,8 +682,11 @@ func lessonMatchesItem(l Lesson, item ai.ItemPayload) bool {
 	if lb == "" {
 		return false
 	}
+	id := gamedict.IdentityBase(lb)
 	return strings.EqualFold(lb, strings.TrimSpace(item.BaseType)) ||
-		strings.EqualFold(lb, strings.TrimSpace(item.EnBaseType))
+		strings.EqualFold(lb, strings.TrimSpace(item.EnBaseType)) ||
+		(id != "" && (strings.EqualFold(id, gamedict.IdentityBase(item.BaseType)) ||
+			strings.EqualFold(id, gamedict.IdentityBase(item.EnBaseType))))
 }
 
 // LearnedHints returns stored market-compare lessons for this exact base and
