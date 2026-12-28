@@ -78,6 +78,10 @@ type desktopApp struct {
 	verifyRefreshBtn uintptr
 	verifyHintFont   uintptr
 	verifyReady      bool
+	// verifyEmbedBusy is set around wv.Embed(verifyWebHost). Embed() pumps a
+	// nested GetMessage loop; WM_SIZE must not SetWindowPos the host HWND
+	// WebView2 is attaching to, or CreateCoreWebView2Controller never completes.
+	verifyEmbedBusy bool
 
 	hotkeyActive             bool
 	escHotkeyActive          bool
@@ -270,11 +274,6 @@ func runDesktopApp() {
 		return
 	}
 
-	// Re-attach the built-in verify WebView2 (same %LOCALAPPDATA%\PoE2PriceChecker\WebView2Data
-	// profile) without showing the window. Otherwise this process has no fetch bridge until
-	// the user opens 驗證, and every Trade2 call falls through to via=direct (Cloudflare 403).
-	app.restoreVerifySession()
-
 	app.addTrayIcon()
 	app.updateTrayTip()
 	defer app.removeTrayIcon()
@@ -283,9 +282,17 @@ func runDesktopApp() {
 	procSetTimer.Call(app.overlayHwnd, timerPollPoE2, 200, 0)
 	defer procKillTimer.Call(app.overlayHwnd, timerPollPoE2)
 
-	// Show welcome overlay centered on first launch so user sees it is running
+	// Show welcome overlay centered on first launch so user sees it is running.
+	// Do this before restoreVerifySession(): ensureVerifyWebView -> Embed() runs a
+	// nested GetMessage loop. In v3.1.14 that loop never returned, so tray/overlay
+	// never appeared and the app looked stuck on the off-screen verify window.
 	cx, cy := centerWindowCoords(fitOverlaySizeDPI(overlayWidth, overlayHeight, overlayDPIForWindow(app.overlayHwnd)))
 	app.showOverlayAt(cx, cy, true)
+
+	// Re-attach the built-in verify WebView2 (same %LOCALAPPDATA%\PoE2PriceChecker\WebView2Data
+	// profile) without showing the window. Otherwise this process has no fetch bridge until
+	// the user opens 驗證, and every Trade2 call falls through to via=direct (Cloudflare 403).
+	app.restoreVerifySession()
 
 	var m msg
 	for {
@@ -974,6 +981,10 @@ func (a *desktopApp) ensureVerifyWebView() bool {
 	}
 
 	if a.verifyWV == nil {
+		if a.verifyEmbedBusy {
+			debugLog("ensureVerifyWebView skipped: embed already in progress")
+			return false
+		}
 		wv := edge.NewChromium()
 		wv.DataPath = a.dataPath
 		wv.MessageCallback = a.handleVerifyMessage
@@ -986,7 +997,13 @@ func (a *desktopApp) ensureVerifyWebView() bool {
 			a.probeVerifySession()
 		}
 		debugLog("embedding verify WebView2 dataPath=%s host=%#x", a.dataPath, a.verifyWebHost)
-		if !wv.Embed(a.verifyWebHost) {
+		// Embed() pumps GetMessage until CreateCoreWebView2ControllerCompleted.
+		// verifyWndProc must not SetWindowPos(verifyWebHost) from WM_SIZE during
+		// that nested loop — that is the v3.1.14 startup hang.
+		a.verifyEmbedBusy = true
+		ok := wv.Embed(a.verifyWebHost)
+		a.verifyEmbedBusy = false
+		if !ok {
 			debugLog("verify WebView2 Embed failed")
 			a.notifyVerifyResult(false, "驗證視窗的 WebView2 初始化失敗，詳見 debug.log")
 			showInfoBox("流亡估價師", "無法初始化驗證視窗的 WebView2。\n請確認已安裝 Microsoft Edge WebView2 Runtime。\n日誌：%LOCALAPPDATA%\\PoE2PriceChecker\\debug.log")
@@ -1072,7 +1089,9 @@ func (a *desktopApp) ensureVerifyChrome() bool {
 }
 
 func (a *desktopApp) layoutVerifyWindow() {
-	if a.verifyHwnd == 0 {
+	if a.verifyHwnd == 0 || a.verifyEmbedBusy {
+		// Do not SetWindowPos the host, toolbar button, or InvalidateRect while
+		// Embed()'s nested GetMessage loop is creating the WebView2 controller.
 		return
 	}
 	var rc rect
@@ -1099,7 +1118,7 @@ func (a *desktopApp) layoutVerifyWindow() {
 			a.verifyWebHost, 0,
 			0, uintptr(barH),
 			uintptr(rc.Right), uintptr(hostH),
-			swpNoZOrder,
+			swpNoZOrder|swpNoActivate,
 		)
 	}
 	if a.verifyWV != nil {
@@ -1522,11 +1541,13 @@ func overlayWndProc(hwnd uintptr, uMsg uint32, wParam, lParam uintptr) uintptr {
 		name := a.pendingHotkey
 		a.hotkeyMu.Unlock()
 		a.applyHotkey(name)
+		return 0
 	case wmAppSetOpacity:
 		a.opacityMu.Lock()
 		op := a.pendingOpacity
 		a.opacityMu.Unlock()
 		a.applyOpacity(op)
+		return 0
 	case wmAppClipboard:
 		a.checkCurrentClipboard(false)
 		return 0
@@ -1598,18 +1619,34 @@ func verifyWndProc(hwnd uintptr, uMsg uint32, wParam, lParam uintptr) uintptr {
 	}
 	switch uMsg {
 	case wmSize:
+		if a.verifyEmbedBusy {
+			// CreateCoreWebView2Controller is attaching to verifyWebHost inside
+			// Embed()'s nested message loop. Resizing that host here deadlocks it.
+			return 0
+		}
 		a.layoutVerifyWindow()
 		return 0
 	case wmPaint:
+		if a.verifyEmbedBusy {
+			// Custom GDI paint is new in v3.1.14. During Embed(), let DefWindowProc
+			// validate the update region the same way the working v3.1.13 path did.
+			break
+		}
 		a.paintVerifyToolbar(hwnd)
 		return 0
 	case wmCommand:
+		if a.verifyEmbedBusy {
+			return 0
+		}
 		if uint32(wParam&0xFFFF) == idVerifyRefresh && uint32(wParam>>16) == 0 {
 			debugLog("verify refresh button clicked")
 			a.reloadVerifyCurrentPage()
 			return 0
 		}
 	case wmMove:
+		if a.verifyEmbedBusy {
+			return 0
+		}
 		if a.verifyWV != nil {
 			_ = a.verifyWV.NotifyParentWindowPositionChanged()
 		}
