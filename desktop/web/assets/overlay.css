@@ -1964,8 +1964,19 @@ html, body {
   border-color: rgba(200, 164, 93, 0.6);
 }
 .arb-decision.action-watch,
-.arb-decision.action-skip {
+.arb-decision.action-skip,
+.arb-decision.action-vendor,
+.arb-decision.action-wait,
+.arb-decision.action-no_quote {
   border-color: rgba(180, 90, 90, 0.45);
+}
+.arb-decision.action-list {
+  border-color: rgba(90, 196, 122, 0.55);
+  box-shadow: 0 0 0 1px rgba(90, 196, 122, 0.12);
+}
+.arb-decision.action-improve,
+.arb-decision.action-craft_base {
+  border-color: rgba(200, 164, 93, 0.6);
 }
 .arb-decision-kicker {
   font-size: 11px;
@@ -1982,14 +1993,20 @@ html, body {
   color: #1a1612;
   background: var(--gold-bright);
 }
-.arb-decision.action-execute .arb-decision-action {
+.arb-decision.action-execute .arb-decision-action,
+.arb-decision.action-list .arb-decision-action {
   background: #6ed38a;
 }
-.arb-decision.action-probe .arb-decision-action {
+.arb-decision.action-probe .arb-decision-action,
+.arb-decision.action-improve .arb-decision-action,
+.arb-decision.action-craft_base .arb-decision-action {
   background: var(--gold-bright);
 }
 .arb-decision.action-watch .arb-decision-action,
-.arb-decision.action-skip .arb-decision-action {
+.arb-decision.action-skip .arb-decision-action,
+.arb-decision.action-vendor .arb-decision-action,
+.arb-decision.action-wait .arb-decision-action,
+.arb-decision.action-no_quote .arb-decision-action {
   background: #d48a8a;
 }
 .arb-decision-title {
@@ -2046,6 +2063,30 @@ html, body {
 }
 .arb-scan-summary::-webkit-details-marker {
   display: none;
+}
+.price-evidence {
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  background: rgba(18, 16, 14, 0.45);
+  padding: 0 8px 10px;
+}
+.price-evidence-summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 8px 4px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.price-evidence-summary::-webkit-details-marker {
+  display: none;
+}
+.price-evidence-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.price-decision {
+  margin-bottom: 2px;
 }
 .arb-card-picked {
   outline: 1px solid rgba(200, 164, 93, 0.45);

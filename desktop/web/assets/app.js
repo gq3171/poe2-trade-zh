@@ -58,9 +58,12 @@
     selectSeq: 0,
     selectAbort: null,
     aiError: null,
+    decision: null,
+    decisionError: null,
+    relaxedNote: '',
     settingsOpen: false,
     reqSeq: 0,
-    appVersion: '3.1.9',
+    appVersion: '3.1.10',
     fbVerdict: '',
     fbActualPrice: '',
     fbSaving: false,
@@ -407,7 +410,7 @@
         h('ul', { class: 'welcome-list' },
           h('li', {}, '將《流亡黯道 2》顯示模式設為「', h('b', {}, '無邊框視窗'), '」，在裝備上按 ', h('kbd', {}, state.hotkey || 'Ctrl+3'), ' 即刻彈出查價浮窗。'),
           h('li', {}, '技能等級（如 ', h('b', {}, '+5 全部法術技能等級'), '）與斷層詞綴自動鎖定 ', h('b', {}, '100% 精確值'), '，不會被 85% 縮放降級。'),
-          h('li', {}, '查價完成後可點 ', h('b', {}, '🤖 AI Agent 自主查價'), '，由你自選的大模型給出快出／穩賣／試探三檔掛價與釣魚單提醒。'),
+          h('li', {}, '查價完成後會自動給出 ', h('b', {}, '唯一執行決策'), '（掛單價／丟商店／先不要掛）。不必自己對最低價、中位數或三檔 AI 價做判斷。'),
           h('li', {}, '按 ', h('kbd', {}, 'Esc'), ' 關閉並將焦點還回遊戲；點右上 ', h('kbd', {}, '⚙️'), ' 可自訂熱鍵、透明度與 AI 模型。'),
         ),
         h('div', { class: 'quick-actions' },
@@ -490,12 +493,87 @@
     );
   }
 
-  function renderAICard() {
-    if (state.aiBusy) {
-      return h('div', { class: 'status-line' }, '🤖 Agent 正在自主分析裝備並檢索市集…（最多 4 輪）');
+  function copyPriceDecision(d) {
+    if (!d) return;
+    const lines = [d.actionTw, d.titleTw, d.summaryTw].filter(Boolean);
+    if (d.listPrice) lines.push('執行價：' + d.listPrice);
+    if (Array.isArray(d.steps)) d.steps.forEach((s) => lines.push('· ' + s));
+    const text = lines.join('\n');
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).catch(() => {});
     }
-    if (state.aiError) {
-      return h('div', { class: 'err-box' }, 'AI 估價失敗：' + state.aiError);
+  }
+
+  function priceDecisionActionClass(action) {
+    switch (String(action || '')) {
+      case 'list': return 'action-list';
+      case 'improve': return 'action-improve';
+      case 'craft_base': return 'action-craft_base';
+      case 'vendor': return 'action-vendor';
+      case 'wait': return 'action-wait';
+      default: return 'action-no_quote';
+    }
+  }
+
+  function renderPriceDecision() {
+    const d = state.decision;
+    if (state.busy && !d) return h('div', { class: 'status-line', id: 'price-decision-loading' }, '⏳ 正在查價並產生執行決策…');
+    if (!d || !d.ok) {
+      if (state.decisionError) return h('div', { class: 'err-box' }, '決策失敗：' + state.decisionError);
+      return null;
+    }
+    const kickerBits = [d.sourceTw || '行情規則決策'];
+    if (d.confidence) kickerBits.push('信心 ' + d.confidence);
+    if (d.model) kickerBits.push(d.model);
+    if (state.aiBusy) kickerBits.push('AI 覆寫中…');
+    if (d.relaxedNote) kickerBits.push('已自動放寬條件');
+    const steps = Array.isArray(d.steps) ? d.steps.filter(Boolean) : [];
+    const reasons = Array.isArray(d.reasons) ? d.reasons.filter(Boolean) : [];
+    const children = [
+      h('div', { class: 'arb-decision-kicker' }, kickerBits.join(' · ')),
+      h('div', { class: 'arb-decision-action' }, d.actionTw || '不要報價'),
+      h('div', { class: 'arb-decision-title' }, d.titleTw || ''),
+      h('div', { class: 'arb-decision-summary' }, d.summaryTw || ''),
+    ];
+    if (d.estimate) {
+      children.push(h('div', { class: 'arb-decision-note' }, '加工後售價是估計，不是實際查過的成品價。'));
+    }
+    if (d.craftNote) {
+      children.push(h('div', { class: 'arb-decision-note' }, d.craftNote));
+    }
+    if (steps.length) {
+      children.push(h('div', { class: 'arb-decision-label' }, '執行步驟'));
+      children.push(h('ol', { class: 'arb-decision-steps' }, steps.map((s) => h('li', {}, s))));
+    }
+    if (reasons.length) {
+      children.push(h('div', { class: 'arb-decision-label' }, '理由'));
+      children.push(h('ul', { class: 'arb-decision-reasons' }, reasons.map((s) => h('li', {}, s))));
+    }
+    if (d.fallbackNote) {
+      children.push(h('div', { class: 'arb-decision-note' }, d.fallbackNote));
+    }
+    const actions = [
+      h('button', { class: 'btn primary', type: 'button', onclick: () => copyPriceDecision(d) }, d.listPrice ? ('複製：' + d.listPrice) : '複製決策'),
+    ];
+    if (state.aiConfigured) {
+      actions.push(h('button', {
+        class: 'btn',
+        type: 'button',
+        id: 'btn-ai-eval',
+        disabled: state.aiBusy || !state.result,
+        onclick: () => triggerAIEvaluate({ auto: false }),
+      }, state.aiBusy ? 'AI 覆寫中…' : '重新覆核 AI'));
+    }
+    children.push(h('div', { class: 'arb-decision-actions' }, actions));
+    return h('div', { class: 'arb-decision price-decision ' + priceDecisionActionClass(d.action), id: 'price-decision' }, children);
+  }
+
+  function renderAICard() {
+    if (state.aiBusy && !state.aiAdvice) {
+      return h('div', { class: 'status-line' }, '🤖 Agent 正在覆核市集樣本…');
+    }
+    if (state.aiError && !state.aiAdvice) {
+      return h('div', { class: 'field-note' }, 'AI 覆寫失敗，上方維持行情規則決策。' + (state.aiError ? '（' + state.aiError + '）' : ''));
     }
     const adv = state.aiAdvice;
     if (!adv) return null;
@@ -752,14 +830,7 @@
       disabled: state.busy,
       onclick: () => doSearch(),
     }, state.busy ? '查詢中…' : '🔄 重新查價');
-    const topAIBtn = h('button', {
-      class: 'btn ai-trigger',
-      id: 'btn-ai-eval',
-      type: 'button',
-      disabled: state.aiBusy || !state.result,
-      onclick: () => triggerAIEvaluate(),
-    }, state.aiBusy ? '🤖 Agent 查價中…' : (state.aiAdvice ? '🤖 重新執行 AI Agent 自主查價' : '🤖 AI Agent 自主查價'));
-    nodes.push(h('div', { class: 'action-bar' }, topAIBtn, topSearchBtn));
+    nodes.push(h('div', { class: 'action-bar' }, topSearchBtn));
 
     if (state.aiSelectBusy) {
       nodes.push(h('div', { class: 'status-line' }, '🤖 AI 正在挑選關鍵詞綴…'));
@@ -824,9 +895,8 @@
       nodes.push(h('div', { class: 'err-box' }, '查詢失敗：' + state.error));
     } else if (state.result) {
       const res = state.result;
-
-      const aiCardNode = renderAICard();
-      if (aiCardNode) nodes.push(aiCardNode);
+      const decisionNode = renderPriceDecision();
+      if (decisionNode) nodes.push(decisionNode);
 
       // Market Summary KPI Strip + Mini Histogram
       const primary = (res.summary && res.summary.groups && res.summary.groups[0]) || null;
@@ -896,15 +966,18 @@
           marketChildren.push(h('div', { class: 'field-note' }, '其他通貨：' + otherText));
         }
       } else {
-        marketChildren.push(h('div', { class: 'field-note' }, '目前沒有符合條件的標價掛單，可取消勾選部分詞綴或放寬比例後重試。'));
+        const emptyNote = state.relaxedNote
+          ? ('已自動放寬：' + state.relaxedNote + '。放寬後仍沒有可比掛單。')
+          : '沒有可比樣本。不要掛單報價。';
+        marketChildren.push(h('div', { class: 'field-note' }, emptyNote));
       }
 
-      nodes.push(h('div', { class: 'market-box' }, marketChildren));
+      const evidence = [];
+      evidence.push(h('div', { class: 'market-box' }, marketChildren));
 
-      // v2.9.0: Max-Quality & Rune Potential Strip (100% local, equipment only)
       const pot = P.computeItemPotential ? P.computeItemPotential(item) : null;
       if (pot && pot.show) {
-        nodes.push(h('div', { class: 'potential-strip', id: 'potential-strip' },
+        evidence.push(h('div', { class: 'potential-strip', id: 'potential-strip' },
           h('div', { class: 'potential-head' },
             h('span', { class: 'potential-title' }, '📈 潛力預估'),
             h('span', { class: 'potential-headline' }, pot.headline),
@@ -916,21 +989,19 @@
         ));
       }
 
-      // v2.9.0: Actionable Crafting Suggestions (100% local + AI-aware)
       const craft = P.computeCraftingSuggestions ? P.computeCraftingSuggestions(item) : null;
       const aiCraftText = state.aiAdvice && state.aiAdvice.craftingAdvice ? state.aiAdvice.craftingAdvice : '';
       if ((craft && craft.show && craft.tips.length) || aiCraftText) {
         const tipCount = (craft && craft.tips ? craft.tips.length : 0) + (aiCraftText ? 1 : 0);
-        nodes.push(h('details', { class: 'craft-box', id: 'craft-suggestions', open: true },
-          h('summary', { class: 'craft-summary' }, '🛠️ 做裝與加工建議（' + tipCount + ' 項）'),
+        evidence.push(h('details', { class: 'craft-box', id: 'craft-suggestions' },
+          h('summary', { class: 'craft-summary' }, '🛠️ 做裝與加工依據（' + tipCount + ' 項）'),
           h('div', { class: 'craft-body' },
-            aiCraftText ? h('div', { class: 'craft-tip craft-ai-tip' }, '✨ AI 綜合判斷：' + aiCraftText) : null,
+            aiCraftText ? h('div', { class: 'craft-tip craft-ai-tip' }, '✨ AI 加工依據：' + aiCraftText) : null,
             ...(craft && craft.tips ? craft.tips.map((tip) => h('div', { class: 'craft-tip' }, '• ' + tip)) : []),
           ),
         ));
       }
 
-      // Listings
       if (res.listings.length) {
         const listEl = h('div', { class: 'listings' });
         const baitFlags = (res.summary && res.summary.baitFlags) || [];
@@ -963,8 +1034,16 @@
             modLines.length ? h('div', { class: 'listing-mods' }, modLines.slice(0, 5).join('\n')) : null,
           ));
         }
-        nodes.push(listEl);
+        evidence.push(listEl);
       }
+
+      const aiCardNode = renderAICard();
+      if (aiCardNode) evidence.push(aiCardNode);
+
+      nodes.push(h('details', { class: 'price-evidence', id: 'price-evidence' },
+        h('summary', { class: 'price-evidence-summary' }, '展開行情依據與掛單明細'),
+        h('div', { class: 'price-evidence-body' }, evidence),
+      ));
     }
 
     if (modPanelNode) nodes.push(modPanelNode);
@@ -995,6 +1074,178 @@
     return json;
   }
 
+  function searchQueryOpts() {
+    return {
+      status: state.status,
+      corruptedOnly: state.corruptedOnly,
+      minSockets: state.minSocketsOn ? (state.item.sockets || 0) : 0,
+      minIlvl: state.ilvlFilterOn ? Number(state.ilvlMin || 0) : 0,
+      gemLevel: state.item.gemLevel || 0,
+      gemSockets: state.item.gemSockets || 0,
+      waystoneTier: state.item.waystoneTier || 0,
+      collapse: true,
+    };
+  }
+
+  function isFillerMod(m) {
+    if (!m || !m.checked) return false;
+    if (P.isSkillLevelMod(m) || P.isExactValueMod(m) || P.isCoreMod(m)) return false;
+    const t = String(m.twText || m.text || '');
+    return /力量|敏捷|智慧|Intelligence|Strength|Dexterity/.test(t) && !/技能|skill/i.test(t);
+  }
+
+  function applyToleranceSilent(tol) {
+    state.tolerance = tol;
+    if (!state.item || !Array.isArray(state.item.mods)) return;
+    for (const m of state.item.mods) {
+      if (m.value == null) continue;
+      if (P.isExactValueMod(m)) continue;
+      if (m.value > 0) m.min = P.computeModMin(m, tol);
+      else if (m.value < 0) m.max = tol >= 1 ? m.value : Math.ceil(m.value * tol);
+    }
+  }
+
+  function autoRelaxNonCore(stage) {
+    const notes = [];
+    const mods = (state.item && state.item.mods) || [];
+    if (stage === 1) {
+      let n = 0;
+      mods.forEach((m) => {
+        if (isFillerMod(m)) { m.checked = false; n++; }
+      });
+      if (n) notes.push('已自動取消 ' + n + ' 條屬性類非核心詞綴');
+      if (state.ilvlFilterOn) { state.ilvlFilterOn = false; notes.push('已暫時關閉物品等級過濾'); }
+      if (state.minSocketsOn) { state.minSocketsOn = false; notes.push('已暫時關閉插槽數過濾'); }
+      if (state.tolerance > 0.8) {
+        applyToleranceSilent(0.8);
+        notes.push('已將非精確詞綴最小值放寬到 80%');
+      }
+    } else if (stage === 2) {
+      let dropped = 0;
+      let kept = 0;
+      mods.forEach((m) => {
+        if (!m.checked) return;
+        const keep = P.isSkillLevelMod(m) || P.isExactValueMod(m) || P.isCoreMod(m);
+        if (!keep) { m.checked = false; dropped++; }
+        else kept++;
+      });
+      if (dropped) notes.push('已改為只保留核心／技能／精確詞綴（' + kept + ' 條）');
+      if (state.tolerance > 0.7) {
+        applyToleranceSilent(0.7);
+        notes.push('已將非精確詞綴最小值放寬到 70%');
+      }
+    }
+    return notes;
+  }
+
+  async function executeTradeSearch(seq) {
+    const opts = searchQueryOpts();
+    let searchRes;
+    try {
+      searchRes = await apiJson('/api/trade2/search/poe2/' + encodeURIComponent(state.league), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify(P.buildQuery(state.item, opts)),
+      });
+    } catch (err) {
+      const msg = String(err && err.message || '');
+      if (!/Invalid query/i.test(msg) || !P.buildFallbackQuery) throw err;
+      try {
+        searchRes = await apiJson('/api/trade2/search/poe2/' + encodeURIComponent(state.league), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+          body: JSON.stringify(P.buildFallbackQuery(state.item, opts)),
+        });
+      } catch (err2) {
+        const msg2 = String(err2 && err2.message || '');
+        if (!/Invalid query/i.test(msg2) || !P.buildLooseQuery) throw err2;
+        searchRes = await apiJson('/api/trade2/search/poe2/' + encodeURIComponent(state.league), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+          body: JSON.stringify(P.buildLooseQuery(state.item, opts)),
+        });
+      }
+    }
+    if (seq !== state.reqSeq) return null;
+
+    const ids = (searchRes && searchRes.result) || [];
+    const total = (searchRes && searchRes.total) || 0;
+    const queryId = (searchRes && searchRes.id) || '';
+    const listings = [];
+    if (ids.length) {
+      const wanted = ids.slice(0, 10);
+      for (let i = 0; i < wanted.length; i += 10) {
+        const batch = wanted.slice(i, i + 10);
+        try {
+          const fetchRes = await apiJson(
+            '/api/trade2/fetch/' + batch.join(',') + '?query=' + encodeURIComponent(queryId) + '&realm=poe2',
+            { method: 'GET', headers: { 'Accept': 'application/json' } },
+          );
+          if (seq !== state.reqSeq) return null;
+          listings.push(...((fetchRes && fetchRes.result) || []).filter(Boolean));
+        } catch (fetchErr) {
+          if (seq !== state.reqSeq) return null;
+          if (listings.length > 0) break;
+          throw fetchErr;
+        }
+      }
+    }
+    return { total, queryId, listings };
+  }
+
+  function localRulesDecision() {
+    const res = state.result;
+    const primary = res && res.summary && res.summary.groups && res.summary.groups[0];
+    const relaxed = state.relaxedNote || '';
+    if (!primary || !primary.count) {
+      return {
+        ok: true, action: 'no_quote', actionTw: '不要報價',
+        source: 'rules', sourceTw: '行情規則決策',
+        titleTw: '沒有可比樣本，不要掛單',
+        summaryTw: (relaxed ? relaxed + '。' : '') + '放寬後仍沒有符合條件的標價掛單，現在不要報價。',
+        reasons: [relaxed || '市集沒有符合條件的掛單'],
+        steps: ['現在不要報價、不要掛單。等出現可比樣本再估。'],
+        relaxedNote: relaxed,
+      };
+    }
+    const price = fmtNum(primary.p25 || primary.median) + ' ' + primary.name;
+    return {
+      ok: true, action: 'list', actionTw: '立刻掛單',
+      source: 'rules', sourceTw: '行情規則決策',
+      titleTw: '立刻掛 ' + price,
+      summaryTw: '可比樣本 ' + primary.count + ' 筆，按行情掛 ' + price + '。',
+      listPrice: price,
+      reasons: ['市集最低 ' + fmtNum(primary.lowest) + '、中位 ' + fmtNum(primary.median) + ' ' + primary.name],
+      steps: ['在市集以 ' + price + ' 掛出這件裝備。'],
+      relaxedNote: relaxed,
+    };
+  }
+
+  async function requestPriceDecision() {
+    if (!state.item || !state.result) return;
+    try {
+      const body = buildEvaluatePayload();
+      body.relaxedNote = state.relaxedNote || '';
+      body.vendorTrashHint = !!state.aiVendorTrashHint;
+      const resp = await fetch('/api/price/decide', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.ok && data.ok && data.decision) {
+        state.decision = data.decision;
+        state.decisionError = null;
+        return;
+      }
+      throw new Error(data.error || ('HTTP ' + resp.status));
+    } catch (err) {
+      state.decision = localRulesDecision();
+      state.decisionError = null;
+      if (state.decision) state.decision.fallbackNote = '規則決策走本機後備：' + (err.message || String(err));
+    }
+  }
+
   async function doSearch() {
     if (!state.item) return;
     const seq = ++state.reqSeq;
@@ -1004,65 +1255,29 @@
     state.result = null;
     state.aiAdvice = null;
     state.aiError = null;
+    state.decision = null;
+    state.decisionError = null;
+    state.relaxedNote = '';
     updateStatusDot();
     render();
 
     try {
-      const payload = P.buildQuery(state.item, { status: state.status, corruptedOnly: state.corruptedOnly, minSockets: state.minSocketsOn ? (state.item.sockets || 0) : 0, minIlvl: state.ilvlFilterOn ? Number(state.ilvlMin || 0) : 0, gemLevel: state.item.gemLevel || 0, gemSockets: state.item.gemSockets || 0, waystoneTier: state.item.waystoneTier || 0, collapse: true });
-      let searchRes;
-      try {
-        searchRes = await apiJson('/api/trade2/search/poe2/' + encodeURIComponent(state.league), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-      } catch (err) {
-        const msg = String(err && err.message || '');
-        if (!/Invalid query/i.test(msg) || !P.buildFallbackQuery) throw err;
-        const fallback = P.buildFallbackQuery(state.item, { status: state.status, corruptedOnly: state.corruptedOnly, minSockets: state.minSocketsOn ? (state.item.sockets || 0) : 0, minIlvl: state.ilvlFilterOn ? Number(state.ilvlMin || 0) : 0, gemLevel: state.item.gemLevel || 0, gemSockets: state.item.gemSockets || 0, waystoneTier: state.item.waystoneTier || 0, collapse: true });
-        try {
-          searchRes = await apiJson('/api/trade2/search/poe2/' + encodeURIComponent(state.league), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-            body: JSON.stringify(fallback),
-          });
-        } catch (err2) {
-          const msg2 = String(err2 && err2.message || '');
-          if (!/Invalid query/i.test(msg2) || !P.buildLooseQuery) throw err2;
-          const loose = P.buildLooseQuery(state.item, { status: state.status, corruptedOnly: state.corruptedOnly, minSockets: state.minSocketsOn ? (state.item.sockets || 0) : 0, minIlvl: state.ilvlFilterOn ? Number(state.ilvlMin || 0) : 0, gemLevel: state.item.gemLevel || 0, gemSockets: state.item.gemSockets || 0, waystoneTier: state.item.waystoneTier || 0, collapse: true });
-          searchRes = await apiJson('/api/trade2/search/poe2/' + encodeURIComponent(state.league), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-            body: JSON.stringify(loose),
-          });
-        }
-      }
-      if (seq !== state.reqSeq) return;
-
-      const ids = (searchRes && searchRes.result) || [];
-      const total = (searchRes && searchRes.total) || 0;
-      const queryId = (searchRes && searchRes.id) || '';
-      let listings = [];
-
-      if (ids.length) {
-        const FETCH_BATCH_SIZE = 10;
-        const wanted = ids.slice(0, 10);
-        for (let i = 0; i < wanted.length; i += FETCH_BATCH_SIZE) {
-          const batch = wanted.slice(i, i + FETCH_BATCH_SIZE);
-          try {
-            const fetchRes = await apiJson(
-              '/api/trade2/fetch/' + batch.join(',') + '?query=' + encodeURIComponent(queryId) + '&realm=poe2',
-              { method: 'GET', headers: { 'Accept': 'application/json' } },
-            );
-            if (seq !== state.reqSeq) return;
-            listings.push(...((fetchRes && fetchRes.result) || []).filter(Boolean));
-          } catch (fetchErr) {
-            if (seq !== state.reqSeq) return;
-            if (listings.length > 0) break;
-            throw fetchErr;
+      const relaxNotes = [];
+      let last = null;
+      for (let pass = 0; pass < 3; pass++) {
+        if (pass > 0) {
+          const notes = autoRelaxNonCore(pass);
+          if (!notes.length) {
+            if (pass === 1) continue;
+            break;
           }
+          relaxNotes.push(...notes);
         }
+        last = await executeTradeSearch(seq);
+        if (seq !== state.reqSeq) return;
+        if (last && ((last.total || 0) > 0 || (last.listings || []).length > 0)) break;
       }
+      if (!last) last = { total: 0, queryId: '', listings: [] };
 
       let rates = state.ratesByLeague[state.league] || null;
       if (!rates) {
@@ -1076,16 +1291,20 @@
         } catch (_) { /* ignore non-blocking rates failure */ }
       }
       if (seq !== state.reqSeq) return;
+      state.relaxedNote = [...new Set(relaxNotes)].join('；');
       state.busy = false;
       state.result = {
-        total,
-        queryId,
+        total: last.total || 0,
+        queryId: last.queryId || '',
         league: state.league,
-        listings,
-        summary: P.summarize(listings, total, rates),
+        listings: last.listings || [],
+        summary: P.summarize(last.listings || [], last.total || 0, rates),
       };
       updateStatusDot();
+      await requestPriceDecision();
+      if (seq !== state.reqSeq) return;
       render();
+      if (state.aiConfigured) triggerAIEvaluate({ auto: true });
     } catch (err) {
       if (seq !== state.reqSeq) return;
       state.busy = false;
@@ -1158,12 +1377,143 @@
     return true;
   }
 
-  async function triggerAIEvaluate() {
+  function buildEvaluatePayload() {
+    const item = state.item;
+    const res = state.result;
+    const baitFlagsForAI = (res.summary && res.summary.baitFlags) || [];
+    const listingsPayload = (res.listings || []).slice(0, 20).map((r, idx) => {
+      const lst = r.listing || {};
+      const p = lst.price || {};
+      const acc = lst.account || {};
+      const it = r.item || {};
+      const modLines = [];
+      for (const arr of [it.implicitMods, it.enchantMods, it.runeMods, it.fracturedMods, it.desecratedMods, it.explicitMods]) {
+        if (Array.isArray(arr)) {
+          for (const line of arr) modLines.push(P.translateModLine(line));
+        }
+      }
+      return {
+        price: p.amount != null ? (fmtNum(p.amount) + ' ' + P.currencyName(p.currency || '')) : '未標價',
+        amount: Number(p.amount || 0),
+        currency: p.currency || '',
+        age: fmtAge(lst.indexed),
+        indexed: lst.indexed || '',
+        account: acc.lastCharacterName || acc.name || '',
+        online: !!acc.online,
+        instant: !!(lst.fee || lst.method === 'psapi' || p.type === '~b/o'),
+        mods: modLines.slice(0, 5),
+        isBait: !!(baitFlagsForAI[idx] && baitFlagsForAI[idx].isBait),
+        baitReason: (baitFlagsForAI[idx] && baitFlagsForAI[idx].baitReason) || '',
+      };
+    });
+    return {
+      league: res.league || state.league,
+      relaxedNote: state.relaxedNote || '',
+      vendorTrashHint: !!state.aiVendorTrashHint,
+      item: {
+        rawText: item.rawText || '',
+        name: item.twName || item.name || '',
+        enName: item.enName || '',
+        baseType: item.twBaseType || item.baseType || '',
+        enBaseType: item.enBaseType || '',
+        rarity: item.rarity || '',
+        itemClass: item.itemClass || '',
+        tradeCategory: P.tradeCategoryFor ? P.tradeCategoryFor(item.itemClass) : '',
+        ilvl: item.ilvl,
+        quality: item.quality,
+        corrupted: !!item.corrupted,
+        prefixCount: item.prefixCount || 0,
+        suffixCount: item.suffixCount || 0,
+        openPrefixes: item.openPrefixes,
+        openSuffixes: item.openSuffixes,
+        hasAffixInfo: !!item.hasAffixInfo,
+        sockets: item.sockets || 0,
+        reqLevel: item.reqLevel,
+        qualityType: item.qualityType || '',
+        fractured: !!item.fractured,
+        sanctified: !!item.sanctified,
+        twiceCorrupted: !!item.twiceCorrupted,
+        desecrated: !!item.desecrated,
+        mirrored: !!item.mirrored,
+        unidentified: !!item.unidentified,
+        mutated: !!item.mutated,
+        grantedSkill: item.grantedSkill || '',
+        grantedSkillLevel: item.grantedSkillLevel,
+        grantedSkillStatId: item.grantedSkillStatId || '',
+        runeMods: item.runeMods || [],
+        socketedCount: item.socketedCount || 0,
+        gemLevel: item.gemLevel,
+        gemSockets: item.gemSockets || 0,
+        waystoneTier: item.waystoneTier,
+        mapPackSize: item.mapPackSize,
+        mapIIR: item.mapIIR,
+        mapRareMonsters: item.mapRareMonsters,
+        mapRevives: item.mapRevives,
+        mapBonus: item.mapBonus,
+        tabletUses: item.tabletUses,
+        charmSlots: item.charmSlots,
+        pseudo: item.pseudo || null,
+        fracturableModCount: item.fracturableModCount || 0,
+        canFracture: !!item.canFracture,
+        uniqueRollPct: item.uniqueRollPct,
+        waystoneDeliriumPct: item.waystoneDeliriumPct,
+        waystoneBrickMods: item.waystoneBrickMods || [],
+        anointNotable: item.anointNotable || '',
+        anointSummary: item.anointSummary || '',
+        properties: item.properties || [],
+        metrics: buildItemMetrics(item),
+        unmappedMods: (item.mods || []).filter((m) => !m.statId).map((m) => m.twText || m.text || m.rawText || ''),
+        mods: (item.mods || []).map((m, index) => ({
+          index,
+          statId: m.statId || '',
+          text: m.twText || m.text || '',
+          group: P.GROUP_TW[m.group] || m.group || '',
+          checked: !!m.checked,
+          exact: P.isExactValueMod(m),
+          value: typeof m.value === 'number' ? m.value : null,
+          min: m.min != null ? String(m.min) : '',
+          max: m.max != null ? String(m.max) : '',
+          affixType: m.affixType || '',
+          tier: m.tier != null ? m.tier : 0,
+          rollRange: m.rollRange || '',
+          tags: m.tags || [],
+          rollPerfection: m.rollPerfection != null ? m.rollPerfection : null,
+          overMaxRoll: !!m.overMaxRoll,
+        })),
+      },
+      stats: {
+        total: res.total || 0,
+        priceFixerSuspected: !!(res.summary && res.summary.priceFixerSuspected),
+        weakLowOutlier: !!(res.summary && res.summary.weakLowOutlier),
+        filteredBaitCount: (res.summary && res.summary.filteredBaitCount) || 0,
+        filteredBaitReason: (res.summary && res.summary.filteredBaitReason) || '',
+        p10: (res.summary && res.summary.p10) || 0,
+        p25: (res.summary && res.summary.p25) || 0,
+        p75: (res.summary && res.summary.p75) || 0,
+        staleCount7d: (res.summary && res.summary.staleCount7d) || 0,
+        freshCount24h: (res.summary && res.summary.freshCount24h) || 0,
+        liquidity: (res.summary && res.summary.liquidityLevel) || '',
+        groups: ((res.summary && res.summary.groups) || []).map((g) => ({
+          currency: g.currency,
+          name: g.name,
+          count: g.count,
+          lowest: g.lowest,
+          median: g.median,
+          trimmedMean: g.trimmedMean || g.median,
+        })),
+      },
+      listings: listingsPayload,
+    };
+  }
+
+  async function triggerAIEvaluate(opts) {
+    const auto = !!(opts && opts.auto);
     if (!state.item || !state.result) return;
     if (!state.aiConfigured) {
+      if (auto) return;
       openSettingsDrawer({
         focusAI: true,
-        hint: '請先設定 AI 服務商與 API Key（或選擇本地 Ollama），儲存後即可一鍵估價！',
+        hint: '請先設定 AI 服務商與 API Key（或選擇本地 Ollama），儲存後即可覆核決策。',
       });
       return;
     }
@@ -1173,131 +1523,7 @@
     render();
 
     try {
-      const item = state.item;
-      const res = state.result;
-      const baitFlagsForAI = (res.summary && res.summary.baitFlags) || [];
-      const listingsPayload = (res.listings || []).slice(0, 20).map((r, idx) => {
-        const lst = r.listing || {};
-        const p = lst.price || {};
-        const acc = lst.account || {};
-        const it = r.item || {};
-        const modLines = [];
-        for (const arr of [it.implicitMods, it.enchantMods, it.runeMods, it.fracturedMods, it.desecratedMods, it.explicitMods]) {
-          if (Array.isArray(arr)) {
-            for (const line of arr) modLines.push(P.translateModLine(line));
-          }
-        }
-        return {
-          price: p.amount != null ? (fmtNum(p.amount) + ' ' + P.currencyName(p.currency || '')) : '未標價',
-          amount: Number(p.amount || 0),
-          currency: p.currency || '',
-          age: fmtAge(lst.indexed),
-          indexed: lst.indexed || '',
-          account: acc.lastCharacterName || acc.name || '',
-          online: !!acc.online,
-          instant: !!(lst.fee || lst.method === 'psapi' || p.type === '~b/o'),
-          mods: modLines.slice(0, 5),
-          isBait: !!(baitFlagsForAI[idx] && baitFlagsForAI[idx].isBait),
-          baitReason: (baitFlagsForAI[idx] && baitFlagsForAI[idx].baitReason) || '',
-        };
-      });
-
-      const body = {
-        league: res.league || state.league,
-        item: {
-          rawText: item.rawText || '',
-          name: item.twName || item.name || '',
-          enName: item.enName || '',
-          baseType: item.twBaseType || item.baseType || '',
-          enBaseType: item.enBaseType || '',
-          rarity: item.rarity || '',
-          itemClass: item.itemClass || '',
-          tradeCategory: P.tradeCategoryFor ? P.tradeCategoryFor(item.itemClass) : '',
-          ilvl: item.ilvl,
-          quality: item.quality,
-          corrupted: !!item.corrupted,
-          prefixCount: item.prefixCount || 0,
-          suffixCount: item.suffixCount || 0,
-          openPrefixes: item.openPrefixes,
-          openSuffixes: item.openSuffixes,
-          hasAffixInfo: !!item.hasAffixInfo,
-          sockets: item.sockets || 0,
-          reqLevel: item.reqLevel,
-          qualityType: item.qualityType || '',
-          fractured: !!item.fractured,
-          sanctified: !!item.sanctified,
-          twiceCorrupted: !!item.twiceCorrupted,
-          desecrated: !!item.desecrated,
-          mirrored: !!item.mirrored,
-          unidentified: !!item.unidentified,
-          mutated: !!item.mutated,
-          grantedSkill: item.grantedSkill || '',
-          grantedSkillLevel: item.grantedSkillLevel,
-          grantedSkillStatId: item.grantedSkillStatId || '',
-          runeMods: item.runeMods || [],
-          socketedCount: item.socketedCount || 0,
-          gemLevel: item.gemLevel,
-          gemSockets: item.gemSockets || 0,
-          waystoneTier: item.waystoneTier,
-          mapPackSize: item.mapPackSize,
-          mapIIR: item.mapIIR,
-          mapRareMonsters: item.mapRareMonsters,
-          mapRevives: item.mapRevives,
-          mapBonus: item.mapBonus,
-          tabletUses: item.tabletUses,
-          charmSlots: item.charmSlots,
-          pseudo: item.pseudo || null,
-          fracturableModCount: item.fracturableModCount || 0,
-          canFracture: !!item.canFracture,
-          uniqueRollPct: item.uniqueRollPct,
-          waystoneDeliriumPct: item.waystoneDeliriumPct,
-          waystoneBrickMods: item.waystoneBrickMods || [],
-          anointNotable: item.anointNotable || '',
-          anointSummary: item.anointSummary || '',
-          properties: item.properties || [],
-          metrics: buildItemMetrics(item),
-          unmappedMods: (item.mods || []).filter((m) => !m.statId).map((m) => m.twText || m.text || m.rawText || ''),
-          mods: (item.mods || []).map((m, index) => ({
-            index,
-            statId: m.statId || '',
-            text: m.twText || m.text || '',
-            group: P.GROUP_TW[m.group] || m.group || '',
-            checked: !!m.checked,
-            exact: P.isExactValueMod(m),
-            value: typeof m.value === 'number' ? m.value : null,
-            min: m.min != null ? String(m.min) : '',
-            max: m.max != null ? String(m.max) : '',
-            affixType: m.affixType || '',
-            tier: m.tier != null ? m.tier : 0,
-            rollRange: m.rollRange || '',
-            tags: m.tags || [],
-            rollPerfection: m.rollPerfection != null ? m.rollPerfection : null,
-            overMaxRoll: !!m.overMaxRoll,
-          })),
-        },
-        stats: {
-          total: res.total || 0,
-          priceFixerSuspected: !!(res.summary && res.summary.priceFixerSuspected),
-          weakLowOutlier: !!(res.summary && res.summary.weakLowOutlier),
-          filteredBaitCount: (res.summary && res.summary.filteredBaitCount) || 0,
-          filteredBaitReason: (res.summary && res.summary.filteredBaitReason) || '',
-          p10: (res.summary && res.summary.p10) || 0,
-          p25: (res.summary && res.summary.p25) || 0,
-          p75: (res.summary && res.summary.p75) || 0,
-          staleCount7d: (res.summary && res.summary.staleCount7d) || 0,
-          freshCount24h: (res.summary && res.summary.freshCount24h) || 0,
-          groups: ((res.summary && res.summary.groups) || []).map((g) => ({
-            currency: g.currency,
-            name: g.name,
-            count: g.count,
-            lowest: g.lowest,
-            median: g.median,
-            trimmedMean: g.trimmedMean || g.median,
-          })),
-        },
-        listings: listingsPayload,
-      };
-
+      const body = buildEvaluatePayload();
       const resp = await fetch('/api/ai/evaluate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
@@ -1307,8 +1533,13 @@
       if (resp.status === 428 || data.needsConfig) {
         state.aiBusy = false;
         state.aiConfigured = false;
+        if (state.decision) {
+          state.decision.fallbackNote = '尚未設定 AI，維持行情規則決策。';
+        }
         render();
-        openSettingsDrawer({ focusAI: true, hint: data.error || '請先填寫 AI API Key 並儲存。' });
+        if (!auto) {
+          openSettingsDrawer({ focusAI: true, hint: data.error || '請先填寫 AI API Key 並儲存。' });
+        }
         return;
       }
       if (!resp.ok || !data.ok) {
@@ -1316,15 +1547,21 @@
       }
       state.aiBusy = false;
       state.aiAdvice = data.advice;
+      if (data.decision) state.decision = data.decision;
       state.fbVerdict = '';
       state.fbActualPrice = '';
       state.fbSaving = false;
       state.fbSavedMsg = '';
-      state.aiAutoSelected = applySelectedMods(data.advice);
+      if (!auto) state.aiAutoSelected = applySelectedMods(data.advice);
       render();
     } catch (err) {
       state.aiBusy = false;
       state.aiError = err.message || String(err);
+      if (state.decision) {
+        state.decision.fallbackNote = 'AI 覆寫失敗，維持行情規則決策。';
+        state.decision.source = 'rules';
+        state.decision.sourceTw = '行情規則決策';
+      }
       render();
     }
   }

@@ -88,6 +88,7 @@ func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
 	mux.HandleFunc("/api/window/", s.handleWindowAction)
 	mux.HandleFunc("/api/ai/test", s.handleAITest)
 	mux.HandleFunc("/api/ai/evaluate", s.handleAIEvaluate)
+	mux.HandleFunc("/api/price/decide", s.handlePriceDecide)
 	mux.HandleFunc("/api/ai/select-mods", s.handleAISelectMods)
 	mux.HandleFunc("/api/experience", s.handleExperience)
 	mux.HandleFunc("/api/experience/refresh", s.handleExperienceRefresh)
@@ -570,9 +571,30 @@ func (s *Server) handleAIEvaluate(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	decision := ai.MergePriceAdvice(ai.DecidePrice(req), adv, req)
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"ok":     true,
-		"advice": adv,
+		"ok":       true,
+		"advice":   adv,
+		"decision": decision,
+	})
+}
+
+func (s *Server) handlePriceDecide(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	defer r.Body.Close()
+	var req ai.EvaluateRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		writeJSONErr(w, http.StatusBadRequest, "估價資料格式錯誤", false)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":       true,
+		"decision": ai.DecidePrice(req),
 	})
 }
 

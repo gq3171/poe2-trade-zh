@@ -354,13 +354,13 @@ func ComputeCraftingSuggestions(it ItemPayload) CraftingGuide {
 				if openS > 0 {
 					openParts = append(openParts, fmt.Sprintf("%d 空後綴", openS))
 				}
-				tips = append(tips, fmt.Sprintf("目前 %d 前 %d 後（尚有 %s），可考慮崇高石補詞或留作做裝胚子",
+				tips = append(tips, fmt.Sprintf("目前 %d 前 %d 後（尚有 %s）",
 					it.PrefixCount, it.SuffixCount, strings.Join(openParts, "、")))
 			}
 		} else {
 			expCount := countExplicitMods(it)
 			if expCount > 0 && expCount < 6 {
-				tips = append(tips, fmt.Sprintf("目前僅 %d 條顯性詞綴（預估尚有 %d 個詞綴空位），可考慮崇高石補詞或直接出胚子",
+				tips = append(tips, fmt.Sprintf("目前僅 %d 條顯性詞綴（預估尚有 %d 個詞綴空位）",
 					expCount, 6-expCount))
 			}
 		}
@@ -371,7 +371,7 @@ func ComputeCraftingSuggestions(it ItemPayload) CraftingGuide {
 
 	// 4. Amulet anoint check
 	if isAmuletItem(it) && strings.TrimSpace(it.AnointNotable) == "" && len(tips) < 4 {
-		tips = append(tips, "項鍊尚未塗油，若具高價值可考慮依熱門流派補上精煉情感塗油提升賣相")
+		tips = append(tips, "項鍊尚未塗油")
 	}
 
 	if len(tips) > 4 {

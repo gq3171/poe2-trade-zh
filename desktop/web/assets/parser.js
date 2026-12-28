@@ -1718,13 +1718,13 @@
           const openParts = [];
           if (openP > 0) openParts.push(openP + ' 空前綴');
           if (openS > 0) openParts.push(openS + ' 空後綴');
-          tips.push('目前 ' + (it.prefixCount || 0) + ' 前 ' + (it.suffixCount || 0) + ' 後（尚有 ' + openParts.join('、') + '），可考慮崇高石補詞或留作做裝胚子');
+          tips.push('目前 ' + (it.prefixCount || 0) + ' 前 ' + (it.suffixCount || 0) + ' 後（尚有 ' + openParts.join('、') + '）');
         }
       } else {
         const nonExp = new Set(['implicit', 'enchant', 'rune', 'skill']);
         const expCount = (it.mods || []).filter((m) => !nonExp.has(String(m.group || 'explicit').toLowerCase()) && !nonExp.has(String(m.affixType || '').toLowerCase())).length;
         if (expCount > 0 && expCount < 6) {
-          tips.push('目前僅 ' + expCount + ' 條顯性詞綴（預估尚有 ' + (6 - expCount) + ' 個詞綴空位），可考慮崇高石補詞或直接出胚子');
+          tips.push('目前僅 ' + expCount + ' 條顯性詞綴（預估尚有 ' + (6 - expCount) + ' 個詞綴空位）');
         }
       }
       if (it.canFracture && tips.length < 4) {
@@ -1733,7 +1733,7 @@
     }
 
     if (isAmulet && !it.anointNotable && tips.length < 4) {
-      tips.push('項鍊尚未塗油，若具高價值可考慮依熱門流派補上精煉情感塗油提升賣相');
+      tips.push('項鍊尚未塗油');
     }
 
     return { show: tips.length > 0, tips: tips.slice(0, 4) };

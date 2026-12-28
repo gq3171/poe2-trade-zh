@@ -27,7 +27,7 @@ func TestStatusAndConfigReturnAppVersion(t *testing.T) {
 		var out map[string]any
 		_ = json.NewDecoder(resp.Body).Decode(&out)
 		resp.Body.Close()
-		if out["version"] != version.AppVersion || version.AppVersion != "3.1.9" {
+		if out["version"] != version.AppVersion || version.AppVersion != "3.1.10" {
 			t.Errorf("%s version = %v, want %s", ep, out["version"], version.AppVersion)
 		}
 	}
@@ -52,7 +52,7 @@ func TestInstallerVersionMatchesAppVersion(t *testing.T) {
 			t.Errorf("installer missing %s", want)
 		}
 	}
-	if strings.Contains(nsi, "3.1.8") {
-		t.Error("installer still pins released v3.1.8")
+	if strings.Contains(nsi, "3.1.9") {
+		t.Error("installer still pins released v3.1.9")
 	}
 }

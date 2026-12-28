@@ -75,6 +75,22 @@
     },
   };
 
+  function looksLikeInternalItemId(s) {
+    const t = String(s || '').trim();
+    if (!t) return false;
+    if (t.includes('Metadata/')) return true;
+    if (/[\s\u3000]/.test(t)) return false;
+    if (/[^\x00-\x7F]/.test(t)) return false;
+    if (/^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(t)) return true;
+    return /[a-z][A-Z]/.test(t) && /^[A-Za-z0-9]+$/.test(t);
+  }
+
+  function displayItemNameTw(item) {
+    const tw = item && item.itemNameTw;
+    if (tw && !looksLikeInternalItemId(tw) && /[\u4e00-\u9fff]/.test(String(tw))) return tw;
+    return '未知物品';
+  }
+
   function h(tag, attrs, ...children) {
     const el = document.createElement(tag);
     if (attrs) {
@@ -284,7 +300,7 @@
   }
 
   function fillCalcFromRoute(route, switchToCalc) {
-    arbState.calc.itemNameTw = route.itemNameTw || route.itemNameEn || '';
+    arbState.calc.itemNameTw = displayItemNameTw(route);
     arbState.calc.buyCurrency = route.buyCurrency || 'exalted';
     arbState.calc.sellCurrency = route.sellCurrency || 'chaos';
     arbState.calc.buyRate = route.buyLeg ? route.buyLeg.vwap : 0;
@@ -299,7 +315,7 @@
 
   function fillLedgerFromRoute(route) {
     const f = arbState.ledger.form;
-    f.itemNameTw = route.itemNameTw || '';
+    f.itemNameTw = displayItemNameTw(route);
     f.buyCurrency = route.buyCurrency || 'exalted';
     f.buyAmount = String(Math.round(route.sampleBuyExalted || 0));
     f.sellCurrency = route.sellCurrency || 'chaos';
@@ -524,7 +540,7 @@
     const panel = h('div', { className: 'kline-terminal', id: 'kline-terminal' },
       h('div', { className: 'kline-topbar' },
         h('div', { className: 'kline-head-left' },
-          h('span', { className: 'kline-pair-title' }, '📊 ' + (k.itemNameTw || k.itemId) + ' / ' + (CURRENCY_TW[k.quote] || k.quote)),
+          h('span', { className: 'kline-pair-title' }, '📊 ' + displayItemNameTw({ itemNameTw: k.itemNameTw }) + ' / ' + (CURRENCY_TW[k.quote] || k.quote)),
           d ? h('span', { className: 'kline-last-price ' + dirCls }, fmtNum(d.last_price, 3)) : null,
           d ? h('span', { className: 'arb-badge ' + (isUp ? 'good' : 'risk') }, fmtSignedPct(chgPct)) : null,
           d ? h('div', { className: 'kline-kpi-strip' },
@@ -590,7 +606,7 @@
       ),
       hudEl,
       k.loading
-        ? h('div', { className: 'arb-empty', style: 'border:none;border-radius:0;' }, '⏳ 正在載入 ' + (k.itemNameTw || '') + '（對' + qShort + '）K 線資料…')
+        ? h('div', { className: 'arb-empty', style: 'border:none;border-radius:0;' }, '⏳ 正在載入 ' + displayItemNameTw({ itemNameTw: k.itemNameTw }) + '（對' + qShort + '）K 線資料…')
         : (k.error
           ? h('div', { className: 'arb-empty', style: 'border:none;border-radius:0;' }, '❌ ' + k.error)
           : canvasWrap),
@@ -765,7 +781,7 @@
           type: 'button',
           onClick: () => openKline({
             itemId: route.itemBaseId || route.itemApiId,
-            itemNameTw: route.itemNameTw || route.itemNameEn,
+            itemNameTw: displayItemNameTw(route),
             quote: route.buyCurrency || reco.buyCurrency || 'exalted',
             tf: '1h',
             sourceRoute: route,
@@ -869,7 +885,7 @@
       list.appendChild(h('div', { className: 'arb-card' + (r.needsManualCheck ? ' warn-card' : '') + (isPicked ? ' arb-card-picked' : '') },
         h('div', { className: 'arb-card-top' },
           h('div', { className: 'arb-item-head' },
-            h('span', { className: 'arb-item-name' }, r.itemNameTw || r.itemNameEn),
+            h('span', { className: 'arb-item-name' }, displayItemNameTw(r)),
             h('span', { className: 'arb-badge' }, r.categoryTW || r.categoryTw || '其他'),
             h('span', { className: 'arb-badge route' }, r.routeLabelTw || (buyCurShort + ' → ' + sellCurShort)),
             adviceTw ? h('span', { className: 'arb-badge ' + (r.advice.action === 'execute' ? 'good' : (r.advice.action === 'skip' ? 'risk' : 'mid')) }, adviceTw) : null,
@@ -1156,7 +1172,7 @@
       const cardChildren = [
         h('div', { className: 'arb-radar-row' },
           h('div', { className: 'arb-item-head' },
-            h('span', { className: 'arb-item-name' }, it.itemNameTw || it.itemNameEn),
+            h('span', { className: 'arb-item-name' }, displayItemNameTw(it)),
             h('span', { className: 'arb-badge' }, it.categoryTw || '其他'),
             h('span', { className: 'arb-badge ' + chgClass }, '24H ' + fmtSignedPct(it.change24hPct)),
             it.change7dPct !== undefined && it.change7dPct !== null
@@ -1169,7 +1185,7 @@
               type: 'button',
               onClick: () => openKline({
                 itemId: it.itemBaseId || it.itemApiId,
-                itemNameTw: it.itemNameTw || it.itemNameEn,
+                itemNameTw: displayItemNameTw(it),
                 quote: it.refCurrency || 'divine',
                 tf: '1h',
                 sourceRoute: null,
