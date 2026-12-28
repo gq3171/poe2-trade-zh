@@ -347,6 +347,8 @@ func TestArbitrageJSShowsDecisionNotComparison(t *testing.T) {
 		"系統已比較",
 		"無需自行挑選",
 		"執行步驟",
+		"displayItemNameTw",
+		"looksLikeInternalItemId",
 	} {
 		if !strings.Contains(src, need) {
 			t.Errorf("arbitrage.js missing %q", need)
@@ -357,5 +359,9 @@ func TestArbitrageJSShowsDecisionNotComparison(t *testing.T) {
 	}
 	if strings.Contains(src, "建議先小量試單") {
 		t.Error("JS must not show a blanket small-order instruction that contradicts 立即執行")
+	}
+	if !strings.Contains(src, "h('span', { className: 'arb-item-name' }, displayItemNameTw(r))") &&
+		!strings.Contains(src, "displayItemNameTw(r)") {
+		t.Error("collapsed route list must display Traditional Chinese names, not raw itemNameEn fallback")
 	}
 }

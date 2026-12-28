@@ -92,9 +92,9 @@ func LoadDictFromFS(fsys fs.FS) *DictResolver {
 
 // Reference currency Traditional Chinese names.
 var refCurrencyTW = map[string]string{
-	"exalted": "崇高石",
-	"chaos":   "混沌石",
-	"divine":  "神聖石",
+	"exalted":   "崇高石",
+	"chaos":     "混沌石",
+	"divine":    "神聖石",
 	BaseExalted: "崇高石",
 	BaseChaos:   "混沌石",
 	BaseDivine:  "神聖石",
@@ -105,23 +105,23 @@ var gggBaseFallbackTW = map[string]string{
 	BaseExalted: "崇高石",
 	BaseChaos:   "混沌石",
 	BaseDivine:  "神聖石",
-	"Metadata/Items/Currency/CurrencyDuplicate":           "卡蘭德的魔鏡",
-	"Metadata/Items/Currency/CurrencyRerollImplicit":      "瓦爾寶珠",
-	"Metadata/Items/Currency/CurrencyRemoveMod":           "剝離石",
-	"Metadata/Items/Currency/CurrencyUpgradeToRare":       "點金石",
-	"Metadata/Items/Currency/CurrencyUpgradeMagicToRare":  "富豪石",
-	"Metadata/Items/Currency/CurrencyAddModToMagic":       "增幅石",
-	"Metadata/Items/Currency/CurrencyUpgradeToMagic":      "蛻變石",
-	"Metadata/Items/Currency/CurrencyFracturingOrb":       "破裂石",
-	"Metadata/Items/Currency/CurrencyVaal":                "瓦爾寶珠",
-	"Metadata/Items/Currency/CurrencyArmourQuality":       "護甲片",
-	"Metadata/Items/Currency/CurrencyWeaponQuality":       "磨刀石",
-	"Metadata/Items/Currency/CurrencyFlaskQuality":        "玻璃彈珠",
-	"Metadata/Items/Currency/CurrencyGemQuality":          "寶石匠的稜鏡",
-	"Metadata/Items/Currency/CurrencyJewellerLesser":      "低階工匠石",
-	"Metadata/Items/Currency/CurrencyJewellerGreater":     "高階工匠石",
-	"Metadata/Items/Currency/CurrencyJewellerPerfect":     "完美工匠石",
-	"Metadata/Items/Currency/CurrencyHinekorasLock":       "辛格拉的髮辮",
+	"Metadata/Items/Currency/CurrencyDuplicate":          "卡蘭德的魔鏡",
+	"Metadata/Items/Currency/CurrencyRerollImplicit":     "瓦爾寶珠",
+	"Metadata/Items/Currency/CurrencyRemoveMod":          "剝離石",
+	"Metadata/Items/Currency/CurrencyUpgradeToRare":      "點金石",
+	"Metadata/Items/Currency/CurrencyUpgradeMagicToRare": "富豪石",
+	"Metadata/Items/Currency/CurrencyAddModToMagic":      "增幅石",
+	"Metadata/Items/Currency/CurrencyUpgradeToMagic":     "蛻變石",
+	"Metadata/Items/Currency/CurrencyFracturingOrb":      "破裂石",
+	"Metadata/Items/Currency/CurrencyVaal":               "瓦爾寶珠",
+	"Metadata/Items/Currency/CurrencyArmourQuality":      "護甲片",
+	"Metadata/Items/Currency/CurrencyWeaponQuality":      "磨刀石",
+	"Metadata/Items/Currency/CurrencyFlaskQuality":       "玻璃彈珠",
+	"Metadata/Items/Currency/CurrencyGemQuality":         "寶石匠的稜鏡",
+	"Metadata/Items/Currency/CurrencyJewellerLesser":     "低階工匠石",
+	"Metadata/Items/Currency/CurrencyJewellerGreater":    "高階工匠石",
+	"Metadata/Items/Currency/CurrencyJewellerPerfect":    "完美工匠石",
+	"Metadata/Items/Currency/CurrencyHinekorasLock":      "辛格拉的髮辮",
 }
 
 var categoryFallbackTW = map[string]string{
@@ -165,12 +165,28 @@ func CurrencyNameTW(code string) string {
 // ResolveItemNameTW resolves an item's official Traditional Chinese name using:
 // 1. dict.static.ids[apiID]
 // 2. dict.items.base[nameEN]
-// 3. static BaseItemTypeId fallback map
-// 4. nameEN or cleaned BaseItemTypeId suffix
+// 3. league-currency alias (GGG BaseItemTypeId → trade2 api id / English name)
+// 4. static BaseItemTypeId fallback map
+// 5. verified alias Traditional Chinese
+// 6. English name only when it is not a raw metadata suffix
+//
+// A GGG metadata path suffix such as ConquerorsReforgeMaraketh is never
+// returned as if it were the item name.
 func (r *DictResolver) ResolveItemNameTW(baseID, apiID, nameEN string) string {
+	if alias, ok := leagueCurrencyAliasFor(baseID); ok {
+		if apiID == "" || apiID == path.Base(baseID) || strings.Contains(apiID, "Metadata/") {
+			apiID = alias.APIID
+		}
+		if nameEN == "" || looksLikeInternalItemID(nameEN) {
+			nameEN = alias.NameEN
+		}
+	}
 	if r != nil {
 		if apiID != "" {
 			if tw, ok := r.staticIDs[apiID]; ok && tw != "" {
+				return tw
+			}
+			if tw, ok := r.staticIDs[strings.ToLower(apiID)]; ok && tw != "" {
 				return tw
 			}
 		}
@@ -183,13 +199,13 @@ func (r *DictResolver) ResolveItemNameTW(baseID, apiID, nameEN string) string {
 	if tw, ok := gggBaseFallbackTW[baseID]; ok && tw != "" {
 		return tw
 	}
-	if nameEN != "" {
+	if alias, ok := leagueCurrencyAliasFor(baseID); ok && alias.NameTW != "" {
+		return alias.NameTW
+	}
+	if nameEN != "" && !looksLikeInternalItemID(nameEN) {
 		return nameEN
 	}
-	if baseID != "" {
-		return path.Base(baseID)
-	}
-	return "未知物品"
+	return unknownItemNameTW
 }
 
 // ResolveCategoryTW returns the Traditional Chinese label for a currency/exchange category.

@@ -378,10 +378,7 @@ func AdviseRoute(r ArbitrageRoute) RouteAdvice {
 }
 
 func buildSummary(r ArbitrageRoute, action string, qty int) string {
-	name := r.ItemNameTW
-	if name == "" {
-		name = r.ItemNameEN
-	}
+	name := routeDisplayNameTW(r, DefaultDict())
 	switch action {
 	case ActionExecute:
 		return fmt.Sprintf("現在執行：用%s買 %d 件「%s」，再換成%s。預估淨利約 +%s 崇高（停在%s）。",
@@ -397,10 +394,7 @@ func buildSummary(r ArbitrageRoute, action string, qty int) string {
 }
 
 func buildSteps(r ArbitrageRoute, action string, qty int) []string {
-	name := r.ItemNameTW
-	if name == "" {
-		name = r.ItemNameEN
-	}
+	name := routeDisplayNameTW(r, DefaultDict())
 	buyR := ratioDisplay(r.BuyLeg)
 	sellR := ratioDisplay(r.SellLeg)
 	switch action {
@@ -448,7 +442,7 @@ func recommendationFromRoute(r ArbitrageRoute) Recommendation {
 		Reasons:        append([]string{}, adv.Reasons...),
 		Steps:          append([]string{}, adv.Steps...),
 		RouteID:        r.ID,
-		ItemNameTW:     r.ItemNameTW,
+		ItemNameTW:     routeDisplayNameTW(r, DefaultDict()),
 		ItemNameEN:     r.ItemNameEN,
 		RouteLabelTW:   r.RouteLabelTW,
 		BuyCurrency:    r.BuyCurrency,
@@ -462,10 +456,7 @@ func recommendationFromRoute(r ArbitrageRoute) Recommendation {
 		SourceTW:       sourceTW(SourceRules),
 		ScannedRoutes:  1,
 	}
-	name := r.ItemNameTW
-	if name == "" {
-		name = r.ItemNameEN
-	}
+	name := routeDisplayNameTW(r, DefaultDict())
 	switch adv.Action {
 	case ActionExecute:
 		rec.TitleTW = fmt.Sprintf("現在用%s買「%s」，再換成%s", r.BuyCurrencyTW, name, r.SellCurrencyTW)
@@ -499,6 +490,10 @@ func emptyRecommendation(scanned int) Recommendation {
 func BuildRecommendation(routes []ArbitrageRoute) Recommendation {
 	if len(routes) == 0 {
 		return emptyRecommendation(0)
+	}
+	d := DefaultDict()
+	for i := range routes {
+		localizeRouteItem(&routes[i], d)
 	}
 	bestIdx := -1
 	for i, r := range routes {
@@ -544,9 +539,12 @@ func EnsureRecommendation(resp *SnapshotResponse) {
 	if resp == nil {
 		return
 	}
+	LocalizeSnapshotItemNames(resp, DefaultDict())
 	for i := range resp.Routes {
 		if resp.Routes[i].Advice.Action == "" {
 			resp.Routes[i].Advice = AdviseRoute(resp.Routes[i])
+		} else {
+			sanitizeRouteAdvice(&resp.Routes[i].Advice)
 		}
 	}
 	if resp.Recommendation.Action == "" {
@@ -557,8 +555,48 @@ func EnsureRecommendation(resp *SnapshotResponse) {
 			resp.Recommendation.Source = SourceRules
 			resp.Recommendation.SourceTW = sourceTW(SourceRules)
 		}
+		sanitizeRecommendation(&resp.Recommendation)
 	}
 	resp.Recommendation.OK = true
+}
+
+func sanitizeRouteAdvice(adv *RouteAdvice) {
+	if adv == nil {
+		return
+	}
+	adv.SummaryTW = rewriteInternalItemIDs(adv.SummaryTW)
+	for i := range adv.Reasons {
+		adv.Reasons[i] = rewriteInternalItemIDs(adv.Reasons[i])
+	}
+	for i := range adv.Steps {
+		adv.Steps[i] = rewriteInternalItemIDs(adv.Steps[i])
+	}
+}
+
+func sanitizeRecommendation(rec *Recommendation) {
+	if rec == nil {
+		return
+	}
+	rec.TitleTW = rewriteInternalItemIDs(rec.TitleTW)
+	rec.SummaryTW = rewriteInternalItemIDs(rec.SummaryTW)
+	rec.ItemNameTW = rewriteInternalItemIDs(rec.ItemNameTW)
+	if !officialNameTW(rec.ItemNameTW) {
+		baseID := ""
+		if rec.RouteID != "" {
+			baseID, _, _ = strings.Cut(rec.RouteID, "|")
+		}
+		rec.ItemNameTW = DefaultDict().ResolveItemNameTW(baseID, "", rec.ItemNameEN)
+		rec.ItemNameTW = rewriteInternalItemIDs(rec.ItemNameTW)
+	}
+	if !officialNameTW(rec.ItemNameTW) {
+		rec.ItemNameTW = unknownItemNameTW
+	}
+	for i := range rec.Reasons {
+		rec.Reasons[i] = rewriteInternalItemIDs(rec.Reasons[i])
+	}
+	for i := range rec.Steps {
+		rec.Steps[i] = rewriteInternalItemIDs(rec.Steps[i])
+	}
 }
 
 func userJudgmentPhrase(s string) bool {
@@ -611,6 +649,10 @@ func stepsMentionRatios(steps []string, buyRatio, sellRatio string) bool {
 // or be more conservative. It cannot be more aggressive than the rules, invent
 // a route, or drop the concrete Alva ratios.
 func MergeNarration(rules Recommendation, routes []ArbitrageRoute, draft NarrationDraft, model string) Recommendation {
+	d := DefaultDict()
+	for i := range routes {
+		localizeRouteItem(&routes[i], d)
+	}
 	out := rules
 	if out.Action == "" {
 		out = BuildRecommendation(routes)
@@ -708,6 +750,18 @@ func MergeNarration(rules Recommendation, routes []ArbitrageRoute, draft Narrati
 	out.Model = strings.TrimSpace(model)
 	out.FallbackNote = ""
 	out.ScannedRoutes = len(routes)
+	out.TitleTW = rewriteInternalItemIDs(out.TitleTW)
+	out.SummaryTW = rewriteInternalItemIDs(out.SummaryTW)
+	out.ItemNameTW = rewriteInternalItemIDs(out.ItemNameTW)
+	for i := range out.Reasons {
+		out.Reasons[i] = rewriteInternalItemIDs(out.Reasons[i])
+	}
+	for i := range out.Steps {
+		out.Steps[i] = rewriteInternalItemIDs(out.Steps[i])
+	}
+	if !officialNameTW(out.ItemNameTW) && chosen != nil {
+		out.ItemNameTW = routeDisplayNameTW(*chosen, DefaultDict())
+	}
 	return out
 }
 

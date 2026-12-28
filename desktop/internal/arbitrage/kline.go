@@ -377,11 +377,16 @@ func (s *Service) resolveItemAndEpoch(ctx context.Context, league, itemQuery str
 	if m, ok := apiMap[strings.ToLower(itemQuery)]; ok {
 		return m, latestEpoch
 	}
-	return ItemMeta{
+	m := ItemMeta{
 		BaseItemTypeID: itemQuery,
 		APIID:          itemQuery,
-		NameTW:         s.dict().ResolveItemNameTW(itemQuery, itemQuery, ""),
-	}, latestEpoch
+	}
+	applyLeagueCurrencyAlias(&m)
+	m.NameTW = s.dict().ResolveItemNameTW(m.BaseItemTypeID, m.APIID, m.NameEN)
+	if looksLikeInternalItemID(m.NameTW) {
+		m.NameTW = unknownItemNameTW
+	}
+	return m, latestEpoch
 }
 
 func (s *Service) fetchHourlyKline(ctx context.Context, league string, item ItemMeta, quote string, latestEpoch int64) (*KlineResponse, error) {

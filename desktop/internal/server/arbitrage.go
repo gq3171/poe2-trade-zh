@@ -90,14 +90,10 @@ func (s *Server) handleArbitrageRecommend(w http.ResponseWriter, r *http.Request
 			rules = snap.Recommendation
 		}
 	}
-	for i := range routes {
-		if routes[i].Advice.Action == "" {
-			routes[i].Advice = arbitrage.AdviseRoute(routes[i])
-		}
-	}
-	if rules.Action == "" {
-		rules = arbitrage.BuildRecommendation(routes)
-	}
+	tmp := &arbitrage.SnapshotResponse{Routes: routes, Recommendation: rules}
+	arbitrage.EnsureRecommendation(tmp)
+	routes = tmp.Routes
+	rules = tmp.Recommendation
 
 	out := rules
 	aiAttempted := false

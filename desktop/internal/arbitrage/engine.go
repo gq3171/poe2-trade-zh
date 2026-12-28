@@ -669,21 +669,25 @@ func ComputeRadar(hours []HourSnapshot, metaMap map[string]ItemMeta, ninjaSpark 
 }
 
 func resolveItemMeta(baseID string, metaMap map[string]ItemMeta, resolver *DictResolver) ItemMeta {
-	if m, ok := metaMap[baseID]; ok {
-		if m.NameTW == "" {
-			m.NameTW = resolver.ResolveItemNameTW(baseID, m.APIID, m.NameEN)
+	m, ok := metaMap[baseID]
+	if !ok {
+		m = ItemMeta{
+			BaseItemTypeID: baseID,
+			CategoryID:     "other",
+			CategoryTW:     "其他",
 		}
-		if m.CategoryTW == "" {
-			m.CategoryTW = resolver.ResolveCategoryTW(m.CategoryID)
-		}
-		return m
 	}
-	return ItemMeta{
-		BaseItemTypeID: baseID,
-		NameTW:         resolver.ResolveItemNameTW(baseID, "", ""),
-		CategoryID:     "other",
-		CategoryTW:     "其他",
+	if m.BaseItemTypeID == "" {
+		m.BaseItemTypeID = baseID
 	}
+	applyLeagueCurrencyAlias(&m)
+	if m.NameTW == "" || looksLikeInternalItemID(m.NameTW) {
+		m.NameTW = resolver.ResolveItemNameTW(m.BaseItemTypeID, m.APIID, m.NameEN)
+	}
+	if m.CategoryTW == "" {
+		m.CategoryTW = resolver.ResolveCategoryTW(m.CategoryID)
+	}
+	return m
 }
 
 func maxInt(a, b int) int {
