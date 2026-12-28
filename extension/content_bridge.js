@@ -42,6 +42,86 @@
 
   wakeDesktopBridge();
   setInterval(wakeDesktopBridge, 12000);
+
+  // v1.3.1: desktop price checker asks the background worker to run trade2 requests
+  // inside this already-open international trade tab. A fetch from the page context
+  // carries the page's Cloudflare clearance (including partitioned cf_clearance) and
+  // login cookies, which a service-worker fetch may not send.
+  const PAGE_FETCH = 'poe2_trade_page_fetch';
+  const MAX_BODY = 4 * 1024 * 1024;
+
+  function isAllowedTrade2Path(method, rawPath) {
+    if (typeof rawPath !== 'string' || !rawPath || rawPath.length > 4096) return false;
+    if (!rawPath.startsWith('/api/trade2/')) return false;
+    if (/[\x00-\x1f\x7f]/.test(rawPath)) return false;
+    const low = rawPath.toLowerCase();
+    if (low.includes('..') || low.includes('%2e') || low.includes('%2f') || low.includes('%5c') ||
+        low.includes('\\') || low.includes('//') || low.includes('@') || low.includes('#')) {
+      return false;
+    }
+    let parsed;
+    try { parsed = new URL(rawPath, 'https://www.pathofexile.com'); } catch (_) { return false; }
+    if (parsed.origin !== 'https://www.pathofexile.com') return false;
+    let decodedPath;
+    try { decodedPath = decodeURIComponent(parsed.pathname); } catch (_) { return false; }
+    if (decodedPath.includes('..') || decodedPath.includes('\\') || decodedPath.includes('//')) return false;
+    if (method === 'POST') return /^\/api\/trade2\/search\/[^/].*$/.test(decodedPath);
+    if (method === 'GET') return /^\/api\/trade2\/(search|fetch|data)\/[^/].*$/.test(decodedPath);
+    return false;
+  }
+
+  function isTradeOrigin() {
+    try {
+      return location.protocol === 'https:' && (location.hostname === 'www.pathofexile.com' || location.hostname === 'pathofexile.com');
+    } catch (_) { return false; }
+  }
+
+  if (chrome.runtime && chrome.runtime.onMessage && isTradeOrigin()) {
+    chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+      if (!msg || msg.type !== PAGE_FETCH) return false;
+      // Only accept requests from this extension's own background worker.
+      if (sender && ((sender.id && sender.id !== chrome.runtime.id) || sender.tab)) {
+        sendResponse({ ok: false, error: 'forbidden sender' });
+        return false;
+      }
+      const method = msg.method === 'POST' ? 'POST' : 'GET';
+      const path = String(msg.path || '');
+      if (!isAllowedTrade2Path(method, path)) {
+        sendResponse({ ok: false, error: 'invalid trade2 path' });
+        return false;
+      }
+      (async () => {
+        const headers = { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' };
+        const init = { method, credentials: 'include', headers };
+        if (method === 'POST' && typeof msg.body === 'string' && msg.body) {
+          headers['Content-Type'] = 'application/json';
+          init.body = msg.body;
+        }
+        // Same-origin relative URL: the browser attaches this page's cookies.
+        const resp = await fetch(path, init);
+        const text = await resp.text();
+        if (text.length > MAX_BODY) {
+          sendResponse({ ok: false, error: 'response too large' });
+          return;
+        }
+        const h = (name) => { try { return resp.headers.get(name) || ''; } catch (_) { return ''; } };
+        sendResponse({
+          ok: true,
+          via: 'page',
+          status: resp.status,
+          contentType: h('content-type') || 'application/json',
+          body: text,
+          retryAfter: h('retry-after'),
+          rateLimit: h('x-rate-limit-ip'),
+          rateLimitState: h('x-rate-limit-ip-state'),
+          cfMitigated: h('cf-mitigated'),
+        });
+      })().catch((e) => {
+        try { sendResponse({ ok: false, error: String((e && e.message) || e) }); } catch (_) { /* ignore */ }
+      });
+      return true;
+    });
+  }
   // v1.3.0: storage proxy for MAIN-world helpers (search presets + badge settings).
   const STORE_REQ = '__poe2zhStore';
   const STORE_KEYS = new Set(['v130Presets', 'v130Settings']);

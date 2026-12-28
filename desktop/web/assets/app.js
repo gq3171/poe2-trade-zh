@@ -60,7 +60,7 @@
     aiError: null,
     settingsOpen: false,
     reqSeq: 0,
-    appVersion: '3.1.3',
+    appVersion: '3.1.4',
     fbVerdict: '',
     fbActualPrice: '',
     fbSaving: false,
@@ -800,9 +800,14 @@
     if (state.busy) {
       nodes.push(h('div', { class: 'status-line' }, '正在查詢國際服市集即時價格…'));
     } else if (state.cloudflareRequired) {
+      // With the extension linked, the verify button is hidden, so never point at it.
+      const cfExtLinked = !!(state.extensionConnected || state.mode === 'extension');
+      const cfDetail = cfExtLinked
+        ? '查價器已連動瀏覽器擴充，但國際服市集仍回傳 Cloudflare 驗證。請在 Edge/Chrome 保持國際服市集頁面開啟（確認已登入並已通過驗證，必要時重新整理該頁面），然後點「我已驗證，重新查價」。'
+        : (state.error || '國際服市集回傳 HTTP 403。建議使用 Edge/Chrome 繁中擴充 v1.2.0 自動免登入連動，或點下方開啟內建驗證視窗。');
       nodes.push(h('div', { class: 'cf-box' },
         h('div', { class: 'cf-title' }, '需要完成一次國際服市集 Cloudflare 驗證'),
-        h('div', {}, state.error || '國際服市集回傳 HTTP 403。建議使用 Edge/Chrome 繁中擴充 v1.2.0 自動免登入連動，或點下方開啟內建驗證視窗。'),
+        h('div', { class: 'cf-detail' }, cfDetail),
         h('div', { class: 'quick-actions' },
           h('button', { class: 'btn primary verify-action', type: 'button', onclick: openVerifyWindow }, '🔐 開啟市集驗證視窗'),
           h('button', { class: 'btn', type: 'button', onclick: () => doSearch() }, '我已驗證，重新查價'),

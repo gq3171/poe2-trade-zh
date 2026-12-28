@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	defaultUserAgent    = "ExileAppraiser/3.1.3 (+https://github.com/gq3171/poe2-trade-zh)"
+	defaultUserAgent    = "ExileAppraiser/3.1.4 (+https://github.com/gq3171/poe2-trade-zh)"
 	maxBodyBytes        = 16 * 1024 * 1024
 	maxKlineCacheSize   = 64
 	max429RetryAfter    = 5 * time.Second
