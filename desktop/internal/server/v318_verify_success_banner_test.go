@@ -146,6 +146,9 @@ func TestBlockedSearchDoesNotPretendReloadRestoresSearch(t *testing.T) {
 	if strings.Contains(script, "查價搜尋 POST") || strings.Contains(script, "發 POST") {
 		t.Error("user-facing verify banner must not say 查價搜尋 POST")
 	}
+	if !strings.Contains(script, "请稍候") || !strings.Contains(script, "請稍候") {
+		t.Error("challenge detector must match History title 请稍候…")
+	}
 
 	js, err := os.ReadFile(filepath.Join("..", "..", "web", "assets", "app.js"))
 	if err != nil {
@@ -159,6 +162,31 @@ func TestBlockedSearchDoesNotPretendReloadRestoresSearch(t *testing.T) {
 	}
 	if strings.Contains(string(js), "再點「我已驗證，重新查價」") {
 		t.Error("overlay must not ask the user to guess a second button")
+	}
+}
+
+func TestClearanceDropOpensChallengeDocumentNotStaleTradeSPA(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "cmd", "poe2-price-checker", "app_windows.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	if !strings.Contains(src, "func (a *desktopApp) dropClearanceAndShowChallenge()") {
+		t.Fatal("missing dropClearanceAndShowChallenge")
+	}
+	drop := extractFunc(src, "func (a *desktopApp) dropClearanceAndShowChallenge()")
+	if !strings.Contains(drop, "cf_clearance") {
+		t.Error("10:51 search worked after the 请稍候 document; that document appears when HTML GET has no cf_clearance")
+	}
+	if !strings.Contains(drop, "https://www.pathofexile.com/trade2/search/poe2") {
+		t.Error("after dropping clearance, Navigate the v3.1.7 trade URL that served the 10:51 challenge")
+	}
+	if strings.Contains(src, "age < 30*time.Second") {
+		t.Error("must not bring back the 30s fresh-document rule")
+	}
+	recoverFn := extractFunc(src, "func (a *desktopApp) recoverBlockedSearch(")
+	if strings.Contains(recoverFn, "dropClearanceAndShowChallenge") && !strings.Contains(recoverFn, "pageChallenged") {
+		t.Error("do not drop clearance while the page is already the challenge document")
 	}
 }
 

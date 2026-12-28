@@ -58,6 +58,7 @@ type bridgeResult struct {
 	CfMitigated    string `json:"cfMitigated,omitempty"`
 	Page           string `json:"page,omitempty"`
 	PageChallenged bool   `json:"pageChallenged,omitempty"`
+	Title          string `json:"title,omitempty"`
 }
 
 type desktopApp struct {
@@ -108,6 +109,8 @@ type desktopApp struct {
 
 	searchBlockedMu     sync.Mutex
 	lastSearchBlockedAt time.Time
+	lastClearanceDropAt time.Time
+	lastPageChallenged  bool
 	verifyNavMu         sync.Mutex
 	lastVerifyNav       time.Time
 }
@@ -440,6 +443,7 @@ func (a *desktopApp) tickDrag() {
 }
 
 func (a *desktopApp) hideOverlay(restorePoE2 bool) {
+	debugLog("overlay hidden restorePoE2=%v", restorePoE2)
 	if a.overlayHwnd == 0 {
 		return
 	}
@@ -756,6 +760,7 @@ const verifyBridgeInitScript = `
         cfMitigated: resp.headers.get('cf-mitigated') || '',
         page: String(location.href || ''),
         pageChallenged: pageLooksChallenged(),
+        title: String(document.title || ''),
       }));
     } catch (e) {
       window.chrome.webview.postMessage(JSON.stringify({
@@ -770,8 +775,8 @@ const verifyBridgeInitScript = `
   const BANNER_ID = 'poe2pc-verify-banner';
   const DEFAULT_PROBE_LEAGUE = 'Conquerors of Wraeclast';
   const SEARCH_PROBE_BODY = '{"query":{"status":{"option":"any"},"stats":[{"type":"and","filters":[]}]},"sort":{"price":"asc"}}';
-  const PAGE_CHALLENGE_RE = /just a moment|attention required|cf-browser-verification|checking your browser/i;
-  const RESPONSE_CHALLENGE_RE = /just a moment|attention required|cf-browser-verification|checking your browser/i;
+  const PAGE_CHALLENGE_RE = /just a moment|attention required|cf-browser-verification|checking your browser|请稍候|請稍候/i;
+  const RESPONSE_CHALLENGE_RE = /just a moment|attention required|cf-browser-verification|checking your browser|请稍候|請稍候/i;
 
   function pageLooksChallenged() {
     const html = String(document.title || '') + ' ' + String((document.body && (document.body.innerText || document.body.textContent)) || '').slice(0, 2500);
@@ -888,7 +893,7 @@ const verifyBridgeInitScript = `
     try {
       if (pageLooksChallenged()) {
         setVerifyBanner('challenged');
-        postProbe({ type: 'sessionProbe', ok: false, challenged: true, status: 403 });
+        postProbe({ type: 'sessionProbe', ok: false, challenged: true, status: 403, page: String(location.href || ''), title: String(document.title || '') });
         watchChallengeClear();
         return;
       }
@@ -917,6 +922,9 @@ const verifyBridgeInitScript = `
         path: '/api/trade2/search/poe2/' + encodeURIComponent(league),
         contentType: search.contentType,
         cfMitigated: search.cfMitigated,
+        page: String(location.href || ''),
+        pageChallenged: pageLooksChallenged(),
+        title: String(document.title || ''),
         body: String(search.text || '').slice(0, 240),
       });
       if (challenged && pageLooksChallenged()) {
@@ -1104,15 +1112,51 @@ func (a *desktopApp) recoverBlockedSearch(kind string) {
 		return
 	}
 	a.lastSearchBlockedAt = time.Now()
+	pageChallenged := a.lastPageChallenged
+	dropOK := a.lastClearanceDropAt.IsZero() || time.Since(a.lastClearanceDropAt) >= 45*time.Second
+	if dropOK && !pageChallenged {
+		a.lastClearanceDropAt = time.Now()
+	}
 	a.searchBlockedMu.Unlock()
 	if !a.ensureVerifyWebView() {
 		return
 	}
-	// 11:10:32 search succeeded ~12.5 min after Navigate; 11:32 opening the
-	// verify window (Show, no Navigate) plus leagues GET 200 still left search
-	// 403. Do not reload as a recovery.
-	debugLog("blocked-search kind=%s: probe search without reload", kind)
-	a.probeVerifySession()
+	// History: 10:51:12 title 「请稍候…」 on the challenge URL, search 10:51:22
+	// succeeded. 11:18:03 loaded the normal trade page (no challenge, no login);
+	// later searches stayed 403. Opening that trade page does not restore
+	// search. Drop cf_clearance so the next trade Navigate can be the 10:51
+	// challenge document. Do not do this if the page is already 请稍候.
+	if pageChallenged {
+		debugLog("blocked-search kind=%s: page already challenged, showing verify window", kind)
+		a.dispatch(a.presentVerifyWindow)
+		a.probeVerifySession()
+		return
+	}
+	if !dropOK {
+		debugLog("blocked-search kind=%s: skip clearance drop (recent)", kind)
+		a.dispatch(a.presentVerifyWindow)
+		a.probeVerifySession()
+		return
+	}
+	debugLog("blocked-search kind=%s: drop cf_clearance and open trade page as challenge document", kind)
+	a.dispatch(func() {
+		a.dropClearanceAndShowChallenge()
+	})
+}
+
+func (a *desktopApp) dropClearanceAndShowChallenge() {
+	if a.verifyWV == nil {
+		return
+	}
+	for _, name := range []string{"cf_clearance", "__cf_bm"} {
+		if err := deleteWebViewCookie(a.verifyWV, name, "https://www.pathofexile.com/"); err != nil {
+			debugLog("delete cookie %s: %v", name, err)
+		} else {
+			debugLog("deleted cookie %s on pathofexile.com", name)
+		}
+	}
+	a.presentVerifyWindow()
+	a.verifyWV.Navigate("https://www.pathofexile.com/trade2/search/poe2")
 }
 
 func (a *desktopApp) applySessionProbe(ok bool, challenged bool, status int, errMsg string) {
@@ -1149,13 +1193,14 @@ func (a *desktopApp) handleVerifyMessage(raw string) {
 		Path           string `json:"path"`
 		Page           string `json:"page"`
 		PageChallenged bool   `json:"pageChallenged"`
+		Title          string `json:"title"`
 	}
 	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
 		return
 	}
 	if payload.Type == "sessionProbe" {
-		debugLog("verify sessionProbe search path=%s status=%d ok=%v challenged=%v ct=%s cf-mitigated=%s body=%s err=%s",
-			payload.Path, payload.Status, payload.OK, payload.Challenged, payload.ContentType, payload.CfMitigated, clipDebug(payload.Body, 240), payload.Err)
+		debugLog("verify sessionProbe search path=%s status=%d ok=%v challenged=%v ct=%s cf-mitigated=%s page=%s title=%s body=%s err=%s",
+			payload.Path, payload.Status, payload.OK, payload.Challenged, payload.ContentType, payload.CfMitigated, payload.Page, payload.Title, clipDebug(payload.Body, 240), payload.Err)
 		a.applySessionProbe(payload.OK, payload.Challenged, payload.Status, payload.Err)
 		return
 	}
@@ -1176,7 +1221,7 @@ func (a *desktopApp) handleVerifyMessage(raw string) {
 				navAge = time.Since(a.lastVerifyNav).String()
 			}
 			a.verifyNavMu.Unlock()
-			debugLog("verify fetch %s status=%d ct=%s cf-mitigated=%s page=%s pageChallenged=%v navAge=%s body=%s", payload.ID, payload.Status, payload.ContentType, payload.CfMitigated, payload.Page, payload.PageChallenged, navAge, clipDebug(payload.Body, 240))
+			debugLog("verify fetch %s status=%d ct=%s cf-mitigated=%s page=%s title=%s pageChallenged=%v navAge=%s body=%s", payload.ID, payload.Status, payload.ContentType, payload.CfMitigated, payload.Page, payload.Title, payload.PageChallenged, navAge, clipDebug(payload.Body, 240))
 		}
 		ch <- bridgeResult{
 			ID:             payload.ID,
@@ -1190,6 +1235,7 @@ func (a *desktopApp) handleVerifyMessage(raw string) {
 			CfMitigated:    payload.CfMitigated,
 			Page:           payload.Page,
 			PageChallenged: payload.PageChallenged,
+			Title:          payload.Title,
 		}
 	}
 }
@@ -1251,6 +1297,12 @@ func (a *desktopApp) evalVerifyFetch(ctx context.Context, method, pathWithQuery 
 		if res.PageChallenged {
 			hdr.Set("X-Poe2-Page-Challenged", "1")
 		}
+		if res.Title != "" {
+			hdr.Set("X-Poe2-Title", res.Title)
+		}
+		a.searchBlockedMu.Lock()
+		a.lastPageChallenged = res.PageChallenged
+		a.searchBlockedMu.Unlock()
 		return res.Status, res.ContentType, []byte(res.Body), hdr, nil
 	case <-time.After(14 * time.Second):
 		return 0, "", nil, nil, errors.New("verify webview fetch timeout")

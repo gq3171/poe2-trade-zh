@@ -186,6 +186,21 @@ function cfResp() {
 
 {
   const env = runInit({
+    title: '请稍候…',
+    bodyText: '',
+    fetchImpl: async () => {
+      throw new Error('must not fetch on the 10:51 History challenge title');
+    },
+  });
+  assert(env.banner().getAttribute('data-state') === 'challenged', 'History title 请稍候… must be a challenge page');
+  await env.window.__poe2pcProbe();
+  assert(env.messages[0].challenged === true, '请稍候… probe must report challenged');
+  assert(!env.banner().textContent.includes('驗證成功'), '请稍候… must not claim 驗證成功');
+  console.log('PASS please-wait-zh-challenge-title');
+}
+
+{
+  const env = runInit({
     title: 'Path of Exile Trade',
     bodyText: 'Trade search',
     fetchImpl: async () => cfResp(),
