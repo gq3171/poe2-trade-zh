@@ -82,6 +82,14 @@ type desktopApp struct {
 	// nested GetMessage loop; WM_SIZE must not SetWindowPos the host HWND
 	// WebView2 is attaching to, or CreateCoreWebView2Controller never completes.
 	verifyEmbedBusy bool
+	// verifyLayoutPosted / verifyPosPosted coalesce WM_SIZE / WM_MOVE so
+	// Resize() and NotifyParentWindowPositionChanged() run after the nested
+	// SetWindowPos wndproc returns. Calling those COM methods from inside
+	// WM_SIZE/WM_MOVE while showing the off-screen verify window deadlocks
+	// the UI thread (Application Hang; blank native toolbar).
+	verifyLayoutPosted bool
+	verifyPosPosted    bool
+	verifyShowPosted   bool
 
 	hotkeyActive             bool
 	escHotkeyActive          bool
@@ -787,17 +795,34 @@ const verifyBridgeInitScript = `
   };
 
   const BANNER_ID = 'poe2pc-verify-banner';
-  const PAGE_CHALLENGE_RE = /just a moment|attention required|cf-browser-verification|checking your browser/i;
-  const RESPONSE_CHALLENGE_RE = /just a moment|attention required|cf-browser-verification|cloudflare/i;
+  // Visible Cloudflare copy is localized. English-only matching left the
+  // Simplified/Traditional Chinese interstitial ("正在进行安全验证" /
+  // "请验证您是真人") looking like a usable session.
+  const PAGE_CHALLENGE_RE = /just a moment|attention required|cf-browser-verification|checking your browser|verify you are human|cf-turnstile|challenges\.cloudflare|challenge-running|challenge-form|正在进行安全验证|正在進行安全驗證|请验证您是真人|請驗證您是真人|验证您不是自动程序|驗證您不是自動程式|请稍候|請稍候|安全验证|安全驗證/i;
+  const RESPONSE_CHALLENGE_RE = /just a moment|attention required|cf-browser-verification|cloudflare|cf-turnstile|正在进行安全验证|正在進行安全驗證|请验证您是真人|請驗證您是真人|请稍候|請稍候|安全验证|安全驗證/i;
+  const CF_SEL = '.cf-turnstile, #challenge-running, #cf-please-wait, #challenge-form, #cf-challenge-running, iframe[src*="challenges.cloudflare"], iframe[src*="turnstile"]';
 
   function pageLooksChallenged() {
-    const html = String(document.title || '') + ' ' + String((document.body && (document.body.innerText || document.body.textContent)) || '').slice(0, 2500);
-    return PAGE_CHALLENGE_RE.test(html);
+    try {
+      if (document.querySelector && document.querySelector(CF_SEL)) return true;
+    } catch (e) {}
+    const title = String(document.title || '');
+    // Do not read innerText: it forces a synchronous layout. Cloudflare's
+    // challenge page mutates the DOM continuously; doing that from a
+    // MutationObserver stalls the WebView2 UI thread.
+    const root = document.documentElement;
+    const html = String((root && root.innerHTML) || '').slice(0, 12000);
+    const text = String((document.body && document.body.textContent) || '').slice(0, 4000);
+    return PAGE_CHALLENGE_RE.test(title + ' ' + html + ' ' + text);
   }
 
   function responseLooksChallenged(status, text) {
     if (status === 403 || status === 503) return true;
-    return RESPONSE_CHALLENGE_RE.test(String(text || ''));
+    const s = String(text || '');
+    if (RESPONSE_CHALLENGE_RE.test(s)) return true;
+    const trimmed = s.replace(/^\s+/, '');
+    if (trimmed.charAt(0) === '<' || /^<!doctype/i.test(trimmed)) return true;
+    return false;
   }
 
   function bannerStyle(state) {
@@ -845,19 +870,28 @@ const verifyBridgeInitScript = `
 
   function watchChallengeClear() {
     if (window.__poe2pcChallengeObs || typeof MutationObserver === 'undefined') return;
-    const obs = new MutationObserver(function() {
-      if (window.__poe2pcBannerState === 'success') {
-        obs.disconnect();
-        window.__poe2pcChallengeObs = null;
-        return;
-      }
-      if (!pageLooksChallenged()) {
-        obs.disconnect();
-        window.__poe2pcChallengeObs = null;
+    var scheduled = false;
+    function onMut() {
+      if (scheduled) return;
+      scheduled = true;
+      setTimeout(function() {
+        scheduled = false;
+        if (pageLooksChallenged()) {
+          if (window.__poe2pcBannerState === 'success') {
+            setVerifyBanner('challenged');
+            postProbe({ type: 'sessionProbe', ok: false, challenged: true, status: 403, fetched: false });
+          }
+          return;
+        }
+        if (window.__poe2pcChallengeObs) {
+          window.__poe2pcChallengeObs.disconnect();
+          window.__poe2pcChallengeObs = null;
+        }
         if (window.__poe2pcProbe) window.__poe2pcProbe();
-      }
-    });
-    obs.observe(document.documentElement, { subtree: true, childList: true, characterData: true });
+      }, 250);
+    }
+    const obs = new MutationObserver(onMut);
+    obs.observe(document.documentElement, { subtree: true, childList: true });
     window.__poe2pcChallengeObs = obs;
   }
 
@@ -873,15 +907,29 @@ const verifyBridgeInitScript = `
         watchChallengeClear();
         return;
       }
-      const resp = await fetch('https://www.pathofexile.com/api/trade2/data/leagues', {
+      const ac = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+      const timer = ac ? setTimeout(function() { try { ac.abort(); } catch (e) {} }, 8000) : 0;
+      const init = {
         method: 'GET',
         credentials: 'include',
         headers: {
           'Accept': 'application/json',
           'X-Requested-With': 'XMLHttpRequest',
         },
-      });
+      };
+      if (ac) init.signal = ac.signal;
+      const resp = await fetch('https://www.pathofexile.com/api/trade2/data/leagues', init);
+      if (timer) clearTimeout(timer);
       const text = await resp.text();
+      // A leagues GET can return HTTP 200 while the visible document is still
+      // a Cloudflare interstitial (search POST stays 403). Never claim success
+      // from the API status alone.
+      if (pageLooksChallenged()) {
+        setVerifyBanner('challenged');
+        postProbe({ type: 'sessionProbe', ok: false, challenged: true, status: resp.status, fetched: true });
+        watchChallengeClear();
+        return;
+      }
       const challenged = responseLooksChallenged(resp.status, text);
       const ok = !!(resp.ok && !challenged);
       if (ok) setVerifyBanner('success');
@@ -890,6 +938,12 @@ const verifyBridgeInitScript = `
       postProbe({ type: 'sessionProbe', ok: ok, challenged: challenged, status: resp.status, fetched: true });
       if (challenged) watchChallengeClear();
     } catch (e) {
+      if (pageLooksChallenged()) {
+        setVerifyBanner('challenged');
+        postProbe({ type: 'sessionProbe', ok: false, challenged: true, err: String(e && e.message || e), fetched: false });
+        watchChallengeClear();
+        return;
+      }
       setVerifyBanner('pending');
       postProbe({ type: 'sessionProbe', ok: false, err: String(e && e.message || e), fetched: false });
     }
@@ -897,14 +951,17 @@ const verifyBridgeInitScript = `
 
   function injectBanner() {
     if (!location.hostname.includes('pathofexile.com')) return;
-    if (window.__poe2pcBannerState === 'success') return;
+    // A leftover success banner from an earlier leagues GET must not stick
+    // on a later (or still-visible) Cloudflare challenge page.
     if (pageLooksChallenged()) {
       setVerifyBanner('challenged');
       watchChallengeClear();
       return;
     }
+    if (window.__poe2pcBannerState === 'success') return;
     setVerifyBanner('pending');
   }
+  window.__poe2pcInjectBanner = injectBanner;
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', injectBanner);
   } else {
@@ -1212,6 +1269,38 @@ func reloadWebView2(wv *edge.Chromium) bool {
 	return hr == 0
 }
 
+func (a *desktopApp) scheduleVerifyLayout() {
+	if a.verifyHwnd == 0 || a.verifyEmbedBusy || a.verifyLayoutPosted {
+		return
+	}
+	a.verifyLayoutPosted = true
+	procPostMessageW.Call(a.verifyHwnd, wmAppVerifyLayout, 0, 0)
+}
+
+func (a *desktopApp) scheduleVerifyPosNotify() {
+	if a.verifyHwnd == 0 || a.verifyEmbedBusy || a.verifyPosPosted {
+		return
+	}
+	a.verifyPosPosted = true
+	procPostMessageW.Call(a.verifyHwnd, wmAppVerifyPos, 0, 0)
+}
+
+func (a *desktopApp) finishPresentVerifyWindow() {
+	if a.verifyHwnd == 0 || a.verifyEmbedBusy {
+		return
+	}
+	a.layoutVerifyWindow()
+	if a.verifyWV != nil {
+		_ = a.verifyWV.Show()
+	}
+	if a.verifyRefreshBtn != 0 {
+		procShowWindow.Call(a.verifyRefreshBtn, swShow)
+	}
+	// Re-evaluate the visible page. A leftover leagues GET 200 must not keep
+	// the green 驗證成功 banner on a Cloudflare interstitial.
+	a.probeVerifySession()
+}
+
 func (a *desktopApp) presentVerifyWindow() {
 	if a.verifyHwnd == 0 {
 		return
@@ -1228,12 +1317,29 @@ func (a *desktopApp) presentVerifyWindow() {
 	)
 	procBringWindowToTop.Call(a.verifyHwnd)
 	procSetForegroundWindow.Call(a.verifyHwnd)
-	a.layoutVerifyWindow()
-	if a.verifyWV != nil {
-		_ = a.verifyWV.Show()
-	}
 	if a.verifyRefreshBtn != 0 {
 		procShowWindow.Call(a.verifyRefreshBtn, swShow)
+	}
+	// Paint native toolbar/button before any WebView2 COM. WM_PAINT is
+	// low-priority; if Show/Resize later stalls, a blank white button is
+	// what the user sees (v3.1.16 Application Hang screenshot).
+	var rc rect
+	procGetClientRect.Call(a.verifyHwnd, uintptr(unsafe.Pointer(&rc)))
+	dpi := overlayDPIForWindow(a.verifyHwnd)
+	barH := scaleDIP(verifyToolbarDIP, dpi)
+	bar := rect{Left: 0, Top: 0, Right: rc.Right, Bottom: barH}
+	procInvalidateRect.Call(a.verifyHwnd, uintptr(unsafe.Pointer(&bar)), 1)
+	if a.verifyRefreshBtn != 0 {
+		procInvalidateRect.Call(a.verifyRefreshBtn, 0, 1)
+		procUpdateWindow.Call(a.verifyRefreshBtn)
+	}
+	procUpdateWindow.Call(a.verifyHwnd)
+	// Do not Resize/Show the WebView2 controller from inside SetWindowPos's
+	// nested WM_SIZE/WM_MOVE. Post the rest so the UI thread stays responsive.
+	a.scheduleVerifyLayout()
+	if !a.verifyShowPosted {
+		a.verifyShowPosted = true
+		procPostMessageW.Call(a.verifyHwnd, wmAppVerifyShown, 0, 0)
 	}
 }
 
@@ -1246,7 +1352,9 @@ func (a *desktopApp) probeVerifySession() {
 			return
 		}
 		debugLog("verify session probe start")
-		a.verifyWV.Eval("window.__poe2pcProbe && window.__poe2pcProbe();")
+		// void: ExecuteScript must not take the async probe Promise as its
+		// completion value (a hung leagues fetch would freeze the UI thread).
+		a.verifyWV.Eval("void (window.__poe2pcProbe && window.__poe2pcProbe());")
 	})
 }
 
@@ -1364,7 +1472,7 @@ func (a *desktopApp) executeViaVerifyWebViewWithHeaders(ctx context.Context, met
 	jMethod, _ := json.Marshal(method)
 	jPath, _ := json.Marshal(pathWithQuery)
 	jBody, _ := json.Marshal(string(body))
-	script := fmt.Sprintf("window.__poe2pcFetch && window.__poe2pcFetch(%s,%s,%s,%s);", jID, jMethod, jPath, jBody)
+	script := fmt.Sprintf("void (window.__poe2pcFetch && window.__poe2pcFetch(%s,%s,%s,%s));", jID, jMethod, jPath, jBody)
 
 	a.dispatch(func() {
 		if a.verifyWV != nil {
@@ -1624,7 +1732,7 @@ func verifyWndProc(hwnd uintptr, uMsg uint32, wParam, lParam uintptr) uintptr {
 			// Embed()'s nested message loop. Resizing that host here deadlocks it.
 			return 0
 		}
-		a.layoutVerifyWindow()
+		a.scheduleVerifyLayout()
 		return 0
 	case wmPaint:
 		if a.verifyEmbedBusy {
@@ -1647,9 +1755,30 @@ func verifyWndProc(hwnd uintptr, uMsg uint32, wParam, lParam uintptr) uintptr {
 		if a.verifyEmbedBusy {
 			return 0
 		}
+		a.scheduleVerifyPosNotify()
+		return 0
+	case wmAppVerifyLayout:
+		a.verifyLayoutPosted = false
+		if a.verifyEmbedBusy {
+			return 0
+		}
+		a.layoutVerifyWindow()
+		return 0
+	case wmAppVerifyPos:
+		a.verifyPosPosted = false
+		if a.verifyEmbedBusy {
+			return 0
+		}
 		if a.verifyWV != nil {
 			_ = a.verifyWV.NotifyParentWindowPositionChanged()
 		}
+		return 0
+	case wmAppVerifyShown:
+		a.verifyShowPosted = false
+		if a.verifyEmbedBusy {
+			return 0
+		}
+		a.finishPresentVerifyWindow()
 		return 0
 	case wmClose:
 		// Keep verify WebView2 alive in background so cf_clearance / POESESSID session persists!

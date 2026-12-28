@@ -75,6 +75,7 @@ var (
 	procEndPaint                      = modUser32.NewProc("EndPaint")
 	procGetClientRect                 = modUser32.NewProc("GetClientRect")
 	procInvalidateRect                = modUser32.NewProc("InvalidateRect")
+	procUpdateWindow                  = modUser32.NewProc("UpdateWindow")
 	procDrawTextW                     = modUser32.NewProc("DrawTextW")
 	procFillRect                      = modUser32.NewProc("FillRect")
 	procSetBkMode                     = modUser32.NewProc("SetBkMode")
@@ -158,9 +159,12 @@ const (
 	wmAppOpenAuth   = 0x8000 + 5
 	wmAppOpenURL    = 0x8000 + 6
 	wmAppClipboard  = 0x8000 + 7
-	wmAppSetHotkey  = 0x8000 + 8
-	wmAppSetOpacity = 0x8000 + 9
-	wmAppNotify     = 0x8000 + 10
+	wmAppSetHotkey     = 0x8000 + 8
+	wmAppSetOpacity    = 0x8000 + 9
+	wmAppNotify        = 0x8000 + 10
+	wmAppVerifyLayout  = 0x8000 + 11
+	wmAppVerifyPos     = 0x8000 + 12
+	wmAppVerifyShown   = 0x8000 + 13
 
 	htCaption = 2
 

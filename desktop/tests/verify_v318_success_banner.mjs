@@ -67,6 +67,9 @@ class El {
     this._text = String(v);
     this.children = [];
   }
+  get innerHTML() {
+    return this.textContent;
+  }
 }
 
 function runInit({ title, bodyText, hostname = 'www.pathofexile.com', fetchImpl, readyState = 'complete' }) {
@@ -82,6 +85,9 @@ function runInit({ title, bodyText, hostname = 'www.pathofexile.com', fetchImpl,
     documentElement,
     getElementById(id) {
       return byId.get(id) || null;
+    },
+    querySelector() {
+      return null;
     },
     createElement(tag) {
       return new El(tag, byId);
@@ -218,6 +224,87 @@ function cfHTML() {
   });
   assert(!env.banner(), 'banner is only for pathofexile.com');
   console.log('PASS ignore-non-poe-host');
+}
+
+{
+  const env = runInit({
+    title: 'www.pathofexile.com',
+    bodyText: '正在进行安全验证\n本网站使用安全服务防护恶意自动程序。在验证您不是自动程序期间，将显示此页面。\n请验证您是真人',
+    fetchImpl: async () => {
+      throw new Error('leagues fetch must not run on a Simplified Chinese Cloudflare interstitial');
+    },
+  });
+  const bar = env.banner();
+  assert(bar && bar.getAttribute('data-state') === 'challenged', 'SC challenge banner state=' + (bar && bar.getAttribute('data-state')));
+  assert(!bar.textContent.includes('驗證成功'), 'Simplified Chinese challenge must not claim 驗證成功: ' + bar.textContent);
+  await env.window.__poe2pcProbe();
+  assert(env.messages[env.messages.length - 1].ok === false, 'SC probe must report not-ok');
+  assert(env.banner().getAttribute('data-state') === 'challenged', 'SC probe must keep challenged');
+  assert(!env.banner().textContent.includes('驗證成功'), 'SC probe must not switch to success');
+  console.log('PASS simplified-chinese-challenge-no-false-success');
+}
+
+{
+  const env = runInit({
+    title: '請稍候…',
+    bodyText: '正在進行安全驗證\n請驗證您是真人',
+    fetchImpl: async () => {
+      throw new Error('leagues fetch must not run on a Traditional Chinese Cloudflare interstitial');
+    },
+  });
+  assert(env.banner().getAttribute('data-state') === 'challenged', 'TC challenge must be challenged');
+  assert(!env.banner().textContent.includes('驗證成功'), 'Traditional Chinese challenge must not claim 驗證成功');
+  await env.window.__poe2pcProbe();
+  assert(env.banner().getAttribute('data-state') === 'challenged', 'TC probe must keep challenged');
+  console.log('PASS traditional-chinese-challenge-no-false-success');
+}
+
+{
+  const env = runInit({
+    title: 'www.pathofexile.com',
+    bodyText: '正在进行安全验证 请验证您是真人',
+    fetchImpl: async () => leaguesOK(),
+  });
+  await env.window.__poe2pcProbe();
+  assert(env.banner().getAttribute('data-state') === 'challenged', 'leagues 200 must not override a visible Chinese challenge page');
+  assert(!env.banner().textContent.includes('驗證成功'), 'must not claim 驗證成功 while 请验证您是真人 is on screen');
+  console.log('PASS leagues-200-still-chinese-challenge');
+}
+
+{
+  const env = runInit({
+    title: 'Path of Exile Trade',
+    bodyText: 'Official Path of Exile Trade site',
+    fetchImpl: async () => leaguesOK(),
+  });
+  await env.window.__poe2pcProbe();
+  assert(env.banner().getAttribute('data-state') === 'success', 'setup: proven session');
+  env.document.title = 'www.pathofexile.com';
+  env.document.body.textContent = '正在进行安全验证 请验证您是真人';
+  env.window.__poe2pcInjectBanner();
+  assert(env.banner().getAttribute('data-state') === 'challenged', 'injectBanner must drop leftover success on a Chinese challenge page');
+  assert(!env.banner().textContent.includes('驗證成功'), 'sticky success must not survive a Chinese Cloudflare page');
+  console.log('PASS leftover-success-overridden-by-chinese-challenge');
+}
+
+{
+  const env = runInit({
+    title: '正在进行安全验证',
+    bodyText: '请验证您是真人',
+    fetchImpl: async () => {
+      throw new Error('must not fetch');
+    },
+  });
+  let innerTextReads = 0;
+  Object.defineProperty(env.document.body, 'innerText', {
+    get() {
+      innerTextReads += 1;
+      return '请验证您是真人';
+    },
+  });
+  assert(env.window.__poe2pcPageLooksChallenged() === true, 'Chinese page must look challenged');
+  assert(innerTextReads === 0, 'pageLooksChallenged must not read innerText (forces layout; hangs the UI thread)');
+  console.log('PASS no-innerText-layout-force');
 }
 
 console.log('PASS v318 verify success banner');
