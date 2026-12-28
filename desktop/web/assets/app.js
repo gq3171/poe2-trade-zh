@@ -64,7 +64,7 @@
     settingsOpen: false,
     arbWatchMinutes: 10,
     reqSeq: 0,
-    appVersion: '3.1.15',
+    appVersion: '3.1.16',
     fbVerdict: '',
     fbActualPrice: '',
     fbSaving: false,
@@ -1775,7 +1775,14 @@
 
   // Host hooks exposed to Go WebView2 Eval()
   window.__poe2DesktopSwitchToAppraisal = () => switchToAppraisalFromHost();
-  window.__poe2DesktopLoadItem = (text) => loadItemText(text, true);
+  window.__poe2DesktopLoadItem = (text) => {
+    const mode = typeof window.__POE2_CURRENT_MODE__ === 'function' ? window.__POE2_CURRENT_MODE__() : 'price';
+    if (mode === 'bases' && typeof window.__POE2_BASES_LOAD_ITEM__ === 'function') {
+      window.__POE2_BASES_LOAD_ITEM__(text);
+      return;
+    }
+    loadItemText(text, true);
+  };
   window.__poe2DesktopShowWelcome = (msg) => {
     switchToAppraisalFromHost();
     const text = String(msg || '').trim();

@@ -1,0 +1,164 @@
+package bases
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+const quotesFileName = "base_quotes.json"
+
+type quoteDisk struct {
+	Version int     `json:"version"`
+	Quotes  []Quote `json:"quotes"`
+}
+
+// QuoteCache stores Trade2 base quotes in memory and optionally on disk.
+type QuoteCache struct {
+	dir string
+	mu  sync.Mutex
+	mem map[string]Quote
+	now func() time.Time
+}
+
+func newQuoteCache(dir string) *QuoteCache {
+	c := &QuoteCache{
+		dir: dir,
+		mem: map[string]Quote{},
+		now: time.Now,
+	}
+	c.load()
+	return c
+}
+
+func (c *QuoteCache) filePath() string {
+	if c == nil || c.dir == "" {
+		return ""
+	}
+	return filepath.Join(c.dir, quotesFileName)
+}
+
+func (c *QuoteCache) load() {
+	p := c.filePath()
+	if p == "" {
+		return
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return
+	}
+	var d quoteDisk
+	if json.Unmarshal(raw, &d) != nil {
+		return
+	}
+	now := c.now()
+	for _, q := range d.Quotes {
+		if q.Key == "" || q.SampleCount <= 0 {
+			continue
+		}
+		if !q.FetchedAt.IsZero() && now.Sub(q.FetchedAt) > CacheTTL*6 {
+			continue
+		}
+		c.mem[q.Key] = q
+	}
+}
+
+func (c *QuoteCache) persistLocked() {
+	p := c.filePath()
+	if p == "" {
+		return
+	}
+	_ = os.MkdirAll(c.dir, 0o755)
+	d := quoteDisk{Version: 1}
+	now := c.now()
+	for _, q := range c.mem {
+		if q.SampleCount <= 0 {
+			continue
+		}
+		if !q.FetchedAt.IsZero() && now.Sub(q.FetchedAt) > CacheTTL*6 {
+			continue
+		}
+		d.Quotes = append(d.Quotes, q)
+	}
+	b, err := json.MarshalIndent(d, "", "  ")
+	if err != nil {
+		return
+	}
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
+		return
+	}
+	_ = os.Rename(tmp, p)
+}
+
+func (c *QuoteCache) Get(league, baseEN string, ilvlMin int) (Quote, bool) {
+	return c.get(league, baseEN, ilvlMin, CacheTTL)
+}
+
+// GetAny returns a quote even if it is older than CacheTTL, for HTTP 429 fallback.
+func (c *QuoteCache) GetAny(league, baseEN string, ilvlMin int) (Quote, bool) {
+	return c.get(league, baseEN, ilvlMin, CacheTTL*6)
+}
+
+func (c *QuoteCache) get(league, baseEN string, ilvlMin int, ttl time.Duration) (Quote, bool) {
+	if c == nil {
+		return Quote{}, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	q, ok := c.mem[quoteKey(league, baseEN, ilvlMin)]
+	if !ok || q.SampleCount <= 0 {
+		return Quote{}, false
+	}
+	if ttl > 0 && !q.FetchedAt.IsZero() && c.now().Sub(q.FetchedAt) > ttl {
+		return Quote{}, false
+	}
+	return q, true
+}
+
+func (c *QuoteCache) Put(q Quote) {
+	if c == nil || q.SampleCount <= 0 || strings.TrimSpace(q.BaseEN) == "" {
+		return
+	}
+	if q.Key == "" {
+		q.Key = quoteKey(q.League, q.BaseEN, q.IlvlMin)
+	}
+	if q.FetchedAt.IsZero() {
+		q.FetchedAt = c.now()
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.mem[q.Key] = q
+	c.persistLocked()
+}
+
+func (c *QuoteCache) FreshForLeague(league string) []Quote {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.now()
+	league = strings.ToLower(strings.TrimSpace(league))
+	var out []Quote
+	for _, q := range c.mem {
+		if q.SampleCount <= 0 || q.Median <= 0 {
+			continue
+		}
+		if league != "" && strings.ToLower(q.League) != league {
+			continue
+		}
+		if now.Sub(q.FetchedAt) > CacheTTL {
+			continue
+		}
+		out = append(out, q)
+	}
+	return out
+}
+
+func (c *QuoteCache) Count(league string) int {
+	return len(c.FreshForLeague(league))
+}

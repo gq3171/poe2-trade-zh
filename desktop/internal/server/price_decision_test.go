@@ -90,6 +90,7 @@ func TestPriceCheckJSShowsOneDecision(t *testing.T) {
 		"autoRelaxNonCore",
 		"requestPriceDecision",
 		"triggerAIEvaluate({ auto: true })",
+		"__POE2_BASES_LOAD_ITEM__",
 	} {
 		if !strings.Contains(src, need) {
 			t.Errorf("app.js missing %q", need)
@@ -101,8 +102,8 @@ func TestPriceCheckJSShowsOneDecision(t *testing.T) {
 	if strings.Contains(src, "查價完成後可點 ") && strings.Contains(src, "AI Agent 自主查價") {
 		t.Error("welcome must not require clicking the AI button to get a decision")
 	}
-	if version.AppVersion != "3.1.15" {
-		t.Fatalf("AppVersion = %q, want 3.1.15", version.AppVersion)
+	if version.AppVersion != "3.1.16" {
+		t.Fatalf("AppVersion = %q, want 3.1.16", version.AppVersion)
 	}
 	for _, bad := range []string{"藏身处战神", "藏身處戰神", "Hideout Warrior"} {
 		if strings.Contains(src, bad) {

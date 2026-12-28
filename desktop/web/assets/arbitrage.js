@@ -8,7 +8,7 @@
   const ARB_UI_POLL_MS = 60 * 1000;
 
   const arbState = {
-    mode: 'price', // 'price' | 'arbitrage'
+    mode: 'price', // 'price' | 'arbitrage' | 'bases'
     subtab: 'routes', // 'routes' | 'calc' | 'radar' | 'ledger' | 'runs'
     loading: false,
     error: null,
@@ -157,14 +157,18 @@
   }
 
   function switchMode(mode) {
-    arbState.mode = mode === 'arbitrage' ? 'arbitrage' : 'price';
+    if (mode !== 'arbitrage' && mode !== 'bases') mode = 'price';
+    arbState.mode = mode;
     const priceBody = document.getElementById('main-body');
     const arbBody = document.getElementById('arbitrage-body');
+    const basesBody = document.getElementById('bases-body');
     const tabPrice = document.getElementById('mode-tab-price');
     const tabArb = document.getElementById('mode-tab-arbitrage');
+    const tabBases = document.getElementById('mode-tab-bases');
 
     if (priceBody) priceBody.style.display = arbState.mode === 'price' ? '' : 'none';
     if (arbBody) arbBody.style.display = arbState.mode === 'arbitrage' ? '' : 'none';
+    if (basesBody) basesBody.style.display = arbState.mode === 'bases' ? '' : 'none';
     if (tabPrice) {
       tabPrice.classList.toggle('active', arbState.mode === 'price');
       tabPrice.setAttribute('aria-selected', String(arbState.mode === 'price'));
@@ -173,11 +177,14 @@
       tabArb.classList.toggle('active', arbState.mode === 'arbitrage');
       tabArb.setAttribute('aria-selected', String(arbState.mode === 'arbitrage'));
     }
+    if (tabBases) {
+      tabBases.classList.toggle('active', arbState.mode === 'bases');
+      tabBases.setAttribute('aria-selected', String(arbState.mode === 'bases'));
+    }
 
-    if (arbState.mode === 'price' && arbState.kline) {
+    if (arbState.mode !== 'arbitrage' && arbState.kline) {
       arbState.kline.open = false;
       activeKlineChart = null;
-      const arbBody = document.getElementById('arbitrage-body');
       if (arbBody) arbBody.replaceChildren();
     }
 
@@ -193,6 +200,9 @@
         loadRuns();
       }
       ensureAutoRefresh();
+    }
+    if (arbState.mode === 'bases' && typeof window.__POE2_RENDER_BASES__ === 'function') {
+      window.__POE2_RENDER_BASES__();
     }
   }
 
@@ -1879,6 +1889,7 @@
   function initArbitrageUI() {
     const tabPrice = document.getElementById('mode-tab-price');
     const tabArb = document.getElementById('mode-tab-arbitrage');
+    const tabBases = document.getElementById('mode-tab-bases');
     tabPrice?.addEventListener('click', (e) => {
       e.stopPropagation();
       switchMode('price');
@@ -1887,12 +1898,17 @@
       e.stopPropagation();
       switchMode('arbitrage');
     });
+    tabBases?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      switchMode('bases');
+    });
     window.addEventListener('poe2:switch-mode', (e) => {
       if (e && e.detail && e.detail.mode) {
         switchMode(e.detail.mode);
       }
     });
     window.__POE2_SWITCH_MODE__ = switchMode;
+    window.__POE2_CURRENT_MODE__ = function () { return arbState.mode; };
     window.__POE2_OPEN_KLINE__ = openKline;
     window.__POE2_ARB_SUBTAB__ = (tab) => {
       arbState.subtab = tab;

@@ -14,6 +14,7 @@ import (
 
 	"poe2-price-checker/internal/ai"
 	"poe2-price-checker/internal/arbitrage"
+	"poe2-price-checker/internal/bases"
 	"poe2-price-checker/internal/config"
 	"poe2-price-checker/internal/experience"
 	"poe2-price-checker/internal/meta"
@@ -33,6 +34,7 @@ type Server struct {
 	Arbitrage       *arbitrage.Service
 	ArbitrageLedger *arbitrage.LedgerStore
 	ArbitrageRuns   *arbitrage.RunStore
+	Bases           *bases.Service
 	ln              net.Listener
 	srv             *http.Server
 	addr            string
@@ -80,6 +82,7 @@ func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
 		Arbitrage:       arbitrage.NewService(),
 		ArbitrageLedger: arbitrage.NewLedgerStore(config.Dir()),
 		ArbitrageRuns:   arbitrage.NewRunStore(config.Dir()),
+		Bases:           bases.NewService(config.Dir()),
 		ln:              ln,
 		addr:            ln.Addr().String(),
 	}
@@ -107,6 +110,8 @@ func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
 	mux.HandleFunc("/api/arbitrage/radar/explain", s.handleArbitrageRadarExplain)
 	mux.HandleFunc("/api/arbitrage/ledger", s.handleArbitrageLedger)
 	mux.HandleFunc("/api/arbitrage/runs", s.handleArbitrageRuns)
+	mux.HandleFunc("/api/bases/radar", s.handleBasesRadar)
+	mux.HandleFunc("/api/bases/decide", s.handleBasesDecide)
 	mux.HandleFunc("/api/trade2/", s.handleTradeProxy)
 	mux.Handle("/", noStoreStatic(http.FileServer(http.FS(web.Assets()))))
 
