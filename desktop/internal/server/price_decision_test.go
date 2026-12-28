@@ -101,8 +101,8 @@ func TestPriceCheckJSShowsOneDecision(t *testing.T) {
 	if strings.Contains(src, "查價完成後可點 ") && strings.Contains(src, "AI Agent 自主查價") {
 		t.Error("welcome must not require clicking the AI button to get a decision")
 	}
-	if version.AppVersion != "3.1.17" {
-		t.Fatalf("AppVersion = %q, want 3.1.17", version.AppVersion)
+	if version.AppVersion != "3.1.18" {
+		t.Fatalf("AppVersion = %q, want 3.1.18", version.AppVersion)
 	}
 	for _, bad := range []string{"藏身处战神", "藏身處戰神", "Hideout Warrior"} {
 		if strings.Contains(src, bad) {

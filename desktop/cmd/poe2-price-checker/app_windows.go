@@ -1865,7 +1865,14 @@ func overlayWndProc(hwnd uintptr, uMsg uint32, wParam, lParam uintptr) uintptr {
 	return r
 }
 
-func verifyWndProc(hwnd uintptr, uMsg uint32, wParam, lParam uintptr) uintptr {
+func verifyWndProc(hwnd uintptr, uMsg uint32, wParam, lParam uintptr) (ret uintptr) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			debugLog("verifyWndProc panic uMsg=%#x: %v", uMsg, rec)
+			r, _, _ := procDefWindowProcW.Call(hwnd, uintptr(uMsg), wParam, lParam)
+			ret = r
+		}
+	}()
 	a := globalApp
 	if a == nil {
 		r, _, _ := procDefWindowProcW.Call(hwnd, uintptr(uMsg), wParam, lParam)

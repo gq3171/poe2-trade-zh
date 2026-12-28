@@ -78,8 +78,6 @@ var (
 	procUpdateWindow                  = modUser32.NewProc("UpdateWindow")
 	procDrawTextW                     = modUser32.NewProc("DrawTextW")
 	procFillRect                      = modUser32.NewProc("FillRect")
-	procSetBkMode                     = modUser32.NewProc("SetBkMode")
-	procSetTextColor                  = modUser32.NewProc("SetTextColor")
 
 	procGetModuleHandleW           = modKernel32.NewProc("GetModuleHandleW")
 	procGetCurrentThreadId         = modKernel32.NewProc("GetCurrentThreadId")
@@ -104,6 +102,11 @@ var (
 	procCreateSolidBrush = modGdi32.NewProc("CreateSolidBrush")
 	procCreateFontW      = modGdi32.NewProc("CreateFontW")
 	procSelectObject     = modGdi32.NewProc("SelectObject")
+	// SetBkMode / SetTextColor live in gdi32.dll. Binding them to user32.dll
+	// panics inside LazyProc.Find from verifyWndProc WM_PAINT and kills the
+	// -H=windowsgui process (v3.1.17: openVerifyWindow → WM_PAINT first → exit).
+	procSetBkMode    = modGdi32.NewProc("SetBkMode")
+	procSetTextColor = modGdi32.NewProc("SetTextColor")
 
 	procDwmSetWindowAttribute = modDwmapi.NewProc("DwmSetWindowAttribute")
 )
