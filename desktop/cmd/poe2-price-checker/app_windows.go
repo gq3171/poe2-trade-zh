@@ -8,10 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
-	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -229,6 +229,11 @@ func runDesktopApp() {
 		showInfoBox("流亡估價師 - 啟動失敗", err.Error())
 		return
 	}
+
+	// Re-attach the built-in verify WebView2 (same %LOCALAPPDATA%\PoE2PriceChecker\WebView2Data
+	// profile) without showing the window. Otherwise this process has no fetch bridge until
+	// the user opens 驗證, and every Trade2 call falls through to via=direct (Cloudflare 403).
+	app.restoreVerifySession()
 
 	app.addTrayIcon()
 	app.updateTrayTip()
@@ -730,6 +735,43 @@ const verifyBridgeInitScript = `
     }
   };
 
+  window.__poe2pcProbe = async function() {
+    try {
+      const html = String(document.title || '') + ' ' + String((document.body && (document.body.innerText || document.body.textContent)) || '').slice(0, 2500);
+      if (/just a moment|attention required|cf-browser-verification|checking your browser/i.test(html)) {
+        window.chrome.webview.postMessage(JSON.stringify({
+          type: 'sessionProbe',
+          ok: false,
+          challenged: true,
+          status: 403,
+        }));
+        return;
+      }
+      const resp = await fetch('https://www.pathofexile.com/api/trade2/data/leagues', {
+        method: 'GET',
+        credentials: 'include',
+        headers: {
+          'Accept': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+      });
+      const text = await resp.text();
+      const challenged = resp.status === 403 || resp.status === 503 || /just a moment|attention required|cf-browser-verification|cloudflare/i.test(text);
+      window.chrome.webview.postMessage(JSON.stringify({
+        type: 'sessionProbe',
+        ok: resp.ok && !challenged,
+        challenged: challenged,
+        status: resp.status,
+      }));
+    } catch (e) {
+      window.chrome.webview.postMessage(JSON.stringify({
+        type: 'sessionProbe',
+        ok: false,
+        err: String(e && e.message || e),
+      }));
+    }
+  };
+
   function injectBanner() {
     if (!location.hostname.includes('pathofexile.com')) return;
     if (document.getElementById('poe2pc-verify-banner')) return;
@@ -747,8 +789,32 @@ const verifyBridgeInitScript = `
 })();
 `
 
+func (a *desktopApp) restoreVerifySession() {
+	debugLog("restoreVerifySession begin dataPath=%s", a.dataPath)
+	if !a.ensureVerifyWebView() {
+		debugLog("restoreVerifySession aborted: verify WebView2 unavailable")
+		return
+	}
+	if a.verifyHwnd != 0 {
+		procShowWindow.Call(a.verifyHwnd, swHide)
+	}
+	if a.verifyWV != nil {
+		_ = a.verifyWV.Hide()
+	}
+	debugLog("restoreVerifySession host ready (hidden); waiting for navigation/probe")
+}
+
 func (a *desktopApp) openVerifyWindow() {
 	debugLog("openVerifyWindow begin verifyHwnd=%#x verifyWV=%v", a.verifyHwnd, a.verifyWV != nil)
+	if !a.ensureVerifyWebView() {
+		return
+	}
+	a.presentVerifyWindow()
+	a.notifyVerifyResult(true, "")
+	debugLog("openVerifyWindow done")
+}
+
+func (a *desktopApp) ensureVerifyWebView() bool {
 	if a.verifyHwnd == 0 {
 		className := utf16Ptr("PoE2PriceCheckerVerifyClass")
 		hCursor, _, _ := procLoadCursorW.Call(0, 32512)
@@ -763,28 +829,26 @@ func (a *desktopApp) openVerifyWindow() {
 		}
 		procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
 
-		cx, cy := centerWindowCoords(verifyWidth, verifyHeight)
-		// WS_VISIBLE so the window is on screen before WebView2 is embedded.
-		// WS_EX_TOPMOST so it cannot open behind the always-on-top overlay.
+		// WS_VISIBLE is required for WebView2 Embed(); place the host off-screen
+		// so restoring a saved session does not flash the verify window at startup.
+		offX, offY := int32(-32000), int32(-32000)
 		hwnd, _, err := procCreateWindowExW.Call(
 			wsExTopmost,
 			uintptr(unsafe.Pointer(className)),
 			uintptr(unsafe.Pointer(utf16Ptr("驗證／登入 PoE2 國際服市集（完成後關閉即可）"))),
 			wsOverlappedWindow|wsClipChildren|wsVisible,
-			uintptr(cx), uintptr(cy),
+			uintptr(offX), uintptr(offY),
 			verifyWidth, verifyHeight,
 			0, 0, a.hInst, 0,
 		)
 		if hwnd == 0 {
 			debugLog("CreateWindowExW verify failed: %v", err)
 			a.notifyVerifyResult(false, "無法建立驗證視窗")
-			return
+			return false
 		}
 		a.verifyHwnd = hwnd
-		debugLog("verify hwnd created %#x at %d,%d", hwnd, cx, cy)
+		debugLog("verify hwnd created %#x off-screen", hwnd)
 	}
-
-	a.presentVerifyWindow()
 
 	if a.verifyWV == nil {
 		wv := edge.NewChromium()
@@ -792,41 +856,41 @@ func (a *desktopApp) openVerifyWindow() {
 		wv.MessageCallback = a.handleVerifyMessage
 		wv.NavigationCompletedCallback = func(_ *edge.ICoreWebView2, _ *edge.ICoreWebView2NavigationCompletedEventArgs) {
 			debugLog("verify navigation completed")
+			// Register the fetch bridge so Trade2 calls use this profile instead of
+			// via=direct. Do NOT tell the overlay the session is verified yet: a
+			// Cloudflare interstitial also fires NavigationCompleted (see 10:29:36).
 			a.activateVerifyBridge()
+			a.probeVerifySession()
 		}
 		debugLog("embedding verify WebView2 dataPath=%s", a.dataPath)
 		if !wv.Embed(a.verifyHwnd) {
 			debugLog("verify WebView2 Embed failed")
 			a.notifyVerifyResult(false, "驗證視窗的 WebView2 初始化失敗，詳見 debug.log")
 			showInfoBox("流亡估價師", "無法初始化驗證視窗的 WebView2。\n請確認已安裝 Microsoft Edge WebView2 Runtime。\n日誌：%LOCALAPPDATA%\\PoE2PriceChecker\\debug.log")
-			return
+			return false
 		}
 		wv.Init(verifyBridgeInitScript)
 		wv.Resize()
 		wv.Navigate("https://www.pathofexile.com/trade2/search/poe2")
 		a.verifyWV = wv
 		debugLog("verify WebView2 embedded and navigated")
-	} else {
-		_ = a.verifyWV.Show()
-		a.verifyWV.Resize()
 	}
-
-	a.presentVerifyWindow()
-	a.notifyVerifyResult(true, "")
-	debugLog("openVerifyWindow done")
+	return true
 }
 
 func (a *desktopApp) presentVerifyWindow() {
 	if a.verifyHwnd == 0 {
 		return
 	}
+	cx, cy := centerWindowCoords(verifyWidth, verifyHeight)
 	procShowWindow.Call(a.verifyHwnd, swRestore)
 	procShowWindow.Call(a.verifyHwnd, swShow)
 	procSetWindowPos.Call(
 		a.verifyHwnd,
 		hwndTopmost,
-		0, 0, 0, 0,
-		swpNoMove|swpNoSize|swpShowWind,
+		uintptr(cx), uintptr(cy),
+		verifyWidth, verifyHeight,
+		swpShowWind,
 	)
 	procBringWindowToTop.Call(a.verifyHwnd)
 	procSetForegroundWindow.Call(a.verifyHwnd)
@@ -834,6 +898,19 @@ func (a *desktopApp) presentVerifyWindow() {
 		_ = a.verifyWV.Show()
 		a.verifyWV.Resize()
 	}
+}
+
+func (a *desktopApp) probeVerifySession() {
+	if a.verifyWV == nil {
+		return
+	}
+	a.dispatch(func() {
+		if a.verifyWV == nil {
+			return
+		}
+		debugLog("verify session probe start")
+		a.verifyWV.Eval("window.__poe2pcProbe && window.__poe2pcProbe();")
+	})
 }
 
 func (a *desktopApp) notifyVerifyResult(ok bool, msg string) {
@@ -845,13 +922,27 @@ func (a *desktopApp) notifyVerifyResult(ok bool, msg string) {
 }
 
 func (a *desktopApp) activateVerifyBridge() {
+	if a.verifyWV == nil {
+		return
+	}
 	if !a.verifyReady {
 		a.verifyReady = true
 		a.client.SetBridgeWithHeaders(a.executeViaVerifyWebViewWithHeaders)
+		debugLog("verify fetch bridge registered (session not proven yet)")
 	}
-	if a.overlayWV != nil {
+}
+
+func (a *desktopApp) applySessionProbe(ok bool, challenged bool, status int, errMsg string) {
+	a.client.MarkSessionOK(ok)
+	debugLog("verify session probe ok=%v challenged=%v status=%d err=%s sessionOK=%v", ok, challenged, status, errMsg, a.client.SessionOK())
+	if a.overlayWV == nil {
+		return
+	}
+	if ok {
 		a.overlayWV.Eval("window.__poe2DesktopVerifyReady && window.__poe2DesktopVerifyReady(true);")
+		return
 	}
+	a.overlayWV.Eval("window.__poe2DesktopVerifyReady && window.__poe2DesktopVerifyReady(false);")
 }
 
 func (a *desktopApp) handleVerifyMessage(raw string) {
@@ -865,8 +956,14 @@ func (a *desktopApp) handleVerifyMessage(raw string) {
 		RetryAfter     string `json:"retryAfter"`
 		RateLimit      string `json:"rateLimit"`
 		RateLimitState string `json:"rateLimitState"`
+		OK             bool   `json:"ok"`
+		Challenged     bool   `json:"challenged"`
 	}
 	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		return
+	}
+	if payload.Type == "sessionProbe" {
+		a.applySessionProbe(payload.OK, payload.Challenged, payload.Status, payload.Err)
 		return
 	}
 	if payload.Type != "fetchResult" || payload.ID == "" {
@@ -1140,6 +1237,7 @@ func verifyWndProc(hwnd uintptr, uMsg uint32, wParam, lParam uintptr) uintptr {
 		procShowWindow.Call(hwnd, swHide)
 		if a.verifyWV != nil {
 			a.activateVerifyBridge()
+			a.probeVerifySession()
 		}
 		return 0
 	}

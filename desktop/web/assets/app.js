@@ -60,7 +60,7 @@
     aiError: null,
     settingsOpen: false,
     reqSeq: 0,
-    appVersion: '3.1.6',
+    appVersion: '3.1.7',
     fbVerdict: '',
     fbActualPrice: '',
     fbSaving: false,
@@ -147,12 +147,12 @@
   }
 
   function updateVerifyButtonVisibility() {
-    // Hide the header/in-page verify CTAs only when the built-in verify window
-    // is already connected (footer: 「驗證已連線」) and this check is not blocked
-    // by Cloudflare. A linked extension must not hide these controls: v3.1.5 kept
-    // them visible so a challenged extension can still open the verify window.
-    const verifyConnected = !!(state.verifyReady || state.mode === 'webview');
-    const hide = verifyConnected && !state.cloudflareRequired;
+    // Hide header/in-page verify CTAs only when the saved WebView2 session is
+    // actually usable (probe or a real Trade2 call succeeded) and this check is
+    // not blocked by Cloudflare. mode==='webview' only means the fetch bridge
+    // exists — a Cloudflare interstitial also completes navigation (v3.1.6 10:29).
+    // A linked extension must not hide these controls by itself (v3.1.5).
+    const hide = !!state.verifyReady && !state.cloudflareRequired;
     document.querySelectorAll('#btn-verify, .verify-action').forEach((el) => {
       el.style.display = hide ? 'none' : '';
     });
@@ -179,7 +179,7 @@
     if (modeEl) {
       if (extConnected) {
         modeEl.textContent = 'v' + state.appVersion + ' · 擴充連動';
-      } else if (state.verifyReady || state.mode === 'webview') {
+      } else if (state.verifyReady) {
         modeEl.textContent = 'v' + state.appVersion + ' · 驗證已連線';
       } else {
         modeEl.textContent = 'v' + state.appVersion;
@@ -295,6 +295,28 @@
     } catch (_) { /* ignore */ }
   }
 
+  async function loadLeagues() {
+    try {
+      const resp = await fetch('/api/trade2/data/leagues', { cache: 'no-store' });
+      const data = await resp.json().catch(() => null);
+      if (resp.status === 403 && data && data.cloudflareRequired) {
+        state.cloudflareRequired = true;
+        updateStatusDot();
+        if (state.item) render();
+        return;
+      }
+      if (!resp.ok || !data) return;
+      const ids = (data.result || []).filter((l) => l.realm === 'poe2').map((l) => l.id);
+      if (ids.length) {
+        state.leagues = ids;
+        if (!ids.includes(state.league)) {
+          state.league = ids.find((id) => id === P.DEFAULT_LEAGUE) || ids[0];
+        }
+        if (state.item) render();
+      }
+    } catch (_) { /* ignore */ }
+  }
+
   async function refreshStatusAndLeagues() {
     try {
       const st = await fetch('/api/status', { cache: 'no-store' }).then((r) => r.json());
@@ -309,21 +331,7 @@
         updateStatusDot();
       }
     } catch (_) { /* ignore */ }
-
-    try {
-      const resp = await fetch('/api/trade2/data/leagues', { cache: 'no-store' });
-      if (resp.ok) {
-        const data = await resp.json();
-        const ids = (data.result || []).filter((l) => l.realm === 'poe2').map((l) => l.id);
-        if (ids.length) {
-          state.leagues = ids;
-          if (!ids.includes(state.league)) {
-            state.league = ids.find((id) => id === P.DEFAULT_LEAGUE) || ids[0];
-          }
-          if (state.item) render();
-        }
-      }
-    } catch (_) { /* ignore */ }
+    await loadLeagues();
   }
 
   function applyToleranceToMods(tol) {
@@ -1531,7 +1539,10 @@
       state.mode = state.extensionConnected ? 'extension' : 'webview';
     }
     updateStatusDot();
-    if (ok && state.item) doSearch();
+    if (ok) {
+      loadLeagues();
+      if (state.item) doSearch();
+    }
   };
   window.__poe2DesktopVerifyReady = (ok) => {
     window.__poe2DesktopVerifyResult(ok);

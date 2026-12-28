@@ -18,11 +18,11 @@ import (
 )
 
 const (
-	defaultUserAgent    = "ExileAppraiser/3.1.6 (+https://github.com/gq3171/poe2-trade-zh)"
-	maxBodyBytes        = 16 * 1024 * 1024
-	maxKlineCacheSize   = 64
-	max429RetryAfter    = 5 * time.Second
-	default429Backoff   = 1500 * time.Millisecond
+	defaultUserAgent  = "ExileAppraiser/3.1.7 (+https://github.com/gq3171/poe2-trade-zh)"
+	maxBodyBytes      = 16 * 1024 * 1024
+	maxKlineCacheSize = 64
+	max429RetryAfter  = 5 * time.Second
+	default429Backoff = 1500 * time.Millisecond
 )
 
 type httpStatusError struct {

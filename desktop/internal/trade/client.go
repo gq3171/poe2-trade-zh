@@ -19,12 +19,12 @@ import (
 )
 
 const (
-	DefaultBaseURL        = "https://www.pathofexile.com"
-	DefaultUserAgent      = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 PoE2PriceChecker/1.0"
-	DefaultFgSpacing      = 1200 * time.Millisecond
-	DefaultBgSpacing      = 3500 * time.Millisecond
-	DefaultFgYieldWindow  = 30 * time.Second
-	DefaultMaxRetryAfter  = 6 * time.Second
+	DefaultBaseURL       = "https://www.pathofexile.com"
+	DefaultUserAgent     = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 PoE2PriceChecker/1.0"
+	DefaultFgSpacing     = 1200 * time.Millisecond
+	DefaultBgSpacing     = 3500 * time.Millisecond
+	DefaultFgYieldWindow = 30 * time.Second
+	DefaultMaxRetryAfter = 6 * time.Second
 )
 
 // ErrBackgroundYielded is returned when a background Trade2 scan yields to foreground activity.
@@ -87,6 +87,7 @@ type Client struct {
 	extConnected     func() bool
 	bridge           BridgeFunc
 	bridgeHdr        BridgeWithHeadersFunc
+	sessionOK        bool
 	blockedUntil     time.Time
 	lastForegroundAt time.Time
 	foregroundActive atomic.Int32
@@ -161,6 +162,9 @@ func (c *Client) SetBridge(fn BridgeFunc) {
 	defer c.mu.Unlock()
 	c.bridge = fn
 	c.bridgeHdr = nil
+	if fn == nil {
+		c.sessionOK = false
+	}
 }
 
 // SetBridgeWithHeaders attaches a WebView2 bridge that forwards rate-limit headers.
@@ -170,6 +174,7 @@ func (c *Client) SetBridgeWithHeaders(fn BridgeWithHeadersFunc) {
 	c.bridgeHdr = fn
 	if fn == nil {
 		c.bridge = nil
+		c.sessionOK = false
 		return
 	}
 	c.bridge = func(ctx context.Context, method, pathWithQuery string, body []byte) (int, string, []byte, error) {
@@ -194,11 +199,32 @@ func (c *Client) SetExtensionBridgeWithHeaders(fn BridgeWithHeadersFunc, connect
 	}
 }
 
-// HasBridge reports whether a verified WebView2 bridge is currently active.
+// HasBridge reports whether a WebView2 fetch bridge is currently registered.
+// This is true as soon as the built-in verify WebView2 can execute fetch(); it
+// does not mean Cloudflare clearance is valid. See SessionOK.
 func (c *Client) HasBridge() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.bridge != nil
+}
+
+// MarkSessionOK records whether the built-in WebView2 profile recently completed
+// a non-challenge Trade2 call. Opening the verify window or finishing a
+// NavigationCompleted callback is not enough: a Cloudflare interstitial also
+// completes navigation and still returns HTTP 403 for /api/trade2/*.
+func (c *Client) MarkSessionOK(ok bool) {
+	c.mu.Lock()
+	c.sessionOK = ok
+	c.mu.Unlock()
+}
+
+// SessionOK reports that the WebView2 bridge is registered and the saved
+// cf_clearance / POESESSID profile is actually usable (last webview/probe
+// response was not a Cloudflare challenge).
+func (c *Client) SessionOK() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.bridge != nil && c.sessionOK
 }
 
 // LastVia returns the transport channel used by the most recent request.
@@ -412,7 +438,9 @@ func (c *Client) doOnce(ctx context.Context, method, pathWithQuery string, body 
 				hdr = http.Header{}
 			}
 			retryWait := c.updateRateLimit(status, hdr, respBody)
-			return c.normalizeResponse(status, ct, respBody, hdr.Get("cf-mitigated")), retryWait, nil
+			resp := c.normalizeResponse(status, ct, respBody, hdr.Get("cf-mitigated"))
+			c.MarkSessionOK(resp != nil && !resp.CloudflareRequired)
+			return resp, retryWait, nil
 		}
 	}
 
