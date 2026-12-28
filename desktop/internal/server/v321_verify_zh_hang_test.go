@@ -43,6 +43,23 @@ func TestV321ChineseChallengeNotSuccess(t *testing.T) {
 			t.Errorf("PAGE_CHALLENGE_RE must not match bare %q (false positive on normal trade pages)", broad)
 		}
 	}
+	if strings.Contains(pageRe, "cdn-cgi/challenge") && !strings.Contains(pageRe, "challenge-platform/h/") {
+		t.Error("PAGE_CHALLENGE_RE must not match every /cdn-cgi/challenge-platform URL (jsd/main.js is not a challenge)")
+	}
+	cfSel := extractConstAssign(script, "const CF_SEL")
+	if cfSel == "" {
+		t.Fatal("missing CF_SEL")
+	}
+	for _, broad := range []string{`iframe[src*="cdn-cgi"]`, `script[src*="cdn-cgi"]`} {
+		if strings.Contains(cfSel, broad) {
+			t.Errorf("CF_SEL %q matches ordinary Cloudflare scripts (email-decode, rum, jsd/main.js)", broad)
+		}
+	}
+	for _, need := range []string{`iframe[src*="challenge-platform/h/"]`, `iframe[src*="orchestrate/chl_page"]`, `script[src*="challenge-platform/h/"]`, `script[src*="orchestrate/chl_page"]`} {
+		if !strings.Contains(cfSel, need) {
+			t.Errorf("CF_SEL missing challenge-only selector %q", need)
+		}
+	}
 
 	looks := extractJSFunc(script, "function pageLooksChallenged()")
 	if looks == "" {
@@ -247,6 +264,10 @@ func TestV321ChineseChallengeBannerLogic(t *testing.T) {
 		"PASS cdn-cgi-challenge-platform-iframe",
 		"PASS cf-chl-opt-marker",
 		"PASS please-wait-on-normal-page-not-challenge",
+		"PASS cdn-cgi-email-decode-not-challenge",
+		"PASS cdn-cgi-rum-not-challenge",
+		"PASS cdn-cgi-jsd-main-not-challenge",
+		"PASS cdn-cgi-challenge-platform-chl-page-still-challenge",
 	} {
 		if !strings.Contains(string(out), name) {
 			t.Errorf("missing %s", name)
@@ -304,8 +325,11 @@ func TestV322PostOpenHangGuards(t *testing.T) {
 	if fetch == "" {
 		t.Fatal("missing executeViaVerifyWebViewWithHeaders")
 	}
-	if !strings.Contains(fetch, "uiPumping") {
-		t.Error("verifyFetch must refuse to wait on the UI thread (drainDispatch deadlock ≈ 26s hang)")
+	if strings.Contains(src, "uiPumping") {
+		t.Error("uiPumping is a global drainDispatch flag and refuses HTTP/learn fetches that are not on the UI thread")
+	}
+	if !strings.Contains(fetch, "callingOnUIThread") || !strings.Contains(src, "uiThreadID") || !strings.Contains(src, "procGetCurrentThreadId") {
+		t.Error("verifyFetch must refuse re-entry only when GetCurrentThreadId matches the saved UI thread ID")
 	}
 	if !strings.Contains(fetch, "verifyFetch") {
 		t.Error("verifyFetch must debugLog begin/timeout so a later hang is attributable")

@@ -430,4 +430,63 @@ function cfHTML() {
   console.log('PASS please-wait-on-normal-page-not-challenge');
 }
 
+function pageWithSrc(tag, src) {
+  const el = new El(tag);
+  el.setAttribute('src', src);
+  return el;
+}
+
+{
+  const env = runInit({
+    title: 'Path of Exile Trade',
+    bodyText: 'Official Path of Exile Trade site',
+    extraNodes: [pageWithSrc('script', 'https://www.pathofexile.com/cdn-cgi/scripts/email-decode.min.js')],
+    fetchImpl: async () => leaguesOK(),
+  });
+  assert(env.window.__poe2pcPageLooksChallenged() === false, 'email-decode.min.js must not look challenged');
+  await env.window.__poe2pcProbe();
+  assert(env.banner().getAttribute('data-state') === 'success', 'verified page with email-decode script must still succeed');
+  console.log('PASS cdn-cgi-email-decode-not-challenge');
+}
+
+{
+  const env = runInit({
+    title: 'Path of Exile Trade',
+    bodyText: 'Official Path of Exile Trade site',
+    extraNodes: [pageWithSrc('script', 'https://www.pathofexile.com/cdn-cgi/rum?d=www.pathofexile.com')],
+    fetchImpl: async () => leaguesOK(),
+  });
+  assert(env.window.__poe2pcPageLooksChallenged() === false, '/cdn-cgi/rum must not look challenged');
+  await env.window.__poe2pcProbe();
+  assert(env.banner().getAttribute('data-state') === 'success', 'verified page with rum script must still succeed');
+  console.log('PASS cdn-cgi-rum-not-challenge');
+}
+
+{
+  const env = runInit({
+    title: 'Path of Exile Trade',
+    bodyText: 'Official Path of Exile Trade site',
+    extraNodes: [pageWithSrc('script', 'https://www.pathofexile.com/cdn-cgi/challenge-platform/scripts/jsd/main.js')],
+    fetchImpl: async () => leaguesOK(),
+  });
+  assert(env.window.__poe2pcPageLooksChallenged() === false, 'challenge-platform/scripts/jsd/main.js is not a challenge interstitial');
+  await env.window.__poe2pcProbe();
+  assert(env.banner().getAttribute('data-state') === 'success', 'verified page with jsd/main.js must still succeed, got ' + env.banner().getAttribute('data-state'));
+  console.log('PASS cdn-cgi-jsd-main-not-challenge');
+}
+
+{
+  const env = runInit({
+    title: 'Path of Exile Trade',
+    bodyText: 'Loading',
+    extraNodes: [pageWithSrc('iframe', 'https://www.pathofexile.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=abc')],
+    fetchImpl: async () => {
+      throw new Error('leagues fetch must not run on orchestrate/chl_page');
+    },
+  });
+  assert(env.window.__poe2pcPageLooksChallenged() === true, 'orchestrate/chl_page iframe must still look challenged');
+  assert(env.banner().getAttribute('data-state') === 'challenged', 'chl_page iframe must be challenged');
+  console.log('PASS cdn-cgi-challenge-platform-chl-page-still-challenge');
+}
+
 console.log('PASS v318 verify success banner');

@@ -102,7 +102,10 @@ type desktopApp struct {
 	verifyLastHostW   int32
 	verifyLastHostH   int32
 	verifyPaintLogged bool
-	uiPumping         atomic.Bool
+	// uiThreadID is the Win32 thread that owns the message loop (saved after
+	// LockOSThread). Used to refuse verifyFetch waits on that thread only —
+	// not a global flag that trips HTTP/learn goroutines during drainDispatch.
+	uiThreadID uint32
 
 	hotkeyActive             bool
 	escHotkeyActive          bool
@@ -228,6 +231,9 @@ func runDesktopApp() {
 		bridgePending: make(map[string]chan bridgeResult),
 	}
 	globalApp = app
+	if tid, _, _ := procGetCurrentThreadId.Call(); tid != 0 {
+		app.uiThreadID = uint32(tid)
+	}
 	cfgLoaded := config.LoadConfig()
 	loaded := lookupHotkey(cfgLoaded.Hotkey)
 	app.opacity = cfgLoaded.Opacity
@@ -335,9 +341,15 @@ func (a *desktopApp) dispatch(fn func()) {
 	}
 }
 
+func (a *desktopApp) callingOnUIThread() bool {
+	if a == nil || a.uiThreadID == 0 {
+		return false
+	}
+	id, _, _ := procGetCurrentThreadId.Call()
+	return uint32(id) == a.uiThreadID
+}
+
 func (a *desktopApp) drainDispatch() {
-	a.uiPumping.Store(true)
-	defer a.uiPumping.Store(false)
 	for {
 		a.dispatchMu.Lock()
 		if len(a.dispatchQ) == 0 {
@@ -816,9 +828,9 @@ const verifyBridgeInitScript = `
   // Simplified/Traditional Chinese interstitial ("正在进行安全验证" /
   // "请验证您是真人") looking like a usable session.
   // Do not match bare 请稍候/請稍候 — that appears on ordinary trade UI.
-  const PAGE_CHALLENGE_RE = /just a moment|attention required|cf-browser-verification|checking your browser|verify you are human|cf-turnstile|challenges\.cloudflare|challenge-running|challenge-form|challenge-platform|cdn-cgi\/challenge|_cf_chl_opt|正在进行安全验证|正在進行安全驗證|请验证您是真人|請驗證您是真人|验证您不是自动程序|驗證您不是自動程式/i;
-  const RESPONSE_CHALLENGE_RE = /just a moment|attention required|cf-browser-verification|cloudflare|cf-turnstile|challenge-platform|_cf_chl_opt|正在进行安全验证|正在進行安全驗證|请验证您是真人|請驗證您是真人/i;
-  const CF_SEL = '.cf-turnstile, #challenge-running, #cf-please-wait, #challenge-form, #cf-challenge-running, iframe[src*="challenges.cloudflare"], iframe[src*="turnstile"], iframe[src*="challenge-platform"], script[src*="challenge-platform"], iframe[src*="cdn-cgi"], script[src*="cdn-cgi"]';
+  const PAGE_CHALLENGE_RE = /just a moment|attention required|cf-browser-verification|checking your browser|verify you are human|cf-turnstile|challenges\.cloudflare|challenge-running|challenge-form|challenge-platform\/h\/|orchestrate\/chl_page|_cf_chl_opt|正在进行安全验证|正在進行安全驗證|请验证您是真人|請驗證您是真人|验证您不是自动程序|驗證您不是自動程式/i;
+  const RESPONSE_CHALLENGE_RE = /just a moment|attention required|cf-browser-verification|cloudflare|cf-turnstile|challenge-platform\/h\/|orchestrate\/chl_page|_cf_chl_opt|正在进行安全验证|正在進行安全驗證|请验证您是真人|請驗證您是真人/i;
+  const CF_SEL = '.cf-turnstile, #challenge-running, #cf-please-wait, #challenge-form, #cf-challenge-running, iframe[src*="challenges.cloudflare"], iframe[src*="turnstile"], iframe[src*="challenge-platform/h/"], iframe[src*="orchestrate/chl_page"], script[src*="challenge-platform/h/"], script[src*="orchestrate/chl_page"]';
 
   function collectVisibleText(root, limit) {
     var out = '';
@@ -1575,10 +1587,13 @@ func (a *desktopApp) executeViaVerifyWebViewWithHeaders(ctx context.Context, met
 	if a.verifyWV == nil {
 		return 0, "", nil, nil, errors.New("verify webview unavailable")
 	}
-	// Never wait on the fetch channel from the UI thread. drainDispatch /
-	// verifyWndProc cannot run the queued Eval (or WebMessageReceived) while
-	// blocked here; two 14s timeouts ≈ Quinn's 26s Application Hang.
-	if a.uiPumping.Load() {
+	// Never wait on the fetch channel from the Win32 UI thread.
+	// drainDispatch / verifyWndProc cannot run the queued Eval (or
+	// WebMessageReceived) while blocked here. Do not use a global
+	// "dispatch is running" flag: HTTP and market-learn goroutines call
+	// this while drainDispatch happens to be pumping, and refusing them
+	// falls through to via=direct (Cloudflare 403).
+	if a.callingOnUIThread() {
 		debugLog("verifyFetch refused on UI thread %s %s", method, pathWithQuery)
 		return 0, "", nil, nil, errors.New("verify webview fetch refused on UI thread")
 	}

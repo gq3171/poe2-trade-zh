@@ -82,6 +82,7 @@ var (
 	procSetTextColor                  = modUser32.NewProc("SetTextColor")
 
 	procGetModuleHandleW           = modKernel32.NewProc("GetModuleHandleW")
+	procGetCurrentThreadId         = modKernel32.NewProc("GetCurrentThreadId")
 	procGlobalLock                 = modKernel32.NewProc("GlobalLock")
 	procGlobalUnlock               = modKernel32.NewProc("GlobalUnlock")
 	procGlobalSize                 = modKernel32.NewProc("GlobalSize")
