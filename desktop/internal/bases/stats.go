@@ -8,16 +8,19 @@ import (
 )
 
 type marketStats struct {
-	Count    int
-	Lowest   float64
-	P10      float64
-	P25      float64
-	Median   float64
-	P75      float64
-	Currency string
-	Fresh24h int
-	Stale7d  int
-	Liq      string
+	Count     int
+	Lowest    float64
+	P10       float64
+	P25       float64
+	Median    float64
+	P75       float64
+	HasMedian bool
+	Currency  string
+	Fresh24h  int
+	Stale7d   int
+	Liq       string
+	RangeLow  float64
+	RangeHigh float64
 }
 
 func comparableCraftingRarity(rarity string) bool {
@@ -59,6 +62,11 @@ func comparableBase(l Listing) bool {
 }
 
 func summarizeListings(listings []Listing) marketStats {
+	return summarizeListingsRates(listings, defaultRates())
+}
+
+func summarizeListingsRates(listings []Listing, rates CurrencyRates) marketStats {
+	rates = rates.withDefaults()
 	var comps []Listing
 	for _, l := range listings {
 		if comparableBase(l) {
@@ -69,28 +77,15 @@ func summarizeListings(listings []Listing) marketStats {
 		return marketStats{}
 	}
 
-	groups := map[string][]Listing{}
-	for _, l := range comps {
-		cur := strings.ToLower(strings.TrimSpace(l.Currency))
-		if cur == "" {
-			cur = "exalted"
-		}
-		groups[cur] = append(groups[cur], l)
-	}
-	best := ""
-	for cur, items := range groups {
-		if best == "" || len(items) > len(groups[best]) {
-			best = cur
-		}
-	}
-	chosen := groups[best]
-	sort.Slice(chosen, func(i, j int) bool { return chosen[i].Amount < chosen[j].Amount })
-
-	vals := make([]float64, len(chosen))
+	vals := make([]float64, 0, len(comps))
 	fresh, stale := 0, 0
 	now := time.Now()
-	for i, l := range chosen {
-		vals[i] = l.Amount
+	for _, l := range comps {
+		ex, ok := listingExalted(l, rates)
+		if !ok {
+			continue
+		}
+		vals = append(vals, ex)
 		if h, ok := listingAgeHours(l.Indexed, now); ok {
 			if h < 24 {
 				fresh++
@@ -100,17 +95,23 @@ func summarizeListings(listings []Listing) marketStats {
 			}
 		}
 	}
+	if len(vals) == 0 {
+		return marketStats{}
+	}
 	sort.Float64s(vals)
 	st := marketStats{
-		Count:    len(vals),
-		Lowest:   vals[0],
-		P10:      percentile(vals, 0.10),
-		P25:      percentile(vals, 0.25),
-		Median:   percentile(vals, 0.50),
-		P75:      percentile(vals, 0.75),
-		Currency: currencyTW(best),
-		Fresh24h: fresh,
-		Stale7d:  stale,
+		Count:     len(vals),
+		Lowest:    vals[0],
+		P10:       percentile(vals, 0.10),
+		P25:       percentile(vals, 0.25),
+		Median:    percentile(vals, 0.50),
+		P75:       percentile(vals, 0.75),
+		HasMedian: true,
+		Currency:  "崇高石",
+		Fresh24h:  fresh,
+		Stale7d:   stale,
+		RangeLow:  vals[0],
+		RangeHigh: vals[len(vals)-1],
 	}
 	st.Liq = classifyLiq(st.Count, st.Fresh24h, st.Stale7d)
 	return st
@@ -179,10 +180,10 @@ func classifyLiq(count, fresh, stale int) string {
 }
 
 func pickListAmount(st marketStats) float64 {
-	if st.Median > 0 {
+	if st.HasMedian && st.Median > 0 {
 		return st.Median
 	}
-	return st.Lowest
+	return 0
 }
 
 func cheapVendor(st marketStats) bool {
@@ -236,16 +237,17 @@ func currencyCode(tw string) string {
 
 func statsFromQuote(q Quote) marketStats {
 	return marketStats{
-		Count:    q.SampleCount,
-		Lowest:   q.Lowest,
-		P10:      q.P10,
-		P25:      q.P25,
-		Median:   q.Median,
-		P75:      q.P75,
-		Currency: firstNonEmpty(q.CurrencyTW, currencyTW(q.Currency)),
-		Fresh24h: q.Fresh24h,
-		Stale7d:  q.Stale7d,
-		Liq:      q.Liquidity,
+		Count:     q.SampleCount,
+		Lowest:    q.Lowest,
+		P10:       q.P10,
+		P25:       q.P25,
+		Median:    q.Median,
+		P75:       q.P75,
+		HasMedian: q.Median > 0 && q.SampleCount >= MinComparable,
+		Currency:  firstNonEmpty(q.CurrencyTW, currencyTW(q.Currency)),
+		Fresh24h:  q.Fresh24h,
+		Stale7d:   q.Stale7d,
+		Liq:       q.Liquidity,
 	}
 }
 

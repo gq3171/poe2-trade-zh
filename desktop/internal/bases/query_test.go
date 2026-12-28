@@ -60,8 +60,27 @@ func TestBuildSearchQueryExactSocketsAndMagicRarity(t *testing.T) {
 	}
 }
 
+func TestBuildSearchQueryPriceFilter(t *testing.T) {
+	raw, err := buildSearchQuery(Item{EnBaseType: "Heavy Belt", Rarity: "Normal", Ilvl: intPtr(82)}, "asc", priceFilter{Min: 3.75, Max: 7, Currency: "exalted"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wrap map[string]any
+	if json.Unmarshal(raw, &wrap) != nil {
+		t.Fatal(string(raw))
+	}
+	tf := wrap["query"].(map[string]any)["filters"].(map[string]any)["trade_filters"].(map[string]any)["filters"].(map[string]any)
+	price := tf["price"].(map[string]any)
+	if price["option"] != "exalted" {
+		t.Fatalf("price option = %#v", price["option"])
+	}
+	if price["min"].(float64) != 3.75 || price["max"].(float64) != 7 {
+		t.Fatalf("price window = %#v", price)
+	}
+}
+
 func TestBuildSearchQueryDescendingSort(t *testing.T) {
-	raw, err := buildSearchQuery(Item{EnBaseType: "Heavy Belt", Rarity: "Normal", Ilvl: intPtr(82)}, "desc")
+	raw, err := buildSearchQuery(Item{EnBaseType: "Heavy Belt", Rarity: "Normal", Ilvl: intPtr(82)}, "desc", priceFilter{})
 	if err != nil {
 		t.Fatal(err)
 	}

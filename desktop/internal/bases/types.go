@@ -67,18 +67,22 @@ type Decision struct {
 	Insufficient   bool     `json:"insufficient,omitempty"`
 	WideMarket     bool     `json:"wideMarket,omitempty"`
 	EndsMissing    bool     `json:"endsMissing,omitempty"`
+	RangeOnly      bool     `json:"rangeOnly,omitempty"`
+	MiddleSampled  bool     `json:"middleSampled,omitempty"`
 }
 
 // EvidenceFlags is how the listing lookup went, not the item itself.
 type EvidenceFlags struct {
-	UsedCache    bool
-	RateLimited  bool
-	Cloudflare   bool
-	QueryFailed  bool
-	Insufficient bool
-	WideMarket   bool
-	EndsMissing  bool
-	TradeCalls   int
+	UsedCache     bool
+	RateLimited   bool
+	Cloudflare    bool
+	QueryFailed   bool
+	Insufficient  bool
+	WideMarket    bool
+	EndsMissing   bool
+	RangeOnly     bool
+	MiddleSampled bool
+	TradeCalls    int
 }
 
 // Quote is one cached Trade2 listing summary for a base, exact item level, socket count, and rarity.

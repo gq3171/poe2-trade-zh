@@ -77,10 +77,12 @@ func (s *Service) Decide(ctx context.Context, searcher Searcher, req DecideReque
 			}
 		}
 		if searcher != nil && canSearch(it) {
-			res := searchBaseListings(ctx, searcher, league, it)
+			res := searchBaseListingsRates(ctx, searcher, league, it, defaultRates())
 			flags.TradeCalls = res.Calls
 			flags.WideMarket = res.WideMarket
 			flags.EndsMissing = res.EndsMissing
+			flags.RangeOnly = res.RangeOnly
+			flags.MiddleSampled = res.MiddleOK
 			if res.Err != nil {
 				if errors.Is(res.Err, errRateLimited) {
 					flags.RateLimited = true
@@ -91,7 +93,7 @@ func (s *Service) Decide(ctx context.Context, searcher Searcher, req DecideReque
 				}
 			}
 			listings = res.Listings
-			if res.EndsMissing {
+			if res.EndsMissing || res.RangeOnly {
 				listings = nil
 			}
 			if flags.RateLimited && s != nil && s.cache != nil && it.EnBaseType != "" {
@@ -103,6 +105,14 @@ func (s *Service) Decide(ctx context.Context, searcher Searcher, req DecideReque
 			}
 			if flags.QueryFailed || flags.Cloudflare {
 				d := DecideFromEvidence(it, marketStats{}, flags)
+				return DecideResponse{OK: true, Decision: d, Trade2Calls: flags.TradeCalls}
+			}
+			if flags.RangeOnly {
+				st := marketStats{
+					RangeLow: res.RangeLow, RangeHigh: res.RangeHigh,
+					Currency: firstNonEmpty(res.RangeCurrency, "崇高石"),
+				}
+				d := DecideFromEvidence(it, st, flags)
 				return DecideResponse{OK: true, Decision: d, Trade2Calls: flags.TradeCalls}
 			}
 			if flags.EndsMissing {
@@ -121,7 +131,7 @@ func (s *Service) Decide(ctx context.Context, searcher Searcher, req DecideReque
 		flags.Insufficient = true
 	}
 	var q *Quote
-	if st.Count >= MinComparable && it.EnBaseType != "" && !flags.QueryFailed && !flags.Insufficient && !flags.EndsMissing {
+	if st.HasMedian && st.Count >= MinComparable && it.EnBaseType != "" && !flags.QueryFailed && !flags.Insufficient && !flags.EndsMissing && !flags.RangeOnly {
 		qq := quoteFromStats(league, it.EnBaseType, displayBaseTW(it), it.Rarity, itemIlvl(it), it.Sockets, st, s.nowTime())
 		if s != nil && s.cache != nil {
 			s.cache.Put(qq)

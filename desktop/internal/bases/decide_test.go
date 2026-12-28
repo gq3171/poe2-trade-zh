@@ -7,7 +7,7 @@ import (
 
 func TestDecidePickupListUsesSamplePrice(t *testing.T) {
 	it := Item{BaseType: "重革腰帶", EnBaseType: "Heavy Belt", Rarity: "Normal", ItemClass: "腰帶", TradeCategory: "accessory.belt", Ilvl: intPtr(82)}
-	st := marketStats{Count: 6, Lowest: 4, P10: 4, P25: 5, Median: 8, P75: 12, Currency: "崇高石", Fresh24h: 3, Liq: "high"}
+	st := marketStats{Count: 6, Lowest: 4, P10: 4, P25: 5, Median: 8, P75: 12, HasMedian: true, Currency: "崇高石", Fresh24h: 3, Liq: "high"}
 	d := DecideFromEvidence(it, st, EvidenceFlags{TradeCalls: 1})
 	if d.Action != ActionPickupList {
 		t.Fatalf("action = %q, want pickup_list", d.Action)
@@ -53,7 +53,7 @@ func TestDecideLowIlvlNoSamplesVendors(t *testing.T) {
 
 func TestDecideCheapStarterVendors(t *testing.T) {
 	it := Item{BaseType: "拼湊背心", EnBaseType: "Patchwork Vest", Rarity: "Normal", ItemClass: "身體護甲", TradeCategory: "armour.chest", Ilvl: intPtr(20)}
-	st := marketStats{Count: 5, Lowest: 1, Median: 1, Currency: "崇高石", Fresh24h: 2, Liq: "medium"}
+	st := marketStats{Count: 5, Lowest: 1, Median: 1, HasMedian: true, Currency: "崇高石", Fresh24h: 2, Liq: "medium"}
 	d := DecideFromEvidence(it, st, EvidenceFlags{TradeCalls: 1})
 	if d.Action != ActionVendor {
 		t.Fatalf("action = %q, want vendor", d.Action)
@@ -62,7 +62,7 @@ func TestDecideCheapStarterVendors(t *testing.T) {
 
 func TestDecideCheapExpertKeepsAsCraftBase(t *testing.T) {
 	it := Item{BaseType: "符鍛重革腰帶", EnBaseType: "Runeforged Heavy Belt", Rarity: "Normal", ItemClass: "腰帶", TradeCategory: "accessory.belt", Ilvl: intPtr(82)}
-	st := marketStats{Count: 5, Lowest: 1, Median: 1, Currency: "崇高石", Fresh24h: 2, Liq: "medium"}
+	st := marketStats{Count: 5, Lowest: 1, Median: 1, HasMedian: true, Currency: "崇高石", Fresh24h: 2, Liq: "medium"}
 	d := DecideFromEvidence(it, st, EvidenceFlags{TradeCalls: 1})
 	if d.Action != ActionPickupCraft {
 		t.Fatalf("action = %q, want pickup_craft", d.Action)
@@ -154,7 +154,7 @@ func TestDecideInsufficientExactListingsDoesNotInventOrVendor(t *testing.T) {
 
 func TestDecideIlliquidKeepCraftsNotLists(t *testing.T) {
 	it := Item{BaseType: "符鍛重革腰帶", EnBaseType: "Runeforged Heavy Belt", Rarity: "Normal", ItemClass: "腰帶", TradeCategory: "accessory.belt", Ilvl: intPtr(82)}
-	st := marketStats{Count: 4, Lowest: 10, Median: 12, Currency: "崇高石", Fresh24h: 0, Stale7d: 4, Liq: "illiquid"}
+	st := marketStats{Count: 4, Lowest: 10, Median: 12, HasMedian: true, Currency: "崇高石", Fresh24h: 0, Stale7d: 4, Liq: "illiquid"}
 	d := DecideFromEvidence(it, st, EvidenceFlags{TradeCalls: 1})
 	if d.Action != ActionPickupCraft {
 		t.Fatalf("action = %q, want pickup_craft", d.Action)
@@ -190,7 +190,7 @@ func TestDecideNoJudgmentPhrases(t *testing.T) {
 	}
 }
 
-func TestSummarizeIgnoresUniquesRaresAndUsesDominantCurrency(t *testing.T) {
+func TestSummarizeIgnoresUniquesRaresAndConvertsCurrency(t *testing.T) {
 	st := summarizeListings([]Listing{
 		{Amount: 2, Currency: "exalted", Rarity: "Normal", Ilvl: 82},
 		{Amount: 3, Currency: "exalted", Rarity: "Magic", ExplicitN: 2, Ilvl: 82},
@@ -237,5 +237,44 @@ func TestFilterComparableRejectsOtherCraftingRarity(t *testing.T) {
 	}
 	if got[0].Amount < 40 {
 		t.Fatalf("normal listing leaked into magic sample: %+v", got)
+	}
+}
+
+func TestSummarizeConvertsDivineInsteadOfDropping(t *testing.T) {
+	st := summarizeListings([]Listing{
+		{Amount: 1, Currency: "exalted", Rarity: "Normal", Ilvl: 82},
+		{Amount: 2, Currency: "exalted", Rarity: "Normal", Ilvl: 82},
+		{Amount: 1, Currency: "divine", Rarity: "Normal", Ilvl: 82},
+		{Amount: 1.2, Currency: "divine", Rarity: "Normal", Ilvl: 82},
+	})
+	if st.Count != 4 {
+		t.Fatalf("count = %d, want 4 (divine converted, not dropped)", st.Count)
+	}
+	if st.Median < 10 {
+		t.Fatalf("median = %g; dropping divine would leave only the cheap exalted end (~1.5)", st.Median)
+	}
+	if st.Currency != "崇高石" {
+		t.Fatalf("currency = %s, want 崇高石 after conversion", st.Currency)
+	}
+}
+
+func TestDecideRangeOnlyIsNotAMedian(t *testing.T) {
+	it := Item{BaseType: "重革腰帶", EnBaseType: "Heavy Belt", Rarity: "Normal", ItemClass: "腰帶", TradeCategory: "accessory.belt", Ilvl: intPtr(82)}
+	d := DecideFromEvidence(it, marketStats{RangeLow: 2, RangeHigh: 100, Currency: "崇高石"}, EvidenceFlags{WideMarket: true, RangeOnly: true, TradeCalls: 6})
+	if d.ListPrice != "" || d.ListAmount != 0 {
+		t.Fatalf("range-only must not invent a median: %s %g", d.ListPrice, d.ListAmount)
+	}
+	if d.Insufficient || d.TitleTW == "可比掛單不足，不報價" {
+		t.Fatalf("large market must not be called thin: %+v", d)
+	}
+	joined := d.TitleTW + d.SummaryTW + d.EvidenceNoteTW
+	if strings.Contains(joined, "中位 "+formatPrice(51, "崇高石")) || strings.Contains(d.TitleTW, "掛 ") {
+		t.Fatalf("must not present a blended median: %s", joined)
+	}
+	if !strings.Contains(joined, "區間不是中位") && !strings.Contains(joined, "不是中位") {
+		t.Fatalf("must say the ends are not a median: %s", joined)
+	}
+	if !d.RangeOnly {
+		t.Fatal("expected rangeOnly")
 	}
 }

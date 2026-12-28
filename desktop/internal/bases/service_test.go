@@ -2,7 +2,9 @@ package bases
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -282,35 +284,262 @@ func TestRadarUsesFreshCachedQuotesWithoutTrade2(t *testing.T) {
 	}
 }
 
-func TestDecideLargeMarketQuotesBothPriceEnds(t *testing.T) {
-	svc := NewService(t.TempDir())
-	cheap := []float64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
-	dear := []float64{91, 92, 93, 94, 95, 96, 97, 98, 99, 100}
-	cs := &countingSearcher{
-		searchBody: searchJSON("q-asc", 51, 50, "c"),
-		searchDesc: searchJSON("q-desc", 51, 50, "d"),
-		fetchBody:  fetchJSON("Normal", cheap),
-		fetchDesc:  fetchJSON("Normal", dear),
+type pricedRow struct {
+	id       string
+	amount   float64
+	currency string
+}
+
+type marketSearcher struct {
+	calls             atomic.Int32
+	pageSize          int
+	rows              []pricedRow
+	omitDear          bool
+	ignorePriceFilter bool
+	status            int
+}
+
+func (m *marketSearcher) page() int {
+	if m.pageSize > 0 {
+		return m.pageSize
 	}
+	return 50
+}
+
+func parseTradePriceFilter(body []byte) (min, max float64, desc bool) {
+	var wrap struct {
+		Query struct {
+			Filters struct {
+				Trade struct {
+					Filters struct {
+						Price *struct {
+							Min *float64 `json:"min"`
+							Max *float64 `json:"max"`
+						} `json:"price"`
+					} `json:"filters"`
+				} `json:"trade_filters"`
+			} `json:"filters"`
+		} `json:"query"`
+		Sort struct {
+			Price string `json:"price"`
+		} `json:"sort"`
+	}
+	_ = json.Unmarshal(body, &wrap)
+	if p := wrap.Query.Filters.Trade.Filters.Price; p != nil {
+		if p.Min != nil {
+			min = *p.Min
+		}
+		if p.Max != nil {
+			max = *p.Max
+		}
+	}
+	return min, max, wrap.Sort.Price == "desc"
+}
+
+func (m *marketSearcher) matching(min, max float64) []pricedRow {
+	out := make([]pricedRow, 0, len(m.rows))
+	for _, r := range m.rows {
+		ex, ok := toExalted(r.amount, r.currency, defaultRates())
+		if !ok {
+			continue
+		}
+		if min > 0 && ex < min {
+			continue
+		}
+		if max > 0 && ex > max {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func (m *marketSearcher) TradeDo(ctx context.Context, method, path string, body []byte) (int, []byte, error) {
+	m.calls.Add(1)
+	if m.status != 0 && m.status != 200 {
+		return m.status, []byte(`{"error":{"message":"upstream"}}`), nil
+	}
+	if strings.Contains(path, "/search/") {
+		min, max, desc := parseTradePriceFilter(body)
+		if m.ignorePriceFilter {
+			min, max = 0, 0
+		}
+		matched := m.matching(min, max)
+		n := len(matched)
+		page := m.page()
+		ids := make([]string, 0, page)
+		if desc {
+			for i := n - 1; i >= 0 && len(ids) < page; i-- {
+				ids = append(ids, matched[i].id)
+			}
+			if m.omitDear {
+				ids = nil
+			}
+		} else {
+			for i := 0; i < n && len(ids) < page; i++ {
+				ids = append(ids, matched[i].id)
+			}
+		}
+		quoted := make([]string, len(ids))
+		for i, id := range ids {
+			quoted[i] = `"` + id + `"`
+		}
+		qid := "q-asc"
+		if desc {
+			qid = "q-desc"
+		} else if min > 0 || max > 0 {
+			qid = "q-win"
+		}
+		return 200, []byte(`{"id":"` + qid + `","total":` + itoa(n) + `,"result":[` + strings.Join(quoted, ",") + `]}`), nil
+	}
+	if strings.Contains(path, "/fetch/") {
+		raw := path
+		if i := strings.Index(raw, "/fetch/"); i >= 0 {
+			raw = raw[i+len("/fetch/"):]
+		}
+		if i := strings.Index(raw, "?"); i >= 0 {
+			raw = raw[:i]
+		}
+		want := map[string]pricedRow{}
+		for _, r := range m.rows {
+			want[r.id] = r
+		}
+		parts := []string{}
+		for _, id := range strings.Split(raw, ",") {
+			r, ok := want[id]
+			if !ok {
+				continue
+			}
+			parts = append(parts, fmt.Sprintf(
+				`{"listing":{"price":{"amount":%g,"currency":%q},"indexed":"2026-12-28T08:00:00Z"},"item":{"rarity":"Normal","ilvl":82,"explicitMods":[]}}`,
+				r.amount, r.currency,
+			))
+		}
+		return 200, []byte(`{"result":[` + strings.Join(parts, ",") + `]}`), nil
+	}
+	return 404, nil, nil
+}
+
+func lognormalMarket(n int, median, sigma float64) []pricedRow {
+	rows := make([]pricedRow, n)
+	for i := 0; i < n; i++ {
+		p := (float64(i) + 0.5) / float64(n)
+		z := 4 * (p - 0.5)
+		price := round2(median * math.Exp(sigma*z))
+		if price < 0.1 {
+			price = 0.1
+		}
+		rows[i] = pricedRow{id: "id" + itoa(i), amount: price, currency: "exalted"}
+	}
+	return rows
+}
+
+func decideHeavyBelt(svc *Service, s Searcher) DecideResponse {
 	ilvl := 82
-	out := svc.Decide(context.Background(), cs, DecideRequest{
+	return svc.Decide(context.Background(), s, DecideRequest{
 		League: DefaultLeague,
 		Item:   Item{BaseType: "重革腰帶", EnBaseType: "Heavy Belt", Rarity: "Normal", ItemClass: "腰帶", TradeCategory: "accessory.belt", Ilvl: &ilvl},
 	})
-	if cs.calls.Load() != 4 {
-		t.Fatalf("large market should be 2 searches + 2 fetches, calls=%d", cs.calls.Load())
+}
+
+func TestDecideSkewedMarketSamplesMiddleNotEnds(t *testing.T) {
+	svc := NewService(t.TempDir())
+	ms := &marketSearcher{pageSize: 50, rows: lognormalMarket(1000, 5, 1.6)}
+	trueMed := ms.rows[500].amount
+	out := decideHeavyBelt(svc, ms)
+	if ms.calls.Load() > maxDecideCalls {
+		t.Fatalf("calls = %d, want <= %d", ms.calls.Load(), maxDecideCalls)
 	}
-	if out.Decision.Insufficient || strings.Contains(out.Decision.SummaryTW, "可比掛單不足") || strings.Contains(out.Decision.EvidenceNoteTW, "可比掛單不足") {
+	if out.Decision.Insufficient || out.Decision.TitleTW == "可比掛單不足，不報價" {
 		t.Fatalf("large market must not be called thin: %+v", out.Decision)
 	}
-	if out.Decision.ListPrice == "" || out.Decision.Action != ActionPickupList {
-		t.Fatalf("should quote from both ends: %+v", out.Decision)
+	if !out.Decision.MiddleSampled || !out.Decision.WideMarket {
+		t.Fatalf("expected middle sample on a wide market: %+v", out.Decision)
 	}
-	if out.Decision.ListAmount < 45 || out.Decision.ListAmount > 55 {
-		t.Fatalf("both-end median = %g, want ~50 not the cheap page", out.Decision.ListAmount)
+	if out.Decision.ListPrice == "" {
+		t.Fatalf("middle sample should quote a median: %+v", out.Decision)
 	}
-	if !out.Decision.WideMarket {
-		t.Fatal("expected wideMarket")
+	if out.Decision.ListAmount < trueMed*0.5 || out.Decision.ListAmount > trueMed*2 {
+		t.Fatalf("quoted %g, true median ~%g; blend of ends would be ~20+", out.Decision.ListAmount, trueMed)
+	}
+	if strings.Contains(out.Decision.EvidenceNoteTW, "低價與高價兩端") {
+		t.Fatalf("must not describe a blend of ends as the median: %s", out.Decision.EvidenceNoteTW)
+	}
+}
+
+func TestDecideFlatMarketWithHighTailSamplesMiddle(t *testing.T) {
+	svc := NewService(t.TempDir())
+	rows := make([]pricedRow, 500)
+	for i := 0; i < 500; i++ {
+		price := 4.5
+		if i >= 400 {
+			price = 80 + float64(i-400)
+		} else if i < 50 {
+			price = 1 + float64(i)*0.05
+		}
+		rows[i] = pricedRow{id: "id" + itoa(i), amount: round2(price), currency: "exalted"}
+	}
+	ms := &marketSearcher{pageSize: 50, rows: rows}
+	out := decideHeavyBelt(svc, ms)
+	if ms.calls.Load() > maxDecideCalls {
+		t.Fatalf("calls = %d, want <= %d", ms.calls.Load(), maxDecideCalls)
+	}
+	if out.Decision.ListAmount < 3 || out.Decision.ListAmount > 8 {
+		t.Fatalf("quoted %g, true median ~4.5; page-end blend would be ~26", out.Decision.ListAmount)
+	}
+	if !out.Decision.MiddleSampled {
+		t.Fatalf("expected middle sample: %+v", out.Decision)
+	}
+}
+
+func TestDecideMixedCurrencyConvertsDearEnd(t *testing.T) {
+	svc := NewService(t.TempDir())
+	rows := make([]pricedRow, 500)
+	for i := 0; i < 500; i++ {
+		ex := 2.0 + float64(i)*0.01
+		if i >= 250 {
+			rows[i] = pricedRow{id: "id" + itoa(i), amount: round2(ex / 370), currency: "divine"}
+		} else {
+			rows[i] = pricedRow{id: "id" + itoa(i), amount: round2(ex), currency: "exalted"}
+		}
+	}
+	ms := &marketSearcher{pageSize: 50, rows: rows}
+	out := decideHeavyBelt(svc, ms)
+	if ms.calls.Load() > maxDecideCalls {
+		t.Fatalf("calls = %d", ms.calls.Load())
+	}
+	if out.Decision.ListPrice == "" {
+		t.Fatalf("must not drop the divine end and refuse/quote cheap only: %+v", out.Decision)
+	}
+	if out.Decision.ListAmount <= 2.2 {
+		t.Fatalf("quoted %g; dropping divine leaves only the cheap exalted end (~2)", out.Decision.ListAmount)
+	}
+}
+
+func TestDecideSymmetricEndsAreNotQuotedAsMedian(t *testing.T) {
+	svc := NewService(t.TempDir())
+	cs := &countingSearcher{
+		searchBody: searchJSON("q-asc", 51, 50, "c"),
+		searchDesc: searchJSON("q-desc", 51, 50, "d"),
+		fetchBody:  fetchJSON("Normal", []float64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}),
+		fetchDesc:  fetchJSON("Normal", []float64{91, 92, 93, 94, 95, 96, 97, 98, 99, 100}),
+	}
+	out := decideHeavyBelt(svc, cs)
+	if cs.calls.Load() > maxDecideCalls {
+		t.Fatalf("calls = %d", cs.calls.Load())
+	}
+	if out.Decision.ListAmount >= 45 && out.Decision.ListAmount <= 55 {
+		t.Fatalf("blended cheap+dear as median %g; Trade2 did not sample the middle", out.Decision.ListAmount)
+	}
+	if out.Decision.ListPrice != "" && !out.Decision.MiddleSampled {
+		t.Fatalf("must not quote a median without a middle sample: %+v", out.Decision)
+	}
+	if out.Decision.Insufficient || out.Decision.TitleTW == "可比掛單不足，不報價" {
+		t.Fatalf("large market must not be called thin: %+v", out.Decision)
+	}
+	joined := out.Decision.TitleTW + out.Decision.SummaryTW + out.Decision.EvidenceNoteTW
+	if out.Decision.ListPrice == "" && !strings.Contains(joined, "不是中位") && !strings.Contains(joined, "中段") {
+		t.Fatalf("without a middle sample, say so: %s", joined)
 	}
 }
 
@@ -336,8 +565,41 @@ func TestDecideWideMarketMissingEndDoesNotSayThin(t *testing.T) {
 	if out.Decision.ListPrice != "" {
 		t.Fatalf("must not quote cheap end only: %s", out.Decision.ListPrice)
 	}
-	if !out.Decision.EndsMissing {
-		t.Fatalf("expected endsMissing, got %+v", out.Decision)
+	if !out.Decision.RangeOnly && !out.Decision.EndsMissing {
+		t.Fatalf("expected rangeOnly or endsMissing, got %+v", out.Decision)
+	}
+	if cs.calls.Load() > maxDecideCalls {
+		t.Fatalf("calls = %d, want <= %d", cs.calls.Load(), maxDecideCalls)
+	}
+}
+
+func TestDecideRangeFallbackConvertsDearDivine(t *testing.T) {
+	svc := NewService(t.TempDir())
+	rows := make([]pricedRow, 200)
+	for i := 0; i < 200; i++ {
+		if i < 100 {
+			rows[i] = pricedRow{id: "id" + itoa(i), amount: 1 + float64(i)*0.01, currency: "exalted"}
+		} else {
+			rows[i] = pricedRow{id: "id" + itoa(i), amount: 1 + float64(i-100)*0.01, currency: "divine"}
+		}
+	}
+	ms := &marketSearcher{pageSize: 50, rows: rows, ignorePriceFilter: true}
+	out := decideHeavyBelt(svc, ms)
+	if out.Decision.ListPrice != "" {
+		t.Fatalf("unfilterable market must not invent a median: %+v", out.Decision)
+	}
+	if out.Decision.Insufficient || out.Decision.TitleTW == "可比掛單不足，不報價" {
+		t.Fatalf("must not be called thin: %+v", out.Decision)
+	}
+	joined := out.Decision.TitleTW + out.Decision.SummaryTW + out.Decision.EvidenceNoteTW
+	if strings.Contains(joined, "2 崇高石") && !strings.Contains(joined, "區間") {
+		t.Fatalf("must not quote only the cheap exalted end: %s", joined)
+	}
+	if !out.Decision.RangeOnly {
+		t.Fatalf("expected rangeOnly, got %+v", out.Decision)
+	}
+	if ms.calls.Load() > maxDecideCalls {
+		t.Fatalf("calls = %d", ms.calls.Load())
 	}
 }
 

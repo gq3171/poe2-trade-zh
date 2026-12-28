@@ -54,7 +54,7 @@ func (c *QuoteCache) load() {
 	if json.Unmarshal(raw, &d) != nil {
 		return
 	}
-	if d.Version < 3 {
+	if d.Version < 4 {
 		return
 	}
 	now := c.now()
@@ -75,7 +75,7 @@ func (c *QuoteCache) persistLocked() {
 		return
 	}
 	_ = os.MkdirAll(c.dir, 0o755)
-	d := quoteDisk{Version: 3}
+	d := quoteDisk{Version: 4}
 	now := c.now()
 	for _, q := range c.mem {
 		if !quoteIsExact(q) {

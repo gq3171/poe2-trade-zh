@@ -29,22 +29,24 @@ func nameOf(it Item) string {
 // It never invents a list price: ListPrice is set only when SampleCount >= MinComparable.
 func DecideFromEvidence(it Item, st marketStats, flags EvidenceFlags) Decision {
 	d := Decision{
-		Source:       SourceRules,
-		SourceTW:     sourceTW(SourceRules),
-		Trade2Calls:  flags.TradeCalls,
-		UsedCache:    flags.UsedCache,
-		RateLimited:  flags.RateLimited,
-		Cloudflare:   flags.Cloudflare,
-		QueryFailed:  flags.QueryFailed,
-		Insufficient: flags.Insufficient,
-		WideMarket:   flags.WideMarket,
-		EndsMissing:  flags.EndsMissing,
-		BaseNameTW:   displayBaseTW(it),
-		BaseNameEN:   displayBaseEN(it),
-		Ilvl:         itemIlvl(it),
-		Quality:      itemQuality(it),
-		Sockets:      it.Sockets,
-		Rarity:       it.Rarity,
+		Source:        SourceRules,
+		SourceTW:      sourceTW(SourceRules),
+		Trade2Calls:   flags.TradeCalls,
+		UsedCache:     flags.UsedCache,
+		RateLimited:   flags.RateLimited,
+		Cloudflare:    flags.Cloudflare,
+		QueryFailed:   flags.QueryFailed,
+		Insufficient:  flags.Insufficient,
+		WideMarket:    flags.WideMarket,
+		EndsMissing:   flags.EndsMissing,
+		RangeOnly:     flags.RangeOnly,
+		MiddleSampled: flags.MiddleSampled,
+		BaseNameTW:    displayBaseTW(it),
+		BaseNameEN:    displayBaseEN(it),
+		Ilvl:          itemIlvl(it),
+		Quality:       itemQuality(it),
+		Sockets:       it.Sockets,
+		Rarity:        it.Rarity,
 	}
 	if flags.UsedCache {
 		d.Source = SourceCache
@@ -121,7 +123,7 @@ func DecideFromEvidence(it Item, st marketStats, flags EvidenceFlags) Decision {
 	}
 
 	rtw := rarityTW(it.Rarity)
-	enough := st.Count >= MinComparable && !flags.Insufficient && !flags.EndsMissing
+	enough := st.HasMedian && st.Count >= MinComparable && !flags.Insufficient && !flags.EndsMissing && !flags.RangeOnly
 	if enough {
 		amt := pickListAmount(st)
 		if amt > 0 {
@@ -129,9 +131,9 @@ func DecideFromEvidence(it Item, st marketStats, flags EvidenceFlags) Decision {
 			d.Currency = st.Currency
 			d.ListPrice = formatPrice(amt, st.Currency)
 		}
-		if flags.WideMarket {
-			d.EvidenceNoteTW = fmt.Sprintf("市集%s掛單很多，這次取了低價與高價兩端。同基底、同物品等級可比樣本 %d 筆，最低 %s、中位 %s。",
-				rtw, st.Count, formatPrice(st.Lowest, st.Currency), formatPrice(st.Median, st.Currency))
+		if flags.MiddleSampled {
+			d.EvidenceNoteTW = fmt.Sprintf("市集%s掛單很多，這次取了中段掛單（不是高低價兩端混成的中位）。同基底、同物品等級中段樣本 %d 筆，中位 %s。",
+				rtw, st.Count, formatPrice(st.Median, st.Currency))
 		} else {
 			d.EvidenceNoteTW = fmt.Sprintf("同基底、同物品等級的%s掛單 %d 筆，最低 %s、中位 %s。",
 				rtw, st.Count, formatPrice(st.Lowest, st.Currency), formatPrice(st.Median, st.Currency))
@@ -140,8 +142,18 @@ func DecideFromEvidence(it Item, st marketStats, flags EvidenceFlags) Decision {
 		if st.Fresh24h > 0 || st.Stale7d > 0 {
 			d.Reasons = append(d.Reasons, fmt.Sprintf("近 24 小時新單 %d 筆、超過 7 天未售 %d 筆。", st.Fresh24h, st.Stale7d))
 		}
+	} else if flags.RangeOnly {
+		low := formatPrice(st.RangeLow, firstNonEmpty(st.Currency, "崇高石"))
+		note := "市集" + rtw + "掛單很多，不是可比掛單不足。中段價格沒有取到，不會把高低價兩端混成中位。"
+		if st.RangeLow > 0 && st.RangeHigh > st.RangeLow {
+			note += " 低價約 " + low + "、高價約 " + formatPrice(st.RangeHigh, firstNonEmpty(st.Currency, "崇高石")) + "，這是區間不是中位。"
+		} else if st.RangeLow > 0 {
+			note += " 低價約 " + low + "，高價端未取到。"
+		}
+		d.EvidenceNoteTW = note
+		d.Reasons = append(d.Reasons, d.EvidenceNoteTW)
 	} else if flags.EndsMissing {
-		d.EvidenceNoteTW = "市集" + rtw + "掛單很多，不是可比掛單不足。這次沒有取到低價與高價兩端，先不報價。"
+		d.EvidenceNoteTW = "市集" + rtw + "掛單很多，不是可比掛單不足。這次沒有取到中段價格，先不報價。"
 		d.Reasons = append(d.Reasons, d.EvidenceNoteTW)
 	} else if flags.Insufficient || st.Count > 0 {
 		d.Insufficient = true
@@ -153,16 +165,30 @@ func DecideFromEvidence(it Item, st marketStats, flags EvidenceFlags) Decision {
 	}
 
 	switch {
+	case flags.RangeOnly:
+		if g.Keep {
+			d.Action = ActionPickupCraft
+			d.TitleTW = "撿起來當胚子，先不報中位價"
+			d.SummaryTW = "這件" + g.TierTW + "值得留作做裝。市集" + rtw + "掛單很多，但中段價格沒有取到，現在不報中位、不掛一個混出來的價。"
+			d.Steps = []string{"撿起來放進倉庫當胚子。", "不要用高低價兩端的平均當掛價。"}
+		} else {
+			d.Action = ActionNoQuote
+			d.TitleTW = "市集很大，中段價格還沒取到"
+			d.SummaryTW = "同基底、同物品等級的" + rtw + "掛單很多，不是可比掛單不足。中段沒有取到，高低價只是區間不是中位。"
+			d.Steps = []string{"先留在背包。", "不要把高低價兩端混成中位去掛單。"}
+		}
+		d.ListPrice = ""
+		d.ListAmount = 0
 	case flags.EndsMissing:
 		if g.Keep {
 			d.Action = ActionPickupCraft
 			d.TitleTW = "撿起來當胚子，先不報價"
-			d.SummaryTW = "這件" + g.TierTW + "值得留作做裝。市集" + rtw + "掛單很多，但這次沒取到高低價兩端，現在不報價。"
-			d.Steps = []string{"撿起來放進倉庫當胚子。", "稍後再複製一次，取到高低價兩端再報價。"}
+			d.SummaryTW = "這件" + g.TierTW + "值得留作做裝。市集" + rtw + "掛單很多，但這次沒取到中段價格，現在不報價。"
+			d.Steps = []string{"撿起來放進倉庫當胚子。", "稍後再複製一次，取到中段掛單再報價。"}
 		} else {
 			d.Action = ActionNoQuote
-			d.TitleTW = "市集很大，這次沒取到高低價兩端"
-			d.SummaryTW = "同基底、同物品等級的" + rtw + "掛單很多，不是可比掛單不足。高低價兩端沒有都取到，現在不報價。"
+			d.TitleTW = "市集很大，中段價格還沒取到"
+			d.SummaryTW = "同基底、同物品等級的" + rtw + "掛單很多，不是可比掛單不足。中段沒有取到，現在不報價。"
 			d.Steps = []string{"先留在背包。", "稍後再複製一次。"}
 		}
 		d.ListPrice = ""

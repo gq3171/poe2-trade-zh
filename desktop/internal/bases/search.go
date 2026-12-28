@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/url"
 	"strings"
 	"unicode"
@@ -16,18 +17,25 @@ var (
 )
 
 const (
-	endSampleN  = 10
-	maxFetchIDs = 10
+	endSampleN      = 10
+	maxFetchIDs     = 10
+	maxBinaryProbes = 3
+	maxDecideCalls  = 8
 )
 
 type searchResult struct {
-	Listings    []Listing
-	Hits        int
-	Total       int
-	WideMarket  bool
-	EndsMissing bool
-	Calls       int
-	Err         error
+	Listings      []Listing
+	Hits          int
+	Total         int
+	WideMarket    bool
+	MiddleOK      bool
+	RangeOnly     bool
+	EndsMissing   bool
+	RangeLow      float64
+	RangeHigh     float64
+	RangeCurrency string
+	Calls         int
+	Err           error
 }
 
 type pageSearch struct {
@@ -39,6 +47,10 @@ type pageSearch struct {
 }
 
 func searchBaseListings(ctx context.Context, s Searcher, league string, it Item) searchResult {
+	return searchBaseListingsRates(ctx, s, league, it, defaultRates())
+}
+
+func searchBaseListingsRates(ctx context.Context, s Searcher, league string, it Item, rates CurrencyRates) searchResult {
 	out := searchResult{}
 	if s == nil || !canSearch(it) {
 		return out
@@ -47,8 +59,9 @@ func searchBaseListings(ctx context.Context, s Searcher, league string, it Item)
 	if league == "" {
 		league = DefaultLeague
 	}
+	rates = rates.withDefaults()
 
-	asc := postSearch(ctx, s, league, it, "asc")
+	asc := postSearch(ctx, s, league, it, "asc", priceFilter{})
 	out.Calls += asc.Calls
 	if asc.Err != nil {
 		out.Err = asc.Err
@@ -72,45 +85,167 @@ func searchBaseListings(ctx context.Context, s Searcher, league string, it Item)
 		return out
 	}
 
-	// Larger than one page: do not treat that as a thin market, and do not quote
-	// only the cheap ascending page. One descending search covers the other end.
 	out.WideMarket = true
-	desc := postSearch(ctx, s, league, it, "desc")
+	budget := maxDecideCalls - out.Calls
+	m, n, err := probeMedianPrice(ctx, s, league, it, out.Total, 0.1, budget-2)
+	out.Calls += n
+	if err != nil {
+		out.Err = err
+		if errors.Is(err, errRateLimited) || errors.Is(err, errCloudflare) {
+			return out
+		}
+	}
+
+	if m > 0 && out.Calls+2 <= maxDecideCalls {
+		win := postSearch(ctx, s, league, it, "asc", priceFilter{
+			Min: m * 0.75, Max: m * 1.4, Currency: "exalted",
+		})
+		out.Calls += win.Calls
+		filterWorked := win.Err == nil && len(win.IDs) > 0 && win.Total > 0 && win.Total < out.Total
+		if filterWorked {
+			mid, fc, ferr := fetchListedIDs(ctx, s, win.ID, sampleSearchIDs(win.IDs, endSampleN))
+			out.Calls += fc
+			if ferr == nil && len(mid) >= MinComparable {
+				out.Listings = mid
+				out.MiddleOK = true
+				return out
+			}
+			if ferr != nil {
+				out.Err = ferr
+			}
+		} else if win.Err != nil {
+			out.Err = win.Err
+		}
+	}
+
+	out.RangeOnly = true
+	out.Listings = nil
+	if out.Calls+1 > maxDecideCalls {
+		return out
+	}
+
+	cheap, calls, err := fetchListedIDs(ctx, s, asc.ID, sampleSearchIDs(asc.IDs, endSampleN))
+	out.Calls += calls
+	if err != nil {
+		out.Err = err
+		out.EndsMissing = true
+		out.RangeOnly = false
+		return out
+	}
+	out.RangeLow = minListingExalted(cheap, rates)
+	out.RangeCurrency = "崇高石"
+
+	if out.Calls+2 > maxDecideCalls {
+		return out
+	}
+	desc := postSearch(ctx, s, league, it, "desc", priceFilter{})
 	out.Calls += desc.Calls
 	if desc.Err != nil {
 		out.Err = desc.Err
-		out.EndsMissing = true
 		return out
 	}
-
-	cheapIDs := sampleSearchIDs(asc.IDs, endSampleN)
-	dearIDs := idsNotIn(sampleSearchIDs(desc.IDs, endSampleN), cheapIDs)
-	cheapList, c1, err := fetchListedIDs(ctx, s, asc.ID, cheapIDs)
-	out.Calls += c1
-	if err != nil {
-		out.Err = err
-		out.EndsMissing = true
+	dearIDs := idsNotIn(sampleSearchIDs(desc.IDs, endSampleN), sampleSearchIDs(asc.IDs, endSampleN))
+	dear, fc, ferr := fetchListedIDs(ctx, s, desc.ID, dearIDs)
+	out.Calls += fc
+	if ferr != nil {
+		out.Err = ferr
 		return out
 	}
-	dearList, c2, err := fetchListedIDs(ctx, s, desc.ID, dearIDs)
-	out.Calls += c2
-	if err != nil {
-		out.Err = err
-		out.EndsMissing = true
-		return out
+	if len(dear) > 0 {
+		out.RangeHigh = maxListingExalted(dear, rates)
 	}
-	if len(dearIDs) == 0 && len(dearList) == 0 && out.Total > len(asc.IDs)+len(desc.IDs) {
-		// Desc page fully overlapped the cheap sample of a still-huge market.
-		out.EndsMissing = true
-		return out
-	}
-	out.Listings = append(cheapList, dearList...)
 	return out
 }
 
-func postSearch(ctx context.Context, s Searcher, league string, it Item, sortDir string) pageSearch {
+func probeMedianPrice(ctx context.Context, s Searcher, league string, it Item, total int, lo float64, probesLeft int) (float64, int, error) {
+	if probesLeft < 1 || total < 2 {
+		return 0, 0, nil
+	}
+	n := probesLeft
+	if n > maxBinaryProbes {
+		n = maxBinaryProbes
+	}
+	if lo < 0.1 {
+		lo = 0.1
+	}
+	hi := lo * 64
+	if hi < 20 {
+		hi = 20
+	}
+	target := (total + 1) / 2
+	tol := total / 10
+	if tol < 25 {
+		tol = 25
+	}
+	calls := 0
+	best := 0.0
+	for i := 0; i < n; i++ {
+		mid := math.Sqrt(lo * hi)
+		if mid < 0.1 {
+			mid = 0.1
+		}
+		page := postSearch(ctx, s, league, it, "asc", priceFilter{Max: round2(mid), Currency: "exalted"})
+		calls += page.Calls
+		if page.Err != nil {
+			return 0, calls, page.Err
+		}
+		if page.Total >= target {
+			hi = mid
+			best = mid
+			if absInt(page.Total-target) <= tol {
+				return round2(mid), calls, nil
+			}
+		} else {
+			lo = mid
+			if hi < mid*8 {
+				hi = mid * 8
+			}
+		}
+	}
+	if best > 0 {
+		return round2(best), calls, nil
+	}
+	return round2(hi), calls, nil
+}
+
+func absInt(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
+}
+
+func minListingExalted(listings []Listing, rates CurrencyRates) float64 {
+	min := 0.0
+	for _, l := range listings {
+		ex, ok := listingExalted(l, rates)
+		if !ok {
+			continue
+		}
+		if min <= 0 || ex < min {
+			min = ex
+		}
+	}
+	return min
+}
+
+func maxListingExalted(listings []Listing, rates CurrencyRates) float64 {
+	max := 0.0
+	for _, l := range listings {
+		ex, ok := listingExalted(l, rates)
+		if !ok {
+			continue
+		}
+		if ex > max {
+			max = ex
+		}
+	}
+	return max
+}
+
+func postSearch(ctx context.Context, s Searcher, league string, it Item, sortDir string, pf priceFilter) pageSearch {
 	out := pageSearch{}
-	body, err := buildSearchQuery(it, sortDir)
+	body, err := buildSearchQuery(it, sortDir, pf)
 	if err != nil {
 		out.Err = err
 		return out
@@ -192,8 +327,6 @@ func idsNotIn(ids, skip []string) []string {
 	return out
 }
 
-// sampleSearchIDs picks up to n IDs evenly across a complete price-sorted
-// result list, including both cheapest and dearest of that page.
 func sampleSearchIDs(ids []string, n int) []string {
 	if n <= 0 || len(ids) == 0 {
 		return nil

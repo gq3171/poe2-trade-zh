@@ -25,11 +25,17 @@ func isASCIIBaseType(value string) bool {
 
 // BuildSearchQuery builds an ascending Trade2 item-listing query for the same base.
 // It does not search the currency exchange.
-func BuildSearchQuery(it Item) ([]byte, error) {
-	return buildSearchQuery(it, "asc")
+type priceFilter struct {
+	Min      float64
+	Max      float64
+	Currency string
 }
 
-func buildSearchQuery(it Item, sortDir string) ([]byte, error) {
+func BuildSearchQuery(it Item) ([]byte, error) {
+	return buildSearchQuery(it, "asc", priceFilter{})
+}
+
+func buildSearchQuery(it Item, sortDir string, pf priceFilter) ([]byte, error) {
 	q := map[string]any{
 		"status": map[string]any{"option": "securable"},
 		"stats":  []any{map[string]any{"type": "and", "filters": []any{}}},
@@ -50,9 +56,20 @@ func buildSearchQuery(it Item, sortDir string) ([]byte, error) {
 	// the page. Query the copied crafting rarity; magic affixes are a different market.
 	typeFilters["rarity"] = map[string]any{"option": craftingRarityOption(it)}
 
+	trade := map[string]any{"collapse": map[string]any{"option": "true"}}
+	if pf.Min > 0 || pf.Max > 0 {
+		price := map[string]any{"option": firstNonEmpty(pf.Currency, "exalted")}
+		if pf.Min > 0 {
+			price["min"] = round2(pf.Min)
+		}
+		if pf.Max > 0 {
+			price["max"] = round2(pf.Max)
+		}
+		trade["price"] = price
+	}
 	filters := map[string]any{
 		"type_filters":  map[string]any{"filters": typeFilters},
-		"trade_filters": map[string]any{"filters": map[string]any{"collapse": map[string]any{"option": "true"}}},
+		"trade_filters": map[string]any{"filters": trade},
 	}
 	filters["equipment_filters"] = map[string]any{
 		"filters": map[string]any{
