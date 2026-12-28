@@ -230,9 +230,21 @@ var valuationParamSpecs = []paramSpec{
 	}},
 }
 
+// IsGroupingParam reports identity fields used to form a comparable pool
+// (exact base, exact item level, class, rarity). They are not the attributes
+// a learned reason may cite; requirement level is not grouping.
+func IsGroupingParam(key string) bool {
+	switch strings.TrimSpace(key) {
+	case "ilvl", "base_type", "item_class", "rarity":
+		return true
+	default:
+		return false
+	}
+}
+
 // ValuationParamKeys is the set of ItemPayload / listing fields learning
-// actually diffs. Base type, item class and rarity group similar items
-// (pool key) instead of appearing here as a numeric regularity.
+// actually diffs. Base type, item class, rarity and item level group similar
+// items (pool key) instead of appearing here as a numeric regularity.
 func ValuationParamKeys() []string {
 	out := make([]string, 0, len(valuationParamSpecs)+3)
 	out = append(out, "base_type", "item_class", "rarity")
@@ -354,7 +366,8 @@ func applyModPatternToParams(p *ListingParams, pat string, val float64, raw stri
 	}
 }
 
-// CompareListingParams diffs valuation parameters between high and low bands.
+// CompareListingParams diffs valuation attributes between high and low bands.
+// Item level, base type, class and rarity are grouping conditions and are skipped.
 func CompareListingParams(high, low []ListingPayload) []ParamDiff {
 	highP := make([]ListingParams, 0, len(high))
 	lowP := make([]ListingParams, 0, len(low))
@@ -366,6 +379,9 @@ func CompareListingParams(high, low []ListingPayload) []ParamDiff {
 	}
 	out := make([]ParamDiff, 0, 8)
 	for _, spec := range valuationParamSpecs {
+		if IsGroupingParam(spec.key) {
+			continue
+		}
 		d, ok := diffParam(spec, highP, lowP)
 		if ok {
 			out = append(out, d)

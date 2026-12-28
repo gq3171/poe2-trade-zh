@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -15,8 +16,11 @@ func TestLeaguesServedFromMemoryCache(t *testing.T) {
 	var calls atomic.Int32
 	tc := trade.NewClient()
 	tc.SetExtensionBridge(func(ctx context.Context, method, path string, body []byte) (int, string, []byte, error) {
-		calls.Add(1)
-		return 200, "application/json", []byte(`{"result":[{"id":"Standard"}]}`), nil
+		if strings.Contains(path, "/data/leagues") {
+			calls.Add(1)
+			return 200, "application/json", []byte(`{"result":[{"id":"Standard"}]}`), nil
+		}
+		return 200, "application/json", []byte(`{"id":"q","total":0,"result":[]}`), nil
 	}, func() bool { return true })
 	srv, err := Start(tc)
 	if err != nil {

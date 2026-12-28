@@ -8,34 +8,103 @@ import (
 )
 
 func bootListing(account string, amount float64, currency string, ilvl int, mods []string) ai.ListingPayload {
+	return bootListingBase(account, amount, currency, ilvl, "精細脛甲", mods)
+}
+
+func bootListingBase(account string, amount float64, currency string, ilvl int, base string, mods []string) ai.ListingPayload {
 	return ai.ListingPayload{
 		Amount:   amount,
 		Currency: currency,
 		Account:  account,
 		Mods:     mods,
-		Params:   &ai.ListingParams{Ilvl: ilvl, Sockets: 2},
+		Params:   &ai.ListingParams{BaseType: base, Ilvl: ilvl, Sockets: 2, Rarity: "Rare"},
 	}
 }
 
-func TestIngestAndLearnCapturesReusableParamRegularities(t *testing.T) {
+func vaalGauntlet(account string, amount float64, currency string, ilvl int, high bool) ai.ListingPayload {
+	mods := []string{"+40 最大生命", "+18% 火焰抗性"}
+	life, ele, skill := 40.0, 18.0, 0
+	if high {
+		mods = []string{
+			"+156 最大生命",
+			"攻擊附加 13 至 19 火焰傷害",
+			"增加 36% 閃避和能量護盾",
+			"+37% 火焰抗性",
+			"全部近戰技能的等級 +2",
+			"每個被擊殺的敵人，獲得 33 魔力",
+			"+18% 冰冷抗性",
+		}
+		life, ele, skill = 156, 55, 2
+	}
+	return ai.ListingPayload{
+		Amount:   amount,
+		Currency: currency,
+		Account:  account,
+		Mods:     mods,
+		RuneMods: []string{"+18% 冰冷抗性"},
+		Params: &ai.ListingParams{
+			BaseType:   "瓦爾裹手",
+			ItemClass:  "手套",
+			Rarity:     "Rare",
+			Ilvl:       ilvl,
+			ReqLevel:   75,
+			Quality:    20,
+			Sockets:    1,
+			RuneCount:  1,
+			Evasion:    147,
+			ES:         44,
+			Life:       life,
+			EleRes:     ele,
+			SkillLevel: skill,
+		},
+	}
+}
+
+func TestPoolKeyUsesExactBaseAndExactIlvl(t *testing.T) {
+	a := poolKey("瓦爾裹手", "Rare", "", 81)
+	b := poolKey("瓦爾裹手", "Rare", "", 80)
+	if a == "" || a == b {
+		t.Fatalf("exact item level must split pools: %q vs %q", a, b)
+	}
+	if !strings.Contains(a, "81") || strings.Contains(a, "80") {
+		t.Fatalf("pool must pin item level 81, got %q", a)
+	}
+	otherBase := poolKey("火漆裹手", "Rare", "", 81)
+	if a == otherBase {
+		t.Fatalf("different glove bases must not share a pool: %q", a)
+	}
+	if strings.Contains(a, "手套") || strings.Contains(a, "armour.gloves") {
+		t.Fatalf("rare pool must not be the whole glove category: %q", a)
+	}
+	if strings.Contains(a, "75") {
+		t.Fatalf("requirement level must not be the grouping key: %q", a)
+	}
+	if poolKey("瓦爾裹手", "Rare", "", 0) != "" {
+		t.Fatal("unknown item level must not form a comparable pool")
+	}
+	if poolKey("", "Rare", "", 81) != "" {
+		t.Fatal("class-only pool is not allowed")
+	}
+	u := poolKey("Vaal Gauntlets", "Unique", "Headhunter", 81)
+	if !strings.HasPrefix(u, "unique:") || !strings.Contains(u, "81") {
+		t.Fatalf("unique pool = %q", u)
+	}
+}
+
+func TestQuinnVaalGauntletsCompareOnlySameBaseSameIlvl(t *testing.T) {
 	st := NewStore(t.TempDir())
 	rates := ai.CurrencyRates{DivineToExalted: 100, DivineToChaos: 50, ChaosToExalted: 2}
-	listings := []ai.ListingPayload{
-		bootListing("a", 6, "divine", 82, []string{"增加 35% 移動速度", "+120 最大生命"}),
-		bootListing("b", 7, "divine", 83, []string{"增加 35% 移動速度", "+110 最大生命"}),
-		bootListing("c", 5, "divine", 82, []string{"增加 34% 移動速度", "+105 最大生命"}),
-		bootListing("d", 8, "divine", 82, []string{"增加 35% 移動速度", "+98 最大生命"}),
-		bootListing("a", 12, "exalted", 74, []string{"+40 最大生命"}),
-		bootListing("b", 15, "exalted", 75, []string{"+45 最大生命"}),
-		bootListing("c", 18, "exalted", 76, []string{"+50 最大生命"}),
-		bootListing("d", 20, "exalted", 75, []string{"+55 最大生命"}),
+	var listings []ai.ListingPayload
+	for i, acc := range []string{"a", "b", "c", "d"} {
+		listings = append(listings, vaalGauntlet(acc, 6+float64(i), "divine", 81, true))
+		listings = append(listings, vaalGauntlet(acc+"x", 12+float64(i), "exalted", 81, false))
 	}
-	exp, learned, err := st.IngestAndLearn("Conquerors of Wraeclast", "armour.boots", "靴子", "精細脛甲", "Rare", "", listings, rates)
+	exp, learned, err := st.IngestAndLearn("Conquerors of Wraeclast", "armour.gloves", "手套", "瓦爾裹手", "Rare", "惡行", listings, rates)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !learned {
-		t.Fatalf("expected category-level learning, lessons=%+v pool=%d", exp.MarketLessons, len(exp.ListingPool))
+		t.Fatalf("expected learning for 瓦爾裹手 ilvl 81, lessons=%+v pool=%d", exp.MarketLessons, len(exp.ListingPool))
 	}
 	var cmp Lesson
 	for _, l := range exp.MarketLessons {
@@ -47,32 +116,89 @@ func TestIngestAndLearnCapturesReusableParamRegularities(t *testing.T) {
 	if cmp.ID == "" {
 		t.Fatal("missing market_compare lesson")
 	}
-	if !strings.Contains(cmp.Text, "市集規律") || !strings.Contains(cmp.Text, "靴子") {
-		t.Fatalf("lesson should be a reusable regularity, got %q", cmp.Text)
+	if cmp.BaseType != "瓦爾裹手" || cmp.Ilvl != 81 {
+		t.Fatalf("lesson group = %s ilvl %d", cmp.BaseType, cmp.Ilvl)
 	}
-	if strings.Contains(cmp.Text, "精細脛甲") {
-		t.Fatalf("category regularity must not be a one-off base note: %q", cmp.Text)
+	if !strings.Contains(cmp.Text, "瓦爾裹手") || !strings.Contains(cmp.Text, "物品等級 81") {
+		t.Fatalf("lesson should name exact base and item level, got %q", cmp.Text)
 	}
-	if len(cmp.Params) == 0 && len(cmp.Patterns) == 0 {
-		t.Fatal("expected parameter or affix regularities")
+	if strings.Contains(cmp.Text, "需求") || strings.Contains(cmp.Text, "物品等級（") {
+		t.Fatalf("grouping fields must not be the explained attributes: %q params=%+v", cmp.Text, cmp.Params)
 	}
-	foundIlvl := false
 	for _, p := range cmp.Params {
-		if p.Key == "ilvl" || p.Key == "move_speed" || p.Key == "life" {
-			foundIlvl = true
+		if ai.IsGroupingParam(p.Key) || p.Key == "req_level" && p.HighAvg == p.LowAvg {
+			if ai.IsGroupingParam(p.Key) {
+				t.Fatalf("grouping param %s leaked into the reason", p.Key)
+			}
 		}
 	}
-	if !foundIlvl && !strings.Contains(cmp.Text, "移動速度") && !strings.Contains(cmp.Text, "物品等級") {
-		t.Fatalf("expected valuation-parameter regularity, params=%+v text=%q", cmp.Params, cmp.Text)
+	if len(cmp.Params) == 0 && len(cmp.Patterns) == 0 {
+		t.Fatal("expected attribute regularities (affixes / defences / sockets / runes / quality)")
 	}
 
-	ctx := st.BuildPromptContext("Conquerors of Wraeclast", "靴子", "重裝脛甲")
-	if !strings.Contains(ctx, "市集對照") {
-		t.Fatalf("later evaluation context missing 市集對照: %q", ctx)
+	ilvl81 := 81
+	req75 := 75
+	same := ai.ItemPayload{
+		Name: "惡行", BaseType: "瓦爾裹手", EnBaseType: "Vaal Gauntlets",
+		ItemClass: "手套", Rarity: "Rare", TradeCategory: "armour.gloves",
+		Ilvl: &ilvl81, ReqLevel: &req75,
 	}
-	hints := st.LearnedHints("Conquerors of Wraeclast", "靴子", "重裝脛甲", "armour.boots")
+	ctx := st.BuildPromptContext("Conquerors of Wraeclast", same)
+	if !strings.Contains(ctx, "市集對照") {
+		t.Fatalf("later evaluation of 瓦爾裹手 ilvl 81 missing 市集對照: %q", ctx)
+	}
+	hints := st.LearnedHints("Conquerors of Wraeclast", same)
 	if len(hints) == 0 {
-		t.Fatal("hints should reuse the boots regularity for a different base")
+		t.Fatal("hints should apply to 瓦爾裹手 at item level 81")
+	}
+
+	ilvl80 := 80
+	otherIlvl := same
+	otherIlvl.Ilvl = &ilvl80
+	if n := st.LearnedHints("Conquerors of Wraeclast", otherIlvl); len(n) != 0 {
+		t.Fatalf("item level 80 must not reuse the ilvl 81 regularity: %+v", n)
+	}
+	otherBase := same
+	otherBase.BaseType = "火漆裹手"
+	otherBase.EnBaseType = "Fireproof Gauntlets"
+	if n := st.LearnedHints("Conquerors of Wraeclast", otherBase); len(n) != 0 {
+		t.Fatalf("a different glove base must not reuse 瓦爾裹手: %+v", n)
+	}
+	classOnly := ai.ItemPayload{ItemClass: "手套", Rarity: "Rare", Ilvl: &ilvl81}
+	if n := st.LearnedHints("Conquerors of Wraeclast", classOnly); len(n) != 0 {
+		t.Fatalf("glove category must not reuse a 瓦爾裹手 regularity: %+v", n)
+	}
+}
+
+func TestIngestDoesNotWidenThinExactGroup(t *testing.T) {
+	st := NewStore(t.TempDir())
+	rates := ai.CurrencyRates{DivineToExalted: 100, DivineToChaos: 50, ChaosToExalted: 2}
+	var listings []ai.ListingPayload
+	for i, acc := range []string{"a", "b", "c", "d"} {
+		listings = append(listings, vaalGauntlet(acc, 6+float64(i), "divine", 81, true))
+		listings = append(listings, vaalGauntlet(acc+"x", 12+float64(i), "exalted", 80, false))
+		listings = append(listings, bootListingBase(acc+"g", 5+float64(i), "divine", 81, "火漆裹手", []string{"+40 最大生命"}))
+	}
+	exp, learned, err := st.IngestAndLearn("Conquerors of Wraeclast", "armour.gloves", "手套", "手套胚", "Rare", "", listings, rates)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if learned {
+		t.Fatalf("must not widen across item levels or bases, lessons=%+v", exp.MarketLessons)
+	}
+	keys := map[string]int{}
+	for _, c := range exp.ListingPool {
+		keys[c.Key]++
+		if c.Params != nil && c.Params.ReqLevel != 0 && strings.Contains(c.Key, "75") && !strings.Contains(c.Key, "ilvl:75") {
+			t.Fatalf("pool key looks like it used requirement level: %q", c.Key)
+		}
+	}
+	if len(keys) < 3 {
+		t.Fatalf("expected separate pools for base+ilvl, got %v", keys)
+	}
+	want81 := poolKey("瓦爾裹手", "Rare", "", 81)
+	if keys[want81] != 4 {
+		t.Fatalf("瓦爾裹手 ilvl 81 pool = %d, keys=%v", keys[want81], keys)
 	}
 }
 
@@ -80,11 +206,11 @@ func TestIngestAndLearnDoesNotLearnFromThreeListings(t *testing.T) {
 	st := NewStore(t.TempDir())
 	rates := ai.CurrencyRates{DivineToExalted: 100, ChaosToExalted: 2, DivineToChaos: 50}
 	listings := []ai.ListingPayload{
-		bootListing("a", 6, "divine", 82, []string{"增加 35% 移動速度"}),
-		bootListing("b", 12, "exalted", 74, []string{"+40 最大生命"}),
-		bootListing("c", 15, "exalted", 75, []string{"+45 最大生命"}),
+		vaalGauntlet("a", 6, "divine", 81, true),
+		vaalGauntlet("b", 12, "exalted", 81, false),
+		vaalGauntlet("c", 15, "exalted", 81, false),
 	}
-	_, learned, err := st.IngestAndLearn("Conquerors of Wraeclast", "armour.boots", "靴子", "", "Rare", "", listings, rates)
+	_, learned, err := st.IngestAndLearn("Conquerors of Wraeclast", "armour.gloves", "手套", "瓦爾裹手", "Rare", "", listings, rates)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,10 +219,7 @@ func TestIngestAndLearnDoesNotLearnFromThreeListings(t *testing.T) {
 	}
 }
 
-func TestLearnStalePoolsMakesZeroTrade2Calls(t *testing.T) {
-	if Trade2LearnMaxRequests != 0 {
-		t.Fatalf("Trade2LearnMaxRequests = %d, want 0 dedicated Trade2 calls", Trade2LearnMaxRequests)
-	}
+func TestLearnStalePoolsDoesNotCallTrade2(t *testing.T) {
 	st := NewStore(t.TempDir())
 	_, n, err := st.LearnStalePools("Conquerors of Wraeclast", ai.CurrencyRates{})
 	if err != nil {
@@ -104,5 +227,18 @@ func TestLearnStalePoolsMakesZeroTrade2Calls(t *testing.T) {
 	}
 	if n != 0 {
 		t.Fatalf("empty pool learned %d keys", n)
+	}
+}
+
+func TestParseLearnTokenExactIlvl(t *testing.T) {
+	got := parseLearnToken("base:瓦爾裹手|ilvl:81")
+	if got.BaseType != "瓦爾裹手" || got.Ilvl != 81 || !strings.EqualFold(got.Rarity, "rare") {
+		t.Fatalf("%+v", got)
+	}
+	if parseLearnToken("base:瓦爾裹手|82+").Ilvl != 0 {
+		t.Fatal("legacy item-level band must not be treated as an exact item level")
+	}
+	if parseLearnToken("class:手套|ilvl:81").BaseType != "" {
+		t.Fatal("class-wide tokens must be rejected")
 	}
 }

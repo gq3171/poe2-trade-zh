@@ -47,16 +47,16 @@ func TestEnrichParamsFromOfficialTWMods(t *testing.T) {
 
 func TestCompareListingParamsUsesValuationFields(t *testing.T) {
 	high := []ListingPayload{
-		{Amount: 6, Currency: "divine", Mods: []string{"增加 35% 移動速度", "+120 最大生命"}, Params: &ListingParams{Ilvl: 82, Sockets: 2, PDPS: 400, PdpsBare: 320}},
-		{Amount: 7, Currency: "divine", Mods: []string{"增加 35% 移動速度", "+110 最大生命"}, Params: &ListingParams{Ilvl: 83, Sockets: 2, PDPS: 410, PdpsBare: 330}},
-		{Amount: 8, Currency: "divine", Mods: []string{"增加 34% 移動速度", "+100 最大生命"}, Params: &ListingParams{Ilvl: 82, Sockets: 3, PDPS: 390, PdpsBare: 310}},
-		{Amount: 5, Currency: "divine", Mods: []string{"增加 35% 移動速度", "+115 最大生命"}, Params: &ListingParams{Ilvl: 82, Sockets: 2, PDPS: 405, PdpsBare: 325}},
+		{Amount: 6, Currency: "divine", Mods: []string{"增加 35% 移動速度", "+120 最大生命"}, Params: &ListingParams{Ilvl: 81, Sockets: 2, PDPS: 400, PdpsBare: 320}},
+		{Amount: 7, Currency: "divine", Mods: []string{"增加 35% 移動速度", "+110 最大生命"}, Params: &ListingParams{Ilvl: 81, Sockets: 2, PDPS: 410, PdpsBare: 330}},
+		{Amount: 8, Currency: "divine", Mods: []string{"增加 34% 移動速度", "+100 最大生命"}, Params: &ListingParams{Ilvl: 81, Sockets: 3, PDPS: 390, PdpsBare: 310}},
+		{Amount: 5, Currency: "divine", Mods: []string{"增加 35% 移動速度", "+115 最大生命"}, Params: &ListingParams{Ilvl: 81, Sockets: 2, PDPS: 405, PdpsBare: 325}},
 	}
 	low := []ListingPayload{
-		{Amount: 12, Currency: "exalted", Mods: []string{"+40 最大生命"}, Params: &ListingParams{Ilvl: 74, Sockets: 1, PDPS: 180, PdpsBare: 180}},
-		{Amount: 15, Currency: "exalted", Mods: []string{"+45 最大生命"}, Params: &ListingParams{Ilvl: 75, Sockets: 1, PDPS: 190, PdpsBare: 190}},
-		{Amount: 18, Currency: "exalted", Mods: []string{"增加 15% 移動速度", "+50 最大生命"}, Params: &ListingParams{Ilvl: 76, Sockets: 1, PDPS: 200, PdpsBare: 200}},
-		{Amount: 20, Currency: "exalted", Mods: []string{"+55 最大生命"}, Params: &ListingParams{Ilvl: 75, Sockets: 0, PDPS: 170, PdpsBare: 170}},
+		{Amount: 12, Currency: "exalted", Mods: []string{"+40 最大生命"}, Params: &ListingParams{Ilvl: 81, Sockets: 1, PDPS: 180, PdpsBare: 180}},
+		{Amount: 15, Currency: "exalted", Mods: []string{"+45 最大生命"}, Params: &ListingParams{Ilvl: 81, Sockets: 1, PDPS: 190, PdpsBare: 190}},
+		{Amount: 18, Currency: "exalted", Mods: []string{"增加 15% 移動速度", "+50 最大生命"}, Params: &ListingParams{Ilvl: 81, Sockets: 1, PDPS: 200, PdpsBare: 200}},
+		{Amount: 20, Currency: "exalted", Mods: []string{"+55 最大生命"}, Params: &ListingParams{Ilvl: 81, Sockets: 0, PDPS: 170, PdpsBare: 170}},
 	}
 	diffs := CompareListingParams(high, low)
 	if len(diffs) == 0 {
@@ -69,9 +69,32 @@ func TestCompareListingParamsUsesValuationFields(t *testing.T) {
 			t.Fatalf("%s high %g <= low %g", d.Key, d.HighAvg, d.LowAvg)
 		}
 	}
-	for _, key := range []string{"ilvl", "move_speed", "life", "pdps"} {
+	for _, key := range []string{"move_speed", "life", "pdps"} {
 		if !found[key] {
 			t.Errorf("missing regularity %s in %+v", key, diffs)
+		}
+	}
+	if found["ilvl"] {
+		t.Fatalf("item level is a grouping condition, not an explained attribute: %+v", diffs)
+	}
+}
+
+func TestCompareListingParamsSkipsGroupingFields(t *testing.T) {
+	high := []ListingPayload{
+		{Amount: 6, Currency: "divine", Params: &ListingParams{Ilvl: 82, BaseType: "瓦爾裹手", Life: 150}},
+		{Amount: 7, Currency: "divine", Params: &ListingParams{Ilvl: 82, BaseType: "瓦爾裹手", Life: 140}},
+		{Amount: 8, Currency: "divine", Params: &ListingParams{Ilvl: 81, BaseType: "瓦爾裹手", Life: 160}},
+		{Amount: 5, Currency: "divine", Params: &ListingParams{Ilvl: 81, BaseType: "瓦爾裹手", Life: 155}},
+	}
+	low := []ListingPayload{
+		{Amount: 12, Currency: "exalted", Params: &ListingParams{Ilvl: 70, BaseType: "火漆裹手", Life: 40}},
+		{Amount: 15, Currency: "exalted", Params: &ListingParams{Ilvl: 71, BaseType: "火漆裹手", Life: 45}},
+		{Amount: 18, Currency: "exalted", Params: &ListingParams{Ilvl: 72, BaseType: "火漆裹手", Life: 50}},
+		{Amount: 20, Currency: "exalted", Params: &ListingParams{Ilvl: 69, BaseType: "火漆裹手", Life: 35}},
+	}
+	for _, d := range CompareListingParams(high, low) {
+		if IsGroupingParam(d.Key) {
+			t.Fatalf("grouping field %s must not be explained as an attribute", d.Key)
 		}
 	}
 }
@@ -122,12 +145,12 @@ func TestDecidePriceUsesLearnedParams(t *testing.T) {
 			{Amount: 14, Currency: "exalted"},
 		},
 		LearnedMarket: []LearnedMarketHint{{
-			Text:     "市集規律：靴子高價檔物品等級與移動速度較高",
-			Category: "靴子",
+			Text:     "市集規律：同基底同物品等級高價檔移動速度與生命較高",
+			Category: "精細脛甲 · 物品等級 82",
 			Patterns: []string{"增加 #% 移動速度"},
 			Params: []ParamDiff{
-				{Key: "ilvl", LabelTW: "物品等級", Kind: "avg", HighAvg: 82, LowAvg: 75},
 				{Key: "move_speed", LabelTW: "移動速度", Kind: "avg", HighAvg: 35, LowAvg: 15},
+				{Key: "life", LabelTW: "生命", Kind: "avg", HighAvg: 110, LowAvg: 40},
 			},
 		}},
 	}

@@ -600,7 +600,7 @@ func (s *Server) handleAISelectMods(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.TrimSpace(req.ExperienceContext) == "" {
-		req.ExperienceContext = s.expStore().BuildPromptContext(req.League, req.Item.ItemClass, req.Item.BaseType)
+		req.ExperienceContext = s.expStore().BuildPromptContext(req.League, req.Item)
 	}
 	res, err := s.AIClient.SelectMods(r.Context(), ai.FromConfig(cfg), req)
 	if err != nil {

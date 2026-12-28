@@ -2,6 +2,7 @@ package experience
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -9,12 +10,15 @@ import (
 )
 
 const (
-	// Trade2LearnMaxRequests is how many dedicated GGG Trade2 HTTP calls the
-	// listing-comparison learner may initiate. It is 0: learning only reuses
-	// listings already fetched by the user's own price checks (including any
-	// search_market / compare_tiers the Agent already ran for that check) and
-	// the local listing cache. Background RefreshMarket remains poe.ninja-only.
-	Trade2LearnMaxRequests = 0
+	// Trade2LearnMaxRequests is the cap on dedicated GGG Trade2 HTTP calls per
+	// independent learn cycle (one similar group: high search+fetch and low
+	// search+fetch). Cache ingest from the user's own price checks is extra
+	// and does not count against this cap.
+	Trade2LearnMaxRequests = 4
+
+	// LearnScanInterval is the minimum time between independent market samples
+	// for a league. The 30s watch tick only starts a scan when this elapsed.
+	LearnScanInterval = 12 * time.Minute
 
 	MaxListingPool      = 120
 	MaxPoolPerKey       = 24
@@ -22,44 +26,75 @@ const (
 	MinPoolForLearn     = 8
 	MinDistinctAccounts = 3
 	LearnCooldown       = 6 * time.Hour
+	MaxLearnQueue       = 20
 )
 
-var tradeCategoryTW = map[string]string{
-	"armour.boots":     "靴子",
-	"armour.helmet":    "頭盔",
-	"armour.chest":     "胸甲",
-	"armour.gloves":    "手套",
-	"armour.shield":    "盾",
-	"armour.quiver":    "箭袋",
-	"accessory.ring":   "戒指",
-	"accessory.amulet": "項鍊",
-	"accessory.belt":   "腰帶",
-	"weapon.warstaff":  "戰杖",
-	"weapon.staff":     "法杖",
-	"weapon.wand":      "魔杖",
-	"weapon.bow":       "弓",
-	"weapon.crossbow":  "十字弓",
-	"weapon.spear":     "長矛",
-	"jewel":            "珠寶",
-}
-
-func poolKey(tradeCategory, itemClass, baseType, rarity, name string) string {
+// poolKey groups listings that may be compared: exact base type (or unique
+// name) and exact item level. Requirement level is not part of the key.
+// Class or trade-category pools are never used — different bases stay apart.
+func poolKey(baseType, rarity, name string, ilvl int) string {
+	if ilvl <= 0 {
+		return ""
+	}
+	suffix := "|ilvl:" + strconv.Itoa(ilvl)
 	if strings.EqualFold(strings.TrimSpace(rarity), "unique") {
 		n := strings.ToLower(strings.TrimSpace(name))
 		if n == "" {
 			n = strings.ToLower(strings.TrimSpace(baseType))
 		}
 		if n != "" {
-			return "unique:" + n
+			return "unique:" + n + suffix
 		}
+		return ""
 	}
-	if t := strings.ToLower(strings.TrimSpace(tradeCategory)); t != "" {
-		return t
+	if b := strings.ToLower(strings.TrimSpace(baseType)); b != "" {
+		return "base:" + b + suffix
 	}
-	if c := strings.ToLower(strings.TrimSpace(itemClass)); c != "" {
-		return c
+	return ""
+}
+
+func parseLearnToken(token string) LearnTarget {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return LearnTarget{}
 	}
-	return strings.ToLower(strings.TrimSpace(baseType))
+	ilvl := 0
+	if i := strings.LastIndex(token, "|ilvl:"); i >= 0 {
+		n, err := strconv.Atoi(strings.TrimSpace(token[i+6:]))
+		if err == nil {
+			ilvl = n
+		}
+		token = strings.TrimSpace(token[:i])
+	}
+	if ilvl <= 0 {
+		return LearnTarget{}
+	}
+	low := strings.ToLower(token)
+	if strings.HasPrefix(low, "class:") {
+		return LearnTarget{}
+	}
+	if strings.HasPrefix(low, "unique:") {
+		n := strings.TrimSpace(token[len("unique:"):])
+		if n == "" {
+			return LearnTarget{}
+		}
+		return LearnTarget{BaseType: n, Name: n, Rarity: "unique", Ilvl: ilvl}
+	}
+	base := token
+	if strings.HasPrefix(low, "base:") {
+		base = strings.TrimSpace(token[len("base:"):])
+	}
+	if base == "" {
+		return LearnTarget{}
+	}
+	return LearnTarget{BaseType: base, Rarity: "rare", Ilvl: ilvl}
+}
+
+func itemGroupingIlvl(item ai.ItemPayload) int {
+	if item.Ilvl == nil || *item.Ilvl <= 0 {
+		return 0
+	}
+	return *item.Ilvl
 }
 
 func distinctAccounts(pool []CachedListing) int {
@@ -79,20 +114,15 @@ func distinctAccounts(pool []CachedListing) int {
 	return empty
 }
 
-func categoryLabel(tradeCategory, itemClass, baseType string) string {
-	if tw := tradeCategoryTW[strings.ToLower(strings.TrimSpace(tradeCategory))]; tw != "" {
-		return tw
+func similarLabel(baseType string, ilvl int) string {
+	core := strings.TrimSpace(baseType)
+	if core == "" {
+		core = "裝備"
 	}
-	if s := strings.TrimSpace(itemClass); s != "" {
-		return s
+	if ilvl > 0 {
+		return fmt.Sprintf("%s · 物品等級 %d", core, ilvl)
 	}
-	if s := strings.TrimSpace(baseType); s != "" {
-		return s
-	}
-	if s := strings.TrimSpace(tradeCategory); s != "" {
-		return s
-	}
-	return "裝備"
+	return core
 }
 
 func listingFingerprint(amount float64, currency, account string, mods []string) string {
@@ -186,7 +216,7 @@ func pruneListingPool(pool []CachedListing, now time.Time) []CachedListing {
 	return out
 }
 
-func lessonsFromComparison(label, itemClass, baseType, tradeCategory string, cmp ai.TierComparison) []Lesson {
+func lessonsFromComparison(key, label, itemClass, baseType, tradeCategory string, ilvl int, cmp ai.TierComparison) []Lesson {
 	if cmp.High.Count < 3 || cmp.Low.Count < 3 {
 		return nil
 	}
@@ -195,6 +225,9 @@ func lessonsFromComparison(label, itemClass, baseType, tradeCategory string, cmp
 	for i, d := range cmp.DiffParams {
 		if i >= 6 {
 			break
+		}
+		if ai.IsGroupingParam(d.Key) {
+			continue
 		}
 		if d.Kind == "rate" {
 			parts = append(parts, fmt.Sprintf("%s（高價檔 %.0f%% vs 低價檔 %.0f%%）", d.LabelTW, d.HighAvg*100, d.LowAvg*100))
@@ -221,7 +254,7 @@ func lessonsFromComparison(label, itemClass, baseType, tradeCategory string, cmp
 		return nil
 	}
 	now := time.Now()
-	text := fmt.Sprintf("[%s] 【%s】市集規律：同類高價檔中位 %g %s（%d筆）相對低價檔中位 %g %s（%d筆）。高價檔較突出：%s。同類裝備具備這些參數／詞綴通常較貴，缺少則較便宜。",
+	text := fmt.Sprintf("[%s] 【%s】市集規律：同基底同物品等級高價檔中位 %g %s（%d筆）相對低價檔中位 %g %s（%d筆）。高價檔屬性較突出：%s。同基底同物品等級裝備具備這些屬性通常較貴，缺少則較便宜。",
 		now.Format("01/02"), label,
 		cmp.High.Median, cmp.High.Currency, cmp.High.Count,
 		cmp.Low.Median, cmp.Low.Currency, cmp.Low.Count,
@@ -229,7 +262,13 @@ func lessonsFromComparison(label, itemClass, baseType, tradeCategory string, cmp
 	if n := len([]rune(text)); n > 240 {
 		text = string([]rune(text)[:240])
 	}
-	_ = baseType
+	attrs := make([]ai.ParamDiff, 0, len(cmp.DiffParams))
+	for _, d := range cmp.DiffParams {
+		if ai.IsGroupingParam(d.Key) {
+			continue
+		}
+		attrs = append(attrs, d)
+	}
 	return []Lesson{{
 		ID:            newID("cmp"),
 		Text:          text,
@@ -237,9 +276,12 @@ func lessonsFromComparison(label, itemClass, baseType, tradeCategory string, cmp
 		UpdatedAt:     now,
 		Source:        SourceMarketCompare,
 		ItemClass:     itemClass,
+		BaseType:      baseType,
+		Ilvl:          ilvl,
+		PoolKey:       key,
 		TradeCategory: tradeCategory,
 		Patterns:      patterns,
-		Params:        append([]ai.ParamDiff(nil), cmp.DiffParams...),
+		Params:        attrs,
 	}}
 }
 
@@ -268,7 +310,7 @@ func upsertCompareLessonsLocked(exp *LeagueExperience, key string, lessons []Les
 	}
 	kept := make([]Lesson, 0, len(exp.MarketLessons)+len(lessons))
 	for _, l := range exp.MarketLessons {
-		if l.Source == SourceMarketCompare && poolKey(l.TradeCategory, l.ItemClass, l.BaseType, "", "") == key {
+		if l.Source == SourceMarketCompare && lessonPoolKey(l) == key {
 			continue
 		}
 		kept = append(kept, l)
@@ -308,18 +350,35 @@ func learnKeyFromPoolLocked(exp *LeagueExperience, key string, rates ai.Currency
 			return false
 		}
 	}
+	wantIlvl := ilvlFromPoolKey(key)
+	if wantIlvl <= 0 {
+		return false
+	}
 	var subset []CachedListing
 	var label, itemClass, baseType, tradeCat string
 	for _, c := range exp.ListingPool {
 		if c.Key != key {
 			continue
 		}
+		gotIlvl := 0
+		gotBase := strings.TrimSpace(c.BaseType)
+		if c.Params != nil {
+			gotIlvl = c.Params.Ilvl
+			if b := strings.TrimSpace(c.Params.BaseType); b != "" {
+				gotBase = b
+			}
+		}
+		if gotIlvl != wantIlvl {
+			continue
+		}
 		subset = append(subset, c)
 		if label == "" {
-			label = categoryLabel(c.TradeCategory, c.ItemClass, c.BaseType)
+			label = similarLabel(gotBase, wantIlvl)
 			itemClass = c.ItemClass
-			baseType = c.BaseType
+			baseType = gotBase
 			tradeCat = c.TradeCategory
+		} else if !strings.EqualFold(gotBase, baseType) {
+			return false
 		}
 	}
 	if len(subset) < MinPoolForLearn {
@@ -333,7 +392,7 @@ func learnKeyFromPoolLocked(exp *LeagueExperience, key string, rates ai.Currency
 		return false
 	}
 	cmp := ai.CompareListingPayloads(high, low, rates)
-	lessons := lessonsFromComparison(label, itemClass, baseType, tradeCat, cmp)
+	lessons := lessonsFromComparison(key, label, itemClass, baseType, tradeCat, wantIlvl, cmp)
 	if len(lessons) == 0 {
 		return false
 	}
@@ -341,19 +400,73 @@ func learnKeyFromPoolLocked(exp *LeagueExperience, key string, rates ai.Currency
 	return true
 }
 
-// IngestAndLearn caches already-fetched Trade2 listings (zero extra queries)
-// and, when a category pool is wide enough, distills reusable high-vs-low
-// affix regularities. It is not a one-off note about the item just appraised.
+func lessonPoolKey(l Lesson) string {
+	if k := strings.TrimSpace(l.PoolKey); k != "" {
+		return k
+	}
+	return poolKey(l.BaseType, "", "", l.Ilvl)
+}
+
+func ilvlFromPoolKey(key string) int {
+	i := strings.LastIndex(key, "|ilvl:")
+	if i < 0 {
+		return 0
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(key[i+6:]))
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+func listingPoolIdentity(fallbackCat, fallbackClass, fallbackBase, rarity, name string, l ai.ListingPayload) (key, base, class, cat, rar string, ilvl int) {
+	p := ai.EffectiveListingParams(l)
+	base = strings.TrimSpace(p.BaseType)
+	if base == "" {
+		base = strings.TrimSpace(fallbackBase)
+	}
+	class = strings.TrimSpace(p.ItemClass)
+	if class == "" {
+		class = strings.TrimSpace(fallbackClass)
+	}
+	cat = strings.TrimSpace(fallbackCat)
+	rar = strings.TrimSpace(p.Rarity)
+	if rar == "" {
+		rar = rarity
+	}
+	ilvl = p.Ilvl
+	key = poolKey(base, rar, name, ilvl)
+	return key, base, class, cat, rar, ilvl
+}
+
+func enqueueLearnTargetLocked(exp *LeagueExperience, base, rarity, name string, ilvl int) {
+	if exp == nil {
+		return
+	}
+	token := poolKey(base, rarity, name, ilvl)
+	if token == "" {
+		return
+	}
+	low := strings.ToLower(token)
+	for _, existing := range exp.LearnQueue {
+		if strings.ToLower(strings.TrimSpace(existing)) == low {
+			return
+		}
+	}
+	exp.LearnQueue = append(exp.LearnQueue, token)
+	if len(exp.LearnQueue) > MaxLearnQueue {
+		exp.LearnQueue = exp.LearnQueue[len(exp.LearnQueue)-MaxLearnQueue:]
+	}
+}
+
+// IngestAndLearn caches already-fetched Trade2 listings (an extra source, not
+// the only one) grouped by each listing's own exact base type and exact item
+// level, then distills reusable high-vs-low attribute regularities for those
+// groups. It never widens a thin group to another base or another item level.
 func (s *Store) IngestAndLearn(league, tradeCategory, itemClass, baseType, rarity, name string, listings []ai.ListingPayload, rates ai.CurrencyRates) (*LeagueExperience, bool, error) {
 	if s == nil {
 		return nil, false, fmt.Errorf("experience store unavailable")
 	}
-	key := poolKey(tradeCategory, itemClass, baseType, rarity, name)
-	if key == "" {
-		exp, err := s.Load(league)
-		return exp, false, err
-	}
-
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -370,8 +483,13 @@ func (s *Store) IngestAndLearn(league, tradeCategory, itemClass, baseType, rarit
 		seen[listingFingerprint(c.Amount, c.Currency, c.Account, c.Mods)] = true
 	}
 	added := 0
+	touched := map[string]bool{}
 	for _, l := range listings {
-		c, ok := cachedFromPayload(key, tradeCategory, itemClass, baseType, l, now)
+		lKey, lBase, lClass, lCat, lRar, lIlvl := listingPoolIdentity(tradeCategory, itemClass, baseType, rarity, name, l)
+		if lKey == "" || lBase == "" || lIlvl <= 0 {
+			continue
+		}
+		c, ok := cachedFromPayload(lKey, lCat, lClass, lBase, l, now)
 		if !ok {
 			continue
 		}
@@ -381,12 +499,19 @@ func (s *Store) IngestAndLearn(league, tradeCategory, itemClass, baseType, rarit
 		}
 		seen[fp] = true
 		exp.ListingPool = append(exp.ListingPool, c)
+		touched[lKey] = true
+		enqueueLearnTargetLocked(exp, lBase, lRar, name, lIlvl)
 		added++
 	}
 	if added > 0 {
 		exp.ListingPool = pruneListingPool(exp.ListingPool, now)
 	}
-	learned := learnKeyFromPoolLocked(exp, key, rates, false)
+	learned := false
+	for k := range touched {
+		if learnKeyFromPoolLocked(exp, k, rates, false) {
+			learned = true
+		}
+	}
 	if added == 0 && !learned {
 		return exp, false, nil
 	}
