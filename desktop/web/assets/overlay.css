@@ -1947,6 +1947,109 @@ html, body {
   color: var(--gold-bright);
 }
 
+.arb-decision {
+  padding: 12px 13px 11px;
+  background: linear-gradient(180deg, rgba(42, 36, 28, 0.98), rgba(24, 20, 16, 0.98));
+  border: 1px solid rgba(200, 164, 93, 0.55);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.arb-decision.action-execute {
+  border-color: rgba(90, 196, 122, 0.55);
+  box-shadow: 0 0 0 1px rgba(90, 196, 122, 0.12);
+}
+.arb-decision.action-probe {
+  border-color: rgba(200, 164, 93, 0.6);
+}
+.arb-decision.action-watch,
+.arb-decision.action-skip {
+  border-color: rgba(180, 90, 90, 0.45);
+}
+.arb-decision-kicker {
+  font-size: 11px;
+  color: var(--text-muted);
+  letter-spacing: 0.2px;
+}
+.arb-decision-action {
+  display: inline-block;
+  align-self: flex-start;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  color: #1a1612;
+  background: var(--gold-bright);
+}
+.arb-decision.action-execute .arb-decision-action {
+  background: #6ed38a;
+}
+.arb-decision.action-probe .arb-decision-action {
+  background: var(--gold-bright);
+}
+.arb-decision.action-watch .arb-decision-action,
+.arb-decision.action-skip .arb-decision-action {
+  background: #d48a8a;
+}
+.arb-decision-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--gold-bright);
+  line-height: 1.35;
+}
+.arb-decision-summary {
+  font-size: 13px;
+  color: var(--text);
+  line-height: 1.45;
+}
+.arb-decision-label {
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+.arb-decision-steps,
+.arb-decision-reasons {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text);
+}
+.arb-decision-steps li + li,
+.arb-decision-reasons li + li {
+  margin-top: 3px;
+}
+.arb-decision-note {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.arb-decision-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+.arb-scan-details {
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  background: rgba(18, 16, 14, 0.45);
+  padding: 0 8px 8px;
+}
+.arb-scan-summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 8px 4px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.arb-scan-summary::-webkit-details-marker {
+  display: none;
+}
+.arb-card-picked {
+  outline: 1px solid rgba(200, 164, 93, 0.45);
+}
 .arb-disclaimer {
   font-size: 11.5px;
   line-height: 1.45;

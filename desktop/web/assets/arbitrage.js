@@ -16,6 +16,8 @@
     radarCategory: 'all',
     radarSort: 'change', // 'change' | 'volume'
     radarExplain: {}, // key -> { loading, error, result }
+    reco: { token: 0, loading: false, error: null, data: null },
+    scanOpen: false,
     kline: {
       open: false,
       loading: false,
@@ -179,15 +181,68 @@
         throw new Error(data.error || ('HTTP ' + resp.status));
       }
       arbState.snapshot = data;
-      // Pre-fill calculator with top route if not yet calculated.
-      if (!arbState.calc.result && Array.isArray(data.routes) && data.routes.length > 0) {
-        fillCalcFromRoute(data.routes[0], false);
+      arbState.reco.data = data.recommendation || null;
+      arbState.reco.error = null;
+      // Pre-fill calculator with the decided route, not a list the user has to pick.
+      const decided = routeForDecision(arbState.reco.data, data.routes);
+      if (!arbState.calc.result && decided) {
+        fillCalcFromRoute(decided, false);
       }
+      refreshRecommendation();
     } catch (err) {
       arbState.error = err.message || '載入通貨套利行情失敗';
     } finally {
       arbState.loading = false;
       renderArbitrage();
+    }
+  }
+
+  function routeForDecision(reco, routes) {
+    const list = Array.isArray(routes) ? routes : ((arbState.snapshot && arbState.snapshot.routes) || []);
+    if (reco && reco.routeId) {
+      const hit = list.find((r) => r.id === reco.routeId);
+      if (hit) return hit;
+    }
+    return list.length ? list[0] : null;
+  }
+
+  function currentDecision() {
+    return (arbState.reco && arbState.reco.data) || (arbState.snapshot && arbState.snapshot.recommendation) || null;
+  }
+
+  async function refreshRecommendation() {
+    const snap = arbState.snapshot;
+    if (!snap) return;
+    const token = ++arbState.reco.token;
+    arbState.reco.loading = true;
+    renderArbitrage();
+    try {
+      const payload = {
+        league: currentLeague(),
+        recommendation: snap.recommendation || null,
+        routes: Array.isArray(snap.routes) ? snap.routes.slice(0, 8) : [],
+      };
+      const resp = await fetch('/api/arbitrage/recommend', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await resp.json();
+      if (token !== arbState.reco.token) return;
+      if (!resp.ok || !data.ok) {
+        throw new Error((data.error && data.error.message) || data.error || ('HTTP ' + resp.status));
+      }
+      if (data.recommendation) arbState.reco.data = data.recommendation;
+      arbState.reco.error = data.aiError || null;
+    } catch (err) {
+      if (token !== arbState.reco.token) return;
+      if (!arbState.reco.data && snap.recommendation) arbState.reco.data = snap.recommendation;
+      arbState.reco.error = err.message || null;
+    } finally {
+      if (token === arbState.reco.token) {
+        arbState.reco.loading = false;
+        renderArbitrage();
+      }
     }
   }
 
@@ -611,7 +666,7 @@
     return h('div', { className: 'arb-header' },
       h('div', { className: 'arb-title-wrap' },
         h('div', { className: 'arb-title' }, '⚖️ 通貨套利'),
-        h('div', { className: 'arb-subtitle' }, '艾瓦即時價差與整數比助手 · ' + metaText),
+        h('div', { className: 'arb-subtitle' }, '你只負責在艾瓦按建議下單 · ' + metaText),
       ),
       h('div', { className: 'arb-header-right' },
         h('span', { className: 'arb-rate-pill' }, rateText),
@@ -627,7 +682,7 @@
 
   function renderSubtabs() {
     const tabs = [
-      { id: 'routes', label: '🔥 套利榜' },
+      { id: 'routes', label: '🎯 執行建議' },
       { id: 'calc', label: '🧮 艾瓦計算器' },
       { id: 'radar', label: '📈 24H 雷達' },
       { id: 'ledger', label: '📒 倒貨帳本' },
@@ -649,18 +704,111 @@
     );
   }
 
-  function renderRoutesTab() {
-    const snap = arbState.snapshot;
-    const routes = (snap && Array.isArray(snap.routes)) ? snap.routes : [];
-    const disclaimer = (snap && snap.disclaimer) || '提示：以下價差基於交易所「歷史成交均價（VWAP）」，非即時掛單簿買賣價。實際掛單時請以遊戲內艾瓦 Market Ratio 為準，建議先小量試單。';
+  function copyDecisionSteps(reco) {
+    const lines = [];
+    if (reco && reco.titleTw) lines.push(reco.titleTw);
+    const steps = (reco && Array.isArray(reco.steps)) ? reco.steps : [];
+    steps.forEach((s, i) => lines.push((i + 1) + '. ' + s));
+    const text = lines.join('\n');
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).catch(() => {});
+    }
+  }
 
+  function fillFromDecision(reco, dest) {
+    const route = routeForDecision(reco);
+    if (!route) return;
+    const copy = Object.assign({}, route);
+    if (reco && reco.suggestedQty) copy.suggestedQty = reco.suggestedQty;
+    if (dest === 'ledger') fillLedgerFromRoute(copy);
+    else fillCalcFromRoute(copy, true);
+  }
+
+  function renderDecisionCard(reco) {
+    const action = (reco && reco.action) || 'skip';
+    const actionClass = 'arb-decision action-' + action;
+    const sourceTw = (reco && reco.sourceTw) || '行情規則決策';
+    const conf = (reco && reco.confidence) || '中';
+    const kickerBits = [sourceTw, '信心 ' + conf];
+    if (arbState.reco.loading) kickerBits.push('AI 覆核中…');
+    const reasons = (reco && Array.isArray(reco.reasons)) ? reco.reasons : [];
+    const steps = (reco && Array.isArray(reco.steps)) ? reco.steps : [];
+    const route = routeForDecision(reco);
+    const doTrade = action === 'execute' || action === 'probe';
+
+    const stepList = h('ol', { className: 'arb-decision-steps' });
+    for (const s of steps) stepList.appendChild(h('li', null, s));
+
+    const reasonList = h('ul', { className: 'arb-decision-reasons' });
+    for (const r of reasons) reasonList.appendChild(h('li', null, r));
+
+    const actions = [];
+    if (doTrade) {
+      actions.push(h('button', {
+        className: 'arb-btn primary',
+        type: 'button',
+        onClick: () => copyDecisionSteps(reco),
+      }, '📋 複製執行步驟'));
+      actions.push(h('button', {
+        className: 'arb-btn',
+        type: 'button',
+        onClick: () => fillFromDecision(reco, 'calc'),
+      }, '🧮 帶入計算器'));
+      actions.push(h('button', {
+        className: 'arb-btn',
+        type: 'button',
+        onClick: () => fillFromDecision(reco, 'ledger'),
+      }, '📒 記一筆'));
+      if (route) {
+        actions.push(h('button', {
+          className: 'arb-btn',
+          type: 'button',
+          onClick: () => openKline({
+            itemId: route.itemBaseId || route.itemApiId,
+            itemNameTw: route.itemNameTw || route.itemNameEn,
+            quote: route.buyCurrency || reco.buyCurrency || 'exalted',
+            tf: '1h',
+            sourceRoute: route,
+          }),
+        }, '📊 K線'));
+      }
+    } else {
+      actions.push(h('button', {
+        className: 'arb-btn primary',
+        type: 'button',
+        disabled: arbState.loading,
+        onClick: () => loadSnapshot(true),
+      }, arbState.loading ? '刷新中…' : '🔄 刷新後再看建議'));
+    }
+
+    const children = [
+      h('div', { className: 'arb-decision-kicker' }, kickerBits.join(' · ')),
+      h('div', { className: 'arb-decision-action' }, reco.actionTw || '不要掛單'),
+      h('div', { className: 'arb-decision-title' }, reco.titleTw || '現在不要做通貨套利'),
+      h('div', { className: 'arb-decision-summary' }, reco.summaryTw || ''),
+    ];
+    if (steps.length) {
+      children.push(h('div', { className: 'arb-decision-label' }, '執行步驟'));
+      children.push(stepList);
+    }
+    if (reasons.length) {
+      children.push(h('div', { className: 'arb-decision-label' }, '理由'));
+      children.push(reasonList);
+    }
+    if (reco.fallbackNote) {
+      children.push(h('div', { className: 'arb-decision-note' }, reco.fallbackNote));
+    }
+    children.push(h('div', { className: 'arb-decision-actions' }, actions));
+    return h('div', { className: actionClass, id: 'arb-decision' }, children);
+  }
+
+  function renderScanList(routes) {
     const routeFilters = [
       { id: 'all', label: '全部路線' },
       { id: 'exalted->chaos', label: '崇高→混沌' },
       { id: 'exalted->divine', label: '崇高→神聖' },
       { id: 'chaos->divine', label: '混沌→神聖' },
     ];
-
     const q = arbState.routeSearch.trim().toLowerCase();
     const filtered = routes.filter((r) => {
       if (!arbState.includeManual && r.needsManualCheck) return false;
@@ -672,15 +820,16 @@
       return true;
     });
 
-    const nodes = [
-      h('div', { className: 'arb-disclaimer' }, '⚠️ ' + disclaimer),
-    ];
+    const details = h('details', {
+      className: 'arb-scan-details',
+      open: arbState.scanOpen ? true : null,
+      onToggle: (e) => { arbState.scanOpen = !!e.target.open; },
+    });
+    details.appendChild(h('summary', { className: 'arb-scan-summary' },
+      '系統已比較 ' + routes.length + ' 條路線（無需自行挑選）'));
 
-    if (snap && Array.isArray(snap.warnings) && snap.warnings.length > 0) {
-      nodes.push(h('div', { className: 'arb-disclaimer' }, 'ℹ️ ' + snap.warnings.join('；')));
-    }
-
-    nodes.push(h('div', { className: 'arb-filter-bar' },
+    const body = h('div', { className: 'arb-scan-body' });
+    body.appendChild(h('div', { className: 'arb-filter-bar' },
       h('div', { className: 'arb-pills' },
         routeFilters.map((f) => h('button', {
           className: 'arb-pill' + (arbState.routeFilter === f.id ? ' active' : ''),
@@ -696,33 +845,17 @@
           value: arbState.routeSearch,
           onInput: (e) => { arbState.routeSearch = e.target.value; renderArbitrage(); },
         }),
-        h('label', { className: 'arb-check-label' },
-          h('input', {
-            type: 'checkbox',
-            checked: arbState.includeManual,
-            onChange: (e) => { arbState.includeManual = e.target.checked; renderArbitrage(); },
-          }),
-          '顯示需人工確認',
-        ),
       ),
     ));
 
-    if (arbState.loading && routes.length === 0) {
-      nodes.push(h('div', { className: 'arb-empty' }, '⏳ 正在載入 GGG 官方小時級交易所歷史與 poe2scout 交易對…'));
-      return nodes;
-    }
-
-    if (arbState.error && routes.length === 0) {
-      nodes.push(h('div', { className: 'arb-empty' }, '❌ ' + arbState.error));
-      return nodes;
-    }
-
     if (filtered.length === 0) {
-      nodes.push(h('div', { className: 'arb-empty' }, '目前篩選條件下沒有符合流動性與穩定度門檻的套利路線。可嘗試切換路線或勾選「顯示需人工確認」。'));
-      return nodes;
+      body.appendChild(h('div', { className: 'arb-empty' }, '沒有其他掃描結果。請等行情刷新後看新的執行建議。'));
+      details.appendChild(body);
+      return details;
     }
 
     const list = h('div', { className: 'arb-list' });
+    const decidedId = (currentDecision() && currentDecision().routeId) || '';
     for (const r of filtered.slice(0, 30)) {
       const stabClass = r.stabilityGrade === '穩定' ? 'good' : (r.needsManualCheck ? 'risk' : 'mid');
       const liqClass = r.liquidityGrade === '高' ? 'good' : (r.liquidityGrade === '中' ? 'mid' : 'risk');
@@ -730,38 +863,18 @@
       const sellCurShort = CURRENCY_SHORT[r.sellCurrency] || r.sellCurrencyTw;
       const buyRatioDisp = (r.buyLeg && r.buyLeg.alvaRatio && r.buyLeg.alvaRatio.display) || '-';
       const sellRatioDisp = (r.sellLeg && r.sellLeg.alvaRatio && r.sellLeg.alvaRatio.display) || '-';
+      const adviceTw = (r.advice && r.advice.actionTw) || '';
+      const isPicked = r.id && r.id === decidedId;
 
-      list.appendChild(h('div', { className: 'arb-card' + (r.needsManualCheck ? ' warn-card' : '') },
+      list.appendChild(h('div', { className: 'arb-card' + (r.needsManualCheck ? ' warn-card' : '') + (isPicked ? ' arb-card-picked' : '') },
         h('div', { className: 'arb-card-top' },
           h('div', { className: 'arb-item-head' },
             h('span', { className: 'arb-item-name' }, r.itemNameTw || r.itemNameEn),
             h('span', { className: 'arb-badge' }, r.categoryTW || r.categoryTw || '其他'),
             h('span', { className: 'arb-badge route' }, r.routeLabelTw || (buyCurShort + ' → ' + sellCurShort)),
+            adviceTw ? h('span', { className: 'arb-badge ' + (r.advice.action === 'execute' ? 'good' : (r.advice.action === 'skip' ? 'risk' : 'mid')) }, adviceTw) : null,
             h('span', { className: 'arb-badge ' + stabClass }, r.stabilityGrade || '穩定'),
             h('span', { className: 'arb-badge ' + liqClass }, '流動性 ' + (r.liquidityGrade || '中')),
-          ),
-          h('div', { className: 'arb-card-actions' },
-            h('button', {
-              className: 'arb-btn',
-              type: 'button',
-              onClick: () => openKline({
-                itemId: r.itemBaseId || r.itemApiId,
-                itemNameTw: r.itemNameTw || r.itemNameEn,
-                quote: r.buyCurrency || 'exalted',
-                tf: '1h',
-                sourceRoute: r,
-              }),
-            }, '📊 K線'),
-            h('button', {
-              className: 'arb-btn',
-              type: 'button',
-              onClick: () => fillCalcFromRoute(r, true),
-            }, '🧮 帶入計算器'),
-            h('button', {
-              className: 'arb-btn primary',
-              type: 'button',
-              onClick: () => fillLedgerFromRoute(r),
-            }, '📒 記一筆'),
           ),
         ),
         h('div', { className: 'arb-metrics-grid' },
@@ -775,27 +888,56 @@
             h('div', { className: 'arb-metric-val gold' }, '買 ' + buyRatioDisp + ' ' + buyCurShort),
             h('div', { className: 'arb-metric-sub' }, '賣 ' + sellRatioDisp + ' ' + sellCurShort),
           ),
-          h('div', { className: 'arb-metric' },
-            h('div', { className: 'arb-metric-lbl' }, '建議單量與預估淨利'),
-            h('div', { className: 'arb-metric-val pos' }, r.suggestedQty + ' 件 · +' + fmtNum(r.netProfitExalted, 0) + ' 崇高'),
-            h('div', { className: 'arb-metric-sub' }, '成本 ' + fmtNum(r.sampleBuyExalted, 0) + ' 崇高 → ' + fmtNum(r.sampleSellProceeds, 1) + ' ' + sellCurShort),
-          ),
-          h('div', { className: 'arb-metric' },
-            h('div', { className: 'arb-metric-lbl' }, '每千金幣收益（停在' + sellCurShort + '）'),
-            h('div', { className: 'arb-metric-val gold' }, '+' + fmtNum(r.profitPer1kGoldStop, 1) + ' E/千金'),
-            h('div', { className: 'arb-metric-sub' }, '賣腿 ' + fmtNum(r.goldCostSellLeg, 0) + ' 金 · 換回 +' + fmtNum(r.goldCostReturnLeg, 0) + ' 金'),
-          ),
-        ),
-        h('div', { className: 'arb-card-foot' },
-          h('span', { className: 'arb-foot-note' },
-            '買入區間 ' + fmtNum(r.buyLeg && r.buyLeg.ratioLow, 2) + '–' + fmtNum(r.buyLeg && r.buyLeg.ratioHigh, 2) + ' ' + buyCurShort +
-            ' · 1h 成交量 買 ' + fmtNum(r.buyLeg && r.buyLeg.volumeItem1h, 0) + ' / 賣 ' + fmtNum(r.sellLeg && r.sellLeg.volumeItem1h, 0) + ' 件' +
-            ' · 庫存 ' + fmtNum(r.buyLeg && r.buyLeg.highestStock, 0),
-          ),
         ),
       ));
     }
-    nodes.push(list);
+    body.appendChild(list);
+    details.appendChild(body);
+    return details;
+  }
+
+  function renderRoutesTab() {
+    const snap = arbState.snapshot;
+    const routes = (snap && Array.isArray(snap.routes)) ? snap.routes : [];
+    const disclaimer = (snap && snap.disclaimer) || '提示：以下價差基於交易所「歷史成交均價（VWAP）」，非即時掛單簿買賣價。實際掛單時請以遊戲內艾瓦 Market Ratio 為準。';
+
+    const nodes = [
+      h('div', { className: 'arb-disclaimer' }, '⚠️ ' + disclaimer),
+    ];
+
+    if (snap && Array.isArray(snap.warnings) && snap.warnings.length > 0) {
+      nodes.push(h('div', { className: 'arb-disclaimer' }, 'ℹ️ ' + snap.warnings.join('；')));
+    }
+
+    if (arbState.loading && !currentDecision() && routes.length === 0) {
+      nodes.push(h('div', { className: 'arb-empty', id: 'arb-decision-loading' }, '⏳ 正在分析行情並產生執行建議…'));
+      return nodes;
+    }
+
+    if (arbState.error && routes.length === 0 && !currentDecision()) {
+      nodes.push(h('div', { className: 'arb-empty' }, '❌ ' + arbState.error));
+      return nodes;
+    }
+
+    const reco = currentDecision();
+    if (reco && reco.action) {
+      nodes.push(renderDecisionCard(reco));
+    } else if (!arbState.loading) {
+      nodes.push(renderDecisionCard({
+        action: 'skip',
+        actionTw: '不要掛單',
+        titleTw: '現在不要做通貨套利',
+        summaryTw: '目前沒有可執行的路線。請等行情刷新，不必自己挑。',
+        reasons: ['系統沒有找到同時通過流動性與穩定度門檻的套利。'],
+        steps: ['現在不要在艾瓦掛套利單。', '等行情刷新後直接看新的執行建議。'],
+        sourceTw: '行情規則決策',
+        confidence: '中',
+      }));
+    }
+
+    if (routes.length > 0) {
+      nodes.push(renderScanList(routes));
+    }
     return nodes;
   }
 
@@ -1197,7 +1339,7 @@
     }
 
     if (l.entries.length === 0) {
-      nodes.push(h('div', { className: 'arb-empty' }, '尚無倒貨紀錄。可從「🔥 套利榜」或「🧮 艾瓦計算器」一鍵帶入，或於上方快速新增。'));
+      nodes.push(h('div', { className: 'arb-empty' }, '尚無倒貨紀錄。可從「🎯 執行建議」或「🧮 艾瓦計算器」一鍵帶入，或於上方快速新增。'));
       return nodes;
     }
 

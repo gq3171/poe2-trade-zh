@@ -159,6 +159,7 @@ func (s *Service) Snapshot(ctx context.Context, league string, forceRefresh bool
 		if ce, ok := s.cache[league]; ok && ce.resp != nil && time.Since(ce.fetchedAt) < s.ttl() {
 			cp := *ce.resp
 			s.mu.Unlock()
+			EnsureRecommendation(&cp)
 			return &cp, nil
 		}
 		s.mu.Unlock()
@@ -186,12 +187,15 @@ func (s *Service) Snapshot(ctx context.Context, league string, forceRefresh bool
 			cp := *ce.resp
 			cp.Stale = true
 			cp.Warnings = append(append([]string{}, cp.Warnings...), "即時刷新失敗，暫時顯示快取資料："+err.Error())
+			EnsureRecommendation(&cp)
 			s.mu.Unlock()
 			return &cp, nil
 		}
 		s.mu.Unlock()
 		return nil, err
 	}
+
+	EnsureRecommendation(resp)
 
 	s.mu.Lock()
 	s.cache[league] = cacheEntry{fetchedAt: time.Now(), resp: resp}
@@ -307,20 +311,22 @@ func (s *Service) fetchLive(ctx context.Context, league string) (*SnapshotRespon
 
 	routes, rates := ComputeArbitrage(hours, metaMap, s.dict())
 	radar := ComputeRadar(hours, metaMap, ninjaSpark, s.dict(), rates)
+	rec := BuildRecommendation(routes)
 
 	return &SnapshotResponse{
-		OK:            true,
-		League:        league,
-		LeagueTW:      s.dict().ResolveLeagueTW(league),
-		Source:        source,
-		UpdatedAt:     time.Now().Format(time.RFC3339),
-		SnapshotEpoch: latestEpoch,
-		HoursLoaded:   len(hours),
-		Disclaimer:    DisclaimerTW,
-		Rates:         rates,
-		Routes:        routes,
-		Radar:         radar,
-		Warnings:      warnings,
+		OK:             true,
+		League:         league,
+		LeagueTW:       s.dict().ResolveLeagueTW(league),
+		Source:         source,
+		UpdatedAt:      time.Now().Format(time.RFC3339),
+		SnapshotEpoch:  latestEpoch,
+		HoursLoaded:    len(hours),
+		Disclaimer:     DisclaimerTW,
+		Rates:          rates,
+		Routes:         routes,
+		Recommendation: rec,
+		Radar:          radar,
+		Warnings:       warnings,
 	}, nil
 }
 

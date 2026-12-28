@@ -379,6 +379,26 @@ func ComputeArbitrage(hours []HourSnapshot, metaMap map[string]ItemMeta, resolve
 				targetQty = maxSafeQty
 			}
 
+			fallbackConv := 0.0
+			if refToExalted[def.Buy] > 0 {
+				fallbackConv = refToExalted[def.Sell] / refToExalted[def.Buy]
+			}
+			hourly := hourlyTriangleSeries(h6, itemID, def.Buy, def.Sell, fallbackConv)
+			analytics := computeRouteAnalytics(hourly, gross1, sBuy1.LastVolX, targetQty)
+			if analytics.KellyFraction > 0 && targetQty > 1 {
+				scaled := int(math.Round(float64(targetQty) * (analytics.KellyFraction / 0.25)))
+				if scaled < 1 {
+					scaled = 1
+				}
+				if scaled > maxSafeQty {
+					scaled = maxSafeQty
+				}
+				targetQty = scaled
+				if sBuy1.LastVolX > 0 {
+					analytics.ParticipationPct = round2(float64(targetQty) / float64(sBuy1.LastVolX) * 100.0)
+				}
+			}
+
 			sampleBuyUnits := float64(targetQty) * sBuy1.VWAP
 			sampleBuyEx := sampleBuyUnits * refToExalted[def.Buy]
 			sampleSellUnits := float64(targetQty) * sSell1.VWAP
@@ -415,7 +435,7 @@ func ComputeArbitrage(hours []HourSnapshot, metaMap map[string]ItemMeta, resolve
 				score *= 1.2
 			}
 
-			routes = append(routes, ArbitrageRoute{
+			route := ArbitrageRoute{
 				ID:             fmt.Sprintf("%s|%s", itemID, def.Key),
 				ItemBaseID:     itemID,
 				ItemAPIID:      meta.APIID,
@@ -478,7 +498,10 @@ func ComputeArbitrage(hours []HourSnapshot, metaMap map[string]ItemMeta, resolve
 				StabilityGrade:      stabilityGrade,
 				NeedsManualCheck:    needsManual,
 				Score:               round2(score),
-			})
+			}
+			applyAnalytics(&route, analytics)
+			route.Advice = AdviseRoute(route)
+			routes = append(routes, route)
 		}
 	}
 

@@ -4,10 +4,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
+	"poe2-price-checker/internal/ai"
 	"poe2-price-checker/internal/arbitrage"
+	"poe2-price-checker/internal/config"
 	"poe2-price-checker/internal/trade"
 )
 
@@ -67,6 +74,9 @@ func TestArbitrageEndpoints(t *testing.T) {
 	resp.Body.Close()
 	if !snap.OK || len(snap.Routes) != 1 || snap.Routes[0].ItemNameTW != "浮誇精髓" {
 		t.Fatalf("unexpected snapshot: %+v", snap)
+	}
+	if snap.Recommendation.Action == "" || len(snap.Recommendation.Steps) == 0 {
+		t.Fatalf("snapshot missing deterministic recommendation: %+v", snap.Recommendation)
 	}
 
 	// 2. POST /api/arbitrage/calc
@@ -155,5 +165,194 @@ func TestArbitrageKlineEndpoint(t *testing.T) {
 	resp.Body.Close()
 	if !out.OK || len(out.Candles) != 2 || out.LastPrice != 166 || len(out.AvailableQuotes) != 3 {
 		t.Fatalf("unexpected kline response: %+v", out)
+	}
+}
+
+func hysteriaRouteFixture() arbitrage.ArbitrageRoute {
+	return arbitrage.ArbitrageRoute{
+		ID:             "hysteria|exalted->chaos",
+		ItemNameEN:     "Essence of Hysteria",
+		ItemNameTW:     "浮誇精髓",
+		BuyCurrency:    "exalted",
+		BuyCurrencyTW:  "崇高石",
+		SellCurrency:   "chaos",
+		SellCurrencyTW: "混沌石",
+		RouteKey:       "exalted->chaos",
+		RouteLabelTW:   "崇高 → 混沌",
+		BuyLeg: arbitrage.LegSummary{
+			Currency: "exalted", CurrencyTW: "崇高石", VWAP: 162.9,
+			AlvaRatio:    arbitrage.BestAlvaRatio(162.9, 100, 0.4),
+			VolumeItem1h: 90, SpreadPct: 9.7,
+		},
+		SellLeg: arbitrage.LegSummary{
+			Currency: "chaos", CurrencyTW: "混沌石", VWAP: 15.6,
+			AlvaRatio:    arbitrage.BestAlvaRatio(15.60, 100, 0.4),
+			VolumeItem1h: 600, SpreadPct: 6.7,
+		},
+		GrossROI1hPct: 52.6, GrossROI6hPct: 50.3, GrossROI24hPct: 39.1, AdverseROI6hPct: 18.4,
+		SuggestedQty: 7, NetProfitExalted: 596, ProfitPer1kGoldStop: 34.2,
+		LiquidityGrade: "高", StabilityGrade: "穩定", Score: 900,
+		HourlySamples: 6, EdgeSharpe: 2.1, RoiZScore: 0.2, VolumeFadePct: 3,
+	}
+}
+
+func TestArbitrageRecommendFallsBackWithoutAI(t *testing.T) {
+	t.Setenv("POE2_CONFIG_DIR", t.TempDir())
+	srv, err := Start(trade.NewClient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	route := hysteriaRouteFixture()
+	body, _ := json.Marshal(map[string]any{"league": arbitrage.DefaultLeague, "routes": []arbitrage.ArbitrageRoute{route}})
+	resp, err := http.Post(srv.URL()+"/api/arbitrage/recommend", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out struct {
+		OK             bool                     `json:"ok"`
+		AIAttempted    bool                     `json:"aiAttempted"`
+		Recommendation arbitrage.Recommendation `json:"recommendation"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if !out.OK || out.AIAttempted {
+		t.Fatalf("expected rules-only recommend, got %+v", out)
+	}
+	if out.Recommendation.Action != arbitrage.ActionExecute {
+		t.Fatalf("action = %s", out.Recommendation.Action)
+	}
+	if len(out.Recommendation.Steps) == 0 || !strings.Contains(strings.Join(out.Recommendation.Steps, "\n"), "浮誇精髓") {
+		t.Fatalf("missing execute steps: %+v", out.Recommendation)
+	}
+}
+
+func TestArbitrageRecommendUsesAIWhenConfigured(t *testing.T) {
+	t.Setenv("POE2_CONFIG_DIR", t.TempDir())
+	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"model": "mock-arb",
+			"choices": []map[string]any{
+				{"message": map[string]any{"content": `{"action":"execute","routeId":"hysteria|exalted->chaos","titleTw":"現在用崇高石買浮誇精髓再換成混沌石","summaryTw":"按步驟在艾瓦執行即可。","reasons":["6h 毛利 +50.3%","最差區間仍為正"],"steps":["用崇高石買入「浮誇精髓」，掛單比 1 : 163，數量 7 件。","買到後立刻用混沌石賣出，掛單比 5 : 78。"],"confidence":"高"}`}},
+			},
+		})
+	}))
+	defer llm.Close()
+
+	cfg := config.Default()
+	cfg.AIProvider = "custom"
+	cfg.AIBaseURL = llm.URL + "/v1"
+	cfg.AIAPIKey = "k"
+	cfg.AIModel = "mock-arb"
+	if err := config.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	srv, err := Start(trade.NewClient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	srv.AIClient = ai.NewClient()
+
+	route := hysteriaRouteFixture()
+	body, _ := json.Marshal(map[string]any{"league": arbitrage.DefaultLeague, "routes": []arbitrage.ArbitrageRoute{route}})
+	resp, err := http.Post(srv.URL()+"/api/arbitrage/recommend", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	var out struct {
+		OK             bool                     `json:"ok"`
+		AIAttempted    bool                     `json:"aiAttempted"`
+		AIError        string                   `json:"aiError"`
+		Recommendation arbitrage.Recommendation `json:"recommendation"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("decode %s: %v", raw, err)
+	}
+	if !out.OK || !out.AIAttempted || out.AIError != "" {
+		t.Fatalf("AI recommend failed: %+v body=%s", out, raw)
+	}
+	if out.Recommendation.Source != arbitrage.SourceAI {
+		t.Fatalf("source = %s", out.Recommendation.Source)
+	}
+	if !strings.Contains(out.Recommendation.TitleTW, "浮誇精髓") {
+		t.Fatalf("title = %s", out.Recommendation.TitleTW)
+	}
+}
+
+func TestArbitrageRecommendInvalidAIRouteFallsBack(t *testing.T) {
+	t.Setenv("POE2_CONFIG_DIR", t.TempDir())
+	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"model": "mock-arb",
+			"choices": []map[string]any{
+				{"message": map[string]any{"content": `{"action":"execute","routeId":"ghost-route","titleTw":"不存在的路線","summaryTw":"x","reasons":["a","b"],"steps":["1","2"],"confidence":"高"}`}},
+			},
+		})
+	}))
+	defer llm.Close()
+	cfg := config.Default()
+	cfg.AIProvider = "custom"
+	cfg.AIBaseURL = llm.URL + "/v1"
+	cfg.AIAPIKey = "k"
+	cfg.AIModel = "mock-arb"
+	if err := config.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := Start(trade.NewClient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	route := hysteriaRouteFixture()
+	body, _ := json.Marshal(map[string]any{"routes": []arbitrage.ArbitrageRoute{route}})
+	resp, err := http.Post(srv.URL()+"/api/arbitrage/recommend", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out struct {
+		OK             bool                     `json:"ok"`
+		Recommendation arbitrage.Recommendation `json:"recommendation"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Recommendation.RouteID != route.ID {
+		t.Fatalf("should fall back to hysteria, got %+v", out.Recommendation)
+	}
+	if out.Recommendation.FallbackNote == "" {
+		t.Fatal("expected fallback note for invalid AI route")
+	}
+}
+
+func TestArbitrageJSShowsDecisionNotComparison(t *testing.T) {
+	js, err := os.ReadFile(filepath.Join("..", "..", "web", "assets", "arbitrage.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(js)
+	for _, need := range []string{
+		"renderDecisionCard",
+		"id: 'arb-decision'",
+		"/api/arbitrage/recommend",
+		"你只負責在艾瓦按建議下單",
+		"系統已比較",
+		"無需自行挑選",
+		"執行步驟",
+	} {
+		if !strings.Contains(src, need) {
+			t.Errorf("arbitrage.js missing %q", need)
+		}
+	}
+	if strings.Contains(src, "可嘗試切換路線或勾選") {
+		t.Error("old empty-state still asks the user to pick a route")
 	}
 }
