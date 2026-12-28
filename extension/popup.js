@@ -5,6 +5,11 @@
   const status = $('status');
   const bridgeStatus = $('bridgeStatus');
   const hint = $('hint');
+  try {
+    const ver = chrome.runtime.getManifest().version;
+    const label = document.getElementById('ext-version');
+    if (label && ver) label.textContent = 'v' + ver;
+  } catch (_) { /* keep the fallback label */ }
 
   function modeValue() {
     const el = document.querySelector('input[name="mode"]:checked');

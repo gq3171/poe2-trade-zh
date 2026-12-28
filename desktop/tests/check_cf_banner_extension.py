@@ -53,13 +53,12 @@ async def main():
 
             text, visible = await banner(page, True)
             print("CONNECTED banner:\n" + text)
-            if "開啟市集驗證視窗" in text:
-                raise SystemExit("extension-linked banner still points at hidden verify window")
-            for want in ["已連動瀏覽器擴充", "保持國際服市集頁面開啟", "我已驗證，重新查價"]:
-                if want not in text:
-                    raise SystemExit("missing text: " + want)
-            if visible:
-                raise SystemExit("verify button should stay hidden while extension linked")
+            if "開啟市集驗證視窗" not in text:
+                raise SystemExit("extension-linked banner should offer the verify window")
+            if "我已驗證，重新查價" not in text:
+                raise SystemExit("missing retry button text")
+            if not visible:
+                raise SystemExit("verify button should stay visible while extension linked")
 
             text2, visible2 = await banner(page, False)
             print("DISCONNECTED banner:\n" + text2)

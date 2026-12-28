@@ -169,3 +169,25 @@ func TestExtensionBridgePriorityAndFallback(t *testing.T) {
 		t.Fatalf("expected Mode()=webview when extension offline, got %q", got)
 	}
 }
+
+func TestExtensionCloudflareFallsBackToVerifyWindow(t *testing.T) {
+	c := NewClient()
+	challenge := []byte(`<!DOCTYPE html><html><head><title>Just a moment...</title></head><body>cloudflare</body></html>`)
+	c.SetExtensionBridge(func(ctx context.Context, method, pathWithQuery string, body []byte) (int, string, []byte, error) {
+		return http.StatusForbidden, "text/html", challenge, nil
+	}, func() bool { return true })
+	c.SetBridge(func(ctx context.Context, method, pathWithQuery string, body []byte) (int, string, []byte, error) {
+		return http.StatusOK, "application/json", []byte(`{"source":"webview"}`), nil
+	})
+
+	resp, err := c.Do(context.Background(), http.MethodGet, "/api/trade2/data/leagues", nil)
+	if err != nil {
+		t.Fatalf("Do: %v", err)
+	}
+	if resp.CloudflareRequired || !strings.Contains(string(resp.Body), "webview") {
+		t.Fatalf("expected verify-window fallback after extension Cloudflare challenge, cf=%v status=%d body=%s", resp.CloudflareRequired, resp.Status, string(resp.Body))
+	}
+	if got := c.LastVia(); got != "webview" {
+		t.Fatalf("LastVia = %q, want webview", got)
+	}
+}

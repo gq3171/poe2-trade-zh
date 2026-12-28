@@ -378,12 +378,17 @@ func (c *Client) doOnce(ctx context.Context, method, pathWithQuery string, body 
 			status, ct, respBody, err = extBridge(ctx, method, pathWithQuery, body)
 		}
 		if err == nil && status > 0 {
-			c.setVia("bridge")
 			if hdr == nil {
 				hdr = http.Header{}
 			}
-			retryWait := c.updateRateLimit(status, hdr, respBody)
-			return c.normalizeResponse(status, ct, respBody, hdr.Get("cf-mitigated")), retryWait, nil
+			// A Cloudflare challenge from the extension must not end the request.
+			// The built-in verify window is a separate WebView2 profile, and it was
+			// never consulted while the extension stayed connected and returned 403.
+			if !isCloudflareChallenge(status, ct, respBody, hdr.Get("cf-mitigated")) {
+				c.setVia("bridge")
+				retryWait := c.updateRateLimit(status, hdr, respBody)
+				return c.normalizeResponse(status, ct, respBody, hdr.Get("cf-mitigated")), retryWait, nil
+			}
 		}
 	}
 
