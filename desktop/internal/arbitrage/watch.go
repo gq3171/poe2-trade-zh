@@ -122,6 +122,18 @@ func finishReminder(run ExecutionRun, rem RunReminder) RunReminder {
 		rem.RequiredCapital = run.RequiredCapital
 		rem.RequiredCapitalTW = run.RequiredCapitalTW
 	}
+	if rem.SellQty == 0 {
+		rem.SellQty = run.SellQty
+	}
+	if rem.LeftoverQty == 0 {
+		rem.LeftoverQty = run.LeftoverQty
+	}
+	if rem.ScaleMultiple == 0 {
+		rem.ScaleMultiple = run.ScaleMultiple
+	}
+	if rem.ScaleNoteTW == "" {
+		rem.ScaleNoteTW = run.ScaleNoteTW
+	}
 	rem.Key = reminderKey(rem.Action, rem.BuyRatio, rem.SellRatio, rem.SuggestedQty)
 	if rem.BalloonTitle == "" {
 		rem.BalloonTitle = clipBalloon("套利紀錄 · "+name+" · "+rem.ActionTW, 63)
@@ -312,11 +324,10 @@ func WatchRecordedRun(run ExecutionRun, snap *SnapshotResponse) RunReminder {
 	}
 
 	nextQty := qty
-	if adv.SuggestedQty > 0 && adv.SuggestedQty < nextQty {
-		shrunk := AlignExecutableQty(adv.SuggestedQty, route.BuyLeg.AlvaRatio, route.SellLeg.AlvaRatio)
-		if shrunk >= 1 {
-			nextQty = shrunk
-		} else {
+	if buyChanged || sellChanged {
+		if route.SuggestedQty > 0 {
+			nextQty = route.SuggestedQty
+		} else if adv.SuggestedQty > 0 {
 			nextQty = adv.SuggestedQty
 		}
 	}
@@ -324,21 +335,53 @@ func WatchRecordedRun(run ExecutionRun, snap *SnapshotResponse) RunReminder {
 	if run.RequiredCapitalTW != "" && nextQty == run.SuggestedQty {
 		need = run.RequiredCapitalTW
 	}
+	sellQty := run.SellQty
+	left := run.LeftoverQty
+	if route.SellQty > 0 && (buyChanged || sellChanged || sellQty == 0) {
+		sellQty = route.SellQty
+		left = route.LeftoverQty
+	}
+	scaleN := route.ScaleMultiple
+	scaleNote := route.ScaleNoteTW
+	if scaleNote == "" {
+		scaleNote = run.ScaleNoteTW
+		scaleN = run.ScaleMultiple
+	}
+	sellStep := fmt.Sprintf("買到後立刻用%s賣出，掛單比 %s。", sellTW, orDash(sellR))
+	if sellQty > 0 && left > 0 {
+		sellStep = fmt.Sprintf("買到後立刻用%s賣出 %d 件，掛單比 %s，留下 %d 件「%s」。",
+			sellTW, sellQty, orDash(sellR), left, name)
+	} else if sellQty > 0 {
+		sellStep = fmt.Sprintf("買到後立刻用%s賣出 %d 件，掛單比 %s。", sellTW, sellQty, orDash(sellR))
+	}
 	steps := []string{
-		fmt.Sprintf("繼續這筆紀錄：用%s買入「%s」，掛單比 %s，數量 %d 件（需 %s）。", buyTW, name, orDash(buyR), nextQty, need),
-		fmt.Sprintf("買到後立刻用%s賣出，掛單比 %s。", sellTW, orDash(sellR)),
+		fmt.Sprintf("繼續這筆紀錄：用%s買入「%s」，掛單比 %s，數量 %d 件（需 %s）。這是最小能得到收益的一筆。", buyTW, name, orDash(buyR), nextQty, need),
+		sellStep,
 		fmt.Sprintf("賣出後停在%s，不要換回%s。", sellTW, buyTW),
+	}
+	if scaleNote != "" {
+		steps = append(steps, scaleNote)
+	}
+	summary := fmt.Sprintf("按更新後的步驟繼續執行「%s」，數量仍是 %d 件（需 %s）。", name, nextQty, need)
+	if scaleN > 0 {
+		summary += fmt.Sprintf("放大倍數：%d 倍。", scaleN)
+	} else if scaleNote != "" {
+		summary += scaleNote
 	}
 	return finishReminder(run, RunReminder{
 		Action:            WatchContinue,
 		TitleTW:           fmt.Sprintf("紀錄「%s」：繼續", name),
 		ChangedTW:         changed,
-		SummaryTW:         fmt.Sprintf("按更新後的步驟繼續執行「%s」，數量仍是 %d 件（需 %s）。", name, nextQty, need),
+		SummaryTW:         summary,
 		Reasons:           adv.Reasons,
 		Steps:             steps,
 		BuyRatio:          buyR,
 		SellRatio:         sellR,
 		SuggestedQty:      nextQty,
+		SellQty:           sellQty,
+		LeftoverQty:       left,
+		ScaleMultiple:     scaleN,
+		ScaleNoteTW:       scaleNote,
 		RequiredCapital:   RequiredCapitalBuy(nextQty, route.BuyLeg.AlvaRatio),
 		RequiredCapitalTW: need,
 	})
@@ -370,6 +413,10 @@ func RunFromDecision(rec Recommendation, routes []ArbitrageRoute, league, league
 		SellCurrency:      rec.SellCurrency,
 		SellCurrencyTW:    CurrencyNameTW(rec.SellCurrency),
 		SuggestedQty:      rec.SuggestedQty,
+		SellQty:           rec.SellQty,
+		LeftoverQty:       rec.LeftoverQty,
+		ScaleMultiple:     rec.ScaleMultiple,
+		ScaleNoteTW:       rec.ScaleNoteTW,
 		RequiredCapital:   rec.RequiredCapital,
 		RequiredCapitalTW: rec.RequiredCapitalTW,
 		BuyRatio:          rec.BuyRatio,
@@ -413,6 +460,16 @@ func RunFromDecision(rec Recommendation, routes []ArbitrageRoute, league, league
 		}
 		if run.SuggestedQty < 1 && route.Advice.SuggestedQty > 0 {
 			run.SuggestedQty = route.Advice.SuggestedQty
+		}
+		if run.SellQty < 1 && route.SellQty > 0 {
+			run.SellQty = route.SellQty
+			run.LeftoverQty = route.LeftoverQty
+		}
+		if run.ScaleMultiple < 1 && route.ScaleMultiple > 0 {
+			run.ScaleMultiple = route.ScaleMultiple
+		}
+		if run.ScaleNoteTW == "" {
+			run.ScaleNoteTW = route.ScaleNoteTW
 		}
 		if run.RequiredCapitalTW == "" {
 			if rec.RequiredCapitalTW != "" {

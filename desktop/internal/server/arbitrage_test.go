@@ -807,7 +807,7 @@ func augSnapshotRoute() arbitrage.ArbitrageRoute {
 	}
 }
 
-func TestSnapshotSizesQuantityToSavedCapital(t *testing.T) {
+func TestSnapshotRecommendsMinTradeNotCapital(t *testing.T) {
 	t.Setenv("POE2_CONFIG_DIR", t.TempDir())
 	srv, err := Start(trade.NewClient())
 	if err != nil {
@@ -831,11 +831,17 @@ func TestSnapshotSizesQuantityToSavedCapital(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if unknown.Recommendation.SuggestedQty != 6800 {
-		t.Fatalf("unknown capital qty = %d, want 6800 aligned", unknown.Recommendation.SuggestedQty)
+	if unknown.Recommendation.SuggestedQty != 1139 {
+		t.Fatalf("min-trade qty = %d, want 1139", unknown.Recommendation.SuggestedQty)
 	}
-	if !strings.Contains(unknown.Recommendation.SummaryTW, "1200 崇高石") {
-		t.Fatalf("unknown capital must state required capital: %s", unknown.Recommendation.SummaryTW)
+	if unknown.Recommendation.ScaleMultiple != 6 {
+		t.Fatalf("scale = %d, want 6", unknown.Recommendation.ScaleMultiple)
+	}
+	if !strings.Contains(unknown.Recommendation.SummaryTW, "201 崇高石") {
+		t.Fatalf("must state min-trade capital: %s", unknown.Recommendation.SummaryTW)
+	}
+	if strings.Contains(unknown.Recommendation.SummaryTW, "6804") || strings.Contains(unknown.Recommendation.SummaryTW, "6800") {
+		t.Fatalf("large plan still recommended: %s", unknown.Recommendation.SummaryTW)
 	}
 
 	body, _ := json.Marshal(map[string]any{"arbCapitalExalted": 500})
@@ -857,11 +863,14 @@ func TestSnapshotSizesQuantityToSavedCapital(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if sized.Recommendation.SuggestedQty != 2822 {
-		t.Fatalf("sized qty = %d, want 2822", sized.Recommendation.SuggestedQty)
+	if sized.Recommendation.SuggestedQty != 1139 {
+		t.Fatalf("holdings must not replace min trade: qty=%d", sized.Recommendation.SuggestedQty)
 	}
-	if !strings.Contains(sized.Recommendation.SummaryTW, "498 崇高石") {
-		t.Fatalf("sized summary = %s", sized.Recommendation.SummaryTW)
+	if sized.Recommendation.ScaleMultiple != 6 {
+		t.Fatalf("scale = %d", sized.Recommendation.ScaleMultiple)
+	}
+	if !strings.Contains(sized.Recommendation.SummaryTW, "201 崇高石") {
+		t.Fatalf("summary = %s", sized.Recommendation.SummaryTW)
 	}
 
 	confirmBody, _ := json.Marshal(map[string]any{
@@ -885,7 +894,10 @@ func TestSnapshotSizesQuantityToSavedCapital(t *testing.T) {
 	if err := json.Unmarshal(raw, &confirmed); err != nil {
 		t.Fatalf("confirm decode: %v body=%s", err, raw)
 	}
-	if !confirmed.OK || confirmed.Run.SuggestedQty != 2822 {
+	if !confirmed.OK || confirmed.Run.SuggestedQty != 1139 {
 		t.Fatalf("recorded run qty = %+v", confirmed.Run)
+	}
+	if confirmed.Run.ScaleMultiple != 6 {
+		t.Fatalf("recorded scale = %d", confirmed.Run.ScaleMultiple)
 	}
 }

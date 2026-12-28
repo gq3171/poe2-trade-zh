@@ -94,6 +94,11 @@ type ArbitrageRoute struct {
 	GrossROI24hPct      float64    `json:"grossRoi24hPct"`
 	AdverseROI6hPct     float64    `json:"adverseRoi6hPct"`
 	SuggestedQty        int        `json:"suggestedQty"`
+	SellQty             int        `json:"sellQty,omitempty"`
+	LeftoverQty         int        `json:"leftoverQty,omitempty"`
+	ScaleMultiple       int        `json:"scaleMultiple,omitempty"`
+	ScaleCapQty         int        `json:"scaleCapQty,omitempty"`
+	ScaleNoteTW         string     `json:"scaleNoteTw,omitempty"`
 	RequiredCapital     float64    `json:"requiredCapital"`
 	RequiredCapitalTW   string     `json:"requiredCapitalTw,omitempty"`
 	AvailableCapital    float64    `json:"availableCapital,omitempty"`
@@ -148,6 +153,10 @@ type RouteAdvice struct {
 	Reasons           []string `json:"reasons"`
 	Steps             []string `json:"steps"`
 	SuggestedQty      int      `json:"suggestedQty"`
+	SellQty           int      `json:"sellQty,omitempty"`
+	LeftoverQty       int      `json:"leftoverQty,omitempty"`
+	ScaleMultiple     int      `json:"scaleMultiple,omitempty"`
+	ScaleNoteTW       string   `json:"scaleNoteTw,omitempty"`
 	RequiredCapital   float64  `json:"requiredCapital,omitempty"`
 	RequiredCapitalTW string   `json:"requiredCapitalTw,omitempty"`
 }
@@ -169,6 +178,10 @@ type Recommendation struct {
 	BuyCurrency       string   `json:"buyCurrency,omitempty"`
 	SellCurrency      string   `json:"sellCurrency,omitempty"`
 	SuggestedQty      int      `json:"suggestedQty,omitempty"`
+	SellQty           int      `json:"sellQty,omitempty"`
+	LeftoverQty       int      `json:"leftoverQty,omitempty"`
+	ScaleMultiple     int      `json:"scaleMultiple,omitempty"`
+	ScaleNoteTW       string   `json:"scaleNoteTw,omitempty"`
 	RequiredCapital   float64  `json:"requiredCapital,omitempty"`
 	RequiredCapitalTW string   `json:"requiredCapitalTw,omitempty"`
 	CapitalKnown      bool     `json:"capitalKnown,omitempty"`
@@ -404,6 +417,10 @@ type ExecutionRun struct {
 	SellCurrency      string       `json:"sellCurrency"`
 	SellCurrencyTW    string       `json:"sellCurrencyTw,omitempty"`
 	SuggestedQty      int          `json:"suggestedQty"`
+	SellQty           int          `json:"sellQty,omitempty"`
+	LeftoverQty       int          `json:"leftoverQty,omitempty"`
+	ScaleMultiple     int          `json:"scaleMultiple,omitempty"`
+	ScaleNoteTW       string       `json:"scaleNoteTw,omitempty"`
 	RequiredCapital   float64      `json:"requiredCapital,omitempty"`
 	RequiredCapitalTW string       `json:"requiredCapitalTw,omitempty"`
 	BuyRatio          string       `json:"buyRatio,omitempty"`
@@ -439,6 +456,10 @@ type RunReminder struct {
 	BuyRatio          string   `json:"buyRatio,omitempty"`
 	SellRatio         string   `json:"sellRatio,omitempty"`
 	SuggestedQty      int      `json:"suggestedQty,omitempty"`
+	SellQty           int      `json:"sellQty,omitempty"`
+	LeftoverQty       int      `json:"leftoverQty,omitempty"`
+	ScaleMultiple     int      `json:"scaleMultiple,omitempty"`
+	ScaleNoteTW       string   `json:"scaleNoteTw,omitempty"`
 	RequiredCapital   float64  `json:"requiredCapital,omitempty"`
 	RequiredCapitalTW string   `json:"requiredCapitalTw,omitempty"`
 	BalloonTitle      string   `json:"balloonTitle"`

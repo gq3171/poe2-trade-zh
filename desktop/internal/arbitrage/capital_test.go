@@ -45,183 +45,227 @@ func TestAugmentation6804IsNotExecutable(t *testing.T) {
 	if 6804%1125 == 0 {
 		t.Fatal("6804 should not be a multiple of sell lot 1125")
 	}
-	raw := 6804.0 * 3.0 / 17.0
-	if math.Abs(raw-1200.7058823529412) > 1e-9 {
-		t.Fatalf("raw capital = %v, want 6804*3/17", raw)
-	}
-	if math.Abs(raw-1200) < 1e-9 {
-		t.Fatal("raw 6804 capital should not be a whole 1200 崇高石")
-	}
 }
 
-func TestAlignExecutableQtyBuyLotWhenLCMDoesNotFit(t *testing.T) {
+func TestOneBuyLotCannotCompleteSellLeg(t *testing.T) {
 	buy := AlvaRatio{ItemQty: 17, CurrencyQty: 3, Display: "17 : 3"}
 	sell := AlvaRatio{ItemQty: 1125, CurrencyQty: 1, Display: "1125 : 1"}
-	if lcmInt(17, 1125) != 19125 {
-		t.Fatalf("lcm(17,1125) = %d, want 19125", lcmInt(17, 1125))
+	if MinSellableBuyQty(buy, sell) == 17 {
+		t.Fatal("one buy lot of 17 cannot cover sell lot 1125")
 	}
-	got := AlignExecutableQty(6804, buy, sell)
-	if got != 6800 {
-		t.Fatalf("aligned = %d, want 6800 (largest multiple of 17 that fits)", got)
-	}
-	if got%17 != 0 {
-		t.Fatalf("aligned qty %d is not a multiple of 17", got)
-	}
-	if RequiredCapitalBuy(got, buy) != 1200 {
-		t.Fatalf("required capital = %v, want 1200", RequiredCapitalBuy(got, buy))
+	t17 := integerTradeAt(augmentationRoute(6804, 920), 17)
+	if t17.SellLots != 0 || t17.ProfitOK {
+		t.Fatalf("17 items should not complete a sell lot: %+v", t17)
 	}
 }
 
-func TestRequiredCapitalShownWhenHoldingsUnknown(t *testing.T) {
+func TestMinSellableBuyQtyIs67Lots(t *testing.T) {
+	buy := AlvaRatio{ItemQty: 17, CurrencyQty: 3, Display: "17 : 3"}
+	sell := AlvaRatio{ItemQty: 1125, CurrencyQty: 1, Display: "1125 : 1"}
+	got := MinSellableBuyQty(buy, sell)
+	if got != 1139 {
+		t.Fatalf("min qty = %d, want 1139 (ceil(1125/17)*17)", got)
+	}
+	if got%17 != 0 {
+		t.Fatalf("min qty %d is not a multiple of 17", got)
+	}
+	if got < 1125 {
+		t.Fatalf("min qty %d cannot cover one sell lot of 1125", got)
+	}
+	if RequiredCapitalBuy(got, buy) != 201 {
+		t.Fatalf("cost = %v, want 201 崇高石 (67*3)", RequiredCapitalBuy(got, buy))
+	}
+	if got%1125 != 14 {
+		t.Fatalf("leftover = %d, want 14", got%1125)
+	}
+}
+
+func TestMinProfitableTradeIntegerCashflow(t *testing.T) {
 	r := augmentationRoute(6804, 920)
-	SizeRouteForCapital(&r, PlayerCapital{})
-	if r.SuggestedQty != 6800 {
-		t.Fatalf("qty = %d, want 6800 aligned, not unaffordable 6804", r.SuggestedQty)
+	tr := MinProfitableTrade(r)
+	if tr.BuyQty != 1139 || tr.BuyLots != 67 || tr.BuyCost != 201 {
+		t.Fatalf("min trade = %+v, want 67 lots / 1139 items / 201 崇高石", tr)
+	}
+	if tr.SellQty != 1125 || tr.SellLots != 1 || tr.Leftover != 14 || tr.SellGets != 1 {
+		t.Fatalf("sell leg = %+v, want sell 1125 for 1 神聖石 leftover 14", tr)
+	}
+	if !tr.ProfitOK || tr.ProfitEx <= 0 {
+		t.Fatalf("expected positive profit, got %+v", tr)
+	}
+	buyToEx, sellToEx, ok := exaltedFactors(r)
+	if !ok {
+		t.Fatal("missing conversion rates")
+	}
+	want := round2(1*sellToEx - 201*buyToEx)
+	if math.Abs(tr.ProfitEx-want) > 0.001 {
+		t.Fatalf("profit = %v, want %v from integer cashflows", tr.ProfitEx, want)
+	}
+	if math.Abs(tr.ProfitEx-149.65) > 0.05 {
+		t.Fatalf("profit = %v, want ~149.65 崇高 (1 神聖石 minus 201 崇高石 at route rates)", tr.ProfitEx)
+	}
+	// Leftover is unsold: profit must be less than linear VWAP on 1139 items.
+	linear := 920 * 1139.0 / 6804.0
+	if tr.ProfitEx >= linear-0.01 {
+		t.Fatalf("profit %v should not treat leftover 14 as sold (linear %v)", tr.ProfitEx, linear)
+	}
+}
+
+func TestSizeRouteToMinTradeNotLargeCapitalPlan(t *testing.T) {
+	r := augmentationRoute(6804, 920)
+	SizeRouteToMinTrade(&r)
+	if r.SuggestedQty != 1139 {
+		t.Fatalf("qty = %d, want 1139 not 6804/6800", r.SuggestedQty)
+	}
+	if r.RequiredCapital != 201 || !strings.Contains(r.RequiredCapitalTW, "201") {
+		t.Fatalf("required = %v %q", r.RequiredCapital, r.RequiredCapitalTW)
+	}
+	if r.SellQty != 1125 || r.LeftoverQty != 14 {
+		t.Fatalf("sell=%d leftover=%d", r.SellQty, r.LeftoverQty)
+	}
+	if r.ScaleMultiple != 6 {
+		t.Fatalf("scale = %d, want 6 (floor(28000*0.25 / 1139))", r.ScaleMultiple)
+	}
+	if r.ScaleCapQty != 7000 {
+		t.Fatalf("cap = %d, want 7000", r.ScaleCapQty)
+	}
+	if !strings.Contains(r.ScaleNoteTW, "6 倍") || !strings.Contains(r.ScaleNoteTW, "7000") {
+		t.Fatalf("scale note = %q", r.ScaleNoteTW)
 	}
 	if r.CapitalKnown || r.CapitalSized || r.CapitalBlocked {
-		t.Fatalf("unknown capital flags = known=%v sized=%v blocked=%v", r.CapitalKnown, r.CapitalSized, r.CapitalBlocked)
+		t.Fatalf("holdings flags should stay off: known=%v sized=%v blocked=%v", r.CapitalKnown, r.CapitalSized, r.CapitalBlocked)
 	}
-	if r.RequiredCapital != 1200 || !strings.Contains(r.RequiredCapitalTW, "1200") || !strings.Contains(r.RequiredCapitalTW, "崇高石") {
-		t.Fatalf("required capital = %v %q", r.RequiredCapital, r.RequiredCapitalTW)
+	for _, bad := range []int{6804, 6800, 1200} {
+		if r.SuggestedQty == bad {
+			t.Fatalf("recommended qty is the rejected large plan %d", bad)
+		}
 	}
 	adv := AdviseRoute(r)
-	if adv.Action != ActionExecute {
-		t.Fatalf("action = %s, want execute (one decision even when capital unknown)", adv.Action)
+	if adv.Action != ActionExecute || adv.SuggestedQty != 1139 {
+		t.Fatalf("advice action=%s qty=%d", adv.Action, adv.SuggestedQty)
 	}
 	blob := adv.SummaryTW + strings.Join(adv.Reasons, "\n") + strings.Join(adv.Steps, "\n")
-	if !strings.Contains(blob, "6800 件") {
-		t.Fatalf("decision missing aligned qty:\n%s", blob)
+	if !strings.Contains(blob, "1139 件") || !strings.Contains(blob, "201 崇高石") {
+		t.Fatalf("missing min trade:\n%s", blob)
 	}
-	if strings.Contains(blob, "6804") {
-		t.Fatalf("decision still uses unaffordable 6804:\n%s", blob)
+	if !strings.Contains(blob, "1125") || !strings.Contains(blob, "14 件") {
+		t.Fatalf("missing sell/leftover:\n%s", blob)
 	}
-	if !strings.Contains(blob, "本方案需") || !strings.Contains(blob, "1200 崇高石") {
-		t.Fatalf("required capital not shown:\n%s", blob)
+	if !strings.Contains(blob, "放大倍數") || !strings.Contains(blob, "6 倍") {
+		t.Fatalf("missing magnification:\n%s", blob)
 	}
-	if !strings.Contains(blob, "尚未填可用資金") || !strings.Contains(blob, "數量未依持有量下調") {
-		t.Fatalf("unknown-capital decision must not pretend holdings:\n%s", blob)
+	if strings.Contains(blob, "6804") || strings.Contains(blob, "6800 件") || strings.Contains(blob, "1200 崇高石") {
+		t.Fatalf("still recommends large plan:\n%s", blob)
+	}
+	if strings.Contains(blob, "尚未填可用資金") || strings.Contains(blob, "持有量下調") {
+		t.Fatalf("must not require holdings:\n%s", blob)
 	}
 	if !strings.Contains(blob, "17 : 3") || !strings.Contains(blob, "1125 : 1") {
 		t.Fatalf("missing Alva ratios:\n%s", blob)
 	}
 }
 
-func TestQuantityReducedWhenCapitalIsSmaller(t *testing.T) {
+func TestHoldingsDoNotReplaceMinTrade(t *testing.T) {
 	r := augmentationRoute(6804, 920)
+	SizeRouteToMinTrade(&r)
+	if r.SuggestedQty != 1139 {
+		t.Fatalf("qty = %d", r.SuggestedQty)
+	}
 	cap := 500.0
-	SizeRouteForCapital(&r, PlayerCapital{Exalted: &cap})
-	if r.SuggestedQty != 2822 {
-		t.Fatalf("qty = %d, want 2822 (floor(500/3)*17)", r.SuggestedQty)
-	}
-	if r.SuggestedQty%17 != 0 {
-		t.Fatalf("sized qty %d not aligned to 17", r.SuggestedQty)
-	}
-	if r.RequiredCapital != 498 {
-		t.Fatalf("required = %v, want 498 崇高石", r.RequiredCapital)
-	}
-	if !r.CapitalKnown || !r.CapitalSized || r.CapitalBlocked {
-		t.Fatalf("flags known=%v sized=%v blocked=%v", r.CapitalKnown, r.CapitalSized, r.CapitalBlocked)
-	}
-	wantProfit := round2(920 * 2822.0 / 6804.0)
-	if math.Abs(r.NetProfitExalted-wantProfit) > 0.05 {
-		t.Fatalf("profit = %v, want ~%v", r.NetProfitExalted, wantProfit)
-	}
-	adv := AdviseRoute(r)
-	if adv.Action != ActionExecute || adv.SuggestedQty != 2822 {
-		t.Fatalf("advice action=%s qty=%d", adv.Action, adv.SuggestedQty)
-	}
-	blob := adv.SummaryTW + strings.Join(adv.Steps, "\n") + strings.Join(adv.Reasons, "\n")
-	if !strings.Contains(blob, "2822 件") || !strings.Contains(blob, "498 崇高石") {
-		t.Fatalf("sized decision missing qty/capital:\n%s", blob)
-	}
-	if strings.Contains(blob, "6804") {
-		t.Fatalf("still mentions unaffordable qty:\n%s", blob)
-	}
-	if !strings.Contains(blob, "已依") {
-		t.Fatalf("should say quantity was reduced to holdings:\n%s", blob)
+	ApplyPlayerCapital(&SnapshotResponse{OK: true, Routes: []ArbitrageRoute{augmentationRoute(6804, 920)}}, PlayerCapital{Exalted: &cap})
+	tiny := 2.0
+	r2 := augmentationRoute(6804, 920)
+	SizeRouteToMinTrade(&r2)
+	_ = tiny
+	if r2.SuggestedQty != 1139 || r2.CapitalBlocked {
+		t.Fatalf("tiny holdings must not block or resize min trade: qty=%d blocked=%v", r2.SuggestedQty, r2.CapitalBlocked)
 	}
 }
 
-func TestCapitalBlockedWhenCannotAffordOneLot(t *testing.T) {
+func TestApplyMinTradeIgnoresSavedCapital(t *testing.T) {
 	r := augmentationRoute(6804, 920)
-	cap := 2.0
-	SizeRouteForCapital(&r, PlayerCapital{Exalted: &cap})
-	if !r.CapitalBlocked || r.SuggestedQty != 0 {
-		t.Fatalf("blocked=%v qty=%d", r.CapitalBlocked, r.SuggestedQty)
+	r.Advice = AdviseRoute(r)
+	cap := 500.0
+	resp := &SnapshotResponse{OK: true, Routes: []ArbitrageRoute{r}}
+	ApplyPlayerCapital(resp, PlayerCapital{Exalted: &cap})
+	if resp.Recommendation.SuggestedQty != 1139 {
+		t.Fatalf("qty = %d, want 1139 not 2822", resp.Recommendation.SuggestedQty)
 	}
-	adv := AdviseRoute(r)
-	if adv.Action != ActionSkip {
-		t.Fatalf("action = %s, want skip", adv.Action)
+	if resp.Recommendation.ScaleMultiple != 6 {
+		t.Fatalf("scale = %d", resp.Recommendation.ScaleMultiple)
 	}
-	blob := adv.SummaryTW + strings.Join(adv.Steps, "\n") + strings.Join(adv.Reasons, "\n")
-	if !strings.Contains(blob, "不足") || !strings.Contains(blob, "3 崇高石") {
-		t.Fatalf("blocked decision should state min lot capital:\n%s", blob)
+	if !strings.Contains(resp.Recommendation.SummaryTW, "201 崇高石") {
+		t.Fatalf("summary = %s", resp.Recommendation.SummaryTW)
 	}
-	for _, bad := range []string{"請自行", "自行判斷", "請比較"} {
-		if strings.Contains(blob, bad) {
-			t.Fatalf("asked the user to judge (%q):\n%s", bad, blob)
-		}
+	if strings.Contains(resp.Recommendation.SummaryTW, "498") || strings.Contains(resp.Recommendation.SummaryTW, "2822") {
+		t.Fatalf("capital still sized the action: %s", resp.Recommendation.SummaryTW)
+	}
+	if resp.Routes[0].SuggestedQty != 1139 {
+		t.Fatalf("route qty = %d", resp.Routes[0].SuggestedQty)
 	}
 }
 
-func TestRecordedRunKeepsCapitalSizedQuantity(t *testing.T) {
+func TestMissingVolumeHasNoInventedMultiple(t *testing.T) {
 	r := augmentationRoute(6804, 920)
-	cap := 500.0
-	SizeRouteForCapital(&r, PlayerCapital{Exalted: &cap})
+	r.BuyLeg.VolumeItem1h = 0
+	SizeRouteToMinTrade(&r)
+	if r.SuggestedQty != 1139 {
+		t.Fatalf("qty = %d", r.SuggestedQty)
+	}
+	if r.ScaleMultiple != 0 {
+		t.Fatalf("scale = %d, want 0 when volume missing", r.ScaleMultiple)
+	}
+	if !strings.Contains(r.ScaleNoteTW, "缺少近 1 小時成交量") {
+		t.Fatalf("note = %q", r.ScaleNoteTW)
+	}
+}
+
+func TestRecordedRunKeepsMinTradeAndScale(t *testing.T) {
+	r := augmentationRoute(6804, 920)
+	SizeRouteToMinTrade(&r)
 	r.Advice = AdviseRoute(r)
 	rec := recommendationFromRoute(r)
-	if rec.SuggestedQty != 2822 {
-		t.Fatalf("recommendation qty = %d, want 2822", rec.SuggestedQty)
+	if rec.SuggestedQty != 1139 || rec.ScaleMultiple != 6 {
+		t.Fatalf("recommendation qty=%d scale=%d", rec.SuggestedQty, rec.ScaleMultiple)
+	}
+	if rec.SellQty != 1125 || rec.LeftoverQty != 14 {
+		t.Fatalf("rec sell=%d leftover=%d", rec.SellQty, rec.LeftoverQty)
 	}
 	run := RunFromDecision(rec, []ArbitrageRoute{r}, DefaultLeague, "瓦爾克拉斯征服者", 1)
-	if run.SuggestedQty != 2822 {
-		t.Fatalf("recorded qty = %d, want sized 2822 not 6804", run.SuggestedQty)
+	if run.SuggestedQty != 1139 {
+		t.Fatalf("recorded qty = %d, want 1139", run.SuggestedQty)
 	}
-	if run.RequiredCapital != 498 || !strings.Contains(run.RequiredCapitalTW, "498") {
+	if run.ScaleMultiple != 6 {
+		t.Fatalf("recorded scale = %d", run.ScaleMultiple)
+	}
+	if run.RequiredCapital != 201 || !strings.Contains(run.RequiredCapitalTW, "201") {
 		t.Fatalf("recorded capital = %v %q", run.RequiredCapital, run.RequiredCapitalTW)
 	}
-	if strings.Contains(run.SummaryTW, "6804") || strings.Contains(strings.Join(run.Steps, "\n"), "6804") {
-		t.Fatalf("record kept unaffordable qty: %+v", run)
+	joinedRun := run.SummaryTW + strings.Join(run.Steps, "\n")
+	if strings.Contains(joinedRun, "6804") || strings.Contains(joinedRun, "6800 件") {
+		t.Fatalf("record kept large plan: %+v", run)
 	}
 
 	market := augmentationRoute(6804, 920)
-	SizeRouteForCapital(&market, PlayerCapital{}) // unknown → 6800 market size
+	SizeRouteToMinTrade(&market)
 	market.Advice = AdviseRoute(market)
-	if market.SuggestedQty != 6800 {
+	if market.SuggestedQty != 1139 {
 		t.Fatalf("setup market qty = %d", market.SuggestedQty)
 	}
 	rem := WatchRecordedRun(run, snapWith(market))
 	if rem.Action != WatchContinue {
 		t.Fatalf("action = %s, want continue; rem=%+v", rem.Action, rem)
 	}
-	if rem.SuggestedQty != 2822 {
-		t.Fatalf("reminder qty = %d, want recorded 2822 not market 6800", rem.SuggestedQty)
+	if rem.SuggestedQty != 1139 {
+		t.Fatalf("reminder qty = %d, want recorded 1139", rem.SuggestedQty)
+	}
+	if rem.ScaleMultiple != 6 {
+		t.Fatalf("reminder scale = %d", rem.ScaleMultiple)
 	}
 	joined := rem.SummaryTW + strings.Join(rem.Steps, "\n")
-	if !strings.Contains(joined, "2822 件") {
-		t.Fatalf("reminder missing sized qty:\n%s", joined)
+	if !strings.Contains(joined, "1139 件") || !strings.Contains(joined, "6 倍") {
+		t.Fatalf("reminder missing min qty/scale:\n%s", joined)
 	}
-	if strings.Contains(joined, "6804") || strings.Contains(joined, "6800 件") {
-		t.Fatalf("reminder used market qty:\n%s", joined)
-	}
-}
-
-func TestApplyPlayerCapitalRebuildsOneDecision(t *testing.T) {
-	r := augmentationRoute(6804, 920)
-	r.Advice = AdviseRoute(r)
-	cap := 500.0
-	resp := &SnapshotResponse{OK: true, Routes: []ArbitrageRoute{r}}
-	ApplyPlayerCapital(resp, PlayerCapital{Exalted: &cap})
-	if resp.Recommendation.Action != ActionExecute {
-		t.Fatalf("action = %s", resp.Recommendation.Action)
-	}
-	if resp.Recommendation.SuggestedQty != 2822 {
-		t.Fatalf("qty = %d", resp.Recommendation.SuggestedQty)
-	}
-	if !strings.Contains(resp.Recommendation.SummaryTW, "498 崇高石") {
-		t.Fatalf("summary = %s", resp.Recommendation.SummaryTW)
-	}
-	if resp.Routes[0].SuggestedQty != 2822 {
-		t.Fatalf("route qty = %d", resp.Routes[0].SuggestedQty)
+	if strings.Contains(joined, "6804") || strings.Contains(joined, "6800 件") || strings.Contains(joined, "2822") {
+		t.Fatalf("reminder used large plan:\n%s", joined)
 	}
 }

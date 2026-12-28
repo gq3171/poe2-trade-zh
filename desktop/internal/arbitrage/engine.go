@@ -362,8 +362,8 @@ func ComputeArbitrage(hours []HourSnapshot, metaMap map[string]ItemMeta, resolve
 				liqGrade = "低"
 			}
 
-			// Suggested quantity: 25% of 1h buy-leg item volume. Do not assume the
-			// player has ~1200 exalted; required capital is stated after alignment.
+			// Analytics quantity starts at 25% of 1h buy-leg item volume. The
+			// executable action is later sized down to the minimum profitable Alva trade.
 			maxSafeQty := int(math.Floor(float64(sBuy1.LastVolX) * 0.25))
 			if maxSafeQty < 1 {
 				maxSafeQty = 1
@@ -492,7 +492,7 @@ func ComputeArbitrage(hours []HourSnapshot, metaMap map[string]ItemMeta, resolve
 				Score:               round2(score),
 			}
 			applyAnalytics(&route, analytics)
-			SizeRouteForCapital(&route, PlayerCapital{})
+			SizeRouteToMinTrade(&route)
 			route.Advice = AdviseRoute(route)
 			routes = append(routes, route)
 		}

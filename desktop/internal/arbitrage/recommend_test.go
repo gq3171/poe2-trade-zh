@@ -49,8 +49,8 @@ func TestAdviseRouteExecuteHappyPath(t *testing.T) {
 	if adv.Action != ActionExecute {
 		t.Fatalf("action = %s, want execute", adv.Action)
 	}
-	if adv.SuggestedQty != 7 {
-		t.Fatalf("qty = %d, want 7", adv.SuggestedQty)
+	if adv.SuggestedQty != 5 {
+		t.Fatalf("qty = %d, want min sellable 5 (one sell lot of 5 : 78), not 7", adv.SuggestedQty)
 	}
 	if adv.Confidence != "高" {
 		t.Fatalf("confidence = %s, want 高", adv.Confidence)
@@ -92,8 +92,8 @@ func TestAdviseRouteProbeOnVolumeFade(t *testing.T) {
 	if adv.Action != ActionProbe {
 		t.Fatalf("action = %s, want probe", adv.Action)
 	}
-	if adv.SuggestedQty >= r.SuggestedQty {
-		t.Fatalf("probe qty %d should be smaller than %d", adv.SuggestedQty, r.SuggestedQty)
+	if adv.SuggestedQty != 5 {
+		t.Fatalf("probe qty = %d, want min executable 5 (must not shrink below one sell lot)", adv.SuggestedQty)
 	}
 }
 

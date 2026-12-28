@@ -930,7 +930,7 @@
       });
       const data = await resp.json().catch(() => null);
       if (!resp.ok || !data || !data.ok) return;
-      if (reload && arbState.mode === 'arbitrage') loadSnapshot(false, { quiet: true });
+      // Holdings are optional and do not change the minimum-trade recommendation.
     } catch (_) { /* ignore */ }
     finally {
       arbState.capital.saving = false;
@@ -983,7 +983,7 @@
       ),
       h('div', { className: 'arb-header-right' },
         h('div', { className: 'arb-capital', id: 'arb-capital' },
-          h('span', { className: 'arb-capital-label' }, '可用資金'),
+          h('span', { className: 'arb-capital-label' }, '可用資金（選填）'),
           capitalInput('exalted', '崇高石'),
           capitalInput('chaos', '混沌石'),
           capitalInput('divine', '神聖石'),
@@ -1124,6 +1124,9 @@
       h('div', { className: 'arb-decision-title' }, reco.titleTw || '現在不要做通貨套利'),
       h('div', { className: 'arb-decision-summary' }, reco.summaryTw || ''),
     ];
+    if (reco && reco.scaleNoteTw) {
+      children.push(h('div', { className: 'arb-decision-note', id: 'arb-scale-note' }, reco.scaleNoteTw));
+    }
     if (steps.length) {
       children.push(h('div', { className: 'arb-decision-label' }, '執行步驟'));
       children.push(stepList);

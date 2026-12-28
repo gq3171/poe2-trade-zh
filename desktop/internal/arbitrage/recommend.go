@@ -240,6 +240,10 @@ func probeQty(suggested int) int {
 }
 
 func probeQtyAligned(suggested int, buy, sell AlvaRatio) int {
+	minQty := MinSellableBuyQty(buy, sell)
+	if minQty >= 1 {
+		return minQty
+	}
 	q := probeQty(suggested)
 	aligned := AlignExecutableQty(q, buy, sell)
 	if aligned >= 1 {
@@ -290,20 +294,14 @@ func capitalNeedTW(r ArbitrageRoute, qty int) string {
 
 // AdviseRoute turns computed market analytics into one executable decision.
 func AdviseRoute(r ArbitrageRoute) RouteAdvice {
+	if hasAlvaLots(r) {
+		SizeRouteToMinTrade(&r)
+	}
 	qty := r.SuggestedQty
 	action := ActionExecute
 	var flags []string
 
-	if r.CapitalBlocked {
-		action = ActionSkip
-		qty = 0
-		need := formatCapitalAmount(r.MinLotCapital, r.BuyCurrencyTW)
-		if r.MinLotCapital <= 0 {
-			need = capitalNeedTW(r, buyLotSize(r.BuyLeg.AlvaRatio))
-		}
-		flags = append(flags, fmt.Sprintf("可用%s不足。按 %s 至少需要 %s，不能按你填的持有量執行。",
-			r.BuyCurrencyTW, ratioDisplay(r.BuyLeg), need))
-	} else if qty < 1 {
+	if qty < 1 {
 		action = ActionSkip
 		qty = 0
 		flags = append(flags, fmt.Sprintf("按 %s 無法排出可執行的整數數量。", ratioDisplay(r.BuyLeg)))
@@ -311,7 +309,7 @@ func AdviseRoute(r ArbitrageRoute) RouteAdvice {
 
 	absurd := r.NeedsManualCheck && (r.GrossROI6hPct > 80 || buySpread(r) > 80 || sellSpread(r) > 80)
 	switch {
-	case r.CapitalBlocked, qty < 1 && action == ActionSkip:
+	case qty < 1 && action == ActionSkip:
 		// already skip
 	case absurd:
 		action = ActionSkip
@@ -353,13 +351,12 @@ func AdviseRoute(r ArbitrageRoute) RouteAdvice {
 	}
 
 	if action == ActionProbe {
-		qty = probeQtyAligned(qty, r.BuyLeg.AlvaRatio, r.SellLeg.AlvaRatio)
-		if r.BuyLeg.VolumeItem1h < 20 {
-			one := AlignExecutableQty(buyLotSize(r.BuyLeg.AlvaRatio), r.BuyLeg.AlvaRatio, r.SellLeg.AlvaRatio)
-			if one < 1 {
-				one = buyLotSize(r.BuyLeg.AlvaRatio)
-			}
-			qty = one
+		// Probe uses the same minimum profitable executable trade. Shrinking
+		// further would drop below one Alva sell lot.
+		if hasAlvaLots(r) {
+			qty = r.SuggestedQty
+		} else {
+			qty = probeQtyAligned(qty, r.BuyLeg.AlvaRatio, r.SellLeg.AlvaRatio)
 		}
 	}
 	if action == ActionWatch || action == ActionSkip {
@@ -371,12 +368,9 @@ func AdviseRoute(r ArbitrageRoute) RouteAdvice {
 		reasons = append(reasons, fmt.Sprintf("用%s買、換成%s：1h / 6h / 24h 毛利 %+.1f%% / %+.1f%% / %+.1f%%。",
 			r.BuyCurrencyTW, r.SellCurrencyTW, r.GrossROI1hPct, r.GrossROI6hPct, r.GrossROI24hPct))
 		need := capitalNeedTW(r, qty)
-		if r.CapitalKnown && r.CapitalSized {
-			reasons = append(reasons, fmt.Sprintf("本方案需 %s，已依你填的可用%s把數量下調到可執行整數比。", need, r.BuyCurrencyTW))
-		} else if r.CapitalKnown {
-			reasons = append(reasons, fmt.Sprintf("本方案需 %s（你填的可用%s夠用）。", need, r.BuyCurrencyTW))
-		} else {
-			reasons = append(reasons, fmt.Sprintf("本方案需 %s。尚未填可用資金，數量未依持有量下調。", need))
+		reasons = append(reasons, fmt.Sprintf("本方案需 %s。這是最小能得到收益的一筆，不必先填持有量。", need))
+		if r.ScaleNoteTW != "" {
+			reasons = append(reasons, r.ScaleNoteTW)
 		}
 		if r.AdverseROI6hPct > 0 {
 			reasons = append(reasons, fmt.Sprintf("最差成交區間（買貴賣便宜）仍有 %+.1f%%，不是只靠均價。", r.AdverseROI6hPct))
@@ -417,10 +411,13 @@ func AdviseRoute(r ArbitrageRoute) RouteAdvice {
 	}
 
 	needAmt := RequiredCapitalBuy(qty, r.BuyLeg.AlvaRatio)
-	if r.CapitalBlocked {
-		needAmt = r.MinLotCapital
+	if r.RequiredCapital > 0 && qty == r.SuggestedQty {
+		needAmt = r.RequiredCapital
 	}
 	needTW := formatCapitalAmount(needAmt, r.BuyCurrencyTW)
+	if r.RequiredCapitalTW != "" && qty == r.SuggestedQty {
+		needTW = r.RequiredCapitalTW
+	}
 	return RouteAdvice{
 		Action:            action,
 		ActionTW:          actionTW(action),
@@ -429,9 +426,40 @@ func AdviseRoute(r ArbitrageRoute) RouteAdvice {
 		Reasons:           reasons,
 		Steps:             buildSteps(r, action, qty),
 		SuggestedQty:      qty,
+		SellQty:           r.SellQty,
+		LeftoverQty:       r.LeftoverQty,
+		ScaleMultiple:     r.ScaleMultiple,
+		ScaleNoteTW:       r.ScaleNoteTW,
 		RequiredCapital:   needAmt,
 		RequiredCapitalTW: needTW,
 	}
+}
+
+func leftoverNote(r ArbitrageRoute, qty int) string {
+	sellQty := r.SellQty
+	left := r.LeftoverQty
+	if sellQty < 1 && sellLotSize(r.SellLeg.AlvaRatio) > 0 && qty > 0 {
+		lot := sellLotSize(r.SellLeg.AlvaRatio)
+		sellQty = (qty / lot) * lot
+		left = qty % lot
+	}
+	if sellQty < 1 {
+		return ""
+	}
+	if left > 0 {
+		return fmt.Sprintf("賣出 %d 件，留下 %d 件。", sellQty, left)
+	}
+	return fmt.Sprintf("賣出 %d 件。", sellQty)
+}
+
+func scaleNoteShort(r ArbitrageRoute) string {
+	if r.ScaleMultiple > 0 {
+		return fmt.Sprintf("放大倍數：%d 倍。", r.ScaleMultiple)
+	}
+	if r.ScaleNoteTW != "" {
+		return r.ScaleNoteTW
+	}
+	return ""
 }
 
 func buildSummary(r ArbitrageRoute, action string, qty int) string {
@@ -439,23 +467,29 @@ func buildSummary(r ArbitrageRoute, action string, qty int) string {
 	need := capitalNeedTW(r, qty)
 	switch action {
 	case ActionExecute:
-		sizedNote := ""
-		if r.CapitalKnown && r.CapitalSized {
-			sizedNote = "（已依可用資金下調）"
+		bits := fmt.Sprintf("現在執行：用%s買 %d 件「%s」（最小能換成%s的一筆），再換成%s。本方案需 %s。",
+			r.BuyCurrencyTW, qty, name, r.SellCurrencyTW, r.SellCurrencyTW, need)
+		if extra := leftoverNote(r, qty); extra != "" {
+			bits += extra
 		}
-		return fmt.Sprintf("現在執行：用%s買 %d 件「%s」，再換成%s。本方案需 %s%s。預估淨利約 +%s 崇高（停在%s）。",
-			r.BuyCurrencyTW, qty, name, r.SellCurrencyTW, need, sizedNote, fmtNum0(scaledProfit(r, qty)), r.SellCurrencyTW)
+		bits += fmt.Sprintf("預估淨利約 +%s 崇高（停在%s）。", fmtNum0(scaledProfit(r, qty)), r.SellCurrencyTW)
+		if sn := scaleNoteShort(r); sn != "" {
+			bits += sn
+		}
+		return bits
 	case ActionProbe:
-		return fmt.Sprintf("先小量試 %d 件「%s」（%s）。本方案需 %s。確認遊戲內艾瓦比率接近建議後再加量。",
-			qty, name, r.RouteLabelTW, need)
+		bits := fmt.Sprintf("先確認遊戲內艾瓦比率後執行最小一筆：用%s買 %d 件「%s」（%s）。本方案需 %s。",
+			r.BuyCurrencyTW, qty, name, r.RouteLabelTW, need)
+		if extra := leftoverNote(r, qty); extra != "" {
+			bits += extra
+		}
+		if sn := scaleNoteShort(r); sn != "" {
+			bits += sn
+		}
+		return bits
 	case ActionWatch:
 		return fmt.Sprintf("先不要掛「%s」。價差還在，但條件不夠讓你現在執行。", name)
 	default:
-		if r.CapitalBlocked {
-			minNeed := formatCapitalAmount(r.MinLotCapital, r.BuyCurrencyTW)
-			return fmt.Sprintf("不要掛「%s」。可用%s不足，按 %s 至少需要 %s。",
-				name, r.BuyCurrencyTW, ratioDisplay(r.BuyLeg), minNeed)
-		}
 		return fmt.Sprintf("不要掛「%s」。這條數字看起來不像可成交的套利。", name)
 	}
 }
@@ -468,14 +502,35 @@ func buildSteps(r ArbitrageRoute, action string, qty int) []string {
 	case ActionExecute, ActionProbe:
 		lead := "打開艾瓦"
 		if action == ActionProbe {
-			lead = "打開艾瓦，先小量"
+			lead = "打開艾瓦，先對一下遊戲內比率"
 		}
 		need := capitalNeedTW(r, qty)
+		buyStep := fmt.Sprintf("%s，用%s買入「%s」，掛單比 %s，數量 %d 件（需 %s）。這是最小能換成%s的一筆。",
+			lead, r.BuyCurrencyTW, name, buyR, qty, need, r.SellCurrencyTW)
+		sellQty := r.SellQty
+		left := r.LeftoverQty
+		if sellQty < 1 && sellLotSize(r.SellLeg.AlvaRatio) > 0 && qty > 0 {
+			lot := sellLotSize(r.SellLeg.AlvaRatio)
+			sellQty = (qty / lot) * lot
+			left = qty % lot
+		}
+		sellStep := fmt.Sprintf("買到後立刻用%s賣出，掛單比 %s。", r.SellCurrencyTW, sellR)
+		if sellQty > 0 && left > 0 {
+			sellStep = fmt.Sprintf("買到後立刻用%s賣出 %d 件，掛單比 %s，留下 %d 件「%s」。",
+				r.SellCurrencyTW, sellQty, sellR, left, name)
+		} else if sellQty > 0 {
+			sellStep = fmt.Sprintf("買到後立刻用%s賣出 %d 件，掛單比 %s。",
+				r.SellCurrencyTW, sellQty, sellR)
+		}
 		steps := []string{
-			fmt.Sprintf("%s，用%s買入「%s」，掛單比 %s，數量 %d 件（需 %s）。", lead, r.BuyCurrencyTW, name, buyR, qty, need),
-			fmt.Sprintf("買到後立刻用%s賣出，掛單比 %s。", r.SellCurrencyTW, sellR),
+			buyStep,
+			sellStep,
 			fmt.Sprintf("賣出後停在%s，不要換回%s。", r.SellCurrencyTW, r.BuyCurrencyTW),
-			"實際成交比以遊戲內艾瓦為準；若與建議相差超過 2%，停手不要加量。",
+		}
+		if r.ScaleNoteTW != "" {
+			steps = append(steps, r.ScaleNoteTW)
+		} else {
+			steps = append(steps, "實際成交比以遊戲內艾瓦為準；若與建議相差超過 2%，停手不要加量。")
 		}
 		return steps
 	case ActionWatch:
@@ -484,13 +539,6 @@ func buildSteps(r ArbitrageRoute, action string, qty int) []string {
 			"等下一輪行情刷新後，直接看新的執行建議，不必自己比較路線。",
 		}
 	default:
-		if r.CapitalBlocked {
-			minNeed := formatCapitalAmount(r.MinLotCapital, r.BuyCurrencyTW)
-			return []string{
-				fmt.Sprintf("現在不要在艾瓦掛這筆套利：可用%s不足。", r.BuyCurrencyTW),
-				fmt.Sprintf("按 %s 至少需要 %s。在上方填入可用資金後再看新的執行建議。", buyR, minNeed),
-			}
-		}
 		return []string{
 			"現在不要在艾瓦掛這筆套利。",
 			"等行情刷新後再看新的執行建議。",
@@ -502,7 +550,24 @@ func fmtNum0(v float64) string {
 	return fmt.Sprintf("%.0f", math.Round(v))
 }
 
+func firstPositive(a, b int) int {
+	if a > 0 {
+		return a
+	}
+	return b
+}
+
+func firstNonEmpty(a, b string) string {
+	if strings.TrimSpace(a) != "" {
+		return a
+	}
+	return b
+}
+
 func recommendationFromRoute(r ArbitrageRoute) Recommendation {
+	if hasAlvaLots(r) {
+		SizeRouteToMinTrade(&r)
+	}
 	adv := r.Advice
 	if adv.Action == "" {
 		adv = AdviseRoute(r)
@@ -523,6 +588,10 @@ func recommendationFromRoute(r ArbitrageRoute) Recommendation {
 		BuyCurrency:       r.BuyCurrency,
 		SellCurrency:      r.SellCurrency,
 		SuggestedQty:      qty,
+		SellQty:           firstPositive(adv.SellQty, r.SellQty),
+		LeftoverQty:       firstPositive(adv.LeftoverQty, r.LeftoverQty),
+		ScaleMultiple:     firstPositive(adv.ScaleMultiple, r.ScaleMultiple),
+		ScaleNoteTW:       firstNonEmpty(adv.ScaleNoteTW, r.ScaleNoteTW),
 		RequiredCapital:   adv.RequiredCapital,
 		RequiredCapitalTW: adv.RequiredCapitalTW,
 		CapitalKnown:      r.CapitalKnown,
@@ -790,19 +859,23 @@ func MergeNarration(rules Recommendation, routes []ArbitrageRoute, draft Narrati
 		if a != out.Action {
 			out.Action = a
 			out.ActionTW = actionTW(a)
-			if a == ActionProbe && out.SuggestedQty > 1 {
-				buyR, sellR := AlvaRatio{}, AlvaRatio{}
-				if chosen != nil {
-					buyR, sellR = chosen.BuyLeg.AlvaRatio, chosen.SellLeg.AlvaRatio
-				}
-				out.SuggestedQty = probeQtyAligned(out.SuggestedQty, buyR, sellR)
-				if chosen != nil {
-					out.NetProfitEx = scaledProfit(*chosen, out.SuggestedQty)
-					out.RequiredCapital = RequiredCapitalBuy(out.SuggestedQty, chosen.BuyLeg.AlvaRatio)
+			if a == ActionProbe && chosen != nil {
+				// Keep the minimum profitable executable trade; do not shrink below one sell lot.
+				out.SuggestedQty = chosen.SuggestedQty
+				out.SellQty = chosen.SellQty
+				out.LeftoverQty = chosen.LeftoverQty
+				out.ScaleMultiple = chosen.ScaleMultiple
+				out.ScaleNoteTW = chosen.ScaleNoteTW
+				out.NetProfitEx = scaledProfit(*chosen, out.SuggestedQty)
+				out.RequiredCapital = RequiredCapitalBuy(out.SuggestedQty, chosen.BuyLeg.AlvaRatio)
+				if chosen.RequiredCapitalTW != "" {
+					out.RequiredCapital = chosen.RequiredCapital
+					out.RequiredCapitalTW = chosen.RequiredCapitalTW
+				} else {
 					out.RequiredCapitalTW = formatCapitalAmount(out.RequiredCapital, chosen.BuyCurrencyTW)
-					out.Steps = buildSteps(*chosen, a, out.SuggestedQty)
-					out.SummaryTW = buildSummary(*chosen, a, out.SuggestedQty)
 				}
+				out.Steps = buildSteps(*chosen, a, out.SuggestedQty)
+				out.SummaryTW = buildSummary(*chosen, a, out.SuggestedQty)
 			}
 			if a == ActionWatch || a == ActionSkip {
 				out.SuggestedQty = 0
@@ -876,15 +949,18 @@ func BuildNarrationPrompt(rec Recommendation, routes []ArbitrageRoute) (system, 
 		"routeId 必須來自候選清單。action 只能是 execute、probe、watch、skip 之一。",
 		"你可以比規則更保守（execute 改 probe），但不能更激進。",
 		"steps 必須是可直接執行的艾瓦步驟，執行類建議必須寫出提供的整數比、數量與本方案所需起始通貨。",
-		"必須沿用提供的數量與 requiredCapital，禁止改成玩家可能付不起的更大數量。",
+		"必須沿用提供的最小可成交數量、requiredCapital 與放大倍數。禁止把建議改成一次掛大單。放大倍數只是資訊，不是要把這一筆放大後再下單。",
 		"只輸出純 JSON：",
 		`{"action":"execute","routeId":"","titleTw":"","summaryTw":"","reasons":["",""],"steps":["",""],"confidence":"高"}`,
 	}, "\n")
 
 	var b strings.Builder
 	b.WriteString("規則引擎已給出決策（數字已算好，請沿用）：\n")
-	fmt.Fprintf(&b, "action=%s title=%s qty=%d requiredCapital=%s routeId=%s buyRatio=%s sellRatio=%s profitEx=%.1f confidence=%s scanned=%d\n",
-		rec.Action, rec.TitleTW, rec.SuggestedQty, rec.RequiredCapitalTW, rec.RouteID, rec.BuyRatio, rec.SellRatio, rec.NetProfitEx, rec.Confidence, rec.ScannedRoutes)
+	fmt.Fprintf(&b, "action=%s title=%s qty=%d sellQty=%d leftover=%d scaleMultiple=%d requiredCapital=%s routeId=%s buyRatio=%s sellRatio=%s profitEx=%.1f confidence=%s scanned=%d\n",
+		rec.Action, rec.TitleTW, rec.SuggestedQty, rec.SellQty, rec.LeftoverQty, rec.ScaleMultiple, rec.RequiredCapitalTW, rec.RouteID, rec.BuyRatio, rec.SellRatio, rec.NetProfitEx, rec.Confidence, rec.ScannedRoutes)
+	if rec.ScaleNoteTW != "" {
+		fmt.Fprintf(&b, "scaleNote=%s\n", rec.ScaleNoteTW)
+	}
 	fmt.Fprintf(&b, "summary=%s\n", rec.SummaryTW)
 	for i, r := range rec.Reasons {
 		fmt.Fprintf(&b, "reason%d=%s\n", i+1, r)
