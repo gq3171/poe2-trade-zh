@@ -3,6 +3,9 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"poe2-price-checker/internal/trade"
@@ -24,8 +27,32 @@ func TestStatusAndConfigReturnAppVersion(t *testing.T) {
 		var out map[string]any
 		_ = json.NewDecoder(resp.Body).Decode(&out)
 		resp.Body.Close()
-		if out["version"] != version.AppVersion || version.AppVersion != "3.1.8" {
+		if out["version"] != version.AppVersion || version.AppVersion != "3.1.9" {
 			t.Errorf("%s version = %v, want %s", ep, out["version"], version.AppVersion)
 		}
+	}
+}
+
+func TestInstallerVersionMatchesAppVersion(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "installer", "exile_appraiser.nsi"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	nsi := string(b)
+	v := version.AppVersion
+	for _, want := range []string{
+		`OutFile "../ExileAppraiser-Setup-Full-v` + v + `.exe"`,
+		`OutFile "../ExileAppraiser-Setup-v` + v + `.exe"`,
+		`VIProductVersion "` + v + `.0"`,
+		`VIAddVersionKey "FileVersion" "` + v + `.0"`,
+		`VIAddVersionKey "ProductVersion" "` + v + `.0"`,
+		`"DisplayVersion" "` + v + `"`,
+	} {
+		if !strings.Contains(nsi, want) {
+			t.Errorf("installer missing %s", want)
+		}
+	}
+	if strings.Contains(nsi, "3.1.8") {
+		t.Error("installer still pins released v3.1.8")
 	}
 }

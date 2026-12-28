@@ -15,7 +15,7 @@ const (
 	DefaultCacheTTL = 12 * time.Minute
 
 	// DisclaimerTW is shown prominently on the Currency Arbitrage panel.
-	DisclaimerTW = "提示：以下價差基於交易所「歷史成交均價（VWAP）」，非即時掛單簿買賣價。實際掛單時請以遊戲內艾瓦 Market Ratio 為準，建議先小量試單。"
+	DisclaimerTW = "提示：以下價差基於交易所「歷史成交均價（VWAP）」，非即時掛單簿買賣價。實際掛單時請以遊戲內艾瓦 Market Ratio 為準。"
 )
 
 // CurrencyRates holds cross-rates between the three primary reference currencies.
@@ -66,40 +66,113 @@ type LegSummary struct {
 
 // ArbitrageRoute represents one executable cross-currency arbitrage opportunity.
 type ArbitrageRoute struct {
-	ID                   string     `json:"id"`
-	ItemBaseID           string     `json:"itemBaseId"`
-	ItemAPIID            string     `json:"itemApiId"`
-	ItemNameEN           string     `json:"itemNameEn"`
-	ItemNameTW           string     `json:"itemNameTw"`
-	CategoryID           string     `json:"categoryId"`
-	CategoryTW           string     `json:"categoryTw"`
-	BuyCurrency          string     `json:"buyCurrency"`
-	BuyCurrencyTW        string     `json:"buyCurrencyTw"`
-	SellCurrency         string     `json:"sellCurrency"`
-	SellCurrencyTW       string     `json:"sellCurrencyTw"`
-	RouteKey             string     `json:"routeKey"`
-	RouteLabelTW         string     `json:"routeLabelTw"`
-	BuyLeg               LegSummary `json:"buyLeg"`
-	SellLeg              LegSummary `json:"sellLeg"`
-	ReturnRatio          AlvaRatio  `json:"returnRatio"`
-	GrossROI1hPct        float64    `json:"grossRoi1hPct"`
-	GrossROI6hPct        float64    `json:"grossRoi6hPct"`
-	GrossROI24hPct       float64    `json:"grossRoi24hPct"`
-	AdverseROI6hPct      float64    `json:"adverseRoi6hPct"`
-	SuggestedQty         int        `json:"suggestedQty"`
-	SampleBuyExalted     float64    `json:"sampleBuyExalted"`
-	SampleSellProceeds   float64    `json:"sampleSellProceeds"`
-	SampleReturnExalted  float64    `json:"sampleReturnExalted"`
-	NetProfitExalted     float64    `json:"netProfitExalted"`
-	GoldCostSellLeg      int        `json:"goldCostSellLeg"`
-	GoldCostReturnLeg    int        `json:"goldCostReturnLeg"`
-	GoldCostFullLoop     int        `json:"goldCostFullLoop"`
-	ProfitPer1kGoldStop  float64    `json:"profitPer1kGoldStop"`
-	ProfitPer1kGoldLoop  float64    `json:"profitPer1kGoldLoop"`
-	LiquidityGrade       string     `json:"liquidityGrade"`
-	StabilityGrade       string     `json:"stabilityGrade"`
-	NeedsManualCheck     bool       `json:"needsManualCheck"`
-	Score                float64    `json:"score"`
+	ID                  string     `json:"id"`
+	ItemBaseID          string     `json:"itemBaseId"`
+	ItemAPIID           string     `json:"itemApiId"`
+	ItemNameEN          string     `json:"itemNameEn"`
+	ItemNameTW          string     `json:"itemNameTw"`
+	CategoryID          string     `json:"categoryId"`
+	CategoryTW          string     `json:"categoryTw"`
+	BuyCurrency         string     `json:"buyCurrency"`
+	BuyCurrencyTW       string     `json:"buyCurrencyTw"`
+	SellCurrency        string     `json:"sellCurrency"`
+	SellCurrencyTW      string     `json:"sellCurrencyTw"`
+	RouteKey            string     `json:"routeKey"`
+	RouteLabelTW        string     `json:"routeLabelTw"`
+	BuyLeg              LegSummary `json:"buyLeg"`
+	SellLeg             LegSummary `json:"sellLeg"`
+	ReturnRatio         AlvaRatio  `json:"returnRatio"`
+	GrossROI1hPct       float64    `json:"grossRoi1hPct"`
+	GrossROI6hPct       float64    `json:"grossRoi6hPct"`
+	GrossROI24hPct      float64    `json:"grossRoi24hPct"`
+	AdverseROI6hPct     float64    `json:"adverseRoi6hPct"`
+	SuggestedQty        int        `json:"suggestedQty"`
+	SampleBuyExalted    float64    `json:"sampleBuyExalted"`
+	SampleSellProceeds  float64    `json:"sampleSellProceeds"`
+	SampleReturnExalted float64    `json:"sampleReturnExalted"`
+	NetProfitExalted    float64    `json:"netProfitExalted"`
+	GoldCostSellLeg     int        `json:"goldCostSellLeg"`
+	GoldCostReturnLeg   int        `json:"goldCostReturnLeg"`
+	GoldCostFullLoop    int        `json:"goldCostFullLoop"`
+	ProfitPer1kGoldStop float64    `json:"profitPer1kGoldStop"`
+	ProfitPer1kGoldLoop float64    `json:"profitPer1kGoldLoop"`
+	LiquidityGrade      string     `json:"liquidityGrade"`
+	StabilityGrade      string     `json:"stabilityGrade"`
+	NeedsManualCheck    bool       `json:"needsManualCheck"`
+	Score               float64    `json:"score"`
+
+	// Analytics feed the decision engine and AI prompt. They are not shown as
+	// charts for the user to interpret.
+	EdgeSharpe       float64     `json:"edgeSharpe,omitempty"`
+	RoiZScore        float64     `json:"roiZScore,omitempty"`
+	AmihudBuy        float64     `json:"amihudBuy,omitempty"`
+	AmihudSell       float64     `json:"amihudSell,omitempty"`
+	VolumeFadePct    float64     `json:"volumeFadePct,omitempty"`
+	ParticipationPct float64     `json:"participationPct,omitempty"`
+	KellyFraction    float64     `json:"kellyFraction,omitempty"`
+	HourlySamples    int         `json:"hourlySamples,omitempty"`
+	Advice           RouteAdvice `json:"advice"`
+}
+
+// Decision actions. The user executes the chosen action; they do not pick among them.
+const (
+	ActionExecute = "execute"
+	ActionProbe   = "probe"
+	ActionWatch   = "watch"
+	ActionSkip    = "skip"
+
+	SourceRules = "rules"
+	SourceAI    = "ai"
+)
+
+// RouteAdvice is the concrete decision for one scanned route.
+type RouteAdvice struct {
+	Action       string   `json:"action"`
+	ActionTW     string   `json:"actionTw"`
+	Confidence   string   `json:"confidence"`
+	SummaryTW    string   `json:"summaryTw"`
+	Reasons      []string `json:"reasons"`
+	Steps        []string `json:"steps"`
+	SuggestedQty int      `json:"suggestedQty"`
+}
+
+// Recommendation is the single panel-level decision the user should carry out.
+type Recommendation struct {
+	OK             bool     `json:"ok"`
+	Action         string   `json:"action"`
+	ActionTW       string   `json:"actionTw"`
+	Confidence     string   `json:"confidence"`
+	TitleTW        string   `json:"titleTw"`
+	SummaryTW      string   `json:"summaryTw"`
+	Reasons        []string `json:"reasons"`
+	Steps          []string `json:"steps"`
+	RouteID        string   `json:"routeId,omitempty"`
+	ItemNameTW     string   `json:"itemNameTw,omitempty"`
+	ItemNameEN     string   `json:"itemNameEn,omitempty"`
+	RouteLabelTW   string   `json:"routeLabelTw,omitempty"`
+	BuyCurrency    string   `json:"buyCurrency,omitempty"`
+	SellCurrency   string   `json:"sellCurrency,omitempty"`
+	SuggestedQty   int      `json:"suggestedQty,omitempty"`
+	NetProfitEx    float64  `json:"netProfitExalted,omitempty"`
+	BuyRatio       string   `json:"buyRatio,omitempty"`
+	SellRatio      string   `json:"sellRatio,omitempty"`
+	StopCurrencyTW string   `json:"stopCurrencyTw,omitempty"`
+	Source         string   `json:"source"`
+	SourceTW       string   `json:"sourceTw"`
+	Model          string   `json:"model,omitempty"`
+	FallbackNote   string   `json:"fallbackNote,omitempty"`
+	ScannedRoutes  int      `json:"scannedRoutes"`
+}
+
+// NarrationDraft is the optional LLM overlay on top of a deterministic recommendation.
+type NarrationDraft struct {
+	Action     string   `json:"action"`
+	RouteID    string   `json:"routeId"`
+	TitleTW    string   `json:"titleTw"`
+	SummaryTW  string   `json:"summaryTw"`
+	Reasons    []string `json:"reasons"`
+	Steps      []string `json:"steps"`
+	Confidence string   `json:"confidence"`
 }
 
 // RadarItem represents a 24h surging or high-momentum currency/omen/rune/essence item.
@@ -125,19 +198,20 @@ type RadarItem struct {
 
 // SnapshotResponse is the payload served by GET /api/arbitrage/snapshot.
 type SnapshotResponse struct {
-	OK            bool             `json:"ok"`
-	League        string           `json:"league"`
-	LeagueTW      string           `json:"leagueTw"`
-	Source        string           `json:"source"`
-	UpdatedAt     string           `json:"updatedAt"`
-	SnapshotEpoch int64            `json:"snapshotEpoch"`
-	HoursLoaded   int              `json:"hoursLoaded"`
-	Disclaimer    string           `json:"disclaimer"`
-	Rates         CurrencyRates    `json:"rates"`
-	Routes        []ArbitrageRoute `json:"routes"`
-	Radar         []RadarItem      `json:"radar"`
-	Warnings      []string         `json:"warnings,omitempty"`
-	Stale         bool             `json:"stale,omitempty"`
+	OK             bool             `json:"ok"`
+	League         string           `json:"league"`
+	LeagueTW       string           `json:"leagueTw"`
+	Source         string           `json:"source"`
+	UpdatedAt      string           `json:"updatedAt"`
+	SnapshotEpoch  int64            `json:"snapshotEpoch"`
+	HoursLoaded    int              `json:"hoursLoaded"`
+	Disclaimer     string           `json:"disclaimer"`
+	Rates          CurrencyRates    `json:"rates"`
+	Routes         []ArbitrageRoute `json:"routes"`
+	Recommendation Recommendation   `json:"recommendation"`
+	Radar          []RadarItem      `json:"radar"`
+	Warnings       []string         `json:"warnings,omitempty"`
+	Stale          bool             `json:"stale,omitempty"`
 }
 
 // CalcRequest is the input to POST /api/arbitrage/calc.
@@ -186,31 +260,31 @@ type CalcResponse struct {
 
 // LedgerEntry is a single user-recorded flip in the local arbitrage ledger.
 type LedgerEntry struct {
-	ID              string  `json:"id"`
-	League          string  `json:"league"`
-	Timestamp       string  `json:"timestamp"`
-	ItemNameTW      string  `json:"itemNameTw"`
-	BuyCurrency     string  `json:"buyCurrency"`
-	BuyAmount       float64 `json:"buyAmount"`
-	SellCurrency    string  `json:"sellCurrency"`
-	SellAmount      float64 `json:"sellAmount"`
-	Quantity        int     `json:"quantity"`
-	GoldSpent       int     `json:"goldSpent"`
-	ProfitExalted   float64 `json:"profitExalted"`
-	ProfitDivine    float64 `json:"profitDivine"`
-	Note            string  `json:"note,omitempty"`
+	ID            string  `json:"id"`
+	League        string  `json:"league"`
+	Timestamp     string  `json:"timestamp"`
+	ItemNameTW    string  `json:"itemNameTw"`
+	BuyCurrency   string  `json:"buyCurrency"`
+	BuyAmount     float64 `json:"buyAmount"`
+	SellCurrency  string  `json:"sellCurrency"`
+	SellAmount    float64 `json:"sellAmount"`
+	Quantity      int     `json:"quantity"`
+	GoldSpent     int     `json:"goldSpent"`
+	ProfitExalted float64 `json:"profitExalted"`
+	ProfitDivine  float64 `json:"profitDivine"`
+	Note          string  `json:"note,omitempty"`
 }
 
 // LedgerSummary aggregates KPIs for the flip ledger.
 type LedgerSummary struct {
-	TotalTrades         int     `json:"totalTrades"`
-	TodayTrades         int     `json:"todayTrades"`
-	TodayProfitExalted  float64 `json:"todayProfitExalted"`
-	TodayProfitDivine   float64 `json:"todayProfitDivine"`
-	TotalProfitExalted  float64 `json:"totalProfitExalted"`
-	TotalProfitDivine   float64 `json:"totalProfitDivine"`
-	TotalGoldSpent      int     `json:"totalGoldSpent"`
-	AvgProfitPer1kGold  float64 `json:"avgProfitPer1kGold"`
+	TotalTrades        int     `json:"totalTrades"`
+	TodayTrades        int     `json:"todayTrades"`
+	TodayProfitExalted float64 `json:"todayProfitExalted"`
+	TodayProfitDivine  float64 `json:"todayProfitDivine"`
+	TotalProfitExalted float64 `json:"totalProfitExalted"`
+	TotalProfitDivine  float64 `json:"totalProfitDivine"`
+	TotalGoldSpent     int     `json:"totalGoldSpent"`
+	AvgProfitPer1kGold float64 `json:"avgProfitPer1kGold"`
 }
 
 // LedgerResponse is returned by /api/arbitrage/ledger endpoints.

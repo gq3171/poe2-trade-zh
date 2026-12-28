@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"poe2-price-checker/internal/ai"
 	"poe2-price-checker/internal/arbitrage"
 	"poe2-price-checker/internal/config"
 	"poe2-price-checker/internal/meta"
@@ -50,6 +51,88 @@ func (s *Server) handleArbitrageSnapshot(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	_ = json.NewEncoder(w).Encode(snap)
+}
+
+func (s *Server) handleArbitrageRecommend(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	defer r.Body.Close()
+
+	var req struct {
+		League         string                     `json:"league"`
+		Recommendation *arbitrage.Recommendation  `json:"recommendation"`
+		Routes         []arbitrage.ArbitrageRoute `json:"routes"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		writeJSONErr(w, http.StatusBadRequest, "無效的套利建議參數", false)
+		return
+	}
+
+	routes := req.Routes
+	rules := arbitrage.Recommendation{}
+	if req.Recommendation != nil {
+		rules = *req.Recommendation
+	}
+	if len(routes) == 0 {
+		ctx, cancel := context.WithTimeout(r.Context(), 28*time.Second)
+		defer cancel()
+		snap, err := s.arbitrageSvc().Snapshot(ctx, req.League, false)
+		if err != nil {
+			writeJSONErr(w, http.StatusBadGateway, "無法載入通貨套利行情："+err.Error(), false)
+			return
+		}
+		routes = snap.Routes
+		if rules.Action == "" {
+			rules = snap.Recommendation
+		}
+	}
+	for i := range routes {
+		if routes[i].Advice.Action == "" {
+			routes[i].Advice = arbitrage.AdviseRoute(routes[i])
+		}
+	}
+	if rules.Action == "" {
+		rules = arbitrage.BuildRecommendation(routes)
+	}
+
+	out := rules
+	aiAttempted := false
+	aiError := ""
+	cfg := config.LoadConfig()
+	if cfg.IsAIConfigured() && s.AIClient != nil {
+		aiAttempted = true
+		sys, user := arbitrage.BuildNarrationPrompt(rules, routes)
+		ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+		defer cancel()
+		narr, model, err := s.AIClient.CompleteArbitrageNarration(ctx, ai.FromConfig(cfg), sys, user)
+		if err != nil {
+			aiError = err.Error()
+			out.FallbackNote = "AI 覆核失敗，已改用行情規則決策。"
+			out.Source = arbitrage.SourceRules
+			out.SourceTW = "行情規則決策"
+		} else {
+			out = arbitrage.MergeNarration(rules, routes, arbitrage.NarrationDraft{
+				Action:     narr.Action,
+				RouteID:    narr.RouteID,
+				TitleTW:    narr.TitleTW,
+				SummaryTW:  narr.SummaryTW,
+				Reasons:    narr.Reasons,
+				Steps:      narr.Steps,
+				Confidence: narr.Confidence,
+			}, model)
+		}
+	}
+
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":             true,
+		"recommendation": out,
+		"aiAttempted":    aiAttempted,
+		"aiError":        aiError,
+	})
 }
 
 func (s *Server) handleArbitrageCalc(w http.ResponseWriter, r *http.Request) {
