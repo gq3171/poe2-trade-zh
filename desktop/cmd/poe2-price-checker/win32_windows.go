@@ -75,12 +75,12 @@ var (
 	procEndPaint                      = modUser32.NewProc("EndPaint")
 	procGetClientRect                 = modUser32.NewProc("GetClientRect")
 	procInvalidateRect                = modUser32.NewProc("InvalidateRect")
+	procUpdateWindow                  = modUser32.NewProc("UpdateWindow")
 	procDrawTextW                     = modUser32.NewProc("DrawTextW")
 	procFillRect                      = modUser32.NewProc("FillRect")
-	procSetBkMode                     = modUser32.NewProc("SetBkMode")
-	procSetTextColor                  = modUser32.NewProc("SetTextColor")
 
 	procGetModuleHandleW           = modKernel32.NewProc("GetModuleHandleW")
+	procGetCurrentThreadId         = modKernel32.NewProc("GetCurrentThreadId")
 	procGlobalLock                 = modKernel32.NewProc("GlobalLock")
 	procGlobalUnlock               = modKernel32.NewProc("GlobalUnlock")
 	procGlobalSize                 = modKernel32.NewProc("GlobalSize")
@@ -102,6 +102,11 @@ var (
 	procCreateSolidBrush = modGdi32.NewProc("CreateSolidBrush")
 	procCreateFontW      = modGdi32.NewProc("CreateFontW")
 	procSelectObject     = modGdi32.NewProc("SelectObject")
+	// SetBkMode / SetTextColor live in gdi32.dll. Binding them to user32.dll
+	// panics inside LazyProc.Find from verifyWndProc WM_PAINT and kills the
+	// -H=windowsgui process (v3.1.17: openVerifyWindow → WM_PAINT first → exit).
+	procSetBkMode    = modGdi32.NewProc("SetBkMode")
+	procSetTextColor = modGdi32.NewProc("SetTextColor")
 
 	procDwmSetWindowAttribute = modDwmapi.NewProc("DwmSetWindowAttribute")
 )
@@ -134,33 +139,38 @@ const (
 	swpNoActivate = 0x0010
 	swpShowWind   = 0x0040
 
+	hwndTop     = uintptr(0)
+	hwndBottom  = uintptr(1)
 	hwndTopmost = ^uintptr(0) // -1
 
-	wmDestroy       = 0x0002
-	wmMove          = 0x0003
-	wmSize          = 0x0005
-	wmSetFont       = 0x0030
-	wmPaint         = 0x000F
-	wmClose         = 0x0010
-	wmEraseBkgnd    = 0x0014
-	wmMouseActivate = 0x0021
-	wmNCLButtonDown = 0x00A1
-	wmCommand       = 0x0111
-	wmTimer         = 0x0113
-	wmLButtonUp     = 0x0202
-	wmLButtonDblClk = 0x0203
-	wmRButtonUp     = 0x0205
-	wmHotKey        = 0x0312
-	wmAppTray       = 0x8000 + 1
-	wmAppDispatch   = 0x8000 + 2
-	wmAppHide       = 0x8000 + 3
-	wmAppDragStart  = 0x8000 + 4
-	wmAppOpenAuth   = 0x8000 + 5
-	wmAppOpenURL    = 0x8000 + 6
-	wmAppClipboard  = 0x8000 + 7
-	wmAppSetHotkey  = 0x8000 + 8
-	wmAppSetOpacity = 0x8000 + 9
-	wmAppNotify     = 0x8000 + 10
+	wmDestroy         = 0x0002
+	wmMove            = 0x0003
+	wmSize            = 0x0005
+	wmSetFont         = 0x0030
+	wmPaint           = 0x000F
+	wmClose           = 0x0010
+	wmEraseBkgnd      = 0x0014
+	wmMouseActivate   = 0x0021
+	wmNCLButtonDown   = 0x00A1
+	wmCommand         = 0x0111
+	wmTimer           = 0x0113
+	wmLButtonUp       = 0x0202
+	wmLButtonDblClk   = 0x0203
+	wmRButtonUp       = 0x0205
+	wmHotKey          = 0x0312
+	wmAppTray         = 0x8000 + 1
+	wmAppDispatch     = 0x8000 + 2
+	wmAppHide         = 0x8000 + 3
+	wmAppDragStart    = 0x8000 + 4
+	wmAppOpenAuth     = 0x8000 + 5
+	wmAppOpenURL      = 0x8000 + 6
+	wmAppClipboard    = 0x8000 + 7
+	wmAppSetHotkey    = 0x8000 + 8
+	wmAppSetOpacity   = 0x8000 + 9
+	wmAppNotify       = 0x8000 + 10
+	wmAppVerifyLayout = 0x8000 + 11
+	wmAppVerifyPos    = 0x8000 + 12
+	wmAppVerifyShown  = 0x8000 + 13
 
 	htCaption = 2
 

@@ -129,4 +129,7 @@ func TestSystemPromptSlimAndConsistent(t *testing.T) {
 	if strings.Contains(p, "1 崇高石（清倉）") {
 		t.Fatalf("system prompt still contains parenthesized price contradiction")
 	}
+	if !strings.Contains(p, "基底與物品等級是分組條件，不是價格原因") {
+		t.Fatal("市集對照 prompt must not treat base/item level as the explained price reason")
+	}
 }
