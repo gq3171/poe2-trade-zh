@@ -15,7 +15,7 @@ const (
 	DefaultCacheTTL = 12 * time.Minute
 
 	// DisclaimerTW is shown prominently on the Currency Arbitrage panel.
-	DisclaimerTW = "提示：以下價差基於交易所「歷史成交均價（VWAP）」，非即時掛單簿買賣價。實際掛單時請以遊戲內艾瓦 Market Ratio 為準，建議先小量試單。"
+	DisclaimerTW = "提示：以下價差基於交易所「歷史成交均價（VWAP）」，非即時掛單簿買賣價。實際掛單時請以遊戲內艾瓦 Market Ratio 為準。"
 )
 
 // CurrencyRates holds cross-rates between the three primary reference currencies.

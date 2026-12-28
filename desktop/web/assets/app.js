@@ -60,7 +60,7 @@
     aiError: null,
     settingsOpen: false,
     reqSeq: 0,
-    appVersion: '3.1.8',
+    appVersion: '3.1.9',
     fbVerdict: '',
     fbActualPrice: '',
     fbSaving: false,

@@ -355,4 +355,7 @@ func TestArbitrageJSShowsDecisionNotComparison(t *testing.T) {
 	if strings.Contains(src, "可嘗試切換路線或勾選") {
 		t.Error("old empty-state still asks the user to pick a route")
 	}
+	if strings.Contains(src, "建議先小量試單") {
+		t.Error("JS must not show a blanket small-order instruction that contradicts 立即執行")
+	}
 }

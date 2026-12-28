@@ -35,6 +35,15 @@ func sampleHysteriaRoute() ArbitrageRoute {
 	}
 }
 
+func TestDisclaimerDoesNotOverrideDecision(t *testing.T) {
+	if strings.Contains(DisclaimerTW, "建議先小量試單") || strings.Contains(DisclaimerTW, "先小量試單") {
+		t.Fatalf("disclaimer must not tell the user to small-order against the decision card: %q", DisclaimerTW)
+	}
+	if !strings.Contains(DisclaimerTW, "VWAP") || !strings.Contains(DisclaimerTW, "艾瓦") {
+		t.Fatalf("disclaimer should keep the VWAP/Alva caveat: %q", DisclaimerTW)
+	}
+}
+
 func TestAdviseRouteExecuteHappyPath(t *testing.T) {
 	adv := AdviseRoute(sampleHysteriaRoute())
 	if adv.Action != ActionExecute {
