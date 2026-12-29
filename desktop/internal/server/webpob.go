@@ -162,6 +162,29 @@ func (s *Server) handleWebPoBAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_, _ = w.Write(out)
+	case r.Method == http.MethodPost && rest == "apply-result":
+		defer r.Body.Close()
+		var payload struct {
+			Seq        int             `json:"seq"`
+			Generation int             `json:"generation"`
+			OK         bool            `json:"ok"`
+			Error      string          `json:"error"`
+			XML        string          `json:"xml"`
+			Store      json.RawMessage `json:"store"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&payload); err != nil || payload.Seq <= 0 {
+			writeJSONErr(w, http.StatusBadRequest, "無效的套用回報", false)
+			return
+		}
+		s.WebPoB.ReportApply(webpob.ApplyReport{
+			Seq:        payload.Seq,
+			Generation: payload.Generation,
+			OK:         payload.OK,
+			Error:      payload.Error,
+			XML:        payload.XML,
+			Store:      payload.Store,
+		})
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "seq": payload.Seq, "applied": payload.OK})
 	case r.Method == http.MethodPost && rest == "chat":
 		defer r.Body.Close()
 		var payload struct {
@@ -178,8 +201,8 @@ func (s *Server) handleWebPoBAPI(w http.ResponseWriter, r *http.Request) {
 			writeJSONErr(w, http.StatusBadRequest, "請先說你想玩的配裝", false)
 			return
 		}
-		result := s.WebPoB.StartChat(payload.Message, payload.XML)
 		s.fireWindow("open-webpob", "")
+		result := s.WebPoB.StartChat(payload.Message, payload.XML)
 		_ = json.NewEncoder(w).Encode(result)
 	default:
 		if r.Method != http.MethodGet && r.Method != http.MethodPost {

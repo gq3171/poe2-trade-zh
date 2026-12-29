@@ -174,6 +174,115 @@ const ack = async (seq: number): Promise<void> => {
   }
 };
 
+type WindowStoreExport = {
+  name?: string;
+  level?: number;
+  classId?: string;
+  ascendancyId?: string;
+  secondaryAscendancyId?: string;
+  activeWeaponSet?: number;
+  notes?: string;
+  tree?: Record<string, unknown>;
+  skills?: unknown[];
+  skillSets?: { title?: string; skills?: unknown[] }[];
+  itemSets?: { title?: string }[];
+  items?: unknown;
+  equipped?: unknown;
+  activeFlaskSlots?: unknown;
+  config?: unknown;
+  poe2Planner?: unknown;
+};
+
+const exileValuerExportStore = (): WindowStoreExport | null => {
+  const build = (useWebPobStore.getState() as { build?: Record<string, unknown> }).build;
+  if (!build) return null;
+  const tree = (build.tree || {}) as Record<string, unknown>;
+  const skills = Array.isArray(build.skills) ? build.skills : [];
+  const skillSets = Array.isArray(build.skillSets) ? build.skillSets : [];
+  const itemSets = Array.isArray(build.itemSets) ? build.itemSets : [];
+  return {
+    name: build.name as string | undefined,
+    level: build.level as number | undefined,
+    classId: build.classId as string | undefined,
+    ascendancyId: build.ascendancyId as string | undefined,
+    secondaryAscendancyId: build.secondaryAscendancyId as string | undefined,
+    activeWeaponSet: build.activeWeaponSet as number | undefined,
+    notes: build.notes as string | undefined,
+    tree: {
+      allocatedNodeIds: tree.allocatedNodeIds,
+      weaponSet1NodeIds: tree.weaponSet1NodeIds,
+      weaponSet2NodeIds: tree.weaponSet2NodeIds,
+      weaponSet3NodeIds: tree.weaponSet3NodeIds,
+      masteryEffects: tree.masteryEffects,
+      socketedJewels: tree.socketedJewels,
+      attributeOverrides: tree.attributeOverrides,
+      nodeOverrides: tree.nodeOverrides,
+      title: tree.title,
+    },
+    skills: skills.map((row) => {
+      const g = row as {
+        label?: string;
+        enabled?: boolean;
+        includeInFullDps?: boolean;
+        slot?: string;
+        weaponSets?: number[];
+        source?: string;
+        gems?: Array<Record<string, unknown>>;
+      };
+      return {
+        label: g.label,
+        enabled: g.enabled,
+        includeInFullDps: g.includeInFullDps,
+        slot: g.slot,
+        weaponSets: g.weaponSets,
+        source: g.source,
+        gems: (g.gems || []).map((gem) => ({
+          gemId: gem.gemId,
+          nameSpec: gem.nameSpec,
+          level: gem.level,
+          quality: gem.quality,
+          enabled: gem.enabled,
+          count: gem.count,
+          stageCount: gem.stageCount,
+          skillPart: gem.skillPart,
+          statSetIndex: gem.statSetIndex,
+          skillMinion: gem.skillMinion,
+          skillMinionSkill: gem.skillMinionSkill,
+          fromItem: gem.fromItem,
+        })),
+      };
+    }),
+    skillSets: skillSets.map((row) => {
+      const s = row as { title?: string; skills?: unknown[] };
+      return { title: s.title, skills: s.skills };
+    }),
+    itemSets: itemSets.map((row) => ({ title: (row as { title?: string }).title })),
+    items: build.items,
+    equipped: build.equipped,
+    activeFlaskSlots: build.activeFlaskSlots,
+    config: build.config,
+    poe2Planner: build.poe2Planner,
+  };
+};
+
+const exileValuerReportApply = async (seq: number, ok: boolean, error?: string): Promise<void> => {
+  try {
+    await fetch('/api/webpob/apply-result', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        seq,
+        generation: readGeneration(),
+        ok,
+        error: ok ? '' : String(error || 'import/replace failed'),
+        store: ok ? exileValuerExportStore() : null,
+      }),
+    });
+  } catch {
+    /* chat wait still times out if the hub never hears this */
+  }
+};
+
 function readCalcDps(state: { calcReady?: boolean; calc?: { offence?: { fullDps?: number; totalDps?: number; hitDps?: number } } }): number {
   const off = state.calc?.offence;
   const dps = Number(off?.fullDps ?? off?.totalDps ?? off?.hitDps ?? 0);
@@ -234,6 +343,7 @@ let pollBusy = false;
 const pollOnce = async (): Promise<void> => {
   if (pollBusy) return;
   pollBusy = true;
+  let cmd: HostCommand | undefined;
   try {
     await waitUntilReady();
     let after = readAfterSeq();
@@ -261,14 +371,20 @@ const pollOnce = async (): Promise<void> => {
       if (typeof data.generation === 'number') writeGeneration(data.generation);
     }
     const commands = Array.isArray(data.commands) ? data.commands : [];
-    const cmd = commands.find((c) => c && typeof c.seq === 'number' && c.seq > after);
+    cmd = commands.find((c) => c && typeof c.seq === 'number' && c.seq > after);
     if (!cmd) return;
     await applyCommand(cmd);
+    await exileValuerReportApply(cmd.seq, true);
     await exileValuerReportCalc(cmd.seq);
     writeAfterSeq(cmd.seq);
     await ack(cmd.seq);
   } catch (err) {
     console.warn('[exile-valuer] WebPoB host poll failed', err);
+    if (cmd && typeof cmd.seq === 'number') {
+      const message = err instanceof Error ? err.message : String(err);
+      await exileValuerReportApply(cmd.seq, false, message);
+      writeAfterSeq(cmd.seq);
+    }
   } finally {
     pollBusy = false;
   }

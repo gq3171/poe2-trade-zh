@@ -1,0 +1,124 @@
+package webpob
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"poe2-price-checker/internal/ai"
+)
+
+func TestWindowImportFailureDoesNotClaimSuccess(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if strings.Contains(messageBlob(messages), "真實狀態") {
+			return ai.TurnResult{Content: "本機視窗沒有套用這次配裝，不能當成已改好。原因是 import 被拒絕。"}, nil
+		}
+		if len(tools) > 0 && !alreadyCalled(messages, ToolNewBuild) {
+			return callTool(ToolNewBuild, newBuildArgsForSpeech("帮我做个能打图的电球")), nil
+		}
+		return ai.TurnResult{Content: "我已經換上主手武器，視窗已更新。"}, nil
+	}})
+	h.SetWindowApply(func(Command) ApplyReport {
+		return ApplyReport{OK: false, Error: "replaceBuild rejected"}
+	})
+	res := h.StartChat("帮我做个能打图的电球", "")
+	if res.Done {
+		t.Fatal("failed window import must not mark chat done")
+	}
+	if strings.Contains(res.Reply, "視窗已更新") && !mentionsWindowNotUpdated(res.Reply) {
+		t.Fatalf("must not leave the success claim standing: %s", res.Reply)
+	}
+	if !mentionsWindowNotUpdated(res.Reply) && !strings.Contains(res.Reply, "沒有") {
+		t.Fatalf("player reply must say the window was not updated: %s", res.Reply)
+	}
+	if strings.Contains(res.Reply, NeedAISupportReply) {
+		t.Fatal("must keep model communication, not the no-AI string")
+	}
+}
+
+func TestWindowReadBackMismatchDoesNotClaimSuccess(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if strings.Contains(messageBlob(messages), "真實狀態") {
+			return ai.TurnResult{Content: "珠寶和符文沒有出現在本機視窗讀回裡，所以不能說已經改好。"}, nil
+		}
+		if len(tools) > 0 && !alreadyCalled(messages, ToolNewBuild) {
+			return callTool(ToolNewBuild, newBuildArgsForSpeech("帮我做个能打图的电球")), nil
+		}
+		return ai.TurnResult{Content: "我已經把珠寶鑲上了，視窗已更新。"}, nil
+	}})
+	h.SetWindowApply(func(c Command) ApplyReport {
+		snap := ParseSnapshot(c.XML)
+		if len(snap.Skills) > 0 && len(snap.Skills[0].Gems) > 1 {
+			snap.Skills[0].Gems = snap.Skills[0].Gems[:1]
+		}
+		snap.Items = nil
+		snap.Jewels = map[int]int{}
+		return ApplyReport{OK: true, Snap: snap, XML: RenderXML(snap)}
+	})
+	res := h.StartChat("帮我做个能打图的电球", "")
+	if res.Done {
+		t.Fatal("window mismatch must not report success")
+	}
+	if strings.Contains(res.Reply, "視窗已更新") && !mentionsWindowNotUpdated(res.Reply) {
+		t.Fatalf("must not claim the window has the change: %s", res.Reply)
+	}
+	if !strings.Contains(res.Reply, "不能說已經改好") && !strings.Contains(res.Reply, "沒有出現") && !mentionsWindowNotUpdated(res.Reply) {
+		t.Fatalf("reply must match window read-back: %s", res.Reply)
+	}
+}
+
+func TestWindowNeverAcksDoesNotClaimSuccess(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if strings.Contains(messageBlob(messages), "真實狀態") {
+			return ai.TurnResult{Content: "本機視窗沒有回報套用，不能當成已改好。"}, nil
+		}
+		if len(tools) > 0 && !alreadyCalled(messages, ToolNewBuild) {
+			return callTool(ToolNewBuild, newBuildArgsForSpeech("帮我做个能打图的电球")), nil
+		}
+		return ai.TurnResult{Content: "我已經做好配裝，視窗已更新。"}, nil
+	}})
+	h.windowApply = nil
+	h.SetWindowApplyTimeout(40 * time.Millisecond)
+	res := h.StartChat("帮我做个能打图的电球", "")
+	if res.Done {
+		t.Fatal("missing window ack must not claim done")
+	}
+	if !mentionsWindowNotUpdated(res.Reply) && !strings.Contains(res.Reply, "沒有回報") {
+		t.Fatalf("timeout must tell the player the window was not updated: %s", res.Reply)
+	}
+}
+
+func TestNeedAIReplyUnchangedWhenWindowUnused(t *testing.T) {
+	h := NewHub()
+	res := h.StartChat("帮我做个能打图的电球", "")
+	if res.Reply != NeedAISupportReply {
+		t.Fatalf("no AI must stay exact, got %q", res.Reply)
+	}
+}
+
+func TestWebPoBStoreHasNoSkillOrItemSetRename(t *testing.T) {
+	for _, name := range MCPTools() {
+		n, _ := name["name"].(string)
+		d, _ := name["description"].(string)
+		if n == ToolEditSkillSet || n == ToolEditItemSet {
+			if strings.Contains(d, "rename") {
+				t.Fatalf("%s must not advertise rename; store has no renameSkillSet/renameItemSet", n)
+			}
+		}
+		if n == ToolEditTreeSpec && !strings.Contains(d, "rename") {
+			t.Fatal("tree spec rename exists in the store and must stay in MCP")
+		}
+	}
+}

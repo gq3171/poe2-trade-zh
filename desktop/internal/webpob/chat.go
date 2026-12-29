@@ -364,7 +364,6 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	play := sess.PlayWithModel(ctx, model, settings, prev, message)
-	cancel()
 	kind := play.kind
 	snap := sess.live()
 	sess.mu.Lock()
@@ -379,26 +378,19 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 		reply = "模型沒有說出判斷。本機視窗以目前這一套為準。"
 	}
 	reply = scrubForbidden(reply)
-	msgs := append(prev, ChatMessage{Role: "user", Text: message}, ChatMessage{Role: "agent", Text: reply})
 
 	applied := !isPlaceholderStart(snap)
 	xml := ""
+	windowSnap := Snapshot{}
 	if applied {
 		xml = RenderXML(snap)
 		if lost := xmlReadBackLost(snap, xml); len(lost) > 0 {
 			applied = false
-			reply = "本機配裝視窗沒有更新：XML 讀回會丟失 " + strings.Join(lost, "、") + "。這次沒有寫入，不能當成已改好。"
-			msgs[len(msgs)-1].Text = reply
+			xml = ""
+			fact := "本機配裝視窗沒有更新：寫入前 XML 讀回對不上 " + formatDiffList(lost) + "。這次沒有寫入，不能當成已改好。"
+			reply = h.speakWindowTruth(ctx, model, settings, reply, fact)
 		}
 	}
-	h.mu.Lock()
-	h.agentGoal = goal
-	h.chat = msgs
-	h.reply = reply
-	if applied {
-		h.lastSnap = cloneSnap(snap)
-	}
-	h.mu.Unlock()
 	if applied {
 		c := chatFinishedCommand(snap, goal, reply)
 		c.XML = xml
@@ -407,10 +399,56 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 		} else if kind == ChangeNewAttempt && followUp {
 			c.DetailTW = markNewAttempt(c.DetailTW)
 		}
+		nextGen, waiter, sim, timeout := h.prepareWindowWait(c.Seq)
 		if push := h.beginRun("mcp", ChatNote, []Command{c}); push != nil {
 			push()
 		}
+		report := h.waitWindowApply(c, nextGen, waiter, sim, timeout)
+		if !report.OK {
+			applied = false
+			err := strings.TrimSpace(report.Error)
+			if err == "" {
+				err = "import/replace failed"
+			}
+			if report.Timeout {
+				err = "視窗沒有回報套用結果"
+			}
+			fact := "本機配裝視窗沒有更新：" + err + "。不能當成已改好。"
+			reply = h.speakWindowTruth(ctx, model, settings, reply, fact)
+		} else {
+			windowSnap = report.Snap
+			if lost := snapshotDiff(snap, windowSnap); len(lost) > 0 {
+				applied = false
+				fact := "本機配裝視窗已套用，但讀回和打算寫入的配裝不一樣（" + formatDiffList(lost) + "）。不能說已經改好。"
+				reply = h.speakWindowTruth(ctx, model, settings, reply, fact)
+			}
+		}
 	}
+	cancel()
+	reply = scrubForbidden(reply)
+	msgs := append(prev, ChatMessage{Role: "user", Text: message}, ChatMessage{Role: "agent", Text: reply})
+
+	shown := prevSnap
+	if !isPlaceholderStart(windowSnap) {
+		shown = windowSnap
+	} else if applied {
+		shown = snap
+	}
+	goal = fillDisplayNames(goal, shown)
+
+	h.mu.Lock()
+	h.agentGoal = goal
+	h.chat = msgs
+	h.reply = reply
+	if applied {
+		h.lastSnap = cloneSnap(windowSnap)
+		if isPlaceholderStart(h.lastSnap) {
+			h.lastSnap = cloneSnap(snap)
+		}
+	} else if !isPlaceholderStart(windowSnap) {
+		h.lastSnap = cloneSnap(windowSnap)
+	}
+	h.mu.Unlock()
 
 	return ChatResult{
 		OK:        true,
@@ -427,8 +465,8 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 		ClassTW:   goal.ClassTW,
 		AscendTW:  goal.AscendTW,
 		SkillTW:   goal.SkillTW,
-		SupportTW: supportTitleTW(goal, snap),
-		WeaponTW:  weaponTitleTW(goal, snap),
+		SupportTW: supportTitleTW(goal, shown),
+		WeaponTW:  weaponTitleTW(goal, shown),
 		Tools:     play.calls,
 		Messages:  msgs,
 		NoteTw:    ChatNote,

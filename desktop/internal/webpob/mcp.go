@@ -23,20 +23,20 @@ const (
 )
 
 const (
-	ToolReadBuild     = "webpob_read_build"
-	ToolRefreshBuild  = "webpob_refresh_build"
-	ToolNewBuild      = "webpob_new_build"
-	ToolEditPassives  = "webpob_edit_passives"
-	ToolEditSkill     = "webpob_edit_skill"
-	ToolEditActive    = "webpob_edit_active"
-	ToolEditSupport   = "webpob_edit_support"
-	ToolEditEquipment = "webpob_edit_equipment"
-	ToolEditGem       = "webpob_edit_gem"
-	ToolEditLevel     = "webpob_edit_level"
-	ToolEditNotes     = "webpob_edit_notes"
-	ToolReadNotes     = "webpob_read_notes"
-	ToolImportBuild   = "webpob_import_build"
-	ToolExportBuild   = "webpob_export_build"
+	ToolReadBuild          = "webpob_read_build"
+	ToolRefreshBuild       = "webpob_refresh_build"
+	ToolNewBuild           = "webpob_new_build"
+	ToolEditPassives       = "webpob_edit_passives"
+	ToolEditSkill          = "webpob_edit_skill"
+	ToolEditActive         = "webpob_edit_active"
+	ToolEditSupport        = "webpob_edit_support"
+	ToolEditEquipment      = "webpob_edit_equipment"
+	ToolEditGem            = "webpob_edit_gem"
+	ToolEditLevel          = "webpob_edit_level"
+	ToolEditNotes          = "webpob_edit_notes"
+	ToolReadNotes          = "webpob_read_notes"
+	ToolImportBuild        = "webpob_import_build"
+	ToolExportBuild        = "webpob_export_build"
 	ToolEditClass          = "webpob_edit_class"
 	ToolReadDesc           = "webpob_read_description"
 	ToolJudgePair          = "webpob_judge_pair"
@@ -179,19 +179,19 @@ func MCPTools() []map[string]any {
 			"remove": map[string]any{"type": "boolean", "description": "Unequip the item in slot."},
 		}),
 		obj(ToolEditGem, OpLocal, "Local operation: update a gem (level, quality, enabled, count, stage, skillPart, statSet, minion/spectre). You must pass skill and at least one field to change. Pass group when the gem appears on more than one group. Other gems stay.", map[string]any{
-			"skill":          map[string]any{"type": "string", "description": "Gem id or official name (active or support)."},
-			"group":          map[string]any{"type": "string", "description": "Active skill of the group, or main."},
-			"level":          map[string]any{"type": "integer"},
-			"quality":        map[string]any{"type": "integer"},
-			"enabled":        map[string]any{"type": "boolean"},
-			"count":          map[string]any{"type": "integer"},
-			"stage":          map[string]any{"type": "integer", "description": "skillStageCount"},
-			"skillPart":      map[string]any{"type": "integer"},
-			"statSet":        map[string]any{"type": "integer"},
-			"minion":         map[string]any{"type": "string", "description": "skillMinion / spectre / ally id"},
-			"minionSkill":    map[string]any{"type": "integer"},
-			"minionItemSet":  map[string]any{"type": "string"},
-			"nameSpec":       map[string]any{"type": "string"},
+			"skill":         map[string]any{"type": "string", "description": "Gem id or official name (active or support)."},
+			"group":         map[string]any{"type": "string", "description": "Active skill of the group, or main."},
+			"level":         map[string]any{"type": "integer"},
+			"quality":       map[string]any{"type": "integer"},
+			"enabled":       map[string]any{"type": "boolean"},
+			"count":         map[string]any{"type": "integer"},
+			"stage":         map[string]any{"type": "integer", "description": "skillStageCount"},
+			"skillPart":     map[string]any{"type": "integer"},
+			"statSet":       map[string]any{"type": "integer"},
+			"minion":        map[string]any{"type": "string", "description": "skillMinion / spectre / ally id"},
+			"minionSkill":   map[string]any{"type": "integer"},
+			"minionItemSet": map[string]any{"type": "string"},
+			"nameSpec":      map[string]any{"type": "string"},
 		}),
 		obj(ToolEditLevel, OpLocal, "Local operation: set character level. You must pass level. Skills, tree, and equipment stay.", map[string]any{
 			"level": map[string]any{"type": "integer"},
@@ -221,17 +221,17 @@ func MCPTools() []map[string]any {
 			"right": map[string]any{"type": "string"},
 		}),
 		obj(ToolCalc, OpInspect, "Inspect: read the last local WebPoB calculation when the window has reported one. Does not edit the build.", nil),
-		obj(ToolApply, OpLocal, "Show the current session build in the local WebPoB window as one finished XML snapshot. Transport is a full XML; that is not a global redo. Fails if the XML would drop stored fields.", nil),
+		obj(ToolApply, OpLocal, "Show the current session build in the local WebPoB window as one finished XML snapshot. Transport is a full XML; that is not a global redo. Fails if the XML would drop stored fields (field-by-field read-back). Chat waits for the window store export after import.", nil),
 		obj(ToolUndo, OpLocal, "Undo the last build-changing MCP edit in this session (WebPoB store undo). Does not change inspect-only reads.", nil),
 		obj(ToolRedo, OpLocal, "Redo the last undone build-changing MCP edit in this session (WebPoB store redo).", nil),
 		obj(ToolEditMeta, OpLocal, "Local operation: patch build meta without wiping skills or items. Maps to WebPoB setBuildMeta. Pass at least one of name, level, class, ascendancy, secondaryAscendancy, weaponSet, notes. Class change reseeds the tree start like the store; skills and items stay.", map[string]any{
-			"name":                 map[string]any{"type": "string"},
-			"level":                map[string]any{"type": "integer"},
-			"class":                map[string]any{"type": "string"},
-			"ascendancy":           map[string]any{"type": "string"},
-			"secondaryAscendancy":  map[string]any{"type": "string"},
-			"weaponSet":            map[string]any{"type": "integer", "description": "Active weapon set 1, 2, or 3."},
-			"notes":                map[string]any{"type": "string"},
+			"name":                map[string]any{"type": "string"},
+			"level":               map[string]any{"type": "integer"},
+			"class":               map[string]any{"type": "string"},
+			"ascendancy":          map[string]any{"type": "string"},
+			"secondaryAscendancy": map[string]any{"type": "string"},
+			"weaponSet":           map[string]any{"type": "integer", "description": "Active weapon set 1, 2, or 3."},
+			"notes":               map[string]any{"type": "string"},
 		}),
 		obj(ToolResetPassives, OpLocal, "Local operation: reset the passive tree to class start (WebPoB resetPassiveTree). Skills, items, and class stay.", nil),
 		obj(ToolEditAttribute, OpLocal, "Local operation: set or clear a +5 to any Attribute override on a travel node (setAttributeOverride). You must pass nodeId and attr (str, dex, int, or null to clear).", map[string]any{
@@ -282,13 +282,13 @@ func MCPTools() []map[string]any {
 			"enabled": map[string]any{"type": "boolean"},
 		}),
 		obj(ToolUpdateSkillGroup, OpLocal, "Local operation: patch a skill group's label, slot, weaponSets, mainActiveSkill, or includeInFullDPS (updateSkillGroup). You must pass skill or index and at least one field.", map[string]any{
-			"skill":       map[string]any{"type": "string"},
-			"index":       map[string]any{"type": "integer"},
-			"label":       map[string]any{"type": "string"},
-			"slot":        map[string]any{"type": "string"},
-			"weaponSets":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
-			"mainActive":  map[string]any{"type": "integer"},
-			"fullDps":     map[string]any{"type": "boolean"},
+			"skill":      map[string]any{"type": "string"},
+			"index":      map[string]any{"type": "integer"},
+			"label":      map[string]any{"type": "string"},
+			"slot":       map[string]any{"type": "string"},
+			"weaponSets": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
+			"mainActive": map[string]any{"type": "integer"},
+			"fullDps":    map[string]any{"type": "boolean"},
 		}),
 		obj(ToolAddGrantedSkill, OpLocal, "Local operation: add an item-granted skill group (addGrantedSkillGroup). You must pass skill. Used for spectres/allies granted by items. Other groups stay.", map[string]any{
 			"skill":  map[string]any{"type": "string"},
@@ -315,8 +315,8 @@ func MCPTools() []map[string]any {
 			"clone":  map[string]any{"type": "boolean"},
 		}),
 		obj(ToolEditConfig, OpLocal, "Local operation: write PoB config inputs (updateConfig). You must pass at least one input {name, boolean|number|string}. Existing unrelated inputs stay.", map[string]any{
-			"inputs": map[string]any{"type": "array", "description": "[{name, boolean|number|string}]"},
-			"name":   map[string]any{"type": "string"},
+			"inputs":  map[string]any{"type": "array", "description": "[{name, boolean|number|string}]"},
+			"name":    map[string]any{"type": "string"},
 			"boolean": map[string]any{"type": "boolean"},
 			"number":  map[string]any{"type": "number"},
 			"string":  map[string]any{"type": "string"},
@@ -582,14 +582,14 @@ func compactBuild(s Snapshot) map[string]any {
 	for _, grp := range s.Skills {
 		for _, g := range grp.Gems {
 			gems = append(gems, map[string]any{
-				"id":       g.SkillID,
-				"level":    g.Level,
-				"quality":  g.Quality,
-				"enabled":  !g.Disabled,
-				"minion":   g.SkillMinion,
-				"count":    g.Count,
+				"id":        g.SkillID,
+				"level":     g.Level,
+				"quality":   g.Quality,
+				"enabled":   !g.Disabled,
+				"minion":    g.SkillMinion,
+				"count":     g.Count,
 				"skillPart": g.SkillPart,
-				"statSet":  g.StatSet,
+				"statSet":   g.StatSet,
 			})
 		}
 	}

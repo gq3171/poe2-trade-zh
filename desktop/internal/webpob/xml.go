@@ -10,21 +10,21 @@ import (
 
 // Gem is one socketed skill or support in a PoB XML skill group.
 type Gem struct {
-	NameSpec         string
-	SkillID          string
-	Level            int
-	Quality          int
-	Disabled         bool
-	Count            int
-	StageCount       int
-	SkillPart        int
-	StatSet          int
-	SkillMinion         string
-	SkillMinionSkill    int
-	SkillMinionItemSet  string
-	FromItem            bool
-	MineCount           int
-	NoReservation       bool
+	NameSpec           string
+	SkillID            string
+	Level              int
+	Quality            int
+	Disabled           bool
+	Count              int
+	StageCount         int
+	SkillPart          int
+	StatSet            int
+	SkillMinion        string
+	SkillMinionSkill   int
+	SkillMinionItemSet string
+	FromItem           bool
+	MineCount          int
+	NoReservation      bool
 }
 
 // SkillGroup is a socket group in the PoB XML <Skills> section.
@@ -77,17 +77,17 @@ type NodeOverride struct {
 
 // TreeSpecData is one PoB <Spec> (shared + weapon-set nodes, jewels, overrides).
 type TreeSpecData struct {
-	Title          string
-	Nodes          []int
-	WeaponSet1     []int
-	WeaponSet2     []int
-	WeaponSet3     []int
-	Mastery        map[int]string
-	Jewels         map[int]int
-	AttrStr        []int
-	AttrDex        []int
-	AttrInt        []int
-	NodeOverrides  []NodeOverride
+	Title         string
+	Nodes         []int
+	WeaponSet1    []int
+	WeaponSet2    []int
+	WeaponSet3    []int
+	Mastery       map[int]string
+	Jewels        map[int]int
+	AttrStr       []int
+	AttrDex       []int
+	AttrInt       []int
+	NodeOverrides []NodeOverride
 }
 
 // ConfigInput is one PoB <ConfigSet><Input>.
@@ -108,39 +108,39 @@ type PlannerNote struct {
 
 // Snapshot is one complete PoE2 Path of Building XML document.
 type Snapshot struct {
-	Name                  string
-	Level                 int
-	ClassName             string
-	Ascendancy            string
-	SecondaryAscendancy   string
-	ActiveWeaponSet       int
-	Nodes            []int
-	WeaponSet1       []int
-	WeaponSet2       []int
-	WeaponSet3       []int
-	Mastery          map[int]string
-	Jewels           map[int]int
-	AttrStr          []int
-	AttrDex          []int
-	AttrInt          []int
-	NodeOverrides    []NodeOverride
-	TreeSpecs        []TreeSpecData
-	ActiveTreeSpec   int
-	Skills           []SkillGroup
-	MainSkillGroup   int
-	SkillSets        []SkillSetData
-	ActiveSkillSet   int
-	Items            []Item
-	ItemSets         []ItemSetData
-	ActiveItemSet    int
-	Notes            string
-	Config           []ConfigInput
-	Bandit           string
-	PlannerName      string
-	PlannerAuthor    string
-	PlannerDesc      string
-	PlannerSlotNotes []PlannerNote
-	Tab              string
+	Name                string
+	Level               int
+	ClassName           string
+	Ascendancy          string
+	SecondaryAscendancy string
+	ActiveWeaponSet     int
+	Nodes               []int
+	WeaponSet1          []int
+	WeaponSet2          []int
+	WeaponSet3          []int
+	Mastery             map[int]string
+	Jewels              map[int]int
+	AttrStr             []int
+	AttrDex             []int
+	AttrInt             []int
+	NodeOverrides       []NodeOverride
+	TreeSpecs           []TreeSpecData
+	ActiveTreeSpec      int
+	Skills              []SkillGroup
+	MainSkillGroup      int
+	SkillSets           []SkillSetData
+	ActiveSkillSet      int
+	Items               []Item
+	ItemSets            []ItemSetData
+	ActiveItemSet       int
+	Notes               string
+	Config              []ConfigInput
+	Bandit              string
+	PlannerName         string
+	PlannerAuthor       string
+	PlannerDesc         string
+	PlannerSlotNotes    []PlannerNote
+	Tab                 string
 }
 
 func xmlEscape(s string) string {
@@ -1344,86 +1344,4 @@ func parsePlanner(s *Snapshot, xml string) {
 			Text: strings.TrimSpace(xmlUnescape(n[2])),
 		})
 	}
-}
-
-// xmlReadBackLost reports stored fields the window XML dropped.
-func xmlReadBackLost(src Snapshot, xml string) []string {
-	got := ParseSnapshot(xml)
-	var lost []string
-	if src.ClassName != "" && got.ClassName != src.ClassName {
-		lost = append(lost, "class")
-	}
-	if src.Ascendancy != "" && got.Ascendancy != src.Ascendancy {
-		lost = append(lost, "ascendancy")
-	}
-	if src.Level > 1 && got.Level != src.Level {
-		lost = append(lost, "level")
-	}
-	if src.Notes != "" && got.Notes != src.Notes {
-		lost = append(lost, "notes")
-	}
-	if len(src.WeaponSet1) > 0 && len(got.WeaponSet1) == 0 {
-		lost = append(lost, "weaponSet1Nodes")
-	}
-	if len(src.WeaponSet2) > 0 && len(got.WeaponSet2) == 0 {
-		lost = append(lost, "weaponSet2Nodes")
-	}
-	if len(src.WeaponSet3) > 0 && len(got.WeaponSet3) == 0 {
-		lost = append(lost, "weaponSet3Nodes")
-	}
-	if len(src.Jewels) > 0 && len(got.Jewels) == 0 {
-		lost = append(lost, "jewels")
-	}
-	if len(src.Config) > 0 && len(got.Config) == 0 {
-		lost = append(lost, "config")
-	}
-	if len(src.SkillSets) > 1 && len(got.SkillSets) < 2 {
-		lost = append(lost, "skillSets")
-	}
-	if len(src.ItemSets) > 1 && len(got.ItemSets) < 2 {
-		lost = append(lost, "itemSets")
-	}
-	if gemLevelQualityLost(src, got) {
-		lost = append(lost, "gemLevelQuality")
-	}
-	if len(src.Nodes) > 0 && len(got.Nodes) == 0 {
-		lost = append(lost, "nodes")
-	}
-	if src.Name != "" && src.Name != "流亡估價師配裝" && src.Name != "PoE2" && got.Name != src.Name {
-		lost = append(lost, "name")
-	}
-	if src.ActiveWeaponSet > 1 && got.ActiveWeaponSet != src.ActiveWeaponSet {
-		lost = append(lost, "activeWeaponSet")
-	}
-	if src.PlannerName != "" && got.PlannerName != src.PlannerName {
-		lost = append(lost, "planner")
-	}
-	return lost
-}
-
-func gemLevelQualityLost(src, got Snapshot) bool {
-	want := map[string][2]int{}
-	for _, grp := range src.Skills {
-		for _, g := range grp.Gems {
-			if g.SkillID == "" {
-				continue
-			}
-			want[g.SkillID] = [2]int{g.Level, g.Quality}
-		}
-	}
-	if len(want) == 0 {
-		return false
-	}
-	for _, grp := range got.Skills {
-		for _, g := range grp.Gems {
-			w, ok := want[g.SkillID]
-			if !ok {
-				continue
-			}
-			if (w[0] > 1 && g.Level != w[0]) || (w[1] > 0 && g.Quality != w[1]) {
-				return true
-			}
-		}
-	}
-	return false
 }

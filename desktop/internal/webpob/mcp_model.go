@@ -38,7 +38,8 @@ const modelSystemPrompt = `你是專業的《流亡黯道 2》BD 研究大師，
 - webpob_edit_class：職業／昇華身分變化，等於新開一套。必須傳 class。只改名稱或武器組請用 edit_meta。
 - webpob_read_description / webpob_judge_pair / webpob_calc：讀敘述或本機計算，不改配裝。
 合成模擬與市集搜尋不是配裝狀態操作；比較頁是檢視，不要叫玩家比較方案。你可以讀 calc。
-工具若失敗會回 error，不可對玩家說已經改好。寫入視窗前會用 XML 讀回核對；對不上就失敗，不要假裝成功。
+工具若失敗會回 error，不可對玩家說已經改好。寫入視窗前會用 XML 欄位對欄位核對；套用後會等本機視窗 import/replace，再讀回視窗 store 裡實際持有的配裝。對不上或視窗沒回報，不可說已經改好。
+技能／裝備方案沒有 rename（WebPoB store 沒有這個動作）；天賦方案 rename 用 webpob_edit_tree_spec。符文、塗油寫在物品文本，用 webpob_edit_equipment。護符槽用 webpob_toggle_flask。盟友／幽魂用 webpob_add_granted_skill 與 webpob_edit_gem 的 minion。征服名望用 webpob_edit_node_override。
 你可以多輪呼叫工具、看結果、再試，直到做出一套符合請求的配裝。不要讓玩家一件一件配裝備、比較方案或填目標。
 對玩家說話用繁體中文。遊戲內名稱用官方繁中。
 完成時不要再調工具，直接用你自己的判斷回覆：你選了什麼、為什麼、改了什麼。回覆必須對應本機視窗裡現在這一套。
@@ -170,6 +171,64 @@ func slimToolOut(out map[string]any) map[string]any {
 		slim[k] = v
 	}
 	return slim
+}
+
+func (h *Hub) speakWindowTruth(ctx context.Context, model ai.ChatModel, settings ai.Settings, original, fact string) string {
+	original = strings.TrimSpace(original)
+	fact = strings.TrimSpace(fact)
+	if fact == "" {
+		return original
+	}
+	if model == nil {
+		if original == "" {
+			return fact
+		}
+		return original + "\n\n" + fact
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	turn, err := model.ChatTurn(ctx, settings, []ai.TurnMessage{
+		{Role: "system", Content: modelSystemPrompt},
+		{Role: "user", Content: "本機配裝視窗的真實狀態：" + fact + "\n你剛才對玩家說：「" + original + "」。用你自己的話改寫給玩家。視窗沒有套用或讀回對不上的部分，不可說已經改好或視窗已更新。不要套固定模板，不要重開話題。"},
+	}, nil)
+	if err != nil || strings.TrimSpace(turn.Content) == "" {
+		if original == "" {
+			return fact
+		}
+		return original + "\n\n" + fact
+	}
+	out := scrubForbidden(strings.TrimSpace(turn.Content))
+	if mentionsWindowNotUpdated(out) {
+		if claimsWindowUpdated(out) {
+			return out + "\n\n" + fact
+		}
+		return out
+	}
+	if original != "" && !claimsWindowUpdated(original) {
+		return original + "\n\n" + fact
+	}
+	return fact
+}
+
+func claimsWindowUpdated(reply string) bool {
+	s := reply
+	for _, p := range []string{"視窗已更新", "已经改好", "已經改好", "已經把", "已经把", "已寫入本機", "已写入本机", "視窗已套用"} {
+		if strings.Contains(s, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func mentionsWindowNotUpdated(reply string) bool {
+	s := reply
+	for _, p := range []string{"沒有更新", "没有更新", "沒有套用", "没有套用", "對不上", "对不上", "沒有寫入", "不能當成已改好", "不能說已經改好"} {
+		if strings.Contains(s, p) {
+			return true
+		}
+	}
+	return false
 }
 
 func kindFromCalls(calls []string) (ChangeKind, pointedPart) {

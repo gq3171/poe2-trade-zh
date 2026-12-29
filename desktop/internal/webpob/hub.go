@@ -32,6 +32,9 @@ type Hub struct {
 	mcp          *MCPSession
 	AI           ai.ChatModel
 	AISettings   func() ai.Settings
+	windowApply  func(Command) ApplyReport
+	applyTimeout time.Duration
+	applyWaiters map[applyWaitKey]chan ApplyReport
 }
 
 func NewHub() *Hub {

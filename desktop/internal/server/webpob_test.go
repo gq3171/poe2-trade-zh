@@ -16,6 +16,7 @@ import (
 
 	"poe2-price-checker/internal/config"
 	"poe2-price-checker/internal/trade"
+	"poe2-price-checker/internal/webpob"
 )
 
 func TestWebPoBStaticIsLocalAndNotPublicSite(t *testing.T) {
@@ -604,6 +605,7 @@ func TestWebPoBChatUsesAIToolLoopWhenConfigured(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer srv.Close()
+	srv.WebPoB.UseHonestWindow()
 
 	resp, err := http.Post(srv.URL()+"/api/webpob/chat", "application/json", strings.NewReader(`{"message":"我想做一套炸裂的bd"}`))
 	if err != nil {
@@ -632,6 +634,67 @@ func TestWebPoBChatUsesAIToolLoopWhenConfigured(t *testing.T) {
 	}
 	if n < 2 {
 		t.Fatalf("model loop must run multiple turns, n=%d", n)
+	}
+}
+
+func TestWebPoBChatWaitsForWindowApplyFailure(t *testing.T) {
+	t.Setenv("POE2_CONFIG_DIR", t.TempDir())
+	var n int
+	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n++
+		msg := map[string]any{"role": "assistant", "content": ""}
+		switch n {
+		case 1:
+			msg["tool_calls"] = []map[string]any{{
+				"id": "call_new", "type": "function",
+				"function": map[string]any{"name": "webpob_new_build", "arguments": `{"class":"Monk","ascendancy":"Invoker","skill":"IceStrikePlayer"}`},
+			}}
+		case 2:
+			msg["content"] = "我已經做好僧侶配裝，視窗已更新。"
+		default:
+			msg["content"] = "本機視窗沒有套用這次配裝，不能當成已改好。"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"model":   "mock-chat",
+			"choices": []map[string]any{{"message": msg}},
+		})
+	}))
+	defer llm.Close()
+	cfg := config.Default()
+	cfg.AIProvider = "custom"
+	cfg.AIBaseURL = llm.URL + "/v1"
+	cfg.AIAPIKey = "k"
+	cfg.AIModel = "mock-chat"
+	if err := config.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := Start(trade.NewClient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	srv.WebPoB.SetWindowApply(func(webpob.Command) webpob.ApplyReport {
+		return webpob.ApplyReport{OK: false, Error: "replaceBuild rejected"}
+	})
+
+	resp, err := http.Post(srv.URL()+"/api/webpob/chat", "application/json", strings.NewReader(`{"message":"我想做一套炸裂的bd"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	got := string(body)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d %s", resp.StatusCode, got)
+	}
+	if strings.Contains(got, `"done":true`) {
+		t.Fatalf("failed window apply must not be done: %s", got)
+	}
+	if strings.Contains(got, "視窗已更新") && !strings.Contains(got, "沒有套用") && !strings.Contains(got, "沒有更新") {
+		t.Fatalf("must not leave the success claim standing: %s", got)
+	}
+	if !strings.Contains(got, "沒有套用") && !strings.Contains(got, "沒有更新") && !strings.Contains(got, "不能當成已改好") {
+		t.Fatalf("player reply must say the local window was not updated: %s", got)
 	}
 }
 
@@ -729,7 +792,7 @@ func TestWebPoBLicenseFilesAndHostPatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(host)
-	for _, want := range []string{"/api/webpob/pending", "/api/webpob/calc", "replaceBuild", "importBuildInWorker", "流亡估價師", "zh-TW", "exileValuerGeneration", "generation=", "generation: readGeneration()", "switchGame", "exile-valuer-detail", "detailTw", "calcReady", "exileValuerWaitForCalc", "exileValuerReportCalc"} {
+	for _, want := range []string{"/api/webpob/pending", "/api/webpob/calc", "/api/webpob/apply-result", "replaceBuild", "importBuildInWorker", "流亡估價師", "zh-TW", "exileValuerGeneration", "generation=", "generation: readGeneration()", "switchGame", "exile-valuer-detail", "detailTw", "calcReady", "exileValuerWaitForCalc", "exileValuerReportCalc", "exileValuerExportStore", "exileValuerReportApply"} {
 		if !strings.Contains(src, want) {
 			t.Errorf("host patch missing %q", want)
 		}
@@ -749,7 +812,7 @@ func TestWebPoBLicenseFilesAndHostPatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	js := string(bundle)
-	for _, want := range []string{"/api/webpob/pending", "/api/webpob/calc", "__exileValuerWebPoB", "replaceBuild", "流亡估價師", "exileValuerGeneration", "generation=", `JSON.stringify({seq:e,generation:`, "switchGame(\"poe2\")", "exile-valuer-detail", "calcReady", "available:", "dps:"} {
+	for _, want := range []string{"/api/webpob/pending", "/api/webpob/calc", "/api/webpob/apply-result", "__exileValuerWebPoB", "replaceBuild", "流亡估價師", "exileValuerGeneration", "generation=", `JSON.stringify({seq:e,generation:`, "switchGame(\"poe2\")", "exile-valuer-detail", "calcReady", "available:", "dps:", "exileValuerExportStore", "exileValuerReportApply"} {
 		if !strings.Contains(js, want) {
 			t.Errorf("embedded WebPoB bundle missing host bridge %q", want)
 		}

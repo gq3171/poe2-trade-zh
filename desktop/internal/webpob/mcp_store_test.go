@@ -51,7 +51,7 @@ func richPoE2Snap() Snapshot {
 		}},
 		MainSkillGroup: 0,
 		Items: []Item{
-			{ID: 1, Slot: "Weapon 1", Lines: []string{"Rarity: RARE", "Siphoning Wand", "--------"}},
+			{ID: 1, Slot: "Weapon 1", Lines: []string{"Rarity: RARE", "Siphoning Wand", "--------", "Rune: Desert Rune", "Allocates Unnatural Resilience"}},
 			{ID: 2, Slot: "Flask 1", Active: true, Lines: []string{"Rarity: MAGIC", "Life Flask", "--------"}},
 			{ID: 3, Lines: []string{"Rarity: RARE", "Time-Lost Ruby", "--------", "Jewel"}},
 		},
@@ -124,13 +124,25 @@ func TestXMLReadBackKeepsStoredPoE2Fields(t *testing.T) {
 		t.Fatalf("planner name=%q notes=%+v", got.PlannerName, got.PlannerSlotNotes)
 	}
 	flaskOn := false
+	hasRune, hasAnoint := false, false
 	for _, it := range got.Items {
 		if it.Slot == "Flask 1" && it.Active {
 			flaskOn = true
 		}
+		for _, line := range it.Lines {
+			if strings.Contains(line, "Rune: Desert Rune") {
+				hasRune = true
+			}
+			if strings.Contains(line, "Allocates Unnatural Resilience") {
+				hasAnoint = true
+			}
+		}
 	}
 	if !flaskOn {
 		t.Fatalf("flask active not read back: %+v", got.Items)
+	}
+	if !hasRune || !hasAnoint {
+		t.Fatalf("rune/anoint lines missing: rune=%v anoint=%v items=%+v", hasRune, hasAnoint, got.Items)
 	}
 	xml2 := RenderXML(got)
 	if lost := xmlReadBackLost(got, xml2); len(lost) > 0 {

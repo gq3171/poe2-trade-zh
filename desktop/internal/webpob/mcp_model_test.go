@@ -20,6 +20,9 @@ func testAISettings() ai.Settings {
 func (h *Hub) useModel(m ai.ChatModel) {
 	h.AI = m
 	h.AISettings = func() ai.Settings { return testAISettings() }
+	if h.windowApply == nil {
+		h.UseHonestWindow()
+	}
 }
 
 type scriptedModel struct {
