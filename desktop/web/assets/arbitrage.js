@@ -8,7 +8,7 @@
   const ARB_UI_POLL_MS = 60 * 1000;
 
   const arbState = {
-    mode: 'price', // 'price' | 'arbitrage' | 'bases'
+    mode: 'price', // 'price' | 'arbitrage' | 'bases' | 'tablet' | 'waystone' | 'buy' | 'whisper'
     subtab: 'routes', // 'routes' | 'calc' | 'radar' | 'ledger' | 'runs'
     loading: false,
     error: null,
@@ -156,31 +156,31 @@
     }
   }
 
-  function switchMode(mode) {
-    if (mode !== 'arbitrage' && mode !== 'bases') mode = 'price';
-    arbState.mode = mode;
-    const priceBody = document.getElementById('main-body');
-    const arbBody = document.getElementById('arbitrage-body');
-    const basesBody = document.getElementById('bases-body');
-    const tabPrice = document.getElementById('mode-tab-price');
-    const tabArb = document.getElementById('mode-tab-arbitrage');
-    const tabBases = document.getElementById('mode-tab-bases');
+  const MODE_TAB = {
+    price: { tab: 'mode-tab-price', body: 'main-body' },
+    bases: { tab: 'mode-tab-bases', body: 'bases-body' },
+    tablet: { tab: 'mode-tab-tablet', body: 'tablet-body' },
+    waystone: { tab: 'mode-tab-waystone', body: 'waystone-body' },
+    buy: { tab: 'mode-tab-buy', body: 'buy-body' },
+    whisper: { tab: 'mode-tab-whisper', body: 'whisper-body' },
+    arbitrage: { tab: 'mode-tab-arbitrage', body: 'arbitrage-body' },
+  };
 
-    if (priceBody) priceBody.style.display = arbState.mode === 'price' ? '' : 'none';
-    if (arbBody) arbBody.style.display = arbState.mode === 'arbitrage' ? '' : 'none';
-    if (basesBody) basesBody.style.display = arbState.mode === 'bases' ? '' : 'none';
-    if (tabPrice) {
-      tabPrice.classList.toggle('active', arbState.mode === 'price');
-      tabPrice.setAttribute('aria-selected', String(arbState.mode === 'price'));
-    }
-    if (tabArb) {
-      tabArb.classList.toggle('active', arbState.mode === 'arbitrage');
-      tabArb.setAttribute('aria-selected', String(arbState.mode === 'arbitrage'));
-    }
-    if (tabBases) {
-      tabBases.classList.toggle('active', arbState.mode === 'bases');
-      tabBases.setAttribute('aria-selected', String(arbState.mode === 'bases'));
-    }
+  function switchMode(mode) {
+    if (!MODE_TAB[mode]) mode = 'price';
+    arbState.mode = mode;
+    const arbBody = document.getElementById('arbitrage-body');
+    Object.keys(MODE_TAB).forEach((key) => {
+      const spec = MODE_TAB[key];
+      const body = document.getElementById(spec.body);
+      const tab = document.getElementById(spec.tab);
+      const on = arbState.mode === key;
+      if (body) body.style.display = on ? '' : 'none';
+      if (tab) {
+        tab.classList.toggle('active', on);
+        tab.setAttribute('aria-selected', String(on));
+      }
+    });
 
     if (arbState.mode !== 'arbitrage' && arbState.kline) {
       arbState.kline.open = false;
@@ -203,6 +203,18 @@
     }
     if (arbState.mode === 'bases' && typeof window.__POE2_RENDER_BASES__ === 'function') {
       window.__POE2_RENDER_BASES__();
+    }
+    if (arbState.mode === 'tablet' && typeof window.__POE2_RENDER_TABLET__ === 'function') {
+      window.__POE2_RENDER_TABLET__();
+    }
+    if (arbState.mode === 'waystone' && typeof window.__POE2_RENDER_WAYSTONE__ === 'function') {
+      window.__POE2_RENDER_WAYSTONE__();
+    }
+    if (arbState.mode === 'buy' && typeof window.__POE2_RENDER_BUY__ === 'function') {
+      window.__POE2_RENDER_BUY__();
+    }
+    if (arbState.mode === 'whisper' && typeof window.__POE2_RENDER_WHISPER__ === 'function') {
+      window.__POE2_RENDER_WHISPER__();
     }
   }
 
@@ -1887,20 +1899,12 @@
   }
 
   function initArbitrageUI() {
-    const tabPrice = document.getElementById('mode-tab-price');
-    const tabArb = document.getElementById('mode-tab-arbitrage');
-    const tabBases = document.getElementById('mode-tab-bases');
-    tabPrice?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      switchMode('price');
-    });
-    tabArb?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      switchMode('arbitrage');
-    });
-    tabBases?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      switchMode('bases');
+    Object.keys(MODE_TAB).forEach((mode) => {
+      const tab = document.getElementById(MODE_TAB[mode].tab);
+      tab?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        switchMode(mode);
+      });
     });
     window.addEventListener('poe2:switch-mode', (e) => {
       if (e && e.detail && e.detail.mode) {

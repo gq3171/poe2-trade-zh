@@ -2845,3 +2845,17 @@ html, body {
 .arb-run-card.status-abandoned {
   opacity: 0.78;
 }
+.decisions-input {
+  width: 100%;
+  min-height: 72px;
+  resize: vertical;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text);
+  background: rgba(12, 10, 8, 0.7);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px;
+  box-sizing: border-box;
+}
