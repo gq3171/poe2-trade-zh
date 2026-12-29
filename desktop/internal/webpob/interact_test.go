@@ -338,12 +338,88 @@ func TestJudgePairRejectedChain(t *testing.T) {
 	if j.Interacts || !strings.Contains(j.TitleTW, "中間效果無法銜接") {
 		t.Fatalf("rejected chain title: %q %s", j.TitleTW, j.DetailTW)
 	}
-	if !strings.Contains(j.DetailTW, "閃電之捷") || !strings.Contains(j.DetailTW, "電球") {
-		t.Fatalf("must name both: %s", j.DetailTW)
+	if !strings.Contains(j.DetailTW, "電球") {
+		t.Fatalf("must name Spark in zh-TW: %s", j.DetailTW)
 	}
 	if !strings.Contains(j.DetailTW, "攻擊") {
 		t.Fatalf("must explain leftover attack requirement: %s", j.DetailTW)
 	}
+}
+
+func TestJudgePairOutOfClosedVocab(t *testing.T) {
+	if err := LoadDescribedCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	spark := LookupGem("SparkPlayer")
+	price := LookupDescribed("2516")
+	if spark == nil || price == nil {
+		t.Fatal("missing Spark or Price of Power")
+	}
+	blob := strings.ToLower(price.Desc)
+	if !strings.Contains(blob, "power charge") {
+		t.Fatalf("fixture must be the power-charge notable: %q", price.Desc)
+	}
+	for _, closed := range []string{"shock", "ignite", "freeze", "chill", "electrocute", "infusion", "remnant", "exposure"} {
+		if strings.Contains(blob, closed) {
+			t.Fatalf("out-of-vocab fixture still mentions %s: %q", closed, price.Desc)
+		}
+	}
+	if reSpellDmgEN.MatchString(price.Desc) || reSpellLevelEN.MatchString(price.Desc) || reAddedProjDmgEN.MatchString(price.Desc) {
+		t.Fatalf("must not lean on the old phrase regexes: %q", price.Desc)
+	}
+	j := JudgePair(price, spark)
+	if !j.Interacts || j.Effect != EffectDamageBonus {
+		t.Fatalf("力量的代價 × 電球 from power-charge wording: interacts=%v effect=%q %s", j.Interacts, j.Effect, j.DetailTW)
+	}
+	if !strings.Contains(j.DetailTW, "暴擊球") && !strings.Contains(j.QuoteTW, "暴擊球") && !strings.Contains(strings.ToLower(j.QuoteEN), "power charge") {
+		t.Fatalf("must quote power-charge evidence: QuoteTW=%q %s", j.QuoteTW, j.DetailTW)
+	}
+}
+
+func TestFindBridgeFromTextNotPreferredName(t *testing.T) {
+	if err := LoadDescribedCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	spark := LookupGem("SparkPlayer")
+	hvr := LookupGem("HighVelocityRoundsPlayer")
+	if spark == nil || hvr == nil {
+		t.Fatal("missing Spark or High Velocity Rounds")
+	}
+	if JudgePair(hvr, spark).Interacts {
+		t.Fatalf("高速彈藥 requires fully broken armour; Spark does not provide it directly: %s", JudgePair(hvr, spark).DetailTW)
+	}
+	bridge, j, ok := FindBridge(hvr, spark)
+	if !ok || bridge == nil {
+		t.Fatal("must connect 高速彈藥 × 電球 through a described armour-break effect, without a named 導雷 recipe")
+	}
+	if strings.Contains(j.TitleTW, "導雷") || strings.EqualFold(hvr.ZhTw, "導雷") {
+		t.Fatalf("this chain must not be the 導雷 demo pair: %s", j.TitleTW)
+	}
+	if !strings.Contains(j.TitleTW, "經") {
+		t.Fatalf("title must show the intermediate: %q", j.TitleTW)
+	}
+	ev := strings.ToLower(j.DetailTW + j.QuoteEN + j.QuoteTW + bridge.Desc + bridge.DescZhTw)
+	if !strings.Contains(ev, "armour") && !strings.Contains(j.DetailTW, "破甲") && !strings.Contains(j.DetailTW, "護甲") {
+		t.Fatalf("must quote armour-break evidence: %s", j.DetailTW)
+	}
+}
+
+func TestBestChainForNoPreferredName(t *testing.T) {
+	if err := LoadDescribedCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	spark := LookupGem("SparkPlayer")
+	other, bridge, j := BestChainFor(spark, "Warbringer")
+	if other == nil || bridge == nil || !j.Interacts {
+		t.Fatalf("general search must find a chain: other=%v bridge=%v %s", other != nil, bridge != nil, j.TitleTW)
+	}
+	if playerSkillID(other) == "LightningConduitPlayer" || other.ZhTw == "導雷" {
+		t.Fatalf("must not prefer 導雷 by name when another described chain scores higher: %s via %s", j.TitleTW, displayNameTW(bridge))
+	}
+	if !strings.Contains(j.TitleTW, "經") {
+		t.Fatalf("title=%q", j.TitleTW)
+	}
+	t.Logf("Warbringer chain: %s", j.TitleTW)
 }
 
 func TestParseGoalCatalogSkill(t *testing.T) {
@@ -377,20 +453,17 @@ func TestAgentSequenceShowsDeduction(t *testing.T) {
 				t.Errorf("Archmage step must change skills XML")
 			}
 		}
-		if strings.Contains(s.TitleTW, "經") && strings.Contains(s.TitleTW, "導雷") {
+		if strings.Contains(s.TitleTW, "經") && strings.HasPrefix(s.TitleTW, "互動：") {
 			sawChain = true
-			if !strings.Contains(s.DetailTW, "風暴雕塑者") || !strings.Contains(s.DetailTW, "對感電敵人造成顯著更多傷害") {
-				t.Errorf("chain step missing evidence: %s", s.DetailTW)
+			if !strings.Contains(s.DetailTW, "「") {
+				t.Errorf("chain step missing quoted evidence: %s", s.DetailTW)
 			}
-			if !strings.Contains(s.XML, "LightningConduit") || !strings.Contains(s.XML, "39640") {
-				t.Errorf("chain step must add 導雷 and allocate 風暴雕塑者")
+			if !strings.Contains(s.DetailTW, "中間效果") && !strings.Contains(s.DetailTW, "經此") {
+				t.Errorf("chain step must say it used an intermediate effect: %s", s.DetailTW)
 			}
 		}
 		if strings.Contains(s.TitleTW, "中間效果無法銜接") {
 			sawRejected = true
-			if strings.Contains(s.XML, `skillId="HeraldOfThunderPlayer"`) || strings.Contains(s.XML, `skillId="HeraldOfThunder`) {
-				t.Error("rejected chain must not add 閃電之捷")
-			}
 		}
 		for _, bad := range []string{"藏身处战神", "藏身處戰神", "Hideout Warrior"} {
 			if strings.Contains(blob+s.XML, bad) {

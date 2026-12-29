@@ -1,6 +1,7 @@
 package webpob
 
 import (
+	"regexp"
 	"strings"
 	"sync"
 )
@@ -9,16 +10,34 @@ import (
 type token string
 
 const (
-	tokShock       token = "shock"
-	tokIgnite      token = "ignite"
-	tokFreeze      token = "freeze"
-	tokChill       token = "chill"
-	tokElectrocute token = "electrocute"
-	tokInfFire     token = "infusion_fire"
-	tokInfCold     token = "infusion_cold"
-	tokInfLight    token = "infusion_lightning"
-	tokRemnant     token = "remnant"
-	tokExposure    token = "exposure"
+	tokShock        token = "shock"
+	tokIgnite       token = "ignite"
+	tokFreeze       token = "freeze"
+	tokChill        token = "chill"
+	tokElectrocute  token = "electrocute"
+	tokInfFire      token = "infusion_fire"
+	tokInfCold      token = "infusion_cold"
+	tokInfLight     token = "infusion_lightning"
+	tokRemnant      token = "remnant"
+	tokExposure     token = "exposure"
+	tokBrokenArmour token = "broken_armour"
+	tokPowerCharge  token = "power_charge"
+	tokBleed        token = "bleed"
+	tokPoison       token = "poison"
+	tokPin          token = "pin"
+	tokBlind        token = "blind"
+)
+
+var (
+	reReqEnemiesWith = regexp.MustCompile(`(?i)(?:enemies|enemy|targets|target) with ([a-z][a-z0-9' -]{2,48}?)(?:[.,;:]|$| to | but | causing | making | ,)`)
+	reReqAgainst     = regexp.MustCompile(`(?i)(?:against|to) ([a-z][a-z0-9' -]{2,48}?) (?:enem(?:y|ies)|targets?)`)
+	reReqIfThere     = regexp.MustCompile(`(?i)if there is a ([a-z]+(?:-[a-z]+)?)`)
+	reProduceInflict = regexp.MustCompile(`(?i)inflicts? ([a-z][a-z0-9' -]{2,40}?)(?: on | when |\.|$|,)`)
+	reProduceChance  = regexp.MustCompile(`(?i)chance to (?:inflict |gain |break )?([a-z][a-z0-9' -]{2,40}?)(?: on | when |\.|$|,)`)
+	reProduceContrib = regexp.MustCompile(`(?i)contributes to ([a-z][a-z0-9' -]{2,40})`)
+	reProduceBreak   = regexp.MustCompile(`(?i)break(?:s|ing)? ((?:fully )?broken armour|armour)`)
+	reProduceCharge  = regexp.MustCompile(`(?i)gain (?:a |an )?((?:power|frenzy|endurance) charges?)`)
+	reConsumePhrase  = regexp.MustCompile(`(?i)consumes? (?:a |an |all )?((?:power|frenzy|endurance) charges?|fully broken armour|broken armour|[a-z][a-z0-9' -]{2,40}?)(?: if| to| on| when|,|\.|$)`)
 )
 
 type quoteSpan struct {
@@ -212,6 +231,7 @@ func extractSentence(f *Facts, en, tw string) {
 		f.NeedPartner["attack"] = q
 		f.Require[tokShock] = q
 	}
+	extractGenericTokens(f, en, tw, q)
 
 	var sentReq []token
 	if _, ok := f.Require[tokShock]; ok && (containsAny(el, "shocked") || strings.Contains(tl, "感電")) {
@@ -222,6 +242,11 @@ func extractSentence(f *Facts, en, tw string) {
 	}
 	if _, ok := f.Require[tokFreeze]; ok && (containsAny(el, "frozen") || strings.Contains(tl, "冰凍")) {
 		sentReq = append(sentReq, tokFreeze)
+	}
+	for t, rq := range f.Require {
+		if rq.EN == q.EN || (rq.TW != "" && rq.TW == q.TW) {
+			sentReq = appendUniqueToken(sentReq, t)
+		}
 	}
 
 	mod := modFact{QuoteEN: q.EN, QuoteTW: q.TW, Applies: applies, Requires: sentReq}
@@ -291,7 +316,7 @@ func extractSentence(f *Facts, en, tw string) {
 		}
 	}
 	consumePayoff := (containsAny(el, "consumes a", "consume a") || strings.Contains(tl, "消耗一道")) &&
-		!containsAny(el, "your spell", "your non-channelling", "your non-channeling", "projectiles fired", "to the projectiles", "to attacks", "spell skill")
+		!containsAny(el, "your spell", "your non-channelling", "your non-channeling", "spells which", "spells that", "spell skills", "projectiles fired", "to the projectiles", "to attacks")
 	if consumePayoff {
 		hit = false
 	}
@@ -301,6 +326,210 @@ func extractSentence(f *Facts, en, tw string) {
 		}
 		f.Mods = append(f.Mods, mod)
 	}
+}
+
+func appendUniqueToken(dst []token, v token) []token {
+	for _, x := range dst {
+		if x == v {
+			return dst
+		}
+	}
+	return append(dst, v)
+}
+
+func exceptionSentence(el, tl string) bool {
+	return sentenceNegated(el, tl) ||
+		containsAny(el, "cannot support", "does not support", "preventing them from", "unable to inflict", "but preventing") ||
+		strings.Contains(tl, "無法輔助") || strings.Contains(tl, "不會對自身") || strings.Contains(tl, "本身無法")
+}
+
+func extractGenericTokens(f *Facts, en, tw string, q quoteSpan) {
+	el, tl := strings.ToLower(en), tw
+	if strings.TrimSpace(en) == "" && strings.TrimSpace(tw) == "" {
+		return
+	}
+	skipProduce := exceptionSentence(el, tl)
+	addReq := func(raw string) {
+		tok := normalizeToken(raw)
+		if tok == "" {
+			return
+		}
+		f.Require[tok] = q
+	}
+	addProd := func(raw string) {
+		if skipProduce {
+			return
+		}
+		tok := normalizeToken(raw)
+		if tok == "" || f.Cannot[tok] {
+			return
+		}
+		if _, already := f.Require[tok]; already && !containsAny(el, "inflict", "contributes", "chance to", "break", "gain") {
+			return
+		}
+		f.Produce[tok] = q
+	}
+	addCons := func(raw string) {
+		if skipProduce || containsAny(el, "cannot support", "skills that consume") {
+			return
+		}
+		tok := normalizeToken(raw)
+		if tok == "" {
+			return
+		}
+		f.Consume[tok] = q
+	}
+
+	for _, m := range reReqEnemiesWith.FindAllStringSubmatch(el, -1) {
+		if len(m) > 1 {
+			addReq(m[1])
+		}
+	}
+	for _, m := range reReqAgainst.FindAllStringSubmatch(el, -1) {
+		if len(m) > 1 {
+			addReq(m[1])
+		}
+	}
+	for _, m := range reReqIfThere.FindAllStringSubmatch(el, -1) {
+		if len(m) > 1 {
+			addReq(m[1])
+		}
+	}
+	if !skipProduce {
+		for _, m := range reProduceInflict.FindAllStringSubmatch(el, -1) {
+			if len(m) > 1 {
+				addProd(m[1])
+			}
+		}
+		for _, m := range reProduceChance.FindAllStringSubmatch(el, -1) {
+			if len(m) > 1 {
+				addProd(m[1])
+			}
+		}
+		for _, m := range reProduceContrib.FindAllStringSubmatch(el, -1) {
+			if len(m) > 1 {
+				addProd(m[1])
+			}
+		}
+		for _, m := range reProduceBreak.FindAllStringSubmatch(el, -1) {
+			if len(m) > 1 {
+				addProd(m[1])
+			}
+		}
+		for _, m := range reProduceCharge.FindAllStringSubmatch(el, -1) {
+			if len(m) > 1 {
+				addProd(m[1])
+			}
+		}
+	}
+	if !containsAny(el, "cannot support", "skills which consume", "skills that consume") {
+		for _, m := range reConsumePhrase.FindAllStringSubmatch(el, -1) {
+			if len(m) > 1 {
+				addCons(m[1])
+			}
+		}
+	}
+
+	if strings.Contains(tl, "完全破甲") || strings.Contains(tl, "護甲遭破壞") || strings.Contains(tl, "破甲的敵人") || strings.Contains(tl, "對完全破甲") {
+		addReq("fully broken armour")
+	}
+	if !skipProduce && (strings.Contains(tl, "破壞的護甲") || strings.Contains(tl, "破壞護甲") || (strings.Contains(tl, "破甲") && (strings.Contains(tl, "造成") || strings.Contains(tl, "擊中")))) {
+		if !strings.Contains(tl, "不會") && !strings.Contains(el, "preventing") {
+			addProd("broken armour")
+		}
+	}
+	if strings.Contains(tl, "暴擊球") {
+		if strings.Contains(tl, "消耗") {
+			addCons("power charge")
+		}
+		if !skipProduce && (strings.Contains(tl, "獲得") || strings.Contains(tl, "產生")) {
+			addProd("power charge")
+		}
+	}
+	if strings.Contains(tl, "流血的敵人") || strings.Contains(tl, "對流血") {
+		addReq("bleeding")
+	}
+	if !skipProduce && (strings.Contains(tl, "造成流血") || strings.Contains(tl, "施加流血")) {
+		addProd("bleeding")
+	}
+}
+
+func normalizeToken(raw string) token {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	s = strings.Trim(s, " .,;:'\"")
+	for _, p := range []string{"a ", "an ", "the ", "your ", "all "} {
+		s = strings.TrimPrefix(s, p)
+	}
+	s = strings.Join(strings.Fields(s), " ")
+	if i := strings.Index(s, " on "); i > 0 {
+		s = s[:i]
+	}
+	if i := strings.Index(s, " from "); i > 0 {
+		s = s[:i]
+	}
+	if i := strings.Index(s, " per "); i > 0 {
+		s = s[:i]
+	}
+	s = strings.TrimSpace(s)
+	syn := map[string]token{
+		"shock": tokShock, "shocked": tokShock, "shock chance": tokShock, "shock chance.": tokShock,
+		"ignite": tokIgnite, "ignited": tokIgnite, "ignites": tokIgnite, "burning": tokIgnite,
+		"freeze": tokFreeze, "frozen": tokFreeze, "freezes": tokFreeze,
+		"chill": tokChill, "chilled": tokChill,
+		"electrocute": tokElectrocute, "electrocuted": tokElectrocute, "electrocution": tokElectrocute, "electrocution buildup": tokElectrocute,
+		"fire infusion": tokInfFire, "a fire infusion": tokInfFire,
+		"cold infusion": tokInfCold, "a cold infusion": tokInfCold,
+		"lightning infusion": tokInfLight, "a lightning infusion": tokInfLight,
+		"exposure": tokExposure, "elemental exposure": tokExposure,
+		"remnant": tokRemnant, "remnants": tokRemnant,
+		"fully broken armour": tokBrokenArmour, "broken armour": tokBrokenArmour, "armour": tokBrokenArmour,
+		"power charge": tokPowerCharge, "power charges": tokPowerCharge,
+		"bleed": tokBleed, "bleeding": tokBleed,
+		"poison": tokPoison, "poisoned": tokPoison,
+		"pin": tokPin, "pinned": tokPin,
+		"blind": tokBlind, "blinded": tokBlind,
+	}
+	if t, ok := syn[s]; ok {
+		return t
+	}
+	s = strings.TrimSuffix(s, " chance")
+	s = strings.TrimSuffix(s, " buildup")
+	s = strings.TrimSuffix(s, " magnitude")
+	s = strings.TrimSuffix(s, " enemies")
+	s = strings.TrimSuffix(s, " enemy")
+	if t, ok := syn[s]; ok {
+		return t
+	}
+	if isStopToken(s) {
+		return ""
+	}
+	if len(s) < 3 || len(s) > 48 {
+		return ""
+	}
+	return token(strings.ReplaceAll(s, " ", "_"))
+}
+
+func isStopToken(s string) bool {
+	stop := map[string]bool{
+		"nearby": true, "all": true, "other": true, "surrounding": true, "additional": true,
+		"many": true, "more": true, "less": true, "damage": true, "hit": true, "hits": true,
+		"skill": true, "skills": true, "you": true, "your": true, "them": true, "area": true,
+		"spell": true, "spells": true, "attack": true, "attacks": true, "projectile": true,
+		"projectiles": true, "target": true, "targets": true, "enemy": true, "enemies": true,
+		"those": true, "these": true, "that": true, "this": true, "close": true, "far": true,
+		"random": true, "same": true, "supported": true, "use": true, "used": true, "deal": true,
+		"physical": true, "elemental": true, "maximum": true, "missing": true, "portion": true,
+		"cone": true, "front": true, "down": true, "lightning": true, "fire": true, "cold": true,
+	}
+	if stop[s] {
+		return true
+	}
+	for _, w := range strings.Fields(s) {
+		if stop[w] {
+			return true
+		}
+	}
+	return false
 }
 
 func appliesFromSentence(el, tl string) []string {
@@ -752,19 +981,6 @@ func BestChainFor(main *GemInfo, ascendancy string) (other, bridge *GemInfo, j J
 	if main == nil {
 		return nil, nil, Judgment{}
 	}
-	prefer := []string{"LightningConduitPlayer", "poe2_lightningconduit", "導雷"}
-	for _, id := range prefer {
-		g := LookupGem(id)
-		if g == nil || g.ID == main.ID {
-			continue
-		}
-		if JudgePair(g, main).Interacts {
-			continue
-		}
-		if br, cj, ok := findBridgePref(g, main, ascendancy); ok {
-			return g, br, cj
-		}
-	}
 	bestScore := 0
 	for _, g := range allGems() {
 		if g == nil || g.ID == main.ID || !strings.EqualFold(g.Cat, "active") {
@@ -795,35 +1011,36 @@ func FirstRejectedChain(main *GemInfo) (*GemInfo, Judgment) {
 	if main == nil {
 		return nil, Judgment{}
 	}
-	prefer := []string{"HeraldOfThunderPlayer", "poe2_heraldofthunder", "閃電之捷"}
-	for _, id := range prefer {
-		g := LookupGem(id)
-		if g == nil {
-			continue
-		}
-		if JudgePair(g, main).Interacts {
-			continue
-		}
-		if _, _, ok := FindBridge(g, main); ok {
-			continue
-		}
-		return g, rejectChainJudgment(g, main)
-	}
+	var typed, leftover *GemInfo
 	for _, g := range allGems() {
-		if g == nil || !strings.EqualFold(g.Cat, "active") {
+		if g == nil || !strings.EqualFold(g.Cat, "active") || g.ID == main.ID {
 			continue
 		}
 		if JudgePair(g, main).Interacts {
 			continue
 		}
-		need := unmatchedRequires(factsOf(g), factsOf(main))
-		if len(need) == 0 && partnerTypesOK(factsOf(g), factsOf(main)) {
+		fg, fm := factsOf(g), factsOf(main)
+		if !partnerTypesOK(fg, fm) {
+			if typed == nil {
+				typed = g
+			}
+			continue
+		}
+		if len(unmatchedRequireOnly(fg, fm)) == 0 {
 			continue
 		}
 		if _, _, ok := FindBridge(g, main); ok {
 			continue
 		}
-		return g, rejectChainJudgment(g, main)
+		if leftover == nil {
+			leftover = g
+		}
+	}
+	if typed != nil {
+		return typed, rejectChainJudgment(typed, main)
+	}
+	if leftover != nil {
+		return leftover, rejectChainJudgment(leftover, main)
 	}
 	return nil, Judgment{}
 }
@@ -834,7 +1051,19 @@ func rejectChainJudgment(a, b *GemInfo) Judgment {
 	j.TitleTW = "不互動：" + left + " × " + right + "　中間效果無法銜接"
 	hint := "兩邊敘述沒有直接對上，也找不到能同時滿足條件與標籤的中間效果。"
 	if a != nil && b != nil && !partnerTypesOK(factsOf(a), factsOf(b)) {
-		hint = "即使有中間效果可提供所需狀態，" + left + "仍要求攻擊擊中，而" + right + "不是攻擊。"
+		need := "攻擊"
+		for t := range factsOf(a).NeedPartner {
+			switch t {
+			case "attack":
+				need = "攻擊"
+			case "spell":
+				need = "法術"
+			default:
+				need = t
+			}
+			break
+		}
+		hint = "即使有中間效果可提供所需狀態，" + left + "仍要求" + need + "擊中，而" + right + "不是" + need + "。"
 	} else if a != nil && b != nil {
 		if leftover := unmatchedRequires(factsOf(a), factsOf(b)); len(leftover) > 0 {
 			hint = "兩邊敘述沒有直接對上，目錄裡也沒有能補上所需條件的中間效果。"
