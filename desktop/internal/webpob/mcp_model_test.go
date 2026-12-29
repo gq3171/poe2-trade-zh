@@ -77,6 +77,38 @@ func alreadyCalled(msgs []ai.TurnMessage, name string) bool {
 	return false
 }
 
+func intsAsAny(ids []int) []any {
+	out := make([]any, len(ids))
+	for i, n := range ids {
+		out[i] = n
+	}
+	return out
+}
+
+func newBuildArgsForSpeech(text string) map[string]any {
+	orig := tradify(text)
+	if strings.Contains(orig, "僧侶") {
+		w := steelpointStaff()
+		return map[string]any{
+			"class":      "Monk",
+			"ascendancy": "Invoker",
+			"skill":      "IceStrikePlayer",
+			"supports":   []any{"SupportRapidAttacksPlayer"},
+			"nodes":      intsAsAny(monkAttackPath),
+			"equipment":  []any{map[string]any{"slot": w.Slot, "lines": w.Lines}},
+		}
+	}
+	w := siphoningWand()
+	return map[string]any{
+		"class":      "Sorceress",
+		"ascendancy": "Stormweaver",
+		"skill":      "SparkPlayer",
+		"supports":   []any{"SupportConsideredCastingPlayer"},
+		"nodes":      intsAsAny(esManaPath),
+		"equipment":  []any{map[string]any{"slot": w.Slot, "lines": w.Lines}},
+	}
+}
+
 func callTool(name string, args map[string]any) ai.TurnResult {
 	if args == nil {
 		args = map[string]any{}
@@ -94,7 +126,7 @@ func exploreBySpeech(messages []ai.TurnMessage, _ []ai.ToolDef) (ai.TurnResult, 
 			return callTool(ToolReadDesc, map[string]any{"query": "SparkPlayer", "kind": "skill"}), nil
 		}
 		if !alreadyCalled(messages, ToolEditPassives) {
-			return callTool(ToolEditPassives, map[string]any{"request": text}), nil
+			return callTool(ToolEditPassives, map[string]any{"nodes": intsAsAny(append(append([]int(nil), esManaPath...), sorceressExtraSpell...))}), nil
 		}
 		return ai.TurnResult{Content: "你說天賦加點不對。我認為只該改被動樹（指哪打哪）。我讀了技能敘述後只改了天賦，技能和裝備留下。"}, nil
 	}
@@ -119,7 +151,7 @@ func exploreBySpeech(messages []ai.TurnMessage, _ []ai.ToolDef) (ai.TurnResult, 
 		return callTool(ToolReadDesc, map[string]any{"query": "SparkPlayer", "kind": "skill"}), nil
 	}
 	if !alreadyCalled(messages, ToolNewBuild) {
-		return callTool(ToolNewBuild, map[string]any{"request": text}), nil
+		return callTool(ToolNewBuild, newBuildArgsForSpeech(text)), nil
 	}
 	if !alreadyCalled(messages, ToolJudgePair) {
 		return callTool(ToolJudgePair, map[string]any{"left": "SupportConsideredCastingPlayer", "right": "SparkPlayer"}), nil
@@ -293,5 +325,74 @@ func TestChatResearcherReadsDescriptions(t *testing.T) {
 	}
 	if !strings.Contains(joined, ToolJudgePair) && !strings.Contains(joined, ToolCalc) {
 		t.Fatalf("researcher must check interaction or calc, tools=%v", res.Tools)
+	}
+}
+
+func TestModelChoosesBuildNotKeywordRecipe(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	speech := "帮我做个能打图的电球"
+	recipe := GoalFromChat([]string{speech})
+	if recipe.ClassName != "Sorceress" || recipe.SkillID != "SparkPlayer" {
+		t.Fatalf("keyword recipe for this speech must be 女術者／電球, got %s/%s", recipe.ClassName, recipe.SkillID)
+	}
+	h := NewHub()
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if !alreadyCalled(messages, ToolNewBuild) {
+			w := steelpointStaff()
+			return callTool(ToolNewBuild, map[string]any{
+				"class":      "Monk",
+				"ascendancy": "Invoker",
+				"skill":      "IceStrikePlayer",
+				"supports":   []any{"SupportRapidAttacksPlayer"},
+				"nodes":      intsAsAny(monkAttackPath),
+				"equipment":  []any{map[string]any{"slot": w.Slot, "lines": w.Lines}},
+			}), nil
+		}
+		return ai.TurnResult{Content: "我認為該做僧侶霜星連擊。原因是這套更貼你要的爆發，不是關鍵字食譜裡的女術者電球。"}, nil
+	}})
+	res := h.StartChat(speech, "")
+	if !res.Model || res.NeedsAI {
+		t.Fatalf("must use the model: %+v", res)
+	}
+	if res.Class != "Monk" || res.Skill != "IceStrikePlayer" {
+		t.Fatalf("window must follow the model, not GoalFromChat: class=%s skill=%s", res.Class, res.Skill)
+	}
+	if res.Class == recipe.ClassName || res.Skill == recipe.SkillID {
+		t.Fatal("model-chosen BD must differ from the keyword recipe")
+	}
+	xml := h.Pending(0)[0].XML
+	if !strings.Contains(xml, `className="Monk"`) || !strings.Contains(xml, `skillId="IceStrikePlayer"`) {
+		t.Fatalf("xml must be the model's Monk/Ice Strike, got %s", xml)
+	}
+	if strings.Contains(xml, `className="Sorceress"`) || strings.Contains(xml, `skillId="SparkPlayer"`) {
+		t.Fatal("must not write the GoalFromChat 女術者／電球 recipe")
+	}
+	if !strings.Contains(res.Reply, "我認為該做僧侶霜星連擊") {
+		t.Fatalf("reply must be the model's words: %s", res.Reply)
+	}
+}
+
+func TestNewBuildWithoutChosenFieldsDoesNotUseRecipe(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(BlankStart())
+	out, err := sess.Call(ToolNewBuild, map[string]any{"request": "帮我做个能打图的电球"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("omitted class/skill must error, not assemble a recipe: %v", out)
+	}
+	live := sess.live()
+	if live.ClassName == "Sorceress" || hasSkill(live, "SparkPlayer") {
+		t.Fatal("must not silently apply DefaultGoal / GoalFromChat")
+	}
+	if !isPlaceholderStart(live) && live.ClassName != "Witch" {
+		t.Fatalf("live after omitted fields: %+v", live)
 	}
 }

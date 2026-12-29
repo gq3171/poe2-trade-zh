@@ -62,7 +62,7 @@ func TestMCPJSONRPCInitializeAndCall(t *testing.T) {
 		t.Fatalf("tools must be separate operations, list=%s", listed)
 	}
 
-	call := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"webpob_new_build","arguments":{"request":"我想做一套炸裂的bd"}}}`
+	call := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"webpob_new_build","arguments":{"class":"Sorceress","ascendancy":"Stormweaver","skill":"SparkPlayer"}}}`
 	out := h.HandleMCP([]byte(call))
 	got := string(out)
 	if !strings.Contains(got, `className="Sorceress"`) && !strings.Contains(got, `"class":"Sorceress"`) {

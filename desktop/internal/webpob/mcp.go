@@ -113,24 +113,33 @@ func MCPTools() []map[string]any {
 	return []map[string]any{
 		obj(ToolRefreshBuild, OpRefresh, "Refresh: reload the current local WebPoB build. Like refreshing a browser page. Does not create a new BD and does not replace the current one.", nil),
 		obj(ToolReadBuild, OpRefresh, "Reread the current build (class, skills, supports, tree, equipment). Like looking at the open page. Does not replace it. Same family as refresh, not new-page.", nil),
-		obj(ToolNewBuild, OpNewPage, "New page: create a new complete BD from player speech. Use for 「我想做一套炸裂的bd」. Like opening a new browser page. This is a new build, not a local modification. A global redo is this operation, not an edit.", map[string]any{
-			"request": map[string]any{"type": "string", "description": "Player speech asking for a new BD."},
+		obj(ToolNewBuild, OpNewPage, "New page: create a new complete BD you chose. Use for 「我想做一套炸裂的bd」. You must pass class and skill (and optionally ascendancy, supports, nodes, equipment). Do not send only player speech. Missing fields return an error so you can choose. This is a new build, not a local modification.", map[string]any{
+			"class":      map[string]any{"type": "string", "description": "Class you chose, e.g. Monk or 僧侶."},
+			"ascendancy": map[string]any{"type": "string", "description": "Ascendancy you chose, e.g. Invoker."},
+			"skill":      map[string]any{"type": "string", "description": "Main skill id or official name you chose."},
+			"supports":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+			"nodes":      map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
+			"equipment":  map[string]any{"type": "array", "description": "Items you chose: {slot, base, name, lines}."},
+			"request":    map[string]any{"type": "string", "description": "Optional player speech for notes. Not a recipe."},
 		}),
-		obj(ToolEditPassives, OpLocal, "Local operation on the current build: change only the passive tree. Use for 「天赋加点有点不对」 (指哪打哪). Skills, supports, equipment, and class stay. Not a new page.", map[string]any{
-			"nodes":   map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
-			"request": map[string]any{"type": "string"},
+		obj(ToolEditPassives, OpLocal, "Local operation: change only the passive tree to the nodes you pass. Use for 「天赋加点有点不对」 (指哪打哪). You must pass nodes. Omitting nodes returns an error. Skills, supports, equipment, and class stay.", map[string]any{
+			"nodes": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
 		}),
-		obj(ToolEditSkill, OpLocal, "Local operation: change only the main skill on the current build. Other skill groups, tree, and equipment stay.", map[string]any{
-			"skill": map[string]any{"type": "string", "description": "Skill id or official name."},
+		obj(ToolEditSkill, OpLocal, "Local operation: change only the main skill to the skill you pass. You must pass skill. Omitting it returns an error.", map[string]any{
+			"skill": map[string]any{"type": "string", "description": "Skill id or official name you chose."},
 		}),
-		obj(ToolEditSupport, OpLocal, "Local operation: change only supports on the current main skill group.", map[string]any{
+		obj(ToolEditSupport, OpLocal, "Local operation: change only supports on the current main skill group. You must pass support. Omitting it returns an error.", map[string]any{
 			"support": map[string]any{"type": "string"},
 			"remove":  map[string]any{"type": "boolean"},
 		}),
-		obj(ToolEditEquipment, OpLocal, "Local operation: change only one equipment slot on the current build. Do not ask the player to fill slots piece by piece.", map[string]any{
-			"slot": map[string]any{"type": "string"},
+		obj(ToolEditEquipment, OpLocal, "Local operation: put the item you named into one slot. You must pass the item (slot plus base/name/lines). Slot alone returns an error.", map[string]any{
+			"slot":  map[string]any{"type": "string"},
+			"base":  map[string]any{"type": "string"},
+			"name":  map[string]any{"type": "string"},
+			"lines": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+			"item":  map[string]any{"type": "string", "description": "Full item paste if you prefer one block."},
 		}),
-		obj(ToolEditClass, OpNewPage, "New page for class/ascendancy identity. Resets the tree. A class change is a new BD, not a local tree modification.", map[string]any{
+		obj(ToolEditClass, OpNewPage, "New page for class/ascendancy identity you pass. You must pass class. Omitting it returns an error. Resets the tree. Not a local tree modification.", map[string]any{
 			"class":      map[string]any{"type": "string"},
 			"ascendancy": map[string]any{"type": "string"},
 		}),
@@ -330,6 +339,43 @@ func asInts(v any) []int {
 		return out
 	default:
 		return nil
+	}
+}
+
+func asStrings(v any) []string {
+	switch t := v.(type) {
+	case nil:
+		return nil
+	case string:
+		s := strings.TrimSpace(t)
+		if s == "" {
+			return nil
+		}
+		return []string{s}
+	case []string:
+		out := make([]string, 0, len(t))
+		for _, s := range t {
+			s = strings.TrimSpace(s)
+			if s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	case []any:
+		out := make([]string, 0, len(t))
+		for _, x := range t {
+			s := strings.TrimSpace(asString(x))
+			if s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	default:
+		s := strings.TrimSpace(asString(t))
+		if s == "" {
+			return nil
+		}
+		return []string{s}
 	}
 }
 

@@ -37,14 +37,14 @@ func (s *MCPSession) Play(message string, followUp bool) mcpPlayResult {
 	kind := ChangeLocal
 	switch {
 	case newBD:
-		_, _ = s.Call(ToolNewBuild, map[string]any{"request": message})
+		_, _ = s.Call(ToolNewBuild, argsFromGoal(goal))
 		kind = ChangeNewAttempt
 		s.completeNewBuild()
 	case followUp && hasLive && part != partNone:
 		s.editPointed(part, message)
 		kind = ChangeLocal
 	case followUp && hasLive && goal.ClassName != "" && goal.ClassName != live.ClassName:
-		_, _ = s.Call(ToolNewBuild, map[string]any{"request": message})
+		_, _ = s.Call(ToolNewBuild, argsFromGoal(goal))
 		kind = ChangeNewAttempt
 		s.completeNewBuild()
 	case followUp && hasLive && goal.SkillID != "" && mainSkillID(live) != goal.SkillID:
@@ -58,7 +58,7 @@ func (s *MCPSession) Play(message string, followUp bool) mcpPlayResult {
 			part = partTree
 			kind = ChangeLocal
 		} else {
-			_, _ = s.Call(ToolNewBuild, map[string]any{"request": message})
+			_, _ = s.Call(ToolNewBuild, argsFromGoal(goal))
 			kind = ChangeNewAttempt
 			s.completeNewBuild()
 		}
@@ -109,7 +109,10 @@ func (s *MCPSession) completeNewBuild() {
 		_, _ = s.Call(ToolEditPassives, map[string]any{"nodes": goal.ExtraTree})
 	}
 	if goal.Weapon.Slot != "" && !hasGoalWeapon(s.live(), goal) {
-		_, _ = s.Call(ToolEditEquipment, map[string]any{"slot": "Weapon 1"})
+		_, _ = s.Call(ToolEditEquipment, map[string]any{
+			"slot":  goal.Weapon.Slot,
+			"lines": goal.Weapon.Lines,
+		})
 	}
 }
 
@@ -121,7 +124,13 @@ func (s *MCPSession) editPointed(part pointedPart, message string) {
 		if mainID != "" {
 			_, _ = s.Call(ToolReadDesc, map[string]any{"query": mainID, "kind": "skill"})
 		}
-		_, _ = s.Call(ToolEditPassives, map[string]any{"request": message})
+		s.mu.Lock()
+		nodes := append([]int(nil), s.goal.ExtraTree...)
+		if len(nodes) == 0 {
+			nodes = append([]int(nil), s.goal.Tree...)
+		}
+		s.mu.Unlock()
+		_, _ = s.Call(ToolEditPassives, map[string]any{"nodes": nodes})
 	case partSkill:
 		s.mu.Lock()
 		skill := s.goal.SkillID
@@ -129,12 +138,24 @@ func (s *MCPSession) editPointed(part pointedPart, message string) {
 		_, _ = s.Call(ToolEditSkill, map[string]any{"skill": skill})
 		s.readAndJudgeMain()
 	case partSupport:
-		_, _ = s.Call(ToolEditSupport, map[string]any{"request": message})
+		s.mu.Lock()
+		sup := s.goal.SupportID
+		s.mu.Unlock()
+		_, _ = s.Call(ToolEditSupport, map[string]any{"support": sup})
 		s.readAndJudgeMain()
 	case partItem:
-		_, _ = s.Call(ToolEditEquipment, map[string]any{"request": message})
+		s.mu.Lock()
+		w := s.goal.Weapon
+		s.mu.Unlock()
+		_, _ = s.Call(ToolEditEquipment, map[string]any{"slot": w.Slot, "lines": w.Lines})
 	default:
-		_, _ = s.Call(ToolEditPassives, map[string]any{"request": message})
+		s.mu.Lock()
+		nodes := append([]int(nil), s.goal.ExtraTree...)
+		if len(nodes) == 0 {
+			nodes = append([]int(nil), s.goal.Tree...)
+		}
+		s.mu.Unlock()
+		_, _ = s.Call(ToolEditPassives, map[string]any{"nodes": nodes})
 	}
 }
 

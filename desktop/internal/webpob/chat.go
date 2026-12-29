@@ -16,7 +16,7 @@ type ChatMessage struct {
 
 // ChatNote is the session note after a chat-built BD. Desktop UI is Traditional Chinese;
 // game names in the reply stay official Traditional Chinese.
-const ChatNote = "配裝是在和專業的流亡黯道 2 BD 研究大師聊天裡完成的。你說一句，模型接這句話、用 MCP 工具讀敘述與計算後回一句它自己的判斷。做一套新的就新開；點到哪一塊就只改那一塊（指哪打哪）。不用自己一件一件配裝備。"
+const ChatNote = "配裝是在和專業的流亡黯道 2 BD 研究大師聊天裡完成的。你說一句，它接這句話用自己的判斷回你。做一套新的就新開；點到哪一塊就只改那一塊（指哪打哪）。"
 
 // NeedAISupportReply is the only chat answer when no AI is configured.
 // Do not substitute a keyword recipe or canned judgment.
@@ -349,11 +349,10 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 		return h.needAIChat(prev, message)
 	}
 
-	goal := GoalFromChat(users)
 	sess := h.ensureMCP()
 	sess.mu.Lock()
 	sess.users = append([]string(nil), users...)
-	sess.goal = goal
+	sess.goal = Goal{}
 	sess.mu.Unlock()
 	if strings.TrimSpace(importedXML) != "" {
 		sess.setSnap(ParseImported(importedXML))
@@ -369,7 +368,7 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 	kind := play.kind
 	snap := sess.live()
 	sess.mu.Lock()
-	goal = sess.goal
+	goal := sess.goal
 	sess.mu.Unlock()
 	goal = fillDisplayNames(goal, snap)
 	if kind == "" {

@@ -243,7 +243,7 @@
     const messages = (state.webpob && state.webpob.messages) || [];
     if (!messages.length) {
       host.replaceChildren(
-        h('div', { class: 'webpob-chat-empty' }, '直接跟 Agent 說你想玩的 BD。它是專業的流亡黯道 2 BD 研究大師，會接你這句話用自己的判斷回你。沒有配置 AI 時會告訴你：這個功能需要 AI 支援。請先在設定中配置 AI。'),
+        h('div', { class: 'webpob-chat-empty' }, '直接說你想玩的 BD。沒配置 AI 時會告訴你：這個功能需要 AI 支援。請先在設定中配置 AI。'),
       );
       return;
     }
@@ -584,9 +584,9 @@
       h('div', { class: 'welcome-card webpob-card' },
         h('div', { class: 'welcome-title' }, '📖 本機配裝'),
         h('ul', { class: 'welcome-list' },
-          h('li', {}, '在本機打開配裝畫面（不是 ', h('b', {}, 'webpob.pages.dev'), '）。配裝畫面由 Apache-2.0 開源專案 WebPoB 在本機執行，本程式不是 WebPoB 官方產品。'),
-          h('li', {}, '配裝是在和專業的流亡黯道 2 BD 研究大師聊天裡完成的，流程要順。設定裡要有 AI，模型才會拿到對話和 MCP 工具列表、讀敘述與計算、自己呼叫工具、看結果、再試。你說一句，它接這句話用自己的判斷回你。MCP 工具（', '/api/webpob/mcp', '）像操作瀏覽器一樣操作本機 WebPoB：刷新是重讀當前配裝，不是替換；新建頁面就是做一套新的 BD。說「我想做一套炸裂的bd」就是一套新的 BD。說「天賦加點有點不對」就是指哪打哪，只改天賦。沒有配置 AI 時會告訴你：這個功能需要 AI 支援。請先在設定中配置 AI。不會用規則替代模型判斷。視窗與回覆是同一套結果。遊戲內名稱用官方繁中。'),
-          h('li', {}, '接著聊就能改 BD。可選貼上現有 PoB XML／分享碼，模型從那份開始做。'),
+          h('li', {}, '在本機打開配裝畫面（不是 ', h('b', {}, 'webpob.pages.dev'), '）。本程式不是 WebPoB 官方產品。'),
+          h('li', {}, '跟研究大師聊天就能做出一套 BD。你說想玩什麼，它用自己的判斷回你。沒配置 AI 時會告訴你：這個功能需要 AI 支援。請先在設定中配置 AI。'),
+          h('li', {}, '說「我想做一套炸裂的bd」就新開一套。說「天賦加點有點不對」就只改天賦（指哪打哪）。接著聊就能改。'),
           h('li', {}, '「固定示範腳本」只用來驗證視窗會更新，不是 Agent。'),
         ),
         h('div', { id: 'webpob-chat-log', class: 'webpob-chat-log' }),

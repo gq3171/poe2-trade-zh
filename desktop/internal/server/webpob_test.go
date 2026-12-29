@@ -577,7 +577,7 @@ func TestWebPoBChatUsesAIToolLoopWhenConfigured(t *testing.T) {
 		case 2:
 			msg["tool_calls"] = []map[string]any{{
 				"id": "call_new", "type": "function",
-				"function": map[string]any{"name": "webpob_new_build", "arguments": `{"request":"我想做一套炸裂的bd"}`},
+				"function": map[string]any{"name": "webpob_new_build", "arguments": `{"class":"Monk","ascendancy":"Invoker","skill":"IceStrikePlayer"}`},
 			}}
 		default:
 			msg["content"] = "我认为该新开一套炸裂的 BD。原因是你要一套新的。我调用了新建页面。"
@@ -626,6 +626,9 @@ func TestWebPoBChatUsesAIToolLoopWhenConfigured(t *testing.T) {
 	}
 	if !strings.Contains(got, "webpob_new_build") {
 		t.Fatalf("model must call new_build: %s", got)
+	}
+	if !strings.Contains(got, `"class":"Monk"`) || strings.Contains(got, `"class":"Sorceress"`) {
+		t.Fatalf("snapshot must follow the model's Monk choice, not GoalFromChat 女術者: %s", got)
 	}
 	if n < 2 {
 		t.Fatalf("model loop must run multiple turns, n=%d", n)
@@ -832,9 +835,14 @@ func TestOverlayMentionsLocalWebPoBWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(js)
-	for _, want := range []string{"/api/webpob/open", "/api/webpob/demo", "/api/webpob/chat", "/api/webpob/mcp", "開啟本機配裝視窗", "固定示範腳本", "不是 Agent", "webpob-chat-input", "webpob-import", "發送", "研究大師", "指哪打哪", "炸裂的bd", "MCP", "新建頁面", "瀏覽器", "判斷", "這個功能需要 AI 支援"} {
+	for _, want := range []string{"/api/webpob/open", "/api/webpob/demo", "/api/webpob/chat", "開啟本機配裝視窗", "固定示範腳本", "不是 Agent", "webpob-chat-input", "webpob-import", "發送", "研究大師", "指哪打哪", "炸裂的bd", "這個功能需要 AI 支援"} {
 		if !strings.Contains(src, want) {
 			t.Errorf("app.js missing %q", want)
+		}
+	}
+	for _, bad := range []string{"webpob_new_build", "webpob_edit_passives", "/api/webpob/mcp", "tool_choice"} {
+		if strings.Contains(src, bad) {
+			t.Errorf("player chat UI must not dump MCP internals %q", bad)
 		}
 	}
 	if strings.Contains(src, "webpob-goal") {
