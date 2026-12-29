@@ -258,6 +258,157 @@ func TestAgentSequenceAppliesCrossTypeJudgments(t *testing.T) {
 	}
 }
 
+func TestJudgePairArchmageNotPhrasePattern(t *testing.T) {
+	if err := LoadDescribedCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	spark := LookupGem("SparkPlayer")
+	arch := LookupGem("ArchmagePlayer")
+	if spark == nil || arch == nil {
+		t.Fatal("missing Spark or Archmage")
+	}
+	if reSpellDmgEN.MatchString(arch.Desc) || reSpellLevelEN.MatchString(arch.Desc) ||
+		reAddedProjDmgEN.MatchString(arch.Desc) || reAddedProjDmgEN2.MatchString(arch.Desc) ||
+		reProjDmgEN.MatchString(arch.Desc) {
+		t.Fatalf("Archmage must not match the old phrase regexes: %q", arch.Desc)
+	}
+	j := JudgePair(arch, spark)
+	if !j.Interacts || j.Effect != EffectDamageBonus {
+		t.Fatalf("大法師 × 電球 from full text: interacts=%v effect=%q %s", j.Interacts, j.Effect, j.DetailTW)
+	}
+	if !strings.Contains(j.QuoteTW, "非引導法術") || !strings.Contains(j.QuoteTW, "額外的閃電傷害") {
+		t.Fatalf("must quote official zh-TW Archmage text, got QuoteTW=%q Detail=%s", j.QuoteTW, j.DetailTW)
+	}
+	if !strings.Contains(j.TitleTW, "大法師") || !strings.Contains(j.TitleTW, "電球") {
+		t.Fatalf("title=%q", j.TitleTW)
+	}
+}
+
+func TestJudgePairChainViaIntermediate(t *testing.T) {
+	if err := LoadDescribedCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	spark := LookupGem("SparkPlayer")
+	conduit := LookupGem("LightningConduitPlayer")
+	shaper := LookupDescribed("39640")
+	if spark == nil || conduit == nil || shaper == nil {
+		t.Fatalf("missing spark=%v conduit=%v shaper=%v", spark != nil, conduit != nil, shaper != nil)
+	}
+	direct := JudgePair(conduit, spark)
+	if direct.Interacts {
+		t.Fatalf("導雷 × 電球 must not interact directly: %s", direct.DetailTW)
+	}
+	bridge, j, ok := FindBridge(conduit, spark)
+	if !ok || bridge == nil || bridge.NodeID != 39640 {
+		t.Fatalf("expected 風暴雕塑者 bridge, got %+v ok=%v title=%s", bridge, ok, j.TitleTW)
+	}
+	if !j.Interacts || j.Effect != EffectDamageBonus {
+		t.Fatalf("chain should be a damage bonus: %+v %s", j, j.DetailTW)
+	}
+	if !strings.Contains(j.TitleTW, "經") || !strings.Contains(j.TitleTW, "風暴雕塑者") {
+		t.Fatalf("title must show intermediate: %q", j.TitleTW)
+	}
+	if !strings.Contains(j.DetailTW, "對感電敵人造成顯著更多傷害") {
+		t.Fatalf("must quote 導雷 zh-TW: %s", j.DetailTW)
+	}
+	if !strings.Contains(j.DetailTW, "擊中的所有傷害貢獻至感電機率") {
+		t.Fatalf("must quote 風暴雕塑者 zh-TW: %s", j.DetailTW)
+	}
+	if !strings.Contains(j.DetailTW, "電球") {
+		t.Fatalf("must name Spark in zh-TW: %s", j.DetailTW)
+	}
+}
+
+func TestJudgePairRejectedChain(t *testing.T) {
+	if err := LoadDescribedCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	spark := LookupGem("SparkPlayer")
+	herald := LookupGem("HeraldOfThunderPlayer")
+	if spark == nil || herald == nil {
+		t.Fatal("missing Spark or Herald of Thunder")
+	}
+	if JudgePair(herald, spark).Interacts {
+		t.Fatal("閃電之捷 × 電球 must not interact directly")
+	}
+	if _, _, ok := FindBridge(herald, spark); ok {
+		t.Fatal("chain must be rejected: Spark is not an Attack, even if shock can be provided")
+	}
+	_, j := FirstRejectedChain(spark)
+	if j.Interacts || !strings.Contains(j.TitleTW, "中間效果無法銜接") {
+		t.Fatalf("rejected chain title: %q %s", j.TitleTW, j.DetailTW)
+	}
+	if !strings.Contains(j.DetailTW, "閃電之捷") || !strings.Contains(j.DetailTW, "電球") {
+		t.Fatalf("must name both: %s", j.DetailTW)
+	}
+	if !strings.Contains(j.DetailTW, "攻擊") {
+		t.Fatalf("must explain leftover attack requirement: %s", j.DetailTW)
+	}
+}
+
+func TestParseGoalCatalogSkill(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	g := ParseGoal("導雷")
+	if g.SkillID != "LightningConduitPlayer" || g.SkillTW != "導雷" {
+		t.Fatalf("導雷 must not fall back to Spark: %+v", g)
+	}
+	empty := ParseGoal("")
+	if empty.SkillID != "SparkPlayer" {
+		t.Fatalf("empty still DefaultGoal Spark, got %s", empty.SkillID)
+	}
+}
+
+func TestAgentSequenceShowsDeduction(t *testing.T) {
+	if err := LoadDescribedCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	seq := AgentSequence(BlankStart(), DefaultGoal())
+	var sawArchmage, sawChain, sawRejected bool
+	for _, s := range seq {
+		blob := s.TitleTW + s.DetailTW
+		if strings.Contains(s.TitleTW, "大法師") && strings.HasPrefix(s.TitleTW, "互動：") {
+			sawArchmage = true
+			if !strings.Contains(s.DetailTW, "非引導法術") && !strings.Contains(s.DetailTW, "額外的閃電傷害") {
+				t.Errorf("Archmage step missing TW evidence: %s", s.DetailTW)
+			}
+			if !strings.Contains(s.XML, "Archmage") {
+				t.Errorf("Archmage step must change skills XML")
+			}
+		}
+		if strings.Contains(s.TitleTW, "經") && strings.Contains(s.TitleTW, "導雷") {
+			sawChain = true
+			if !strings.Contains(s.DetailTW, "風暴雕塑者") || !strings.Contains(s.DetailTW, "對感電敵人造成顯著更多傷害") {
+				t.Errorf("chain step missing evidence: %s", s.DetailTW)
+			}
+			if !strings.Contains(s.XML, "LightningConduit") || !strings.Contains(s.XML, "39640") {
+				t.Errorf("chain step must add 導雷 and allocate 風暴雕塑者")
+			}
+		}
+		if strings.Contains(s.TitleTW, "中間效果無法銜接") {
+			sawRejected = true
+			if strings.Contains(s.XML, `skillId="HeraldOfThunderPlayer"`) || strings.Contains(s.XML, `skillId="HeraldOfThunder`) {
+				t.Error("rejected chain must not add 閃電之捷")
+			}
+		}
+		for _, bad := range []string{"藏身处战神", "藏身處戰神", "Hideout Warrior"} {
+			if strings.Contains(blob+s.XML, bad) {
+				t.Errorf("forbidden %q", bad)
+			}
+		}
+	}
+	if !sawArchmage {
+		t.Fatalf("missing non-phrase persistent judgment: %#v", titlesOf(seq))
+	}
+	if !sawChain {
+		t.Fatalf("missing intermediate chain step: %#v", titlesOf(seq))
+	}
+	if !sawRejected {
+		t.Fatalf("missing rejected chain step: %#v", titlesOf(seq))
+	}
+}
+
 func TestMonkDoesNotLinkSpellSupport(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load gems: %v", err)

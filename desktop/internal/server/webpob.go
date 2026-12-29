@@ -118,7 +118,7 @@ func (s *Server) handleWebPoBAPI(w http.ResponseWriter, r *http.Request) {
 			"class":   goal.ClassName,
 			"ascend":  goal.Ascendancy,
 			"skill":   goal.SkillID,
-			"noteTw":  "Agent 依目標選擇下一步，並讀技能、道具、輔助、天賦、昇華、符文等敘述判斷是否互動。只顯示這一條結果，不會請你比較方案。",
+			"noteTw":  "Agent 依目標選擇下一步，並細讀技能、道具、輔助、天賦、昇華、符文等敘述推演是否互動；兩邊對不上時會找中間效果銜接。只顯示這一條結果，不會請你比較方案。",
 		})
 	default:
 		if r.Method != http.MethodGet && r.Method != http.MethodPost {

@@ -210,6 +210,18 @@ func allGems() []*GemInfo {
 	return gemCatalog
 }
 
+func playerSkillID(g *GemInfo) string {
+	if g == nil {
+		return ""
+	}
+	for _, alt := range g.AltIDs {
+		if strings.HasSuffix(alt, "Player") && !strings.HasPrefix(alt, "Support") {
+			return alt
+		}
+	}
+	return g.ID
+}
+
 func displayNameTW(g *GemInfo) string {
 	if g == nil {
 		return ""

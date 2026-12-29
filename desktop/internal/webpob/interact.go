@@ -17,14 +17,17 @@ const (
 // Judgment is one Agent conclusion about two described pieces of content,
 // taken from WebPoB description text (English plus official zh-TW).
 type Judgment struct {
-	Interacts bool
-	Effect    EffectKind
-	Left      *GemInfo
-	Right     *GemInfo
-	QuoteEN   string
-	QuoteTW   string
-	TitleTW   string
-	DetailTW  string
+	Interacts     bool
+	Effect        EffectKind
+	Left          *GemInfo
+	Right         *GemInfo
+	Bridge        *GemInfo
+	QuoteEN       string
+	QuoteTW       string
+	BridgeQuoteEN string
+	BridgeQuoteTW string
+	TitleTW       string
+	DetailTW      string
 }
 
 var (
@@ -72,6 +75,12 @@ func JudgePair(a, b *GemInfo) Judgment {
 		return finishJudgment(j)
 	}
 	if j, ok := judgeSupport(b, a); ok {
+		return finishJudgment(j)
+	}
+	if j, ok := matchFacts(a, b); ok {
+		return finishJudgment(j)
+	}
+	if j, ok := matchFacts(b, a); ok {
 		return finishJudgment(j)
 	}
 	if j, ok := judgeMechanic(a, b); ok {
@@ -400,8 +409,16 @@ func finishJudgment(j Judgment) Judgment {
 		if j.Effect == EffectDamageBonus {
 			effectTW = "傷害加成"
 		}
-		j.TitleTW = "互動：" + left + " × " + right + "　" + effectTW
-		j.DetailTW = "Agent 讀" + pairKindLabel(j.Left, j.Right) + "敘述後判斷兩者互動，效果是" + effectTW + "。" + quoteReason(j)
+		via := ""
+		if j.Bridge != nil {
+			via = "　經 " + displayNameTW(j.Bridge)
+		}
+		j.TitleTW = "互動：" + left + " × " + right + via + "　" + effectTW
+		if j.Bridge != nil {
+			j.DetailTW = "兩邊敘述沒有直接對上。Agent 讀" + kindLabel(j.Bridge) + "「" + displayNameTW(j.Bridge) + "」後判斷可經此中間效果銜接，效果是" + effectTW + "。" + quoteReason(j)
+		} else {
+			j.DetailTW = "Agent 讀" + pairKindLabel(j.Left, j.Right) + "敘述後判斷兩者互動，效果是" + effectTW + "。" + quoteReason(j)
+		}
 	} else {
 		j.TitleTW = "不互動：" + left + " × " + right
 		j.DetailTW = "Agent 讀" + pairKindLabel(j.Left, j.Right) + "敘述後判斷兩者不互動，因此不連結、不改裝備。" + quoteReason(j) + mismatchHint(j)
@@ -448,6 +465,24 @@ func quoteReason(j Judgment) string {
 			b.WriteString(name + "：「" + clipQuote(j.QuoteTW) + "」")
 		} else if j.QuoteEN != "" {
 			b.WriteString(name + "：「" + clipQuote(j.QuoteEN) + "」")
+		}
+		if j.Bridge != nil {
+			bq := strings.TrimSpace(j.BridgeQuoteTW)
+			if bq == "" {
+				bq = strings.TrimSpace(j.BridgeQuoteEN)
+			}
+			if bq == "" && strings.TrimSpace(j.Bridge.DescZhTw) != "" && j.Bridge.DescZhTw != j.Bridge.Desc {
+				bq = firstSentence(j.Bridge.DescZhTw)
+			}
+			if bq == "" {
+				bq = firstSentence(j.Bridge.Desc)
+			}
+			if bq != "" {
+				if b.Len() > 0 {
+					b.WriteString(" ")
+				}
+				b.WriteString(displayNameTW(j.Bridge) + "：「" + clipQuote(bq) + "」")
+			}
 		}
 		if j.Right != nil && strings.TrimSpace(j.Right.DescZhTw) != "" {
 			if b.Len() > 0 {
@@ -509,6 +544,9 @@ func BestCompanionActive(main *GemInfo) (*GemInfo, Judgment) {
 		if g == nil || g.ID == main.ID || !strings.EqualFold(g.Cat, "active") {
 			continue
 		}
+		if isPersistentBuff(g) {
+			continue
+		}
 		j := JudgePair(g, main)
 		if !j.Interacts {
 			continue
@@ -516,6 +554,17 @@ func BestCompanionActive(main *GemInfo) (*GemInfo, Judgment) {
 		score := 1
 		if j.Effect == EffectDamageBonus {
 			score = 4
+		}
+		mf, ff := factsOf(g), factsOf(main)
+		for _, m := range mf.Mods {
+			if !modAppliesTo(m, ff) {
+				continue
+			}
+			for _, a := range m.Applies {
+				if a == "projectile" && hasTypeFact(ff, "projectile") {
+					score += 2
+				}
+			}
 		}
 		if score > bestScore {
 			bestScore = score
@@ -770,6 +819,29 @@ func itemFromDescribed(g *GemInfo) Item {
 		lines = []string{"Rarity: UNIQUE", g.En, g.Base, "--------"}
 	}
 	return Item{Slot: slot, Lines: append([]string(nil), lines...)}
+}
+
+func applyChain(s Snapshot, other, bridge *GemInfo, j Judgment) Snapshot {
+	out := s
+	if other != nil && strings.EqualFold(other.Cat, "active") {
+		g := gemFromInfo(other)
+		if g.SkillID != "" && !hasSkill(out, g.SkillID) {
+			out = appendSkillGroup(out, g)
+		}
+	}
+	if bridge != nil {
+		if bridge.NodeID != 0 && !hasNode(out, bridge.NodeID) {
+			out = withNodes(out, []int{bridge.NodeID})
+		} else if canEquipUnique(bridge) && !hasDescribedItem(out, bridge) {
+			out = upsertItem(out, itemFromDescribed(bridge))
+		} else if strings.EqualFold(bridge.Cat, "active") {
+			g := gemFromInfo(bridge)
+			if g.SkillID != "" && !hasSkill(out, g.SkillID) {
+				out = appendSkillGroup(out, g)
+			}
+		}
+	}
+	return appendNote(out, judgmentNote(j))
 }
 
 func hasDescribedItem(s Snapshot, g *GemInfo) bool {

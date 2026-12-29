@@ -235,8 +235,47 @@ func ParseGoal(goalTw string) Goal {
 		strings.Contains(orig, "靈魂吸取") || strings.Contains(raw, "essence drain"):
 		return witchGoal()
 	default:
-		return DefaultGoal()
+		g := DefaultGoal()
+		if skill := findSkillInGoal(orig); skill != nil {
+			g.SkillName = skill.En
+			if strings.TrimSpace(g.SkillName) == "" {
+				g.SkillName = skill.ID
+			}
+			g.SkillTW = displayNameTW(skill)
+			g.SkillID = playerSkillID(skill)
+		}
+		return g
 	}
+}
+
+func findSkillInGoal(orig string) *GemInfo {
+	orig = strings.TrimSpace(orig)
+	if orig == "" {
+		return nil
+	}
+	lower := strings.ToLower(orig)
+	var best *GemInfo
+	bestLen := 0
+	for _, g := range allGems() {
+		if g == nil || !strings.EqualFold(g.Cat, "active") {
+			continue
+		}
+		for _, name := range []string{g.ZhTw, g.En} {
+			name = strings.TrimSpace(name)
+			if name == "" {
+				continue
+			}
+			n := len([]rune(name))
+			if n < 2 || n <= bestLen {
+				continue
+			}
+			if strings.Contains(orig, name) || strings.Contains(lower, strings.ToLower(name)) {
+				best = g
+				bestLen = n
+			}
+		}
+	}
+	return best
 }
 
 func flameWallGem() Gem {
@@ -382,6 +421,9 @@ type walkState struct {
 	uniqueDone      bool
 	passiveDone     bool
 	ascendancyDone  bool
+	buffDone        bool
+	chainDone       bool
+	rejectedChain   bool
 	nonInteract     bool
 	nonInteractItem bool
 }
@@ -660,6 +702,35 @@ func chooseDescriptionStep(cur Snapshot, goal Goal, st *walkState) (next Snapsho
 			out := withNodes(cur, []int{a.NodeID})
 			out = appendNote(out, judgmentNote(j))
 			return out, j.TitleTW, j.DetailTW, "tree", true
+		}
+	}
+	if !st.buffDone {
+		st.buffDone = true
+		if buff, j := BestPersistentModifier(main); buff != nil && j.Interacts && !noted(j.TitleTW) {
+			g := gemFromInfo(buff)
+			if g.SkillID != "" && g.SkillID != mainID && !hasSkill(cur, g.SkillID) {
+				out := appendSkillGroup(cur, g)
+				out = appendNote(out, judgmentNote(j))
+				return out, j.TitleTW, j.DetailTW, "skills", true
+			}
+		}
+	}
+	if !st.chainDone {
+		st.chainDone = true
+		if other, bridge, j := BestChainFor(main, goal.Ascendancy); other != nil && bridge != nil && j.Interacts && !noted(j.TitleTW) {
+			out := applyChain(cur, other, bridge, j)
+			tab := "skills"
+			if bridge.NodeID != 0 {
+				tab = "tree"
+			}
+			return out, j.TitleTW, j.DetailTW, tab, true
+		}
+	}
+	if !st.rejectedChain {
+		st.rejectedChain = true
+		if other, j := FirstRejectedChain(main); other != nil && !j.Interacts && j.TitleTW != "" && !noted(j.TitleTW) {
+			out := appendNote(cur, judgmentNote(j))
+			return out, j.TitleTW, j.DetailTW, "skills", true
 		}
 	}
 	if !st.nonInteract {
