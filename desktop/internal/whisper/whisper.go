@@ -444,9 +444,9 @@ func missingLogDecision(reason string) Decision {
 		Confidence: "低",
 		SourceTW:   "來信規則決策",
 		TitleTW:    "找不到遊戲日誌",
-		SummaryTW:  "沒有 Client.txt 就讀不到交易來信。到設定填《流亡黯道 2》的 logs\\Client.txt 路徑。現在不要回覆成交。",
+		SummaryTW:  "沒有 Client.txt 就讀不到交易來信。會先看設定路徑，再看文件裡的 My Games，再看遊戲安裝資料夾的 logs。仍沒有再到設定填路徑。現在不要回覆成交。",
 		Reasons:    []string{reason},
-		Steps:      []string{"到設定填 Client.txt 路徑。", "本程式只讀文字日誌，不會送出密語。"},
+		Steps:      []string{"確認遊戲安裝資料夾有 logs\\Client.txt，或到設定填路徑。", "本程式只讀文字日誌，不會送出密語。"},
 		ReplyTW:    "",
 	}
 	return finish(d)
@@ -567,7 +567,13 @@ func finish(d Decision) Decision {
 	return d
 }
 
+var defaultLogPathsHook = documentsLogPaths
+
 func DefaultLogPaths() []string {
+	return defaultLogPathsHook()
+}
+
+func documentsLogPaths() []string {
 	home, _ := os.UserHomeDir()
 	if home == "" {
 		return nil
@@ -583,15 +589,16 @@ func DefaultLogPaths() []string {
 
 func ResolveLogPath(configured string) string {
 	configured = strings.TrimSpace(configured)
-	if configured != "" {
-		if st, err := os.Stat(configured); err == nil && !st.IsDir() {
-			return configured
-		}
+	if configured != "" && fileExists(configured) {
+		return configured
 	}
 	for _, p := range DefaultLogPaths() {
-		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+		if fileExists(p) {
 			return p
 		}
+	}
+	if found := firstPath(installClientLogs()); found != "" {
+		return found
 	}
 	return configured
 }
@@ -607,7 +614,7 @@ func (s *Service) Poll(configuredPath string) PollResponse {
 	q := s.Quote()
 	resp.HasQuote = q.ListAmount > 0
 	if path == "" {
-		resp.ErrorTW = "找不到 Client.txt。到設定填《流亡黯道 2》的 logs\\Client.txt 路徑。"
+		resp.ErrorTW = "找不到 Client.txt。會自動找文件資料夾與遊戲安裝目錄的 logs。仍沒有再到設定填路徑。"
 		resp.Decision = missingLogDecision("遊戲日誌不存在或尚未設定路徑。")
 		return resp
 	}

@@ -221,6 +221,123 @@ func TestMissingLogIsNotNotAWhisper(t *testing.T) {
 	}
 }
 
+func TestInstallDirectoryClientTxtIsFound(t *testing.T) {
+	drive := t.TempDir()
+	want := filepath.Join(drive, "Path of Exile 2", "logs", "Client.txt")
+	if err := os.MkdirAll(filepath.Dir(want), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(want, []byte("boot\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(want), "LatestClient.txt"), []byte("latest\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cands := installLogCandidatesFromRoots([]string{drive})
+	found := existingClientTxt(cands)
+	if len(found) != 1 || found[0] != want {
+		t.Fatalf("install Client.txt = %v, want only %s", found, want)
+	}
+
+	origDef, origInst := defaultLogPathsHook, installClientLogs
+	t.Cleanup(func() {
+		defaultLogPathsHook = origDef
+		installClientLogs = origInst
+	})
+	defaultLogPathsHook = func() []string { return nil }
+	installClientLogs = func() []string { return found }
+
+	got := ResolveLogPath("")
+	if got != want {
+		t.Fatalf("ResolveLogPath empty configured = %q, want install %q", got, want)
+	}
+	out := NewService().Poll("")
+	if !out.LogFound || out.LogPath != want {
+		t.Fatalf("Poll without configured path: found=%v path=%q", out.LogFound, out.LogPath)
+	}
+}
+
+func TestConfiguredPathWinsOverInstallDir(t *testing.T) {
+	dir := t.TempDir()
+	configured := filepath.Join(dir, "manual", "Client.txt")
+	install := filepath.Join(dir, "Path of Exile 2", "logs", "Client.txt")
+	if err := os.MkdirAll(filepath.Dir(configured), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(install), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configured, []byte("configured\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(install, []byte("install\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	origDef, origInst := defaultLogPathsHook, installClientLogs
+	t.Cleanup(func() {
+		defaultLogPathsHook = origDef
+		installClientLogs = origInst
+	})
+	defaultLogPathsHook = func() []string { return nil }
+	installClientLogs = func() []string { return []string{install} }
+
+	got := ResolveLogPath(configured)
+	if got != configured {
+		t.Fatalf("configured path should win, got %q want %q", got, configured)
+	}
+	out := NewService().Poll(configured)
+	if !out.LogFound || out.LogPath != configured {
+		t.Fatalf("Poll configured: found=%v path=%q", out.LogFound, out.LogPath)
+	}
+}
+
+func TestMissingConfiguredFallsBackToInstallDir(t *testing.T) {
+	dir := t.TempDir()
+	install := filepath.Join(dir, "Path of Exile 2", "logs", "Client.txt")
+	if err := os.MkdirAll(filepath.Dir(install), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(install, []byte("install\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	origDef, origInst := defaultLogPathsHook, installClientLogs
+	t.Cleanup(func() {
+		defaultLogPathsHook = origDef
+		installClientLogs = origInst
+	})
+	defaultLogPathsHook = func() []string { return nil }
+	installClientLogs = func() []string { return []string{install} }
+
+	missing := filepath.Join(dir, "gone", "Client.txt")
+	got := ResolveLogPath(missing)
+	if got != install {
+		t.Fatalf("missing configured should fall back to install, got %q", got)
+	}
+}
+
+func TestParseSteamLibraryFolders(t *testing.T) {
+	vdf := []byte(`"libraryfolders"
+{
+	"0"
+	{
+		"path"		"C:\\Program Files (x86)\\Steam"
+	}
+	"1"
+	{
+		"path"		"G:\\SteamLibrary"
+	}
+}`)
+	got := parseSteamLibraryFolders(vdf)
+	if len(got) != 2 {
+		t.Fatalf("libs=%v", got)
+	}
+	if !strings.Contains(strings.ToLower(got[1]), "steamlibrary") {
+		t.Fatalf("second library %q", got[1])
+	}
+}
+
 func TestPollReadsNewLines(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "Client.txt")
