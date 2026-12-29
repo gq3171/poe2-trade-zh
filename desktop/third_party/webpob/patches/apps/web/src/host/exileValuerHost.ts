@@ -124,6 +124,41 @@ function setStepBanner(text: string, detail?: string): void {
   if (d) d.textContent = String(detail || '').trim();
 }
 
+function bannerPrefix(source?: string): string {
+  return source === 'demo' ? '示範：' : source === 'agent' ? 'Agent：' : '';
+}
+
+function applyBanner(cmd: HostCommand): void {
+  const detail = String(cmd.detailTw || '').trim();
+  if (!detail) return;
+  const title = String(cmd.titleTw || '').trim();
+  setStepBanner(bannerPrefix(cmd.source) + title, detail);
+}
+
+const exileValuerRefreshBanner = async (after: number): Promise<void> => {
+  if (!(after > 0)) return;
+  try {
+    const gen = readGeneration();
+    const resp = await fetch(
+      '/api/webpob/pending?after=' +
+        encodeURIComponent(String(after - 1)) +
+        '&generation=' +
+        encodeURIComponent(String(gen)),
+      {
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+      },
+    );
+    if (!resp.ok) return;
+    const data = (await resp.json()) as { commands?: HostCommand[] };
+    const commands = Array.isArray(data.commands) ? data.commands : [];
+    const cur = commands.find((c) => c && typeof c.seq === 'number' && c.seq === after);
+    if (cur) applyBanner(cur);
+  } catch {
+    /* overlay poll still works without a banner refresh */
+  }
+};
+
 const waitUntilReady = async (): Promise<void> => {
   await new Promise<void>((resolve) => {
     const started = Date.now();
@@ -140,11 +175,7 @@ const waitUntilReady = async (): Promise<void> => {
 };
 
 const applyCommand = async (cmd: HostCommand): Promise<void> => {
-  const title = String(cmd.titleTw || '').trim();
-  if (title) {
-    const prefix = cmd.source === 'demo' ? '示範：' : cmd.source === 'agent' ? 'Agent：' : '';
-    setStepBanner(prefix + title, String(cmd.detailTw || ''));
-  }
+  applyBanner(cmd);
   if (cmd.kind === 'import_xml') {
     const xml = String(cmd.xml || '').trim();
     if (!xml.startsWith('<')) {
@@ -391,7 +422,10 @@ const pollOnce = async (): Promise<void> => {
     }
     const commands = Array.isArray(data.commands) ? data.commands : [];
     cmd = commands.find((c) => c && typeof c.seq === 'number' && c.seq > after);
-    if (!cmd) return;
+    if (!cmd) {
+      await exileValuerRefreshBanner(after);
+      return;
+    }
     await applyCommand(cmd);
     await exileValuerReportApply(cmd.seq, true);
     await exileValuerReportCalc(cmd.seq);

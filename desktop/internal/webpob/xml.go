@@ -517,10 +517,7 @@ func renderTree(s Snapshot) string {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "<Tree activeSpec=\"%d\">\n", active)
-	className := s.ClassName
-	if className == "" {
-		className = "Sorceress"
-	}
+	className := effectiveClassName(s.ClassName, s.Ascendancy)
 	for _, spec := range specs {
 		b.WriteString(renderSpec(s, spec, className))
 	}
@@ -735,10 +732,7 @@ func RenderXML(s Snapshot) string {
 	if level <= 0 {
 		level = 1
 	}
-	className := s.ClassName
-	if className == "" {
-		className = "Sorceress"
-	}
+	className := effectiveClassName(s.ClassName, s.Ascendancy)
 	ascend := s.Ascendancy
 	if ascend == "" {
 		ascend = "None"
@@ -890,6 +884,9 @@ func ParseSnapshot(xml string) Snapshot {
 	}
 	if m := reXMLAscendName.FindStringSubmatch(xml); len(m) == 2 && m[1] != "" && m[1] != "None" {
 		s.Ascendancy = m[1]
+	}
+	if owner, _ := classOwningAscendancy(s.Ascendancy); owner != "" {
+		s.ClassName = owner
 	}
 	if m := reXMLSecAscend.FindStringSubmatch(xml); len(m) == 2 {
 		s.SecondaryAscendancy = m[1]

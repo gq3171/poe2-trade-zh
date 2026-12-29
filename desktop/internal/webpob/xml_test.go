@@ -158,3 +158,21 @@ func TestRenderXMLWritesOffhandAsWeapon2(t *testing.T) {
 		t.Fatalf("parsed items=%+v", got.Items)
 	}
 }
+
+func TestRenderXMLWitchStormweaverWritesSorceress(t *testing.T) {
+	xml := RenderXML(Snapshot{
+		ClassName:  "Witch",
+		Ascendancy: "Stormweaver",
+		Nodes:      []int{54447},
+	})
+	if !strings.Contains(xml, `className="Sorceress"`) || !strings.Contains(xml, `classId="7"`) {
+		t.Fatalf("Witch+Stormweaver must serialize as Sorceress:\n%s", xml)
+	}
+	if strings.Contains(xml, `className="Witch"`) || strings.Contains(xml, `classId="6"`) {
+		t.Fatal("must not write Witch when ascendancy is Stormweaver")
+	}
+	got := ParseSnapshot(xml)
+	if got.ClassName != "Sorceress" || got.Ascendancy != "Stormweaver" {
+		t.Fatalf("parsed %+v", got)
+	}
+}

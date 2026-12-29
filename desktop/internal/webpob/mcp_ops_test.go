@@ -574,3 +574,40 @@ func TestEditEquipmentOffhandBecomesWeapon2(t *testing.T) {
 		}
 	}
 }
+
+func TestNewBuildWitchStormweaverBecomesSorceress(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	out, err := sess.Call(ToolNewBuild, map[string]any{
+		"class":      "女巫",
+		"ascendancy": "風暴編織者",
+		"skill":      "ArcPlayer",
+		"level":      99,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("new build: %v", out)
+	}
+	live := sess.live()
+	if live.ClassName != "Sorceress" || live.Ascendancy != "Stormweaver" {
+		t.Fatalf("live class=%q ascend=%q", live.ClassName, live.Ascendancy)
+	}
+	if asString(out["classTw"]) != "女術者" {
+		t.Fatalf("classTw=%v", out["classTw"])
+	}
+	xml := RenderXML(live)
+	if !strings.Contains(xml, `className="Sorceress"`) || !strings.Contains(xml, `ascendClassName="Stormweaver"`) {
+		t.Fatalf("XML must write Sorceress/Stormweaver:\n%s", xml)
+	}
+	if strings.Contains(xml, `className="Witch"`) || strings.Contains(xml, `classId="6"`) {
+		t.Fatal("XML must not keep Witch ids")
+	}
+	if !strings.Contains(xml, `classId="7"`) {
+		t.Fatalf("tree classId must be Sorceress 7:\n%s", xml)
+	}
+}

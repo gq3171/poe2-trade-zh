@@ -180,6 +180,7 @@ func (s *MCPSession) toolNewBuild(args map[string]any) map[string]any {
 	}
 	skillTW := displayNameTW(info)
 	ascend, ascendTW := resolveAscendancy(firstArg(args, "ascendancy", "ascend"))
+	class, classTW = coerceClassForAscendancy(class, classTW, ascend)
 	next := Snapshot{
 		Name:       "流亡估價師配裝",
 		Level:      90,
@@ -883,6 +884,7 @@ func (s *MCPSession) toolEditClass(args map[string]any) map[string]any {
 		return toolFail("webpob_edit_class requires class you chose.")
 	}
 	ascend, ascendTW := resolveAscendancy(firstArg(args, "ascendancy", "ascend"))
+	class, classTW = coerceClassForAscendancy(class, classTW, ascend)
 	next := Snapshot{
 		Name:       "流亡估價師配裝",
 		Level:      90,
@@ -1076,6 +1078,50 @@ func resolveClassName(s string) (string, string) {
 	default:
 		return "", ""
 	}
+}
+
+// classOwningAscendancy is the PoE2 class that owns an ascendancy.
+// Stormweaver belongs to Sorceress, not Witch.
+func classOwningAscendancy(ascend string) (string, string) {
+	switch strings.TrimSpace(ascend) {
+	case "Stormweaver", "Chronomancer":
+		return "Sorceress", "女術者"
+	case "Infernalist", "Blood Mage", "Lich":
+		return "Witch", "女巫"
+	case "Invoker", "Acolyte of Chayula", "Martial Artist":
+		return "Monk", "僧侶"
+	case "Tactician", "Witchhunter", "Gemling Legionnaire":
+		return "Mercenary", "傭兵"
+	case "Deadeye", "Pathfinder":
+		return "Ranger", "遊俠"
+	case "Amazon", "Ritualist":
+		return "Huntress", "女獵手"
+	case "Titan", "Warbringer":
+		return "Warrior", "戰士"
+	default:
+		return "", ""
+	}
+}
+
+func coerceClassForAscendancy(class, classTW, ascend string) (string, string) {
+	owner, ownerTW := classOwningAscendancy(ascend)
+	if owner == "" {
+		return class, classTW
+	}
+	if class == "" || class != owner {
+		return owner, ownerTW
+	}
+	return class, classTW
+}
+
+func effectiveClassName(class, ascend string) string {
+	if owner, _ := classOwningAscendancy(ascend); owner != "" {
+		return owner
+	}
+	if strings.TrimSpace(class) == "" {
+		return "Sorceress"
+	}
+	return class
 }
 
 func resolveAscendancy(s string) (string, string) {

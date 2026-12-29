@@ -37,6 +37,10 @@ These edits live in `patches/` and were applied on top of the pinned commit:
      steps. The demo is not presented as the Agent.
    - Draws a 流亡估價師 chrome banner so the window is not branded as WebPoB
      and does not send the user to the public WebPoB site.
+   - After a command is applied, `exileValuerRefreshBanner` re-reads pending
+     for that seq (`after-1`) and updates `#exile-valuer-detail` when
+     `detailTw` changes. Empty `detailTw` is not shown, so the banner waits
+     for the post-apply aligned reply.
    - Forces Traditional Chinese locale (`zh-TW`) when hosted locally.
 2. `apps/web/src/main.tsx`
    - Installs the host bridge.

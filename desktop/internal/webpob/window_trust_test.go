@@ -1079,3 +1079,62 @@ func TestChatCorrectsWitchClassEmptyFocusAndBrokenPunct(t *testing.T) {
 		t.Fatalf("banner must match window class and chat\nchat=%s\nbanner=%s", res.Reply, detail)
 	}
 }
+
+func TestChatWitchStormweaverBannerMatchesFinalReply(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	judgment := "我認為女巫 → 風暴編織者打圖最快。**主技能**電弧，輔助細思施法。天賦目前只落在職業起點。"
+	var importDetail string
+	h := NewHub()
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if strings.Contains(messageBlob(messages), "你剛才對玩家說") {
+			return ai.TurnResult{Content: judgment}, nil
+		}
+		if len(tools) > 0 && !alreadyCalled(messages, ToolNewBuild) {
+			return callTool(ToolNewBuild, map[string]any{
+				"class":      "女巫",
+				"ascendancy": "風暴編織者",
+				"skill":      "ArcPlayer",
+				"supports":   []any{"SupportConsideredCastingPlayer"},
+				"nodes":      []any{54447},
+				"level":      99,
+			}), nil
+		}
+		return ai.TurnResult{Content: judgment}, nil
+	}})
+	h.SetWindowApply(func(c Command) ApplyReport {
+		importDetail = c.DetailTW
+		snap := ParseSnapshot(c.XML)
+		return ApplyReport{OK: true, Snap: snap, XML: c.XML}
+	})
+	res := h.StartChat("帮我配个炸裂的BD吧，要求等级最高99级", "")
+	if !res.Done {
+		t.Fatalf("applied BD must mark done; reply=%q tools=%v", res.Reply, res.Tools)
+	}
+	if strings.Contains(importDetail, "女巫") || strings.Contains(importDetail, "**") {
+		t.Fatalf("import must not display the pre-align banner: %s", importDetail)
+	}
+	if res.Class != "Sorceress" || res.ClassTW != "女術者" {
+		t.Fatalf("API class must be 女術者, got %s/%s", res.Class, res.ClassTW)
+	}
+	if strings.Contains(res.Reply, "女巫") || strings.Contains(res.Reply, "**") {
+		t.Fatalf("chat must not keep 女巫 or markdown: %s", res.Reply)
+	}
+	if !strings.Contains(res.Reply, "女術者") || !strings.Contains(res.Reply, "我認為") {
+		t.Fatalf("must keep judgment and window class: %s", res.Reply)
+	}
+	pending := h.Pending(0)
+	if len(pending) == 0 {
+		t.Fatal("pending command missing")
+	}
+	if !strings.Contains(pending[0].XML, `className="Sorceress"`) || strings.Contains(pending[0].XML, `className="Witch"`) {
+		t.Fatalf("written XML must be Sorceress: %s", pending[0].XML)
+	}
+	if !strings.Contains(pending[0].DetailTW, res.Reply) {
+		t.Fatalf("visible banner must match final chat\nchat=%s\nbanner=%s", res.Reply, pending[0].DetailTW)
+	}
+	if strings.Contains(pending[0].DetailTW, "女巫") || strings.Contains(pending[0].DetailTW, "**") {
+		t.Fatalf("banner must match aligned class and strip markdown: %s", pending[0].DetailTW)
+	}
+}

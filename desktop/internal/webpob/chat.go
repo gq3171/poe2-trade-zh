@@ -317,7 +317,7 @@ func (h *Hub) alignReplyToSnap(ctx context.Context, model ai.ChatModel, settings
 	original := strings.TrimSpace(reply)
 	reply = tidyBrokenReplyPunct(officializeGemNames(original))
 	if !replyNeedsWindowRewrite(reply, snap) {
-		return reply
+		return tidyBrokenReplyPunct(reply)
 	}
 	missing := replyNamesAbsentFromWindow(reply, snap)
 	fact := "本機配裝視窗實際持有：" + windowHeldTW(snap) + windowConstraintFact(snap)
@@ -337,16 +337,16 @@ func (h *Hub) alignReplyToSnap(ctx context.Context, model ai.ChatModel, settings
 	out := officializeGemNames(h.rewriteReplyToWindowFact(ctx, model, settings, reply, fact, snap))
 	if isCannedWindowHeld(out) && !isCannedWindowHeld(original) && !isNoJudgmentFallback(original) &&
 		len(replyNamesAbsentFromWindow(reply, snap)) == 0 && len(replyFactMismatches(reply, snap)) == 0 {
-		return reply
+		return tidyBrokenReplyPunct(reply)
 	}
 	if (isCannedWindowHeld(out) || replyNeedsWindowRewrite(out, snap)) && !isCannedWindowHeld(original) {
 		if stripped := stripFalseTreeAndGearClaims(reply, snap); stripped != "" && !isCannedWindowHeld(stripped) &&
 			!asksPlayerToChoose(stripped) &&
 			len(replyNamesAbsentFromWindow(stripped, snap)) == 0 && len(replyFactMismatches(stripped, snap)) == 0 {
-			return officializeGemNames(stripped)
+			return tidyBrokenReplyPunct(officializeGemNames(stripped))
 		}
 	}
-	return out
+	return tidyBrokenReplyPunct(out)
 }
 
 // ChatResult is the JSON body for POST /api/webpob/chat.
@@ -451,7 +451,7 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 		reply = h.alignReplyToSnap(ctx, model, settings, reply, snap)
 		c := chatFinishedCommand(snap, goal, reply)
 		c.XML = xml
-		c.DetailTW = finishedDetailTW(snap, goal, reply, kind, followUp)
+		c.DetailTW = ""
 		nextGen, waiter, sim, timeout := h.prepareWindowWait(c.Seq)
 		if push := h.beginRun("mcp", ChatNote, []Command{c}); push != nil {
 			push()
@@ -484,6 +484,7 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 				if aligned != reply {
 					reply = aligned
 				}
+				reply = tidyBrokenReplyPunct(scrubForbidden(reply))
 				h.updateCommandDetail(c.Seq, finishedDetailTW(windowSnap, goal, reply, kind, followUp))
 			}
 		}
@@ -499,7 +500,7 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 		}
 	}
 	cancel()
-	reply = scrubForbidden(reply)
+	reply = tidyBrokenReplyPunct(scrubForbidden(reply))
 	msgs := append(prev, ChatMessage{Role: "user", Text: message}, ChatMessage{Role: "agent", Text: reply})
 
 	shown := prevSnap

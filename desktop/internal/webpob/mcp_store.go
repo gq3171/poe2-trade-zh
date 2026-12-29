@@ -96,6 +96,12 @@ func (s *MCPSession) toolEditMeta(args map[string]any) map[string]any {
 		asc, _ := resolveAscendancy(ascQ)
 		next.Ascendancy = asc
 	}
+	if owner, _ := classOwningAscendancy(next.Ascendancy); owner != "" && owner != next.ClassName {
+		next.ClassName = owner
+		if len(next.Nodes) == 0 {
+			next.Nodes = classStart(owner)
+		}
+	}
 	if _, ok := args["secondaryAscendancy"]; ok {
 		next.SecondaryAscendancy = sec
 	} else if _, ok := args["secondary"]; ok {
