@@ -914,7 +914,9 @@ html, body {
 }
 
 .webpob-fields input,
-.webpob-fields textarea {
+.webpob-fields textarea,
+.webpob-chat-compose textarea,
+.webpob-import-details textarea {
   width: 100%;
   padding: 7px;
   background: #12100e;
@@ -924,9 +926,91 @@ html, body {
   font-size: 12px;
 }
 
-.webpob-fields textarea {
-  min-height: 56px;
+.webpob-fields textarea,
+.webpob-import-details textarea {
+  min-height: 48px;
   resize: vertical;
+}
+
+.webpob-chat-log {
+  margin: 8px 0 6px;
+  max-height: 160px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px;
+  background: #12100e;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+
+.webpob-chat-empty {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.webpob-msg {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 95%;
+}
+
+.webpob-msg.user {
+  align-self: flex-end;
+}
+
+.webpob-msg.agent {
+  align-self: flex-start;
+}
+
+.webpob-msg-role {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--gold);
+}
+
+.webpob-msg.user .webpob-msg-role {
+  text-align: right;
+  color: var(--blue);
+}
+
+.webpob-msg-text {
+  font-size: 12px;
+  color: var(--text);
+  line-height: 1.45;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #1a1714;
+  border: 1px solid var(--border);
+}
+
+.webpob-msg.agent .webpob-msg-text {
+  border-color: var(--border-gold);
+}
+
+.webpob-chat-compose {
+  display: flex;
+  gap: 6px;
+  align-items: flex-end;
+  margin-bottom: 6px;
+}
+
+.webpob-chat-compose textarea {
+  flex: 1;
+  min-height: 44px;
+  resize: vertical;
+}
+
+.webpob-import-details {
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.webpob-import-details summary {
+  cursor: pointer;
 }
 
 .webpob-card .webpob-progress {

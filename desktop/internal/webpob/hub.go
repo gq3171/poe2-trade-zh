@@ -24,6 +24,8 @@ type Hub struct {
 	agentGoal    Goal
 	lastDPS      float64
 	lastDPSValid bool
+	chat         []ChatMessage
+	reply        string
 }
 
 func NewHub() *Hub {
@@ -68,7 +70,7 @@ func (h *Hub) Status() map[string]any {
 	if note == "" {
 		note = "本機配裝視窗執行內嵌的 WebPoB，不是公開網站。"
 	}
-	return map[string]any{
+	st := map[string]any{
 		"ok":          true,
 		"running":     running,
 		"appliedSeq":  applied,
@@ -81,6 +83,15 @@ func (h *Hub) Status() map[string]any {
 		"noteTw":      note,
 		"calcLive":    calcLive,
 	}
+	h.mu.Lock()
+	if len(h.chat) > 0 {
+		st["messages"] = append([]ChatMessage(nil), h.chat...)
+		st["reply"] = h.reply
+		st["chat"] = true
+		st["done"] = !running && applied >= len(steps) && len(steps) > 0
+	}
+	h.mu.Unlock()
+	return st
 }
 
 // Pending returns commands with seq greater than after for this generation.
@@ -259,6 +270,10 @@ const agentNoteTw = AgentNoteTW
 
 // StartDemo queues the scripted sequence. It is not the Agent.
 func (h *Hub) StartDemo(delay time.Duration) {
+	h.mu.Lock()
+	h.chat = nil
+	h.reply = ""
+	h.mu.Unlock()
 	seq := DemoSequence()
 	for i := range seq {
 		seq[i].Source = "demo"
@@ -268,6 +283,10 @@ func (h *Hub) StartDemo(delay time.Duration) {
 
 // StartAgent walks a goal one chosen change at a time.
 func (h *Hub) StartAgent(goal Goal, importedXML string, delay time.Duration) {
+	h.mu.Lock()
+	h.chat = nil
+	h.reply = ""
+	h.mu.Unlock()
 	live := BlankStart()
 	if strings.TrimSpace(importedXML) != "" {
 		live = ParseImported(importedXML)

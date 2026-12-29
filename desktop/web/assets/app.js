@@ -65,7 +65,7 @@
     arbWatchMinutes: 10,
     reqSeq: 0,
     appVersion: '3.4.2',
-    webpob: { running: false, appliedSeq: 0, total: 0, currentTw: '', steps: [], noteTw: '', source: '' },
+    webpob: { running: false, appliedSeq: 0, total: 0, currentTw: '', steps: [], noteTw: '', source: '', messages: [], reply: '', chat: false, done: false },
     fbVerdict: '',
     fbActualPrice: '',
     fbSaving: false,
@@ -151,7 +151,7 @@
     }).then((resp) => {
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
       return resp.json().catch(() => ({ ok: true }));
-    }).catch((err) => showOverlayToast('開啟本機配裝視窗失敗：' + err.message, true));
+    }).catch((err) => showOverlayToast('开启本机配装窗口失败：' + err.message, true));
   }
 
   function startWebPoBDemo() {
@@ -163,29 +163,49 @@
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
       return resp.json();
     }).then((data) => {
-      showOverlayToast('固定示範腳本開始（不是 Agent）', false);
+      showOverlayToast('固定示范脚本开始（不是 Agent）', false);
       pollWebPoBSession();
       return data;
-    }).catch((err) => showOverlayToast('啟動示範腳本失敗：' + err.message, true));
+    }).catch((err) => showOverlayToast('启动示范脚本失败：' + err.message, true));
   }
 
-  function startWebPoBAgent() {
-    const goalEl = document.getElementById('webpob-goal');
+  function sendWebPoBChat() {
+    const input = document.getElementById('webpob-chat-input');
     const importEl = document.getElementById('webpob-import');
-    const goalTw = goalEl && 'value' in goalEl ? String(goalEl.value || '').trim() : '';
+    const message = input && 'value' in input ? String(input.value || '').trim() : '';
     const xml = importEl && 'value' in importEl ? String(importEl.value || '').trim() : '';
-    fetch('/api/webpob/agent', {
+    if (!message) {
+      showOverlayToast('请先说你想玩的配装', true);
+      return;
+    }
+    if (input) input.value = '';
+    const pending = (state.webpob.messages || []).concat([{ role: 'user', text: message }]);
+    state.webpob.messages = pending;
+    state.webpob.chat = true;
+    const log = document.getElementById('webpob-chat-log');
+    if (log) renderWebPoBChat(log);
+    fetch('/api/webpob/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ delayMs: 1400, goalTw, xml }),
+      body: JSON.stringify({ message, xml }),
     }).then((resp) => {
-      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      if (!resp.ok) {
+        return resp.json().catch(() => ({})).then((errBody) => {
+          const msg = errBody && errBody.error && errBody.error.message ? errBody.error.message : ('HTTP ' + resp.status);
+          throw new Error(msg);
+        });
+      }
       return resp.json();
     }).then((data) => {
-      showOverlayToast('Agent 開始依目標選擇下一步', false);
+      if (data && Array.isArray(data.messages)) state.webpob.messages = data.messages;
+      if (data && data.reply) state.webpob.reply = data.reply;
+      state.webpob.chat = true;
+      state.webpob.done = !!data.done;
+      const host = document.getElementById('webpob-chat-log');
+      if (host) renderWebPoBChat(host);
       pollWebPoBSession();
       return data;
-    }).catch((err) => showOverlayToast('啟動 Agent 配裝失敗：' + err.message, true));
+    }).catch((err) => showOverlayToast('配装失败：' + err.message, true));
   }
 
   let webpobPollTimer = 0;
@@ -202,9 +222,15 @@
           steps: Array.isArray(data.steps) ? data.steps : [],
           noteTw: data.noteTw || '',
           source: data.source || '',
+          messages: Array.isArray(data.messages) ? data.messages : [],
+          reply: data.reply || '',
+          chat: !!data.chat,
+          done: !!data.done,
         };
         const card = document.getElementById('webpob-progress');
         if (card) renderWebPoBProgress(card);
+        const log = document.getElementById('webpob-chat-log');
+        if (log) renderWebPoBChat(log);
         if (state.webpob.running || (state.webpob.appliedSeq > 0 && state.webpob.appliedSeq < state.webpob.total)) {
           clearTimeout(webpobPollTimer);
           webpobPollTimer = setTimeout(pollWebPoBSession, 500);
@@ -213,15 +239,36 @@
       .catch(() => {});
   }
 
+  function renderWebPoBChat(host) {
+    const messages = (state.webpob && state.webpob.messages) || [];
+    if (!messages.length) {
+      host.replaceChildren(
+        h('div', { class: 'webpob-chat-empty' }, '直接说你想玩的 BD。Agent 会自己做好职业、升华、技能、辅助、天赋和装备。'),
+      );
+      return;
+    }
+    host.replaceChildren(
+      ...messages.map((m) => h('div', { class: 'webpob-msg ' + (m.role === 'user' ? 'user' : 'agent') },
+        h('div', { class: 'webpob-msg-role' }, m.role === 'user' ? '你' : 'Agent'),
+        h('div', { class: 'webpob-msg-text' }, m.text || ''),
+      )),
+    );
+    host.scrollTop = host.scrollHeight;
+  }
+
   function renderWebPoBProgress(host) {
     const wp = state.webpob || {};
+    if (wp.chat || (wp.messages || []).length) {
+      host.replaceChildren();
+      return;
+    }
     const steps = wp.steps || [];
     host.replaceChildren(
-      h('div', { class: 'webpob-kicker' }, wp.source === 'demo' ? '本機配裝視窗 · 固定示範腳本（不是 Agent）' : wp.source === 'agent' ? '本機配裝視窗 · Agent 只顯示這一條結果' : '本機配裝視窗'),
+      h('div', { class: 'webpob-kicker' }, wp.source === 'demo' ? '本机配装窗口 · 固定示范脚本（不是 Agent）' : wp.source === 'agent' ? '本机配装窗口 · Agent 已做好这一套' : '本机配装窗口'),
       wp.currentTw ? h('div', { class: 'webpob-current' }, '目前：' + wp.currentTw) : null,
-      h('ol', { class: 'webpob-steps' },
-        ...steps.map((s) => h('li', { class: s.applied ? 'done' : (s.seq === (wp.appliedSeq || 0) + 1 ? 'now' : '') }, s.titleTw || ('步驟 ' + s.seq))),
-      ),
+      wp.source === 'demo' ? h('ol', { class: 'webpob-steps' },
+        ...steps.map((s) => h('li', { class: s.applied ? 'done' : (s.seq === (wp.appliedSeq || 0) + 1 ? 'now' : '') }, s.titleTw || ('步骤 ' + s.seq))),
+      ) : null,
       wp.noteTw ? h('div', { class: 'webpob-note' }, wp.noteTw) : null,
     );
   }
@@ -535,32 +582,40 @@
         ),
       ),
       h('div', { class: 'welcome-card webpob-card' },
-        h('div', { class: 'welcome-title' }, '📖 本機配裝視窗'),
+        h('div', { class: 'welcome-title' }, '📖 本机配装'),
         h('ul', { class: 'welcome-list' },
-          h('li', {}, '在本機開啟配裝畫面（不是 ', h('b', {}, 'webpob.pages.dev'), '）。配裝畫面由 Apache-2.0 開源專案 WebPoB 在本機執行，本程式不是 WebPoB 官方產品。'),
-          h('li', {}, '在目標欄寫你要的配裝（例如 僧侶、傭兵、女巫、女術者 風暴編織者 電球、導雷）。Agent 依目標選擇下一步，並細讀技能、道具、天賦、昇華、符文等敘述推演是否互動；核對過的敘述模式會在之後相似敘述上先用來決定能否接受加成。兩邊對不上時會找中間效果銜接。套用傷害加成後，若本機計算已產出數字且未支持該加成，會撤回；敘述判斷當下不把計算當已核對。只顯示這一條結果。'),
-          h('li', {}, '可貼上現有 PoB XML／分享碼，Agent 從那份配裝繼續改，不會停在「讀取目前配裝」。'),
-          h('li', {}, '「固定示範腳本」只用來驗證視窗會逐步更新，不是 Agent。完整市集搜裝尚未接入。'),
+          h('li', {}, '在本机打开配装画面（不是 ', h('b', {}, 'webpob.pages.dev'), '）。配装画面由 Apache-2.0 开源项目 WebPoB 在本机运行，本程序不是 WebPoB 官方产品。'),
+          h('li', {}, '跟 Agent 聊天说你想玩的 BD，Agent 自己决定职业、升华、技能、辅助、天赋和装备（游戏内名称用官方繁中），一次写进窗口并告诉你已经做好。不用自己填目标，也不用一件一件配装备。'),
+          h('li', {}, '接着聊就能改 BD。可选贴上现有 PoB XML／分享码，Agent 从那份开始做。'),
+          h('li', {}, '「固定示范脚本」只用来验证窗口会更新，不是 Agent。'),
         ),
-        h('div', { class: 'webpob-fields' },
-          h('label', { for: 'webpob-goal' }, '配裝目標'),
-          h('input', {
-            id: 'webpob-goal',
-            type: 'text',
-            placeholder: '例：僧侶、傭兵、女巫、女術者 風暴編織者 電球',
+        h('div', { id: 'webpob-chat-log', class: 'webpob-chat-log' }),
+        h('div', { class: 'webpob-chat-compose' },
+          h('textarea', {
+            id: 'webpob-chat-input',
+            rows: '2',
+            placeholder: '说说你想玩的配装，例如：帮我做个能打图的电球',
             autocomplete: 'off',
+            onkeydown: (ev) => {
+              if (ev.key === 'Enter' && !ev.shiftKey) {
+                ev.preventDefault();
+                sendWebPoBChat();
+              }
+            },
           }),
-          h('label', { for: 'webpob-import' }, '既有配裝（選填，XML 或分享碼）'),
+          h('button', { class: 'btn primary', type: 'button', onclick: sendWebPoBChat }, '发送'),
+        ),
+        h('details', { class: 'webpob-import-details' },
+          h('summary', {}, '既有配装（可选，XML 或分享码）'),
           h('textarea', {
             id: 'webpob-import',
-            rows: '3',
-            placeholder: '空白則從本機空白 PoE2 配裝開始',
+            rows: '2',
+            placeholder: '空白则从本机空白 PoE2 配装开始',
           }),
         ),
         h('div', { class: 'quick-actions' },
-          h('button', { class: 'btn primary', type: 'button', onclick: openWebPoBWindow }, '📖 開啟本機配裝視窗'),
-          h('button', { class: 'btn', type: 'button', onclick: startWebPoBAgent }, '🤖 讓 Agent 配裝'),
-          h('button', { class: 'btn', type: 'button', onclick: startWebPoBDemo }, '固定示範腳本'),
+          h('button', { class: 'btn', type: 'button', onclick: openWebPoBWindow }, '📖 开启本机配装窗口'),
+          h('button', { class: 'btn', type: 'button', onclick: startWebPoBDemo }, '固定示范脚本'),
         ),
         h('div', { id: 'webpob-progress', class: 'webpob-progress' }),
       ),
@@ -569,7 +624,9 @@
     body.replaceChildren(...nodes.filter(Boolean));
     updateVerifyButtonVisibility();
     const progress = document.getElementById('webpob-progress');
-    if (progress && (state.webpob.steps || []).length) renderWebPoBProgress(progress);
+    if (progress && ((state.webpob.steps || []).length || state.webpob.source === 'demo')) renderWebPoBProgress(progress);
+    const chatLog = document.getElementById('webpob-chat-log');
+    if (chatLog) renderWebPoBChat(chatLog);
   }
 
 

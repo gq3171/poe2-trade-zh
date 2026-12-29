@@ -135,6 +135,25 @@ func (s *Server) handleWebPoBAPI(w http.ResponseWriter, r *http.Request) {
 			"skill":   goal.SkillID,
 			"noteTw":  webpob.AgentNoteTW,
 		})
+	case r.Method == http.MethodPost && rest == "chat":
+		defer r.Body.Close()
+		var payload struct {
+			Message string `json:"message"`
+			XML     string `json:"xml"`
+		}
+		if r.Body != nil {
+			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&payload); err != nil && err != io.EOF {
+				writeJSONErr(w, http.StatusBadRequest, "请先说你想玩的配装", false)
+				return
+			}
+		}
+		if strings.TrimSpace(payload.Message) == "" {
+			writeJSONErr(w, http.StatusBadRequest, "请先说你想玩的配装", false)
+			return
+		}
+		result := s.WebPoB.StartChat(payload.Message, payload.XML)
+		s.fireWindow("open-webpob", "")
+		_ = json.NewEncoder(w).Encode(result)
 	default:
 		if r.Method != http.MethodGet && r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)

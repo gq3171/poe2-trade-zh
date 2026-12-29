@@ -445,6 +445,113 @@ func jsonQuote(s string) string {
 	return string(b)
 }
 
+func TestWebPoBChatBuildsFromConversation(t *testing.T) {
+	t.Setenv("POE2_CONFIG_DIR", t.TempDir())
+	srv, err := Start(trade.NewClient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	var mu sync.Mutex
+	gotAction := ""
+	srv.SetWindowHandler(func(action, rawURL string) {
+		mu.Lock()
+		gotAction = action
+		mu.Unlock()
+	})
+
+	resp, err := http.Post(srv.URL()+"/api/webpob/chat", "application/json", strings.NewReader(`{"message":"帮我做个能打图的电球"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("chat status %d body %s", resp.StatusCode, body)
+	}
+	got := string(body)
+	if !strings.Contains(got, `"agent":true`) || strings.Contains(got, `"demo":true`) {
+		t.Fatalf("chat must be the Agent: %s", got)
+	}
+	if !strings.Contains(got, "已经做好") || !strings.Contains(got, "女術者") || !strings.Contains(got, "電球") {
+		t.Fatalf("chat reply missing finished build: %s", got)
+	}
+	if strings.Contains(got, "请选择") || strings.Contains(got, "方案一") {
+		t.Fatal("chat must not ask the user to compare options")
+	}
+	mu.Lock()
+	action := gotAction
+	mu.Unlock()
+	if action != "open-webpob" {
+		t.Fatalf("window action=%q", action)
+	}
+
+	readPending := func() (title, xml string, n int) {
+		t.Helper()
+		pr, err := http.Get(srv.URL() + "/api/webpob/pending?after=0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer pr.Body.Close()
+		var pending struct {
+			Commands []struct {
+				Seq     int    `json:"seq"`
+				TitleTW string `json:"titleTw"`
+				XML     string `json:"xml"`
+			} `json:"commands"`
+		}
+		if err := json.NewDecoder(pr.Body).Decode(&pending); err != nil {
+			t.Fatal(err)
+		}
+		if len(pending.Commands) == 0 {
+			return "", "", 0
+		}
+		return pending.Commands[0].TitleTW, pending.Commands[0].XML, len(pending.Commands)
+	}
+
+	title, xml, n := readPending()
+	if n != 1 || title != "配裝已完成" {
+		t.Fatalf("chat must push one finished XML, n=%d title=%q", n, title)
+	}
+	if !strings.Contains(xml, `className="Sorceress"`) || !strings.Contains(xml, `skillId="SparkPlayer"`) {
+		t.Fatalf("pending xml %s", xml)
+	}
+
+	resp2, err := http.Post(srv.URL()+"/api/webpob/chat", "application/json", strings.NewReader(`{"message":"改成僧侣"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body2, _ := io.ReadAll(resp2.Body)
+	resp2.Body.Close()
+	if resp2.StatusCode != http.StatusOK {
+		t.Fatalf("follow-up %d %s", resp2.StatusCode, body2)
+	}
+	if !strings.Contains(string(body2), "已经改好") || !strings.Contains(string(body2), "僧侶") {
+		t.Fatalf("follow-up reply %s", body2)
+	}
+	_, xml2, n2 := readPending()
+	if n2 != 1 {
+		t.Fatalf("follow-up still one build, n=%d", n2)
+	}
+	if !strings.Contains(xml2, `className="Monk"`) || !strings.Contains(xml2, `skillId="IceStrikePlayer"`) {
+		t.Fatalf("revised pending %s", xml2)
+	}
+	if strings.Contains(xml2, `className="Sorceress"`) {
+		t.Fatal("follow-up must replace 女術者")
+	}
+
+	empty, err := http.Post(srv.URL()+"/api/webpob/chat", "application/json", strings.NewReader(`{"message":"  "}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	eb, _ := io.ReadAll(empty.Body)
+	empty.Body.Close()
+	if empty.StatusCode != http.StatusBadRequest || !strings.Contains(string(eb), "请先说你想玩的配装") {
+		t.Fatalf("empty chat %d %s", empty.StatusCode, eb)
+	}
+}
+
 func TestWebPoBOpenWindowAction(t *testing.T) {
 	t.Setenv("POE2_CONFIG_DIR", t.TempDir())
 	srv, err := Start(trade.NewClient())
@@ -603,10 +710,16 @@ func TestOverlayMentionsLocalWebPoBWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(js)
-	for _, want := range []string{"/api/webpob/open", "/api/webpob/demo", "/api/webpob/agent", "開啟本機配裝視窗", "讓 Agent 配裝", "固定示範腳本", "不是 Agent", "webpob-goal", "webpob-import"} {
+	for _, want := range []string{"/api/webpob/open", "/api/webpob/demo", "/api/webpob/chat", "开启本机配装窗口", "固定示范脚本", "不是 Agent", "webpob-chat-input", "webpob-import", "发送"} {
 		if !strings.Contains(src, want) {
 			t.Errorf("app.js missing %q", want)
 		}
+	}
+	if strings.Contains(src, "webpob-goal") {
+		t.Error("overlay must use chat, not a goal field")
+	}
+	if strings.Contains(src, "讓 Agent 配裝") || strings.Contains(src, "让 Agent 配装") {
+		t.Error("overlay must not ask the user to fill a goal then watch Agent steps")
 	}
 	if strings.Contains(src, "讓 Agent 逐步配裝") {
 		t.Error("demo must not be labeled as the Agent")

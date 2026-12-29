@@ -212,8 +212,8 @@ func mercenaryGoal() Goal {
 // Empty input uses DefaultGoal (女術者). Other classes are full recipes, not a
 // class swap on top of 風暴編織者／電球.
 func ParseGoal(goalTw string) Goal {
-	raw := strings.ToLower(strings.TrimSpace(goalTw))
-	orig := strings.TrimSpace(goalTw)
+	orig := strings.TrimSpace(tradify(goalTw))
+	raw := strings.ToLower(orig)
 	if orig == "" {
 		return DefaultGoal()
 	}
