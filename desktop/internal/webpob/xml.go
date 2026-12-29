@@ -46,7 +46,6 @@ func xmlEscape(s string) string {
 		"<", "&lt;",
 		">", "&gt;",
 		`"`, "&quot;",
-		"'", "&apos;",
 	)
 	return r.Replace(s)
 }

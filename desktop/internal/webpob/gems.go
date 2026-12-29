@@ -11,19 +11,25 @@ import (
 
 // GemInfo is one skill or support as stored in embedded WebPoB poe2-gems.json.
 type GemInfo struct {
-	ID        string
-	En        string
-	ZhTw      string
-	Cat       string
-	Tags      []string
-	Stypes    []string
-	ReqTypes  []string
-	ExcTypes  []string
-	AltIDs    []string
-	Desc      string
-	DescZhTw  string
-	StatLines []string
-	SkillIDs  []string
+	ID         string
+	En         string
+	ZhTw       string
+	Cat        string
+	Tags       []string
+	Stypes     []string
+	ReqTypes   []string
+	ExcTypes   []string
+	AltIDs     []string
+	Desc       string
+	DescZhTw   string
+	StatLines  []string
+	SkillIDs   []string
+	Kind       string
+	Slot       string
+	NodeID     int
+	Base       string
+	ItemLines  []string
+	Ascendancy string
 }
 
 type gemFile struct {
@@ -125,11 +131,16 @@ func setGemCatalog(raw []byte) error {
 		if strings.TrimSpace(src.Desc) == "" && strings.TrimSpace(src.DescZhTw) == "" {
 			continue
 		}
+		kind := KindSkill
+		if strings.EqualFold(src.Cat, "support") {
+			kind = KindSupport
+		}
 		g := &GemInfo{
 			ID:        src.ID,
 			En:        src.En,
 			ZhTw:      src.ZhTw,
 			Cat:       src.Cat,
+			Kind:      kind,
 			Tags:      append([]string(nil), src.Tags...),
 			Stypes:    append([]string(nil), src.Stypes...),
 			ReqTypes:  append([]string(nil), src.ReqTypes...),

@@ -15,7 +15,7 @@ func TestChooseNextAddsSparkAfterFlameWall(t *testing.T) {
 	cur := live
 	st := &walkState{}
 	sawSpark := false
-	for i := 0; i < 16; i++ {
+	for i := 0; i < 28; i++ {
 		next, title, _, tab, done := ChooseNext(cur, goal, st)
 		if done {
 			break

@@ -55,6 +55,35 @@ func TestRenderXMLWitchKeepsWitchIds(t *testing.T) {
 	}
 }
 
+func TestUniqueAmuletXMLKeepsNameAndSlot(t *testing.T) {
+	if err := LoadDescribedCatalogFromDisk(); err != nil {
+		t.Fatal(err)
+	}
+	u := LookupDescribed("Hinekora's Will")
+	if u == nil {
+		t.Fatal("missing Hinekora's Will")
+	}
+	s := BlankStart()
+	s.ClassName = "Sorceress"
+	s.Ascendancy = "Stormweaver"
+	s.Items = nil
+	s = upsertItem(s, itemFromDescribed(u))
+	s = upsertItem(s, siphoningWand())
+	xml := RenderXML(s)
+	if !strings.Contains(xml, "Hinekora's Will") {
+		t.Fatalf("unique name must keep apostrophe for WebPoB, got %s", xml)
+	}
+	if strings.Contains(xml, "Hinekora&apos;s Will") {
+		t.Fatal("apostrophe must not be entity-escaped in item text")
+	}
+	if !strings.Contains(xml, `Slot name="Amulet" itemId="1"`) {
+		t.Fatalf("amulet must be item 1 so WebPoB can equip it: %s", xml)
+	}
+	if !strings.Contains(xml, `Slot name="Weapon 1" itemId="2"`) {
+		t.Fatalf("weapon must not overwrite amulet id: %s", xml)
+	}
+}
+
 func TestEncodeDecodePobCodeRoundTrip(t *testing.T) {
 	xml := RenderXML(Snapshot{ClassName: "Witch", Nodes: []int{54447}})
 	code, err := EncodePobCode(xml)

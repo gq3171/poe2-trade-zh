@@ -105,7 +105,7 @@ function injectChrome(): void {
     '<div style="font-weight:700;color:#ebd08c">流亡估價師 · 本機配裝視窗</div>',
     '<div style="font-size:11px;color:#d4ccbc">配裝畫面由 Apache-2.0 開源專案 WebPoB 在本機執行，不是 WebPoB 官方產品。遊戲美術版權屬 Grinding Gear Games。</div>',
     '<div id="exile-valuer-step" data-testid="exile-valuer-step" style="font-size:12px;color:#7ab3ff;min-height:1.2em"></div>',
-    '<div id="exile-valuer-detail" data-testid="exile-valuer-detail" style="font-size:11px;color:#d4ccbc;white-space:pre-wrap;max-height:4.6em;overflow:hidden"></div>',
+    '<div id="exile-valuer-detail" data-testid="exile-valuer-detail" style="font-size:11px;color:#d4ccbc;white-space:pre-wrap;max-height:7.2em;overflow:auto"></div>',
   ].join('');
   document.documentElement.style.scrollPaddingTop = '88px';
   const padRoot = (): void => {

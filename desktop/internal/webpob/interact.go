@@ -14,8 +14,8 @@ const (
 	EffectOther       EffectKind = "other"
 )
 
-// Judgment is one Agent conclusion about a pair of skills, taken from
-// their WebPoB description text (English plus official zh-TW).
+// Judgment is one Agent conclusion about two described pieces of content,
+// taken from WebPoB description text (English plus official zh-TW).
 type Judgment struct {
 	Interacts bool
 	Effect    EffectKind
@@ -48,10 +48,22 @@ var (
 	reDmgBonusEN = regexp.MustCompile(`(?i)(boosting damage|more damage|increased damage|added .{0,20}damage|extra .{0,20}damage|additional .{0,20}damage|deal significantly more damage)`)
 	reDmgBonusTW = regexp.MustCompile(`提高傷害|更多傷害|附加.{0,12}傷害|額外.{0,12}傷害|傷害大幅提升`)
 	reDmgStatEN  = regexp.MustCompile(`(?i)\d+%\s+(more|increased|added).{0,24}damage|added .{0,20}damage`)
+
+	reSpellLevelEN = regexp.MustCompile(`(?i)\+\s*\d+\s+to Level of (?:all )?Spell Skills`)
+	reSpellLevelTW = regexp.MustCompile(`所有法術技能等級|法術技能等級\s*\+`)
+	reSpellDmgEN   = regexp.MustCompile(`(?i)(?:increased|more) Spell Damage|Spell Damage with Spells`)
+	reSpellDmgTW   = regexp.MustCompile(`法術傷害提高|增加.{0,16}法術傷害`)
+	reSpellCritEN  = regexp.MustCompile(`(?i)trigger.{0,80}critical hit with spells|on critical hit with spells`)
+	reSpellCritTW  = regexp.MustCompile(`法術暴擊時觸發`)
+	reProjDmgEN    = regexp.MustCompile(`(?i)(?:increased|more) Projectile Damage`)
+	reProjDmgTW    = regexp.MustCompile(`投射物傷害提高|增加.{0,16}投射物傷害`)
+	reAttackDmgEN  = regexp.MustCompile(`(?i)adds? .{0,80}damage to attacks|(?:increased|more) attack damage|damage with attacks`)
+	reAttackDmgTW  = regexp.MustCompile(`攻擊附加.{0,24}傷害|附加.{0,24}傷害至攻擊|攻擊傷害提高|增加.{0,16}攻擊傷害`)
 )
 
 // JudgePair reads both descriptions and decides whether they interact.
-// It does not use a list of famous combos or unique-item special cases.
+// Left and right may be skills, supports, items, passives, ascendancy nodes, or runes.
+// It does not use a list of famous combos.
 func JudgePair(a, b *GemInfo) Judgment {
 	if a == nil || b == nil || a.ID == b.ID {
 		return Judgment{}
@@ -140,7 +152,7 @@ func judgeMechanic(mod, other *GemInfo) (Judgment, bool) {
 			if j.QuoteEN == "" {
 				j.QuoteEN = firstSentence(mod.Desc)
 			}
-			if j.QuoteTW == "" {
+			if j.QuoteTW == "" && strings.TrimSpace(mod.DescZhTw) != "" && mod.DescZhTw != mod.Desc {
 				j.QuoteTW = firstSentence(mod.DescZhTw)
 			}
 			return j, true
@@ -162,7 +174,54 @@ func judgeMechanic(mod, other *GemInfo) (Judgment, bool) {
 		qEN, qTW := matchingSentence(enSent, twSent, reConsumeInfEN, reConsumeInfTW)
 		return Judgment{Interacts: true, Effect: EffectOther, Left: mod, Right: other, QuoteEN: qEN, QuoteTW: qTW}, true
 	}
+
+	spell := gemHasType(other, "Spell") || hasTag(other, "spell")
+	proj := gemHasType(other, "Projectile") || hasTag(other, "projectile")
+	attack := gemHasType(other, "Attack") || hasTag(other, "attack")
+	if spell {
+		if j, ok := mechanicHit(mod, other, enSent, twSent, reSpellLevelEN, reSpellLevelTW, EffectDamageBonus); ok {
+			return j, true
+		}
+		if j, ok := mechanicHit(mod, other, enSent, twSent, reSpellDmgEN, reSpellDmgTW, EffectDamageBonus); ok {
+			return j, true
+		}
+		if j, ok := mechanicHit(mod, other, enSent, twSent, reSpellCritEN, reSpellCritTW, EffectOther); ok {
+			return j, true
+		}
+	}
+	if proj {
+		if j, ok := mechanicHit(mod, other, enSent, twSent, reProjDmgEN, reProjDmgTW, EffectDamageBonus); ok {
+			return j, true
+		}
+	}
+	if attack {
+		if j, ok := mechanicHit(mod, other, enSent, twSent, reAttackDmgEN, reAttackDmgTW, EffectDamageBonus); ok {
+			return j, true
+		}
+	}
 	return Judgment{}, false
+}
+
+func mechanicHit(mod, other *GemInfo, enSent, twSent []string, reEN, reTW *regexp.Regexp, effect EffectKind) (Judgment, bool) {
+	qEN, qTW := matchingSentence(enSent, twSent, reEN, reTW)
+	if qEN == "" && qTW == "" {
+		return Judgment{}, false
+	}
+	j := Judgment{
+		Interacts: true,
+		Effect:    effect,
+		Left:      mod,
+		Right:     other,
+		QuoteEN:   qEN,
+		QuoteTW:   qTW,
+	}
+	if j.QuoteEN == "" {
+		j.QuoteEN = firstSentence(mod.Desc)
+	}
+	if j.QuoteTW == "" && strings.TrimSpace(mod.DescZhTw) != "" && mod.DescZhTw != mod.Desc {
+		j.QuoteTW = firstSentence(mod.DescZhTw)
+	}
+	return j, true
 }
 
 func igniteCause(g *GemInfo) bool {
@@ -256,21 +315,35 @@ func sentences(text string, zh bool) []string {
 		return nil
 	}
 	var out []string
-	if zh {
-		for _, m := range reSentenceTW.FindAllString(text, -1) {
+	add := func(chunk string) {
+		chunk = strings.TrimSpace(chunk)
+		if chunk == "" {
+			return
+		}
+		var parts []string
+		if zh {
+			parts = reSentenceTW.FindAllString(chunk, -1)
+		} else {
+			parts = reSentenceEN.FindAllString(chunk, -1)
+		}
+		if len(parts) == 0 {
+			out = append(out, chunk)
+			return
+		}
+		for _, m := range parts {
 			m = strings.TrimSpace(m)
 			if m != "" {
 				out = append(out, m)
 			}
 		}
+	}
+	if strings.Contains(text, "\n") {
+		for _, line := range strings.Split(text, "\n") {
+			add(line)
+		}
 		return out
 	}
-	for _, m := range reSentenceEN.FindAllString(text, -1) {
-		m = strings.TrimSpace(m)
-		if m != "" {
-			out = append(out, m)
-		}
-	}
+	add(text)
 	return out
 }
 
@@ -310,9 +383,16 @@ func finishJudgment(j Judgment) Judgment {
 		return j
 	}
 	if j.QuoteEN == "" && j.Left != nil {
-		j.QuoteEN = firstSentence(j.Left.Desc)
+		if !j.Interacts {
+			if qEN, _ := matchingSentence(sentences(j.Left.Desc, false), nil, reAttackDmgEN, nil); qEN != "" {
+				j.QuoteEN = qEN
+			}
+		}
+		if j.QuoteEN == "" {
+			j.QuoteEN = firstSentence(j.Left.Desc)
+		}
 	}
-	if j.QuoteTW == "" && j.Left != nil {
+	if j.QuoteTW == "" && j.Left != nil && strings.TrimSpace(j.Left.DescZhTw) != "" && j.Left.DescZhTw != j.Left.Desc {
 		j.QuoteTW = firstSentence(j.Left.DescZhTw)
 	}
 	if j.Interacts {
@@ -321,12 +401,43 @@ func finishJudgment(j Judgment) Judgment {
 			effectTW = "傷害加成"
 		}
 		j.TitleTW = "互動：" + left + " × " + right + "　" + effectTW
-		j.DetailTW = "Agent 讀技能敘述後判斷兩者互動，效果是" + effectTW + "。" + quoteReason(j)
+		j.DetailTW = "Agent 讀" + pairKindLabel(j.Left, j.Right) + "敘述後判斷兩者互動，效果是" + effectTW + "。" + quoteReason(j)
 	} else {
 		j.TitleTW = "不互動：" + left + " × " + right
-		j.DetailTW = "Agent 讀技能敘述後判斷兩者不互動，因此不連結、不改裝備。" + quoteReason(j) + mismatchHint(j)
+		j.DetailTW = "Agent 讀" + pairKindLabel(j.Left, j.Right) + "敘述後判斷兩者不互動，因此不連結、不改裝備。" + quoteReason(j) + mismatchHint(j)
 	}
 	return j
+}
+
+func kindLabel(g *GemInfo) string {
+	if g == nil {
+		return "內容"
+	}
+	switch g.Kind {
+	case KindUnique, KindAffix:
+		return "道具"
+	case KindPassive:
+		return "天賦"
+	case KindAscendancy:
+		return "昇華"
+	case KindRune:
+		return "符文"
+	case KindSupport:
+		return "輔助"
+	default:
+		if strings.EqualFold(g.Cat, "support") {
+			return "輔助"
+		}
+		return "技能"
+	}
+}
+
+func pairKindLabel(a, b *GemInfo) string {
+	la, lb := kindLabel(a), kindLabel(b)
+	if la == lb {
+		return "兩邊" + la
+	}
+	return la + "與" + lb
 }
 
 func quoteReason(j Judgment) string {
@@ -528,4 +639,151 @@ func gemFromInfo(g *GemInfo) Gem {
 		name = g.ZhTw
 	}
 	return Gem{NameSpec: name, SkillID: id, Level: 20, Quality: 0}
+}
+
+func canEquipUnique(g *GemInfo) bool {
+	if g == nil {
+		return false
+	}
+	switch g.Slot {
+	case "Amulet", "Ring 1", "Belt", "Body Armour", "Helmet", "Gloves", "Boots":
+		return true
+	default:
+		return false
+	}
+}
+
+func scoreJudgment(j Judgment, g *GemInfo) int {
+	if !j.Interacts || g == nil {
+		return 0
+	}
+	n := 1
+	if j.Effect == EffectDamageBonus {
+		n = 4
+	}
+	if g.Kind == KindUnique && canEquipUnique(g) {
+		n += 2
+	}
+	if g.Cat == "notable" || g.Cat == "keystone" {
+		n++
+	}
+	return n
+}
+
+func bestFromCatalog(main *GemInfo, catalog []*GemInfo, allow func(*GemInfo) bool) (*GemInfo, Judgment) {
+	if main == nil {
+		return nil, Judgment{}
+	}
+	var best *GemInfo
+	var bestJ Judgment
+	bestScore := 0
+	for _, g := range catalog {
+		if g == nil || g.ID == main.ID {
+			continue
+		}
+		if allow != nil && !allow(g) {
+			continue
+		}
+		j := JudgePair(g, main)
+		if !j.Interacts {
+			continue
+		}
+		score := scoreJudgment(j, g)
+		if score > bestScore {
+			bestScore = score
+			best = g
+			bestJ = j
+		}
+	}
+	return best, bestJ
+}
+
+// BestUniqueFor picks an item whose description relates to the main skill.
+func BestUniqueFor(main *GemInfo) (*GemInfo, Judgment) {
+	return bestFromCatalog(main, allUniques(), canEquipUnique)
+}
+
+// BestPassiveFor picks a tree passive whose description relates to the main skill.
+func BestPassiveFor(main *GemInfo) (*GemInfo, Judgment) {
+	return bestFromCatalog(main, allPassives(), func(g *GemInfo) bool {
+		return g != nil && g.NodeID != 0
+	})
+}
+
+// BestAscendancyFor picks an ascendancy notable matching the goal ascendancy.
+func BestAscendancyFor(main *GemInfo, ascendancy string) (*GemInfo, Judgment) {
+	return bestFromCatalog(main, allAscendancies(), func(g *GemInfo) bool {
+		if g == nil || g.NodeID == 0 {
+			return false
+		}
+		if strings.TrimSpace(ascendancy) == "" {
+			return true
+		}
+		return strings.EqualFold(g.Ascendancy, ascendancy)
+	})
+}
+
+// FirstNonInteractionItem finds an item/rune/affix the descriptions do not connect to main.
+func FirstNonInteractionItem(main *GemInfo) (*GemInfo, Judgment) {
+	if main == nil {
+		return nil, Judgment{}
+	}
+	prefer := []string{"Fellflight", "Bonemeld", "Astramentis"}
+	for _, id := range prefer {
+		g := LookupDescribed(id)
+		if g == nil {
+			continue
+		}
+		j := JudgePair(g, main)
+		if !j.Interacts && j.TitleTW != "" {
+			return g, j
+		}
+	}
+	for _, g := range allUniques() {
+		if g == nil {
+			continue
+		}
+		j := JudgePair(g, main)
+		if !j.Interacts && j.TitleTW != "" {
+			return g, j
+		}
+	}
+	for _, g := range allRunes() {
+		if g == nil {
+			continue
+		}
+		j := JudgePair(g, main)
+		if !j.Interacts && j.TitleTW != "" {
+			return g, j
+		}
+	}
+	return nil, Judgment{}
+}
+
+func itemFromDescribed(g *GemInfo) Item {
+	slot := g.Slot
+	if slot == "" {
+		slot = "Amulet"
+	}
+	lines := g.ItemLines
+	if len(lines) == 0 {
+		lines = []string{"Rarity: UNIQUE", g.En, g.Base, "--------"}
+	}
+	return Item{Slot: slot, Lines: append([]string(nil), lines...)}
+}
+
+func hasDescribedItem(s Snapshot, g *GemInfo) bool {
+	if g == nil {
+		return true
+	}
+	needle := strings.TrimSpace(g.En)
+	if needle == "" {
+		return false
+	}
+	for _, it := range s.Items {
+		if strings.Contains(itemText(it), needle) {
+			return true
+		}
+	}
+	return false
 }

@@ -103,7 +103,7 @@ func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
 		ln:              ln,
 		addr:            ln.Addr().String(),
 	}
-	_ = webpob.LoadGemCatalogFS(webpobapp.Assets())
+	_ = webpob.LoadDescribedCatalogFS(webpobapp.Assets())
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/status", s.handleStatus)

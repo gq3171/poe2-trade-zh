@@ -341,14 +341,27 @@ func hasGoalWeapon(s Snapshot, goal Goal) bool {
 	return false
 }
 
+func nextItemID(s Snapshot) int {
+	max := 0
+	for _, it := range s.Items {
+		if it.ID > max {
+			max = it.ID
+		}
+	}
+	return max + 1
+}
+
 func upsertItem(s Snapshot, it Item) Snapshot {
 	out := cloneSnap(s)
 	for i := range out.Items {
-		if out.Items[i].Slot == it.Slot || out.Items[i].ID == it.ID {
+		if out.Items[i].Slot == it.Slot {
+			id := out.Items[i].ID
 			out.Items[i] = it
+			out.Items[i].ID = id
 			return out
 		}
 	}
+	it.ID = nextItemID(out)
 	out.Items = append(out.Items, it)
 	return out
 }
@@ -364,9 +377,13 @@ func appendSupport(s Snapshot, g Gem) Snapshot {
 }
 
 type walkState struct {
-	companionDone bool
-	supportDone   bool
-	nonInteract   bool
+	companionDone   bool
+	supportDone     bool
+	uniqueDone      bool
+	passiveDone     bool
+	ascendancyDone  bool
+	nonInteract     bool
+	nonInteractItem bool
 }
 
 // ChooseNext picks one change from live toward goal. done is true when the
@@ -621,11 +638,42 @@ func chooseDescriptionStep(cur Snapshot, goal Goal, st *walkState) (next Snapsho
 			}
 		}
 	}
+	if !st.uniqueDone {
+		st.uniqueDone = true
+		if u, j := BestUniqueFor(main); u != nil && j.Interacts && !noted(j.TitleTW) && !hasDescribedItem(cur, u) {
+			out := upsertItem(cur, itemFromDescribed(u))
+			out = appendNote(out, judgmentNote(j))
+			return out, j.TitleTW, j.DetailTW, "items", true
+		}
+	}
+	if !st.passiveDone {
+		st.passiveDone = true
+		if p, j := BestPassiveFor(main); p != nil && j.Interacts && p.NodeID != 0 && !hasNode(cur, p.NodeID) && !noted(j.TitleTW) {
+			out := withNodes(cur, []int{p.NodeID})
+			out = appendNote(out, judgmentNote(j))
+			return out, j.TitleTW, j.DetailTW, "tree", true
+		}
+	}
+	if !st.ascendancyDone {
+		st.ascendancyDone = true
+		if a, j := BestAscendancyFor(main, goal.Ascendancy); a != nil && j.Interacts && a.NodeID != 0 && !hasNode(cur, a.NodeID) && !noted(j.TitleTW) {
+			out := withNodes(cur, []int{a.NodeID})
+			out = appendNote(out, judgmentNote(j))
+			return out, j.TitleTW, j.DetailTW, "tree", true
+		}
+	}
 	if !st.nonInteract {
 		st.nonInteract = true
 		if other, j := FirstNonInteraction(main); other != nil && !j.Interacts && j.TitleTW != "" && !noted(j.TitleTW) {
 			out := appendNote(cur, judgmentNote(j))
 			return out, j.TitleTW, j.DetailTW, "skills", true
+		}
+	}
+	if !st.nonInteractItem {
+		st.nonInteractItem = true
+		if other, j := FirstNonInteractionItem(main); other != nil && !j.Interacts && j.TitleTW != "" && !noted(j.TitleTW) {
+			out := appendNote(cur, judgmentNote(j))
+			return out, j.TitleTW, j.DetailTW, "items", true
 		}
 	}
 	return cur, "", "", "", false
