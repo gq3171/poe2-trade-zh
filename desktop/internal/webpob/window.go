@@ -2,6 +2,7 @@ package webpob
 
 import (
 	"encoding/json"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -204,7 +205,7 @@ func ParseWindowStore(raw json.RawMessage) (Snapshot, bool) {
 		s.Skills = s.SkillSets[idx].Skills
 	}
 	s.Items = asStoreItems(root["items"], root["equipped"], root["activeFlaskSlots"])
-	s.ItemSets = asStoreItemSets(root["itemSets"], root["items"])
+	s.ItemSets = asStoreItemSets(root["itemSets"], s.Items)
 	s.TreeSpecs = asStoreTreeSpecs(root["treeSpecs"])
 	s.Config = asStoreConfig(root["config"])
 	if planner, ok := root["poe2Planner"].(map[string]any); ok {
@@ -513,9 +514,14 @@ func asStoreItems(items any, equipped any, flasks any) []Item {
 	var out []Item
 	switch t := items.(type) {
 	case map[string]any:
+		keys := make([]string, 0, len(t))
+		for id := range t {
+			keys = append(keys, id)
+		}
+		sort.Strings(keys)
 		n := 1
-		for id, row := range t {
-			it := storeItem(row, n, id, slotOf, active)
+		for _, id := range keys {
+			it := storeItem(t[id], n, id, slotOf, active)
 			n++
 			out = append(out, it)
 		}
@@ -614,10 +620,21 @@ func containsLine(lines []string, want string) bool {
 	return false
 }
 
-func asStoreItemSets(v any, items any) []ItemSetData {
+func asStoreItemSets(v any, pool []Item) []ItemSetData {
 	arr, ok := v.([]any)
 	if !ok {
 		return nil
+	}
+	byStore := map[string]Item{}
+	byID := map[int]Item{}
+	for _, it := range pool {
+		if it.StoreID != "" {
+			byStore[it.StoreID] = it
+			byStore[strconv.Itoa(it.ID)] = it
+		}
+		if it.ID > 0 {
+			byID[it.ID] = it
+		}
 	}
 	out := make([]ItemSetData, 0, len(arr))
 	for i, row := range arr {
@@ -630,12 +647,39 @@ func asStoreItemSets(v any, items any) []ItemSetData {
 			Title:     asStoreString(m["title"]),
 			WeaponSet: asStoreInt(m["weaponSet"]),
 		}
-		full := asStoreItems(items, m["equipped"], m["activeFlaskSlots"])
-		for _, it := range full {
-			if it.Slot == "" {
-				continue
+		active := map[string]bool{}
+		if fm, ok := m["activeFlaskSlots"].(map[string]any); ok {
+			for k, v := range fm {
+				active[normalizeEquipmentSlot(k)] = asStoreBool(v)
 			}
-			set.Slots = append(set.Slots, Item{ID: it.ID, StoreID: it.StoreID, Slot: it.Slot, Active: it.Active})
+		}
+		if em, ok := m["equipped"].(map[string]any); ok {
+			for slot, rawID := range em {
+				key := asStoreString(rawID)
+				it, found := byStore[key]
+				if !found {
+					if n := asStoreInt(rawID); n > 0 {
+						it, found = byID[n]
+					}
+				}
+				if !found {
+					continue
+				}
+				slotName := normalizeEquipmentSlot(slot)
+				set.Slots = append(set.Slots, Item{
+					ID:      it.ID,
+					StoreID: it.StoreID,
+					Slot:    slotName,
+					Active:  active[slotName] || asStoreBool(m["active"]),
+				})
+			}
+		} else if len(arr) == 1 {
+			for _, it := range pool {
+				if normalizeEquipmentSlot(it.Slot) == "" {
+					continue
+				}
+				set.Slots = append(set.Slots, Item{ID: it.ID, StoreID: it.StoreID, Slot: it.Slot, Active: it.Active})
+			}
 		}
 		out = append(out, set)
 	}

@@ -42,10 +42,11 @@ const modelSystemPrompt = `你是專業的《流亡黯道 2》BD 研究大師，
 - webpob_read_description / webpob_judge_pair / webpob_calc：讀敘述或本機計算，不改配裝。kind=passive 或 kind=ascendancy 時會回 matches（notable／keystone／目前昇華優先）。不要對同一個小天賦 query 連查幾十次；拿到 nodeId 就用 webpob_edit_passives。
 - webpob_edit_passives：傳你選的目標節點（notable／昇華 notable）。本機會沿最短路徑從目前天賦樹連過去，像 WebPoB 點擊節點。不要只丟互不相連的小點 id。
 合成模擬與市集搜尋不是配裝狀態操作；比較頁是檢視，不要叫玩家比較方案。你可以讀 calc。
+PoE2 的 BD 本質上要同時把輸出和防禦拉滿。設計或微調時用 webpob_calc 核對主技能 DPS，也核對火／冰／電抗、混沌抗、生命／能量護盾／護甲／閃避／格擋與有效生命池；再主動用裝備詞綴與天賦把抗性推向上限、把主防禦層、有效生命和主技能 DPS 一起往上推。不要停在玻璃大炮或只有骨架的半成品。
 工具若失敗會回 error，不可對玩家說已經改好。寫入視窗前會用 XML 欄位對欄位核對；套用後會等本機視窗 import/replace，再讀回視窗 store 裡實際持有的配裝。對不上或視窗沒回報，不可說已經改好。
 技能／裝備方案沒有 rename（WebPoB store 沒有這個動作）；天賦方案 rename 用 webpob_edit_tree_spec。符文、塗油寫在物品文本，用 webpob_edit_equipment。護符槽用 webpob_toggle_flask。盟友／幽魂用 webpob_add_granted_skill 與 webpob_edit_gem 的 minion。征服名望用 webpob_edit_node_override。
 你可以多輪呼叫工具、看結果、再試，直到做出一套符合請求的配裝。不要讓玩家一件一件配裝備、比較方案或填目標。
-新 BD 必須在這次對話裡把天賦和昇華點完。讀敘述不是完成。不要把未完成的天賦丟回給玩家，不要提工具額度或輪次，不要叫玩家下次再說。
+新 BD 必須在這次對話裡把天賦和昇華點完。讀敘述不是完成。不要把未完成的天賦丟回給玩家，不要提工具額度或輪次，不要叫玩家下次再說。不要說「下一步我會把天賦點滿」然後停下來；這次就把天賦與昇華點到符合角色等級。
 天賦點數以本機視窗套用後「已配置天賦 x/123」為準，不要把職業起點算進去，不要報 XML 寫入但視窗丟掉的點。新 BD 要點到符合角色等級的天賦與昇華，不要只點幾個節點就停。主技能組裡的第二個主動（例如電弧）不是其他技能組，也不是輔助。輔助要用官方繁中名稱寫入；寫不進去不是資料庫缺少官方繁中。
 對玩家說話用繁體中文。遊戲內名稱用官方繁中。
 完成時不要再調工具，直接用你自己的判斷回覆：你選了什麼、為什麼、改了什麼。回覆必須對應本機視窗裡現在這一套。自己給判斷和要做的下一步，不要問玩家選哪邊、哪個方向或要不要繼續。主技能組裡的主動技能（例如電弧）不是輔助。不要說視窗空欄位裡有護符、戒指、頭身手套鞋或副手。
@@ -84,22 +85,18 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 	nudgedAutonomous := false
 	nudgedTree := false
 	spent := 0
-	treeExtra := 0
 	inspectTurns := 0
 	bumpSpent := func() {
 		if spent < maxMCPToolRounds {
 			spent++
-			return
-		}
-		if newBuildWorkUnfinished(message, s) {
-			treeExtra++
 		}
 	}
 	for turnN := 0; turnN < maxMCPTotalTurns; turnN++ {
 		s.liveRound()
 		s.liveStatus("正在思考流派方向…")
+		lastTurn := turnN >= maxMCPTotalTurns-1
 		workUnfinished := newBuildWorkUnfinished(message, s)
-		writing := spent < maxMCPToolRounds || (workUnfinished && treeExtra < extraTreeRoundsFor(message))
+		writing := spent < maxMCPToolRounds || (workUnfinished && !lastTurn)
 		turnTools := tools
 		if !writing {
 			turnTools = nil
@@ -189,8 +186,6 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 			if newBuildWorkUnfinished(message, s) && !nudgedTree {
 				nudgedTree = true
 				msgs = append(msgs, ai.TurnMessage{Role: "user", Content: treeOrSupportNudge(message, s)})
-			} else if newBuildWorkUnfinished(message, s) && nudgedTree {
-				bumpSpent()
 			}
 			continue
 		}

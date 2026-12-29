@@ -733,6 +733,9 @@ func upsertItem(s Snapshot, it Item) Snapshot {
 	for i := range out.Items {
 		if normalizeEquipmentSlot(out.Items[i].Slot) == it.Slot && it.Slot != "" {
 			id := out.Items[i].ID
+			if id <= 0 {
+				id = nextItemID(out)
+			}
 			out.Items[i] = it
 			out.Items[i].ID = id
 			return out

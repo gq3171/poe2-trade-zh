@@ -410,10 +410,7 @@ func renderAllItems(s Snapshot) string {
 	seen := map[int]bool{}
 	for _, it := range pool {
 		id := it.ID
-		if id <= 0 {
-			continue
-		}
-		if seen[id] {
+		if id <= 0 || seen[id] {
 			continue
 		}
 		seen[id] = true
@@ -475,6 +472,9 @@ func renderItems(items []Item, weaponSet int) string {
 	}
 	var b strings.Builder
 	for _, it := range items {
+		if it.ID <= 0 {
+			continue
+		}
 		fmt.Fprintf(&b, "    <Item id=\"%d\">\n%s\n    </Item>\n", it.ID, xmlEscape(strings.Join(it.Lines, "\n")))
 	}
 	fmt.Fprintf(&b, `    <ItemSet id="1"%s>`, ws)
@@ -726,8 +726,58 @@ func renderPlanner(s Snapshot) string {
 	return b.String()
 }
 
+// ensureItemIDs assigns stable 1-based item ids so Slot itemId never
+// serializes as 0 (ParseSnapshot drops those slots, which then looks like
+// an "items" XML round-trip loss and deadlocks later writes).
+func ensureItemIDs(s *Snapshot) {
+	if s == nil {
+		return
+	}
+	used := map[int]bool{}
+	next := 1
+	for i := range s.Items {
+		id := s.Items[i].ID
+		if id > 0 && !used[id] {
+			used[id] = true
+			if id >= next {
+				next = id + 1
+			}
+			continue
+		}
+		s.Items[i].ID = next
+		used[next] = true
+		next++
+	}
+	byStore := map[string]int{}
+	bySlot := map[string]int{}
+	for _, it := range s.Items {
+		if it.StoreID != "" {
+			byStore[it.StoreID] = it.ID
+		}
+		if slot := normalizeEquipmentSlot(it.Slot); slot != "" {
+			bySlot[slot] = it.ID
+		}
+	}
+	for si := range s.ItemSets {
+		for i := range s.ItemSets[si].Slots {
+			sl := &s.ItemSets[si].Slots[i]
+			if sl.StoreID != "" {
+				if id, ok := byStore[sl.StoreID]; ok {
+					sl.ID = id
+				}
+			}
+			if sl.ID <= 0 {
+				if id, ok := bySlot[normalizeEquipmentSlot(sl.Slot)]; ok {
+					sl.ID = id
+				}
+			}
+		}
+	}
+}
+
 // RenderXML builds a PathOfBuilding2 document that WebPoB's codec treats as PoE 2.
 func RenderXML(s Snapshot) string {
+	ensureItemIDs(&s)
 	level := s.Level
 	if level <= 0 {
 		level = 1
@@ -1203,7 +1253,11 @@ func parseItemSets(xml string) ([]Item, []ItemSetData) {
 		if id <= 0 {
 			id = len(pool) + 1
 		}
-		lines := strings.Split(strings.TrimSpace(xmlUnescape(block[2])), "\n")
+		rawLines := strings.Split(strings.TrimSpace(xmlUnescape(block[2])), "\n")
+		lines := make([]string, 0, len(rawLines))
+		for _, ln := range rawLines {
+			lines = append(lines, strings.TrimRight(strings.TrimSpace(ln), "\r"))
+		}
 		it := Item{ID: id, Lines: lines}
 		byID[id] = it
 		pool = append(pool, it)

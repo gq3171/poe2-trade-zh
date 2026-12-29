@@ -487,15 +487,23 @@ func itemsDiffer(want, got []Item) bool {
 	if len(want) == 0 {
 		return len(got) > 0
 	}
-	if len(got) != len(want) {
+	wantEq := equippedItemCount(want)
+	gotEq := equippedItemCount(got)
+	if wantEq > 0 && gotEq != wantEq {
+		return true
+	}
+	if wantEq == 0 && len(got) != len(want) {
 		return true
 	}
 	for _, w := range want {
+		if normalizeEquipmentSlot(w.Slot) == "" && len(normalizeItemLines(w.Lines)) == 0 {
+			continue
+		}
 		g, ok := findGotItem(w, got)
 		if !ok {
 			return true
 		}
-		if w.Slot != "" && g.Slot != w.Slot {
+		if slot := normalizeEquipmentSlot(w.Slot); slot != "" && normalizeEquipmentSlot(g.Slot) != slot {
 			return true
 		}
 		if !itemLinesMatch(w.Lines, g.Lines) {
@@ -505,10 +513,20 @@ func itemsDiffer(want, got []Item) bool {
 	return false
 }
 
+func equippedItemCount(items []Item) int {
+	n := 0
+	for _, it := range items {
+		if normalizeEquipmentSlot(it.Slot) != "" {
+			n++
+		}
+	}
+	return n
+}
+
 func findGotItem(want Item, got []Item) (Item, bool) {
-	if want.Slot != "" {
+	if slot := normalizeEquipmentSlot(want.Slot); slot != "" {
 		for _, g := range got {
-			if g.Slot == want.Slot {
+			if normalizeEquipmentSlot(g.Slot) == slot {
 				return g, true
 			}
 		}
@@ -549,8 +567,15 @@ func normalizeItemLines(lines []string) []string {
 	out := make([]string, 0, len(lines))
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
-		if line == "" {
+		if line == "" || line == "--------" {
 			continue
+		}
+		if isRarityLine(line) {
+			r := strings.ToUpper(rarityFromLine(line))
+			if r == "" {
+				continue
+			}
+			line = "Rarity: " + r
 		}
 		out = append(out, line)
 	}
@@ -708,7 +733,7 @@ func itemSetSlotsDiffer(want, got []Item) bool {
 		if !ok {
 			return true
 		}
-		if w.Slot != "" && g.Slot != w.Slot {
+		if slot := normalizeEquipmentSlot(w.Slot); slot != "" && normalizeEquipmentSlot(g.Slot) != slot {
 			return true
 		}
 		if w.ID > 0 && g.ID > 0 && w.ID != g.ID {

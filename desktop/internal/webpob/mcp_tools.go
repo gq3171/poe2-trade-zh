@@ -89,6 +89,7 @@ func (s *MCPSession) dispatchTool(name string, args map[string]any) (map[string]
 }
 
 func (s *MCPSession) setSnap(next Snapshot) {
+	ensureItemIDs(&next)
 	s.mu.Lock()
 	prev := cloneSnap(s.snap)
 	skip := s.skipHistory
@@ -285,6 +286,10 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 		return toolFail("webpob_edit_passives requires the nodes you chose (nodes, add, and/or remove). Omitting the change is not a recipe tree.")
 	}
 	next := applyChosenPassives(live, setNodes, addNodes, removeNodes)
+	changed := !sameNodeSet(live.Nodes, next.Nodes)
+	if !changed && (len(setNodes)+len(addNodes)) > 0 && treeIsOnlyClassStart(next) {
+		return toolFail("webpob_edit_passives: those node ids did not connect from the current tree. Use nodeIds from webpob_read_description matches (kind=passive or ascendancy) that path from the currently allocated nodes.")
+	}
 	s.setSnap(next)
 	s.noteTitle("再點天賦")
 	out := compactBuild(next)
@@ -292,7 +297,7 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 	out["operation"] = OpLocal
 	out["kind"] = string(ChangeLocal)
 	out["part"] = string(partTree)
-	out["changed"] = !sameNodeSet(live.Nodes, next.Nodes)
+	out["changed"] = changed
 	out["allocatedPassives"] = displayedPassiveCount(next)
 	out["passiveBudget"] = displayedPassiveBudget(next.Level)
 	out["ascendancyUsed"] = displayedAscendancyCount(next)
@@ -1322,6 +1327,25 @@ func normalizeEquipmentSlot(slot string) string {
 	case "offhand", "off hand", "focus", "shield", "weapon2", "weapon 2",
 		"副手", "法器", "盾牌", "焦點", "焦点":
 		return "Weapon 2"
+	case "weapon1", "weapon 1", "mainhand", "main hand", "主手":
+		return "Weapon 1"
+	case "body", "body armour", "body armor", "chest", "armour", "armor",
+		"胸甲", "身體", "身体", "衣服", "上衣":
+		return "Body Armour"
+	case "helm", "helmet", "頭盔", "头盔":
+		return "Helmet"
+	case "glove", "gloves", "手套":
+		return "Gloves"
+	case "boot", "boots", "鞋子", "足部":
+		return "Boots"
+	case "amulet", "護符", "护符", "項鍊", "项链":
+		return "Amulet"
+	case "belt", "腰帶", "腰带":
+		return "Belt"
+	case "ring", "ring1", "ring 1", "戒指", "戒指1", "戒指 1":
+		return "Ring 1"
+	case "ring2", "ring 2", "戒指2", "戒指 2":
+		return "Ring 2"
 	default:
 		return s
 	}
