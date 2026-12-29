@@ -797,7 +797,7 @@ func TestWebPoBLicenseFilesAndHostPatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(host)
-	for _, want := range []string{"/api/webpob/pending", "/api/webpob/calc", "/api/webpob/apply-result", "replaceBuild", "importBuildInWorker", "流亡估價師", "zh-TW", "exileValuerGeneration", "generation=", "generation: readGeneration()", "switchGame", "exile-valuer-detail", "detailTw", "calcReady", "exileValuerWaitForCalc", "exileValuerReportCalc", "exileValuerExportStore", "exileValuerReportApply", "exileValuerRefreshBanner", "treeSpecs", "activeFlaskSlots", "/webpob/exile-valuer-chat.js"} {
+	for _, want := range []string{"/api/webpob/pending", "/api/webpob/calc", "/api/webpob/apply-result", "replaceBuild", "importBuildInWorker", "流亡估價師", "zh-TW", "exileValuerGeneration", "generation=", "generation: readGeneration()", "switchGame", "exile-valuer-detail", "detailTw", "calcReady", "exileValuerWaitForCalc", "exileValuerReportCalc", "exileValuerExportStore", "exileValuerReportApply", "exileValuerRefreshBanner", "treeSpecs", "activeFlaskSlots", "/webpob/exile-valuer-chat.js", "exile-valuer-workspace", "text-overflow:ellipsis", "展開", "flex:0 0 auto"} {
 		if !strings.Contains(src, want) {
 			t.Errorf("host patch missing %q", want)
 		}
@@ -808,6 +808,12 @@ func TestWebPoBLicenseFilesAndHostPatch(t *testing.T) {
 	if strings.Contains(src, "location.href") && strings.Contains(src, "webpob.pages.dev") {
 		t.Error("host patch must not navigate to the public site")
 	}
+	if strings.Contains(src, "position:fixed") {
+		t.Error("host chrome must sit in document flow, not position:fixed over WebPoB")
+	}
+	if strings.Contains(src, "max-height:7.2em") || strings.Contains(src, "paddingTop = '82px'") {
+		t.Error("host chrome must not grow over the WebPoB toolbar with a tall detail pane")
+	}
 	matches, err := filepath.Glob(filepath.Join("..", "..", "web", "webpob", "app", "assets", "index-*.js"))
 	if err != nil || len(matches) == 0 {
 		t.Fatalf("embedded WebPoB index bundle missing: %v %v", matches, err)
@@ -817,10 +823,13 @@ func TestWebPoBLicenseFilesAndHostPatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	js := string(bundle)
-	for _, want := range []string{"/api/webpob/pending", "/api/webpob/calc", "/api/webpob/apply-result", "__exileValuerWebPoB", "replaceBuild", "流亡估價師", "exileValuerGeneration", "generation=", `JSON.stringify({seq:e,generation:`, "switchGame(\"poe2\")", "exile-valuer-detail", "calcReady", "available:", "dps:", "exileValuerExportStore", "exileValuerReportApply", "exileValuerRefreshBanner", "treeSpecs:l.map", "activeFlaskSlots:(s||{}).activeFlaskSlots"} {
+	for _, want := range []string{"/api/webpob/pending", "/api/webpob/calc", "/api/webpob/apply-result", "__exileValuerWebPoB", "replaceBuild", "流亡估價師", "exileValuerGeneration", "generation=", `JSON.stringify({seq:e,generation:`, "switchGame(\"poe2\")", "exile-valuer-detail", "calcReady", "available:", "dps:", "exileValuerExportStore", "exileValuerReportApply", "exileValuerRefreshBanner", "treeSpecs:l.map", "activeFlaskSlots:(s||{}).activeFlaskSlots", "exile-valuer-detail-toggle", "max-height:1.5em", "text-overflow:ellipsis"} {
 		if !strings.Contains(js, want) {
 			t.Errorf("embedded WebPoB bundle missing host bridge %q", want)
 		}
+	}
+	if strings.Contains(js, `"position:fixed","top:0"`) || strings.Contains(js, "max-height:7.2em") {
+		t.Error("embedded chrome must not float over WebPoB with a tall detail pane")
 	}
 	if strings.Contains(js, `CU=[{id:"tree"`) && strings.Contains(js, "async function CU(") {
 		t.Error("embedded bundle redeclares CU (nav tabs vs waitForCalc); splash never leaves")
@@ -969,15 +978,22 @@ func TestWebPoBSidePanelChatAssets(t *testing.T) {
 		"/api/webpob/session",
 		"發送",
 		"chatStatusTw",
+		"exile-valuer-workspace",
+		"exile-valuer-shell",
+		"展開",
+		"text-overflow:ellipsis",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("side-panel chat missing %q", want)
 		}
 	}
-	for _, bad := range []string{"webpob_new_build", "webpob_edit_passives", "webpob_read_description", "藏身处战神", "藏身處戰神", "Hideout Warrior"} {
+	for _, bad := range []string{"webpob_new_build", "webpob_edit_passives", "webpob_read_description", "藏身处战神", "藏身處戰神", "Hideout Warrior", "top:82px", "max-height:7.2em"} {
 		if strings.Contains(src, bad) {
 			t.Errorf("side-panel chat leaked %q", bad)
 		}
+	}
+	if strings.Contains(src, "position:fixed") {
+		t.Error("side-panel chat must not use position:fixed over WebPoB")
 	}
 }
 

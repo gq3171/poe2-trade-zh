@@ -35,8 +35,10 @@ These edits live in `patches/` and were applied on top of the pinned commit:
      module failed to parse and the boot splash never went away.
    - Banner prefix is `示範：` for the scripted demo and `Agent：` for Agent
      steps. The demo is not presented as the Agent.
-   - Draws a 流亡估價師 chrome banner so the window is not branded as WebPoB
-     and does not send the user to the public WebPoB site.
+   - Draws a compact in-flow 流亡估價師 chrome banner (`flex: 0 0 auto`, not
+     `position: fixed`) so it cannot cover WebPoB's toolbar or tabs.
+     `#exile-valuer-detail` stays single-line truncated (`ellipsis`) with an
+     「展開 / 收起」 toggle; `.textContent` still holds the full aligned reply.
    - After a command is applied, `exileValuerRefreshBanner` re-reads pending
      for that seq (`after-1`) and updates `#exile-valuer-detail` when
      `detailTw` changes. Empty `detailTw` is not shown, so the banner waits

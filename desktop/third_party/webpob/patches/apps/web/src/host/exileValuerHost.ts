@@ -89,41 +89,105 @@ function injectChatDockScript(): void {
   document.head.appendChild(s);
 }
 
+function installViewportShell(): HTMLElement {
+  document.documentElement.style.height = '100%';
+  document.documentElement.style.scrollPaddingTop = '0';
+  const body = document.body;
+  body.style.margin = '0';
+  body.style.height = '100vh';
+  body.style.overflow = 'hidden';
+  body.style.display = 'flex';
+  body.style.flexDirection = 'column';
+  body.classList.add('exile-valuer-shell');
+  let workspace = document.getElementById('exile-valuer-workspace');
+  if (!workspace) {
+    workspace = document.createElement('div');
+    workspace.id = 'exile-valuer-workspace';
+    workspace.setAttribute('data-testid', 'exile-valuer-workspace');
+    workspace.style.cssText =
+      'flex:1 1 auto;min-height:0;min-width:0;display:flex;flex-direction:row;width:100%';
+    const root = document.getElementById('root');
+    if (root) {
+      root.style.paddingTop = '';
+      root.style.marginRight = '';
+      root.style.flex = '1 1 auto';
+      root.style.minWidth = '0';
+      root.style.minHeight = '0';
+      root.style.height = '100%';
+      workspace.appendChild(root);
+    }
+    body.appendChild(workspace);
+  }
+  return workspace;
+}
+
+function setDetailExpanded(open: boolean): void {
+  const d = document.getElementById('exile-valuer-detail');
+  const btn = document.getElementById('exile-valuer-detail-toggle');
+  if (!d) return;
+  d.setAttribute('data-expanded', open ? '1' : '0');
+  if (open) {
+    d.style.whiteSpace = 'pre-wrap';
+    d.style.overflow = 'auto';
+    d.style.textOverflow = 'clip';
+    d.style.maxHeight = '40vh';
+    if (btn) btn.textContent = '收起';
+  } else {
+    d.style.whiteSpace = 'nowrap';
+    d.style.overflow = 'hidden';
+    d.style.textOverflow = 'ellipsis';
+    d.style.maxHeight = '1.5em';
+    if (btn) btn.textContent = '展開';
+  }
+}
+
+function wireDetailToggle(): void {
+  const d = document.getElementById('exile-valuer-detail');
+  const btn = document.getElementById('exile-valuer-detail-toggle');
+  if (!d || !btn || btn.getAttribute('data-wired') === '1') return;
+  btn.setAttribute('data-wired', '1');
+  btn.addEventListener('click', () => {
+    setDetailExpanded(d.getAttribute('data-expanded') !== '1');
+  });
+}
+
 function injectChrome(): void {
-  if (document.getElementById('exile-valuer-webpob-chrome')) return;
+  installViewportShell();
+  if (document.getElementById('exile-valuer-webpob-chrome')) {
+    wireDetailToggle();
+    return;
+  }
   const bar = document.createElement('div');
   bar.id = 'exile-valuer-webpob-chrome';
   bar.setAttribute('data-testid', 'exile-valuer-webpob-chrome');
   bar.style.cssText = [
-    'position:fixed',
-    'top:0',
-    'left:0',
-    'right:0',
-    'z-index:2147483000',
+    'position:relative',
+    'flex:0 0 auto',
+    'z-index:2',
     'display:flex',
     'flex-direction:column',
     'gap:2px',
-    'padding:7px 12px',
+    'padding:6px 12px',
     'background:linear-gradient(180deg,#1d1812 0%,#15120e 100%)',
     'border-bottom:1px solid #5a4626',
     'color:#f5f1e8',
-    'font:13px/1.45 "Microsoft YaHei UI","Segoe UI",sans-serif',
-    'pointer-events:none',
+    'font:13px/1.35 "Microsoft YaHei UI","Segoe UI",sans-serif',
+    'pointer-events:auto',
   ].join(';');
   bar.innerHTML = [
-    '<div style="font-weight:700;color:#ebd08c">流亡估價師 · 本機配裝視窗</div>',
-    '<div style="font-size:11px;color:#d4ccbc">配裝畫面由 Apache-2.0 開源專案 WebPoB 在本機執行，不是 WebPoB 官方產品。遊戲美術版權屬 Grinding Gear Games。</div>',
-    '<div id="exile-valuer-step" data-testid="exile-valuer-step" style="font-size:12px;color:#7ab3ff;min-height:1.2em"></div>',
-    '<div id="exile-valuer-detail" data-testid="exile-valuer-detail" style="font-size:11px;color:#d4ccbc;white-space:pre-wrap;max-height:7.2em;overflow:auto"></div>',
+    '<div style="display:flex;align-items:center;gap:8px;min-width:0">',
+    '<div style="font-weight:700;color:#ebd08c;white-space:nowrap">流亡估價師 · 本機配裝視窗</div>',
+    '<div style="font-size:11px;color:#d4ccbc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0">配裝畫面由 Apache-2.0 開源專案 WebPoB 在本機執行，不是 WebPoB 官方產品。遊戲美術版權屬 Grinding Gear Games。</div>',
+    '</div>',
+    '<div style="display:flex;align-items:center;gap:8px;min-width:0">',
+    '<div id="exile-valuer-step" data-testid="exile-valuer-step" style="font-size:12px;color:#7ab3ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto"></div>',
+    '<div id="exile-valuer-detail" data-testid="exile-valuer-detail" style="font-size:11px;color:#d4ccbc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-height:1.5em;flex:1;min-width:0"></div>',
+    '<button type="button" id="exile-valuer-detail-toggle" style="flex:0 0 auto;font-size:11px;padding:1px 6px;border:1px solid #5a4626;background:#1d1812;color:#ebd08c;cursor:pointer">展開</button>',
+    '</div>',
   ].join('');
-  document.documentElement.style.scrollPaddingTop = '88px';
-  const padRoot = (): void => {
-    const root = document.getElementById('root');
-    if (root) root.style.paddingTop = '82px';
-  };
-  padRoot();
-  document.body.prepend(bar);
+  document.body.insertBefore(bar, document.body.firstChild);
   document.title = '流亡估價師 — 本機配裝視窗';
+  wireDetailToggle();
 }
 
 function setStepBanner(text: string, detail?: string): void {

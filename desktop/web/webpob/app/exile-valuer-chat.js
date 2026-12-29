@@ -43,10 +43,18 @@
   function injectStyle() {
     if ($('exile-valuer-chat-style')) return;
     var css = [
-      '#exile-valuer-chat-dock{position:fixed;top:82px;right:0;bottom:0;width:' + DOCK_W + 'px;z-index:2147483001;',
-      'display:flex;flex-direction:column;background:#15120e;border-left:1px solid #5a4626;color:#f5f1e8;',
-      'font:14px/1.5 "Microsoft YaHei UI","Segoe UI",sans-serif;pointer-events:auto;}',
-      '#exile-valuer-chat-dock.collapsed{width:40px;background:transparent;border-left:0;pointer-events:none;}',
+      'html,body{height:100%;}',
+      'body.exile-valuer-shell{display:flex;flex-direction:column;height:100vh;overflow:hidden;margin:0;}',
+      '#exile-valuer-webpob-chrome{position:relative!important;top:auto!important;left:auto!important;right:auto!important;',
+      'flex:0 0 auto!important;z-index:2!important;pointer-events:auto!important;}',
+      '#exile-valuer-detail{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-height:1.5em;}',
+      '#exile-valuer-detail[data-expanded="1"]{white-space:pre-wrap;overflow:auto;text-overflow:clip;max-height:40vh;}',
+      '#exile-valuer-workspace{flex:1 1 auto;min-height:0;min-width:0;display:flex;flex-direction:row;width:100%;}',
+      '#exile-valuer-workspace #root{flex:1 1 auto;min-width:0;min-height:0;height:100%;padding-top:0!important;margin-right:0!important;}',
+      '#exile-valuer-chat-dock{position:relative;top:auto;right:auto;bottom:auto;flex:0 0 ' + DOCK_W + 'px;width:' + DOCK_W + 'px;height:100%;',
+      'z-index:1;display:flex;flex-direction:column;background:#15120e;border-left:1px solid #5a4626;color:#f5f1e8;',
+      'font:14px/1.5 "Microsoft YaHei UI","Segoe UI",sans-serif;pointer-events:auto;min-height:0;}',
+      '#exile-valuer-chat-dock.collapsed{flex:0 0 40px;width:40px;background:transparent;border-left:0;pointer-events:none;}',
       '#exile-valuer-chat-dock.collapsed .ev-chat-body{display:none;}',
       '#exile-valuer-chat-toggle,#exile-valuer-chat-open{flex:0 0 auto;height:32px;padding:0 10px;border:1px solid #5a4626;background:#1d1812;color:#ebd08c;',
       'font-size:12px;cursor:pointer;border-radius:6px;pointer-events:auto;}',
@@ -83,13 +91,104 @@
       '.ev-chat-import{margin:0 12px 12px;font-size:12px;color:#d4ccbc;}',
       '.ev-chat-import textarea{width:100%;min-height:48px;margin-top:6px;padding:6px;background:#12100e;border:1px solid #33291c;',
       'border-radius:6px;color:#f5f1e8;font:12px/1.4 inherit;}',
-      'body.exile-valuer-chat-open #root{margin-right:' + DOCK_W + 'px;}',
-      'body.exile-valuer-chat-open #exile-valuer-webpob-chrome{right:' + DOCK_W + 'px;}',
     ].join('');
     var el = document.createElement('style');
     el.id = 'exile-valuer-chat-style';
     el.textContent = css;
     document.head.appendChild(el);
+  }
+
+  function installShell() {
+    document.documentElement.style.height = '100%';
+    document.documentElement.style.scrollPaddingTop = '0';
+    document.body.style.margin = '0';
+    document.body.style.height = '100vh';
+    document.body.style.overflow = 'hidden';
+    document.body.style.display = 'flex';
+    document.body.style.flexDirection = 'column';
+    document.body.classList.add('exile-valuer-shell');
+    var workspace = $('exile-valuer-workspace');
+    if (!workspace) {
+      workspace = document.createElement('div');
+      workspace.id = 'exile-valuer-workspace';
+      workspace.setAttribute('data-testid', 'exile-valuer-workspace');
+      var root = $('root');
+      if (root) {
+        root.style.paddingTop = '';
+        root.style.marginRight = '';
+        workspace.appendChild(root);
+      }
+      document.body.appendChild(workspace);
+    }
+    return workspace;
+  }
+
+  function setDetailExpanded(open) {
+    var d = $('exile-valuer-detail');
+    var btn = $('exile-valuer-detail-toggle');
+    if (!d) return;
+    d.setAttribute('data-expanded', open ? '1' : '0');
+    if (open) {
+      d.style.whiteSpace = 'pre-wrap';
+      d.style.overflow = 'auto';
+      d.style.textOverflow = 'clip';
+      d.style.maxHeight = '40vh';
+      if (btn) btn.textContent = '收起';
+    } else {
+      d.style.whiteSpace = 'nowrap';
+      d.style.overflow = 'hidden';
+      d.style.textOverflow = 'ellipsis';
+      d.style.maxHeight = '1.5em';
+      if (btn) btn.textContent = '展開';
+    }
+  }
+
+  function compactChrome() {
+    var bar = $('exile-valuer-webpob-chrome');
+    if (!bar) return false;
+    bar.style.position = 'relative';
+    bar.style.top = 'auto';
+    bar.style.left = 'auto';
+    bar.style.right = 'auto';
+    bar.style.flex = '0 0 auto';
+    bar.style.zIndex = '2';
+    bar.style.pointerEvents = 'auto';
+    if (bar.parentElement === document.body && document.body.firstElementChild !== bar) {
+      document.body.insertBefore(bar, document.body.firstChild);
+    }
+    var d = $('exile-valuer-detail');
+    if (d && d.getAttribute('data-expanded') !== '1') {
+      d.style.whiteSpace = 'nowrap';
+      d.style.overflow = 'hidden';
+      d.style.textOverflow = 'ellipsis';
+      d.style.maxHeight = '1.5em';
+    }
+    var btn = $('exile-valuer-detail-toggle');
+    if (!btn && d && d.parentNode) {
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = 'exile-valuer-detail-toggle';
+      btn.textContent = '展開';
+      btn.style.cssText = 'flex:0 0 auto;font-size:11px;padding:1px 6px;border:1px solid #5a4626;background:#1d1812;color:#ebd08c;cursor:pointer';
+      d.parentNode.appendChild(btn);
+    }
+    if (btn && btn.getAttribute('data-wired') !== '1') {
+      btn.setAttribute('data-wired', '1');
+      btn.addEventListener('click', function () {
+        setDetailExpanded(($('exile-valuer-detail') || {}).getAttribute('data-expanded') !== '1');
+      });
+    }
+    var root = $('root');
+    if (root) root.style.paddingTop = '';
+    return true;
+  }
+
+  function watchChrome() {
+    if (compactChrome()) return;
+    var mo = new MutationObserver(function () {
+      if (compactChrome()) mo.disconnect();
+    });
+    mo.observe(document.documentElement, { childList: true, subtree: true });
   }
 
   function applyLayout() {
@@ -99,10 +198,7 @@
     document.body.classList.toggle('exile-valuer-chat-open', !state.collapsed);
     var btn = $('exile-valuer-chat-toggle');
     if (btn) btn.textContent = '收合';
-    var chrome = $('exile-valuer-webpob-chrome');
-    if (chrome) chrome.style.right = state.collapsed ? '0' : DOCK_W + 'px';
-    var root = $('root');
-    if (root) root.style.marginRight = state.collapsed ? '0' : DOCK_W + 'px';
+    compactChrome();
   }
 
   function renderLog() {
@@ -239,6 +335,8 @@
   function injectDock() {
     if ($('exile-valuer-chat-dock')) return;
     injectStyle();
+    var workspace = installShell();
+    watchChrome();
     state.collapsed = readCollapsed();
     var dock = document.createElement('div');
     dock.id = 'exile-valuer-chat-dock';
@@ -262,7 +360,7 @@
       '  </details>',
       '</div>',
     ].join('');
-    document.body.appendChild(dock);
+    workspace.appendChild(dock);
 
     function onToggle() {
       state.collapsed = !state.collapsed;
@@ -292,6 +390,9 @@
   }
 
   function boot() {
+    injectStyle();
+    installShell();
+    watchChrome();
     injectDock();
   }
   if (document.body) boot();
