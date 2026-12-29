@@ -250,10 +250,16 @@ func (h *Hub) rewriteReplyToWindowFact(ctx context.Context, model ai.ChatModel, 
 	original = strings.TrimSpace(original)
 	fact = strings.TrimSpace(fact)
 	held := windowHeldTW(snap)
+	if replyFitsWindow(original, snap) {
+		return original
+	}
 	if fact == "" {
 		return original
 	}
 	if model == nil {
+		if original != "" && !claimsStillOriginal(original) && !isNoJudgmentFallback(original) {
+			return original
+		}
 		return held
 	}
 	if ctx == nil {
@@ -263,12 +269,16 @@ func (h *Hub) rewriteReplyToWindowFact(ctx context.Context, model ai.ChatModel, 
 	for attempt := 0; attempt < 2; attempt++ {
 		out := h.askRewriteFromWindow(ctx, model, settings, candidate, fact)
 		if out == "" {
-			return held
+			break
 		}
 		if replyFitsWindow(out, snap) {
 			return out
 		}
 		candidate = out
+	}
+	if original != "" && !claimsStillOriginal(original) && !isNoJudgmentFallback(original) &&
+		len(replyNamesAbsentFromWindow(original, snap)) == 0 {
+		return original
 	}
 	return held
 }
@@ -276,7 +286,7 @@ func (h *Hub) rewriteReplyToWindowFact(ctx context.Context, model ai.ChatModel, 
 func (h *Hub) askRewriteFromWindow(ctx context.Context, model ai.ChatModel, settings ai.Settings, original, fact string) string {
 	turn, err := model.ChatTurn(ctx, settings, []ai.TurnMessage{
 		{Role: "system", Content: modelSystemPrompt},
-		{Role: "user", Content: "本機配裝視窗實際持有的內容：" + fact + "\n你剛才對玩家說：「" + original + "」。那句話提到了視窗裡沒有的技能、輔助、裝備、珠寶或天賦。用你自己的話改寫，只根據視窗裡實際有的來說。不要套固定模板，不要重開話題。"},
+		{Role: "user", Content: "本機配裝視窗實際持有的內容：" + fact + "\n你剛才對玩家說：「" + original + "」。用你自己的判斷、原因和你改了什麼改寫給玩家，只拿掉或改掉跟視窗不符的部分。視窗裡有的輔助都要說到。不要改成固定短句，不要重開話題。"},
 	}, nil)
 	if err != nil || strings.TrimSpace(turn.Content) == "" {
 		return ""
@@ -365,18 +375,24 @@ func isNoJudgmentFallback(reply string) bool {
 	return strings.Contains(reply, "沒有給出判斷") || strings.Contains(reply, "沒有說出判斷")
 }
 
+func mentionsFailedApply(reply string) bool {
+	s := reply
+	for _, p := range []string{"沒有更新", "没有更新", "沒有套用", "没有套用", "沒有寫入", "不能當成已改好", "不能說已經改好"} {
+		if strings.Contains(s, p) {
+			return true
+		}
+	}
+	return false
+}
+
 func replyFitsWindow(reply string, snap Snapshot) bool {
 	if strings.TrimSpace(reply) == "" || isNoJudgmentFallback(reply) {
 		return false
 	}
-	if !isPlaceholderStart(snap) && (claimsStillOriginal(reply) || mentionsWindowNotUpdated(reply)) {
+	if !isPlaceholderStart(snap) && (claimsStillOriginal(reply) || mentionsFailedApply(reply)) {
 		return false
 	}
 	return len(replyNamesAbsentFromWindow(reply, snap)) == 0
-}
-
-func replyContradictsAppliedWindow(reply string) bool {
-	return claimsStillOriginal(reply) || mentionsWindowNotUpdated(reply) || isNoJudgmentFallback(reply)
 }
 
 func requestedCharLevel(text string) int {

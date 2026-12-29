@@ -409,11 +409,17 @@ func classifyChange(from, to Snapshot) ChangeKind {
 }
 
 func isSupportGem(g Gem) bool {
-	if strings.HasPrefix(g.SkillID, "Support") {
+	if strings.HasPrefix(g.SkillID, "Support") || strings.Contains(g.SkillID, "SupportGem") {
 		return true
 	}
 	info := LookupGem(g.SkillID)
-	return info != nil && strings.EqualFold(info.Cat, "support")
+	if info == nil {
+		info = LookupGem(g.NameSpec)
+	}
+	if info == nil {
+		return false
+	}
+	return strings.EqualFold(info.Cat, "support") || strings.EqualFold(info.Kind, KindSupport)
 }
 
 func gemIDsEqual(a, b string) bool {

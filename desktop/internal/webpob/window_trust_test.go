@@ -53,7 +53,7 @@ func TestWindowReadBackMismatchDoesNotClaimSuccess(t *testing.T) {
 		if len(tools) > 0 && !alreadyCalled(messages, ToolNewBuild) {
 			return callTool(ToolNewBuild, newBuildArgsForSpeech("帮我做个能打图的电球")), nil
 		}
-		return ai.TurnResult{Content: "我已經把珠寶鑲上了，視窗已更新。"}, nil
+		return ai.TurnResult{Content: "我加了導雷，也鑲了時間失落紅寶石，視窗已更新。"}, nil
 	}})
 	h.SetWindowApply(func(c Command) ApplyReport {
 		snap := ParseSnapshot(c.XML)
@@ -68,7 +68,7 @@ func TestWindowReadBackMismatchDoesNotClaimSuccess(t *testing.T) {
 	if !res.Done {
 		t.Fatalf("window that applied a real BD must mark done; reply=%q", res.Reply)
 	}
-	if strings.Contains(res.Reply, "鑲上了") || (strings.Contains(res.Reply, "珠寶") && !strings.Contains(res.Reply, "沒有")) {
+	if strings.Contains(res.Reply, "加了導雷") || strings.Contains(res.Reply, "鑲了時間失落") {
 		t.Fatalf("must not claim jewels the window does not have: %s", res.Reply)
 	}
 	if claimsStillOriginal(res.Reply) {
@@ -276,15 +276,12 @@ func TestWindowAppliedMustNotSayStillOriginal(t *testing.T) {
 			args["class"] = "Witch"
 			return callTool(ToolNewBuild, args), nil
 		}
-		return ai.TurnResult{Content: "已更新。"}, nil
+		return ai.TurnResult{Content: "我認為該用女術者風暴編織者電球，輔助細思施法。天賦仍是職業起點。"}, nil
 	}})
 	h.SetWindowApply(func(c Command) ApplyReport {
 		snap := ParseSnapshot(c.XML)
 		if snap.ClassName == "Witch" {
 			snap.ClassName = "Sorceress"
-		}
-		if len(snap.Skills) > 0 && len(snap.Skills[0].Gems) > 1 {
-			snap.Skills[0].Gems = snap.Skills[0].Gems[:1]
 		}
 		return ApplyReport{OK: true, Snap: snap, XML: RenderXML(snap)}
 	})
@@ -295,8 +292,11 @@ func TestWindowAppliedMustNotSayStillOriginal(t *testing.T) {
 	if claimsStillOriginal(res.Reply) {
 		t.Fatalf("chat must not say the window is still the original starter: %s", res.Reply)
 	}
-	if !strings.Contains(res.Reply, "電球") && !strings.Contains(res.Reply, "女術者") && !strings.Contains(res.Reply, "風暴編織者") {
-		t.Fatalf("reply must describe the applied window, got %s", res.Reply)
+	if strings.HasPrefix(res.Reply, "本機配裝視窗目前是") {
+		t.Fatalf("must keep the model's own judgment, not the canned window sentence: %s", res.Reply)
+	}
+	if !strings.Contains(res.Reply, "細思施法") && !strings.Contains(res.Reply, "電球") {
+		t.Fatalf("reply must keep the model's supports, got %s", res.Reply)
 	}
 	if res.Class != "Sorceress" {
 		t.Fatalf("API class must follow the window, got %s", res.Class)
@@ -394,6 +394,92 @@ func TestRequestedCharLevelFromPlayerSpeech(t *testing.T) {
 	}
 	if n := requestedCharLevel("随便做一套"); n != 0 {
 		t.Fatalf("got %d", n)
+	}
+}
+
+func TestHonestJudgmentKeptDespiteSnapshotDiff(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	judgment := "我認為該用女術者風暴編織者電球，輔助細思施法、秘能波動、精準破壞、閃電穿透。天賦仍是職業起點。角色等級99。"
+	h := NewHub()
+	rewrote := false
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		blob := messageBlob(messages)
+		if strings.Contains(blob, "你剛才對玩家說") {
+			rewrote = true
+			return ai.TurnResult{Content: "本機配裝視窗目前是女術者、風暴編織者，角色等級99，主技能電球。"}, nil
+		}
+		if len(tools) > 0 && !alreadyCalled(messages, ToolNewBuild) {
+			w := siphoningWand()
+			return callTool(ToolNewBuild, map[string]any{
+				"class":      "Witch",
+				"ascendancy": "Stormweaver",
+				"skill":      "SparkPlayer",
+				"supports": []any{
+					"SupportConsideredCastingPlayer",
+					"SupportArcaneSurgePlayer",
+					"SupportControlledDestructionPlayer",
+					"SupportLightningPenetrationPlayer",
+				},
+				"nodes":     intsAsAny(esManaPath),
+				"equipment": []any{map[string]any{"slot": w.Slot, "lines": w.Lines}},
+				"level":     99,
+			}), nil
+		}
+		return ai.TurnResult{Content: judgment}, nil
+	}})
+	h.SetWindowApply(func(c Command) ApplyReport {
+		snap := ParseSnapshot(c.XML)
+		if snap.ClassName == "Witch" {
+			snap.ClassName = "Sorceress"
+		}
+		return ApplyReport{OK: true, Snap: snap, XML: RenderXML(snap)}
+	})
+	res := h.StartChat("帮我配个炸裂的BD吧，要求等级最高99级", "")
+	if !res.Done {
+		t.Fatalf("applied BD must mark done; reply=%q tools=%v", res.Reply, res.Tools)
+	}
+	if rewrote {
+		t.Fatal("must not rewrite an honest model judgment just because snapshotDiff reports a rematch gap")
+	}
+	if res.Reply != judgment {
+		t.Fatalf("player chat must be the model's own words, got %q", res.Reply)
+	}
+	if !strings.Contains(res.Reply, "細思施法") {
+		t.Fatalf("must not omit 細思施法: %s", res.Reply)
+	}
+	if strings.HasPrefix(res.Reply, "本機配裝視窗目前是") {
+		t.Fatalf("must not replace the model with windowHeldTW: %s", res.Reply)
+	}
+	if res.Reply == NeedAISupportReply {
+		t.Fatal("must keep model communication, not the no-AI string")
+	}
+}
+
+func TestWindowHeldTWListsMainSkillSupports(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	snap := Snapshot{
+		ClassName:  "Sorceress",
+		Ascendancy: "Stormweaver",
+		Level:      99,
+		Skills: []SkillGroup{{
+			Gems: []Gem{
+				{SkillID: "SparkPlayer", NameSpec: "Spark", Level: 20, Quality: 20},
+				{SkillID: "poe2_consideredcastingsupport", NameSpec: "Considered Casting"},
+				{SkillID: "SupportArcaneSurgePlayer", NameSpec: "Arcane Surge"},
+				{SkillID: "SkillGemControlledDestructionSupport", NameSpec: "Controlled Destruction"},
+				{SkillID: "not-a-catalog-id", NameSpec: "Lightning Penetration"},
+			},
+		}},
+	}
+	held := windowHeldTW(snap)
+	for _, want := range []string{"細思施法", "秘能波動", "精準破壞", "閃電穿透"} {
+		if !strings.Contains(held, want) {
+			t.Fatalf("windowHeldTW missing %s: %s", want, held)
+		}
 	}
 }
 

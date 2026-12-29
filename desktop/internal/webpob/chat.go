@@ -427,17 +427,13 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 				reply = h.speakWindowTruth(ctx, model, settings, reply, fact)
 			} else {
 				applied = true
-				lost := snapshotDiff(snap, windowSnap)
-				missing := replyNamesAbsentFromWindow(reply, windowSnap)
-				if len(lost) > 0 || len(missing) > 0 || replyContradictsAppliedWindow(reply) {
+				if !replyFitsWindow(reply, windowSnap) {
+					missing := replyNamesAbsentFromWindow(reply, windowSnap)
 					fact := "本機配裝視窗實際持有：" + windowHeldTW(windowSnap)
-					if len(lost) > 0 {
-						fact += " 讀回和打算寫入的不完全一樣（" + formatDiffList(lost) + "），以視窗目前這一套為準。"
-					}
 					if len(missing) > 0 {
 						fact += " 你提到了視窗沒有的：" + strings.Join(missing, "、") + "。"
 					}
-					fact += " 不可說視窗還是起始配裝、原本那一套或沒有套用。"
+					fact += " 不可說視窗還是起始配裝、原本那一套或沒有套用。保留你自己的判斷、原因和你改了什麼，只改跟視窗不符的部分。"
 					reply = h.rewriteReplyToWindowFact(ctx, model, settings, reply, fact, windowSnap)
 				}
 			}

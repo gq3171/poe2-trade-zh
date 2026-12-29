@@ -444,11 +444,18 @@ func asStoreSkills(v any) []SkillGroup {
 					id = asStoreString(gm["skillId"])
 				}
 				if id == "" {
+					id = asStoreString(gm["skillIdAttr"])
+				}
+				nameSpec := asStoreString(gm["nameSpec"])
+				if id == "" {
+					id = nameSpec
+				}
+				if id == "" && nameSpec == "" {
 					continue
 				}
 				gem := Gem{
 					SkillID:          id,
-					NameSpec:         asStoreString(gm["nameSpec"]),
+					NameSpec:         nameSpec,
 					Level:            asStoreInt(gm["level"]),
 					Quality:          asStoreInt(gm["quality"]),
 					Disabled:         gm["enabled"] != nil && !asStoreBool(gm["enabled"]),

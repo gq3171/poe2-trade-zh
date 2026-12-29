@@ -132,7 +132,33 @@ func nameMentioned(reply, name string) bool {
 		}
 		return englishNameMentioned(reply, name)
 	}
-	return strings.Contains(reply, name)
+	return cjkNameMentionedIndependently(reply, name)
+}
+
+func cjkNameMentionedIndependently(reply, name string) bool {
+	if !strings.Contains(reply, name) {
+		return false
+	}
+	for _, g := range allGems() {
+		if g == nil {
+			continue
+		}
+		for _, longer := range []string{g.ZhTw, g.En} {
+			if longer == "" || longer == name || !strings.Contains(longer, name) {
+				continue
+			}
+			if utf8.RuneCountInString(longer) <= utf8.RuneCountInString(name) {
+				continue
+			}
+			if !strings.Contains(reply, longer) {
+				continue
+			}
+			if !strings.Contains(strings.ReplaceAll(reply, longer, ""), name) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func isASCIIName(s string) bool {
@@ -263,6 +289,11 @@ func gemNameTW(g Gem) string {
 			return n
 		}
 	}
+	if info := LookupGem(g.NameSpec); info != nil {
+		if n := displayNameTW(info); n != "" && hasCJK(n) {
+			return n
+		}
+	}
 	if g.NameSpec != "" && hasCJK(g.NameSpec) {
 		return g.NameSpec
 	}
@@ -300,6 +331,42 @@ func uniqueTW(names []string) []string {
 	return out
 }
 
+func windowSupportNamesTW(snap Snapshot, mainID, skillTW string) []string {
+	idx := mainSkillGroupIndex(snap)
+	groups := append([]SkillGroup(nil), snap.Skills...)
+	for _, set := range snap.SkillSets {
+		groups = append(groups, set.Skills...)
+	}
+	var names []string
+	add := func(g Gem) {
+		n := gemNameTW(g)
+		if n == "" || n == skillTW {
+			return
+		}
+		names = append(names, n)
+	}
+	if idx >= 0 && idx < len(snap.Skills) {
+		for _, g := range snap.Skills[idx].Gems {
+			if mainID != "" && (g.SkillID == mainID || gemIDsEqual(g.SkillID, mainID)) {
+				continue
+			}
+			add(g)
+		}
+	}
+	for i, grp := range groups {
+		if i == idx {
+			continue
+		}
+		for _, g := range grp.Gems {
+			if !isSupportGem(g) {
+				continue
+			}
+			add(g)
+		}
+	}
+	return names
+}
+
 // windowHeldTW is a short Traditional Chinese sentence of what the window holds.
 // It is not a BD recipe or keyword judgment.
 func windowHeldTW(snap Snapshot) string {
@@ -308,24 +375,11 @@ func windowHeldTW(snap Snapshot) string {
 	who := uniqueTW([]string{classTW, ascTW})
 
 	skillTW := ""
-	if id := mainSkillID(snap); id != "" {
-		skillTW = gemNameTW(Gem{SkillID: id})
+	mainID := mainSkillID(snap)
+	if mainID != "" {
+		skillTW = gemNameTW(Gem{SkillID: mainID})
 	}
-	var supports []string
-	for _, grp := range snap.Skills {
-		for _, g := range grp.Gems {
-			if !isSupportGem(g) {
-				continue
-			}
-			if n := gemNameTW(g); n != "" && n != skillTW {
-				supports = append(supports, n)
-			}
-		}
-	}
-	supports = uniqueTW(supports)
-	if len(supports) > 4 {
-		supports = supports[:4]
-	}
+	supports := uniqueTW(windowSupportNamesTW(snap, mainID, skillTW))
 
 	var gear []string
 	for _, it := range snap.Items {
