@@ -168,3 +168,116 @@ func TestAlignReplyFiveOver123ToWindowFour(t *testing.T) {
 		t.Fatalf("strip must also align counts: %s", stripped)
 	}
 }
+
+func turn1StormweaverFullTree(t *testing.T) Snapshot {
+	t.Helper()
+	connected := walkNormalPassives(54447, 123)
+	asc := ascendancyNodeIDs("Stormweaver", true)
+	if len(connected) < 100 || len(asc) < 8 {
+		t.Fatalf("tree walk too small: passives=%d ascendancy=%d", len(connected), len(asc))
+	}
+	live := Snapshot{
+		Name:       "流亡估價師配裝",
+		Level:      99,
+		ClassName:  "Sorceress",
+		Ascendancy: "Stormweaver",
+		Nodes:      classStart("Sorceress"),
+	}
+	full := append(append([]int(nil), connected...), asc[:8]...)
+	next := applyChosenPassives(live, full, nil, nil)
+	if displayedPassiveCount(next) != 123 {
+		t.Fatalf("turn 1 已配置天賦 = %d, want 123, nodes=%d", displayedPassiveCount(next), allocatedTreeCount(next))
+	}
+	if displayedAscendancyCount(next) != 8 {
+		t.Fatalf("turn 1 昇華 = %d/8, want 8/8", displayedAscendancyCount(next))
+	}
+	return next
+}
+
+func TestEditPassivesMainTreeSetPreservesAscendancy(t *testing.T) {
+	turn1 := turn1StormweaverFullTree(t)
+	wantAsc := displayedAscendancyCount(turn1)
+	defensive := walkNormalPassives(54447, 80)
+	next := applyChosenPassives(turn1, defensive, nil, nil)
+	if displayedAscendancyCount(next) != wantAsc {
+		t.Fatalf("main-tree nodes SET dropped 昇華 %d/8 → %d/8", wantAsc, displayedAscendancyCount(next))
+	}
+	if displayedPassiveCount(next) == 0 {
+		t.Fatal("main-tree SET must still allocate regular passives")
+	}
+	for _, id := range ascendancyIDsExcept(turn1, nil) {
+		if !hasNode(next, id) {
+			t.Fatalf("allocated ascendancy %d must stay after main-tree SET, nodes=%v", id, next.Nodes)
+		}
+	}
+}
+
+func TestEditPassivesAscendancySetPreservesMainTree(t *testing.T) {
+	turn1 := turn1StormweaverFullTree(t)
+	wantReg := displayedPassiveCount(turn1)
+	asc := ascendancyNodeIDs("Stormweaver", true)
+	next := applyChosenPassives(turn1, asc[:2], nil, nil)
+	if displayedPassiveCount(next) != wantReg {
+		t.Fatalf("ascendancy-only SET dropped 已配置天賦 %d → %d", wantReg, displayedPassiveCount(next))
+	}
+	if displayedAscendancyCount(next) != 8 {
+		t.Fatalf("ascendancy-only SET must keep 8/8, got %d/8", displayedAscendancyCount(next))
+	}
+}
+
+func TestEditPassivesRemoveAscendancyStillDrops(t *testing.T) {
+	turn1 := turn1StormweaverFullTree(t)
+	paid := make([]int, 0, 8)
+	for _, id := range ascendancyIDsExcept(turn1, nil) {
+		if !nodeIsFreeAscendancyStart(id) {
+			paid = append(paid, id)
+		}
+	}
+	if len(paid) < 2 {
+		t.Fatalf("need paid ascendancy to remove, got %v", paid)
+	}
+	defensive := walkNormalPassives(54447, 80)
+	next := applyChosenPassives(turn1, defensive, nil, paid[:1])
+	if displayedAscendancyCount(next) != 7 {
+		t.Fatalf("explicit remove must drop 昇華 to 7/8, got %d/8", displayedAscendancyCount(next))
+	}
+}
+
+func TestAlignReplyEightOver8ToWindowFour(t *testing.T) {
+	asc := ascendancyNodeIDs("Stormweaver", true)
+	if len(asc) < 4 {
+		t.Fatalf("need Stormweaver paid nodes, got %d", len(asc))
+	}
+	snap := Snapshot{
+		ClassName:  "Sorceress",
+		Ascendancy: "Stormweaver",
+		Level:      99,
+		Nodes:      append([]int{54447, 40721}, asc[:4]...),
+	}
+	if got := displayedAscendancyCount(snap); got != 4 {
+		t.Fatalf("fixture 昇華 = %d, want 4", got)
+	}
+	reply := "我認為女術者風暴編織者電弧清圖最快。昇華 8/8 已點滿。已配置天賦 123/123。"
+	n, ok := claimedAscendancyPoints(reply)
+	if !ok || n != 8 {
+		t.Fatalf("must read 昇華 8/8, got %d ok=%v", n, ok)
+	}
+	got := alignDisplayedTreeCounts(reply, snap)
+	if strings.Contains(got, "昇華 8/8") || strings.Contains(got, "昇華8/8") {
+		t.Fatalf("must align 8/8 to window 4/8: %s", got)
+	}
+	if !strings.Contains(got, "昇華 4/8") && !strings.Contains(got, "昇華4/8") {
+		t.Fatalf("must show 昇華 4/8: %s", got)
+	}
+	mismatches := replyFactMismatches(reply, snap)
+	if len(mismatches) == 0 {
+		t.Fatal("8/8 vs window 4/8 must be a fact mismatch")
+	}
+	stripped := stripFalseTreeAndGearClaims(reply, snap)
+	if strings.Contains(stripped, "8/8") {
+		t.Fatalf("strip must not leave 8/8: %s", stripped)
+	}
+	if n, ok := claimedAscendancyPoints(stripped); ok && n != 4 {
+		t.Fatalf("aligned reply must report window 4, got %d: %s", n, stripped)
+	}
+}

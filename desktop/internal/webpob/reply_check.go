@@ -1030,8 +1030,17 @@ func replyFactMismatches(reply string, snap Snapshot) []string {
 			out = append(out, "你說已點"+strconv.Itoa(n)+"個天賦，視窗已配置天賦"+strconv.Itoa(have)+"/"+strconv.Itoa(displayedPassiveBudget(snap.Level))+"。")
 		}
 	}
+	if n, ok := claimedAscendancyPoints(reply); ok {
+		have := displayedAscendancyCount(snap)
+		if n != have {
+			out = append(out, "你說昇華"+strconv.Itoa(n)+"/8，視窗昇華"+strconv.Itoa(have)+"/8。")
+		}
+	}
 	if claimsFullTree(reply) && !fullTreeFits(snap) {
 		out = append(out, "你說天賦已全部點完，視窗已配置天賦"+strconv.Itoa(displayedPassiveCount(snap))+"/"+strconv.Itoa(displayedPassiveBudget(snap.Level))+"。")
+	}
+	if claimsFullAscendancy(reply) && displayedAscendancyCount(snap) < 8 {
+		out = append(out, "你說昇華已點滿，視窗昇華"+strconv.Itoa(displayedAscendancyCount(snap))+"/8。")
 	}
 	if claimsMissingNameDatabase(reply) {
 		out = append(out, "輔助沒寫進視窗不是因為資料庫缺少官方繁中名稱。")
@@ -1066,6 +1075,42 @@ func replyFactMismatches(reply string, snap Snapshot) []string {
 	return out
 }
 
+func claimedAscendancyPoints(reply string) (int, bool) {
+	reply = tradify(strings.TrimSpace(reply))
+	if reply == "" {
+		return 0, false
+	}
+	patterns := []string{
+		`昇華\s*(\d{1,2})\s*/\s*8`,
+		`(\d{1,2})\s*/\s*8\s*昇華`,
+	}
+	for _, p := range patterns {
+		m := regexp.MustCompile(p).FindStringSubmatch(reply)
+		if len(m) < 2 {
+			continue
+		}
+		n, err := strconv.Atoi(m[1])
+		if err != nil || n < 0 || n > 8 {
+			continue
+		}
+		return n, true
+	}
+	return 0, false
+}
+
+func claimsFullAscendancy(reply string) bool {
+	reply = tradify(strings.TrimSpace(reply))
+	if reply == "" {
+		return false
+	}
+	for _, p := range []string{"昇華已點滿", "點滿昇華", "昇華點滿", "昇華點完", "昇華已點完"} {
+		if strings.Contains(reply, p) {
+			return true
+		}
+	}
+	return false
+}
+
 func alignDisplayedTreeCounts(reply string, snap Snapshot) string {
 	s := strings.TrimSpace(reply)
 	if s == "" {
@@ -1086,6 +1131,12 @@ func alignDisplayedTreeCounts(reply string, snap Snapshot) string {
 	s = reZhe.ReplaceAllString(s, "${1}"+want+"${3}")
 	reGong := regexp.MustCompile(`(共\s*)(\d{1,3})(\s*(?:個)?點)`)
 	s = reGong.ReplaceAllString(s, "${1}"+want+"${3}")
+	asc := displayedAscendancyCount(snap)
+	ascWant := strconv.Itoa(asc)
+	reAsc := regexp.MustCompile(`((?:昇華|升華|升华)\s*)(\d{1,2})(\s*/\s*8)`)
+	s = reAsc.ReplaceAllString(s, "${1}"+ascWant+"${3}")
+	reAscFlip := regexp.MustCompile(`(\d{1,2})(\s*/\s*8\s*(?:昇華|升華|升华))`)
+	s = reAscFlip.ReplaceAllString(s, ascWant+"${2}")
 	return s
 }
 
@@ -1098,8 +1149,14 @@ func stripFalseTreeAndGearClaims(reply string, snap Snapshot) string {
 	if n, ok := claimedAllocatedNodes(s); ok && !treeCountFits(n, displayedPassiveCount(snap)) {
 		s = dropSentencesWithWrongTreeCount(s)
 	}
+	if n, ok := claimedAscendancyPoints(s); ok && n != displayedAscendancyCount(snap) {
+		s = dropSentencesWithWrongAscendancyCount(s)
+	}
 	if claimsFullTree(s) && !fullTreeFits(snap) {
 		s = dropSentencesWithFullTreeClaim(s)
+	}
+	if claimsFullAscendancy(s) && displayedAscendancyCount(snap) < 8 {
+		s = dropSentencesWithFullAscendancyClaim(s)
 	}
 	if claimsMissingNameDatabase(s) {
 		s = dropSentencesWithDatabaseBlame(s)
@@ -1519,6 +1576,41 @@ func dropSentencesWithWrongTreeCount(s string) string {
 			continue
 		}
 		if n, ok := claimedAllocatedNodes(p); ok && n > 0 {
+			continue
+		}
+		keep = append(keep, p)
+	}
+	if len(keep) == 0 {
+		return ""
+	}
+	return strings.Join(keep, "。") + "。"
+}
+
+func dropSentencesWithWrongAscendancyCount(s string) string {
+	parts := regexp.MustCompile(`[。！？\n]`).Split(s, -1)
+	var keep []string
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		if _, ok := claimedAscendancyPoints(p); ok {
+			continue
+		}
+		keep = append(keep, p)
+	}
+	if len(keep) == 0 {
+		return ""
+	}
+	return strings.Join(keep, "。") + "。"
+}
+
+func dropSentencesWithFullAscendancyClaim(s string) string {
+	parts := regexp.MustCompile(`[。！？\n]`).Split(s, -1)
+	var keep []string
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" || claimsFullAscendancy(p) {
 			continue
 		}
 		keep = append(keep, p)

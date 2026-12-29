@@ -446,6 +446,101 @@ func TestInspectOnlyDoesNotStopTreeAllocation(t *testing.T) {
 	}
 }
 
+func TestTurn2EditPassivesAndRenameKeepsAscendancy(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	connected := walkNormalPassives(54447, 123)
+	asc := ascendancyNodeIDs("Stormweaver", true)
+	if len(connected) < 100 || len(asc) < 8 {
+		t.Fatalf("tree walk too small: passives=%d ascendancy=%d", len(connected), len(asc))
+	}
+	full := append(append([]int(nil), connected...), asc[:8]...)
+	defensive := walkNormalPassives(54447, 90)
+	turn1Judgment := "我認為女術者風暴編織者電弧清圖最快。已配置天賦 123/123。昇華 8/8。"
+	turn2Judgment := "抗性與防禦已再核對。已把這套 BD 改名為「機制清圖99」。已配置天賦 123/123。昇華 8/8。"
+	h := NewHub()
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		blob := messageBlob(messages)
+		if strings.Contains(blob, "你剛才對玩家說") || strings.Contains(blob, "不要再呼叫工具") {
+			return ai.TurnResult{Content: turn1Judgment}, nil
+		}
+		if (strings.Contains(blob, "天賦還只有職業起點") || strings.Contains(blob, "還沒點到符合等級")) &&
+			len(tools) > 0 && !alreadyCalled(messages, ToolEditPassives) {
+			return callTool(ToolEditPassives, map[string]any{"nodes": intsAsAny(full)}), nil
+		}
+		if alreadyCalled(messages, ToolEditPassives) {
+			return ai.TurnResult{Content: turn1Judgment}, nil
+		}
+		if len(tools) > 0 && !alreadyCalled(messages, ToolNewBuild) {
+			return callTool(ToolNewBuild, map[string]any{
+				"class":      "Sorceress",
+				"ascendancy": "Stormweaver",
+				"skill":      "ArcPlayer",
+				"supports":   []any{"SupportControlledDestructionPlayer"},
+				"nodes":      intsAsAny(liveHandfulNodes()),
+				"equipment":  tenChineseGear(),
+				"level":      99,
+			}), nil
+		}
+		return ai.TurnResult{Content: turn1Judgment}, nil
+	}})
+	res := h.StartChat("帮我做一个从1级到99级依靠传奇装备支撑和主动技能配合的大范围构建，职业你来决定", "")
+	if !res.Done {
+		t.Fatalf("turn 1 must apply; reply=%q tools=%v", res.Reply, res.Tools)
+	}
+	pending := h.Pending(0)
+	if len(pending) == 0 {
+		t.Fatal("turn 1 pending missing")
+	}
+	snap := ParseSnapshot(pending[0].XML)
+	if displayedPassiveCount(snap) != 123 {
+		t.Fatalf("turn 1 已配置天賦 = %d/123", displayedPassiveCount(snap))
+	}
+	if displayedAscendancyCount(snap) != 8 {
+		t.Fatalf("turn 1 昇華 = %d/8", displayedAscendancyCount(snap))
+	}
+
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		blob := messageBlob(messages)
+		if strings.Contains(blob, "你剛才對玩家說") || strings.Contains(blob, "不要再呼叫工具") {
+			return ai.TurnResult{Content: turn2Judgment}, nil
+		}
+		if len(tools) > 0 && !alreadyCalled(messages, ToolEditPassives) {
+			return callTool(ToolEditPassives, map[string]any{"nodes": intsAsAny(defensive)}), nil
+		}
+		if alreadyCalled(messages, ToolEditPassives) && !alreadyCalled(messages, ToolEditMeta) && len(tools) > 0 {
+			return callTool(ToolEditMeta, map[string]any{"name": "機制清圖99"}), nil
+		}
+		return ai.TurnResult{Content: turn2Judgment}, nil
+	}})
+	res2 := h.StartChat("帮我把抗性和防御面再核对强化一下，然后把这套BD改名为「机制清图99」", "")
+	if !res2.Done {
+		t.Fatalf("turn 2 must apply; reply=%q tools=%v", res2.Reply, res2.Tools)
+	}
+	joined2 := strings.Join(res2.Tools, ",")
+	if !strings.Contains(joined2, ToolEditPassives) || !strings.Contains(joined2, ToolEditMeta) {
+		t.Fatalf("turn 2 must edit passives then rename, tools=%v", res2.Tools)
+	}
+	pending = h.Pending(0)
+	if len(pending) == 0 {
+		t.Fatal("turn 2 pending missing")
+	}
+	snap2 := ParseSnapshot(pending[len(pending)-1].XML)
+	if snap2.Name != "機制清圖99" {
+		t.Fatalf("rename = %q, want 機制清圖99", snap2.Name)
+	}
+	if displayedAscendancyCount(snap2) != 8 {
+		t.Fatalf("turn 2 must keep 昇華 8/8, got %d/8", displayedAscendancyCount(snap2))
+	}
+	if n, ok := claimedAscendancyPoints(res2.Reply); ok && n != 8 {
+		t.Fatalf("reply claimed 昇華 %d/8, window is 8/8: %s", n, res2.Reply)
+	}
+	if strings.Contains(res2.Reply, "昇華 4/8") || strings.Contains(res2.Reply, "昇華4/8") {
+		t.Fatalf("reply must not report dropped ascendancy: %s", res2.Reply)
+	}
+}
+
 func TestModelSystemPromptCoversOffenseDefenseAndFinishTree(t *testing.T) {
 	for _, want := range []string{
 		"webpob_calc",

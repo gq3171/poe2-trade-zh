@@ -308,20 +308,37 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 // connected along the shortest path from the current tree (class start for
 // regular passives, ascendancy start for that ascendancy). Class start stays
 // unless the model listed it in remove.
+//
+// Main-tree (123) and ascendancy (8) budgets stay separate. Replacing
+// regular nodes never evicts allocated ascendancy nodes unless those ids
+// are in remove; replacing only ascendancy ids never wipes the main tree.
 func applyChosenPassives(live Snapshot, set, add, remove []int) Snapshot {
+	ensureTreeIndex()
 	out := cloneSnap(live)
+	drop := make(map[int]bool, len(remove))
+	for _, id := range remove {
+		drop[id] = true
+	}
+	keptAsc := ascendancyIDsExcept(live, drop)
+	keptReg := regularIDsExcept(live, drop)
+	replacedReg := false
 	if len(set) > 0 {
-		out.Nodes = classStart(live.ClassName)
-		out = connectPassiveTargets(out, set)
+		setReg, setAsc := partitionTreeIDs(set)
+		setReg = knownRegularIDs(setReg)
+		if len(setReg) > 0 {
+			replacedReg = true
+			out.Nodes = classStart(live.ClassName)
+			out = withNodes(out, keptAsc)
+			out = connectPassiveTargets(out, setReg)
+		}
+		if len(setAsc) > 0 {
+			out = connectPassiveTargets(out, setAsc)
+		}
 	}
 	if len(add) > 0 {
 		out = connectPassiveTargets(out, add)
 	}
 	out = withoutNodes(out, remove)
-	drop := make(map[int]bool, len(remove))
-	for _, id := range remove {
-		drop[id] = true
-	}
 	keepStart := make([]int, 0, 1)
 	for _, id := range classStart(live.ClassName) {
 		if !drop[id] {
@@ -329,6 +346,68 @@ func applyChosenPassives(live Snapshot, set, add, remove []int) Snapshot {
 		}
 	}
 	out = withNodes(out, keepStart)
+	out = withNodes(out, keptAsc)
+	if !replacedReg {
+		out = withNodes(out, keptReg)
+	}
+	return out
+}
+
+func partitionTreeIDs(ids []int) (reg, asc []int) {
+	for _, id := range ids {
+		if id == 0 {
+			continue
+		}
+		if nodeIsAscendancy(id) {
+			asc = append(asc, id)
+		} else {
+			reg = append(reg, id)
+		}
+	}
+	return reg, asc
+}
+
+func knownRegularIDs(ids []int) []int {
+	var out []int
+	for _, id := range ids {
+		n, ok := treeNode(id)
+		if !ok || n.asc != "" {
+			continue
+		}
+		out = append(out, id)
+	}
+	return out
+}
+
+func ascendancyIDsExcept(snap Snapshot, drop map[int]bool) []int {
+	seen := map[int]bool{}
+	var out []int
+	for _, id := range snap.Nodes {
+		if id == 0 || seen[id] || drop[id] {
+			continue
+		}
+		if !nodeIsAscendancy(id) {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out
+}
+
+func regularIDsExcept(snap Snapshot, drop map[int]bool) []int {
+	seen := map[int]bool{}
+	var out []int
+	for _, id := range snap.Nodes {
+		if id == 0 || seen[id] || drop[id] {
+			continue
+		}
+		if nodeIsAscendancy(id) || nodeIsClassStart(id, snap.ClassName) {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
 	return out
 }
 
