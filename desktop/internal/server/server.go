@@ -15,11 +15,15 @@ import (
 	"poe2-price-checker/internal/ai"
 	"poe2-price-checker/internal/arbitrage"
 	"poe2-price-checker/internal/bases"
+	"poe2-price-checker/internal/buywatch"
 	"poe2-price-checker/internal/config"
 	"poe2-price-checker/internal/experience"
 	"poe2-price-checker/internal/meta"
+	"poe2-price-checker/internal/tablet"
 	"poe2-price-checker/internal/trade"
 	"poe2-price-checker/internal/version"
+	"poe2-price-checker/internal/waystone"
+	"poe2-price-checker/internal/whisper"
 	"poe2-price-checker/web"
 )
 
@@ -35,6 +39,10 @@ type Server struct {
 	ArbitrageLedger *arbitrage.LedgerStore
 	ArbitrageRuns   *arbitrage.RunStore
 	Bases           *bases.Service
+	Tablet          *tablet.Service
+	Waystone        *waystone.Service
+	Whisper         *whisper.Service
+	BuyWatch        *buywatch.Service
 	ln              net.Listener
 	srv             *http.Server
 	addr            string
@@ -48,6 +56,7 @@ type Server struct {
 
 	autoExp  *autoExpState
 	arbWatch *arbWatchState
+	buyWatch *buyWatchState
 
 	leaguesMu   sync.Mutex
 	leaguesBody []byte
@@ -83,6 +92,10 @@ func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
 		ArbitrageLedger: arbitrage.NewLedgerStore(config.Dir()),
 		ArbitrageRuns:   arbitrage.NewRunStore(config.Dir()),
 		Bases:           bases.NewService(config.Dir()),
+		Tablet:          tablet.NewService(config.Dir()),
+		Waystone:        waystone.NewService(),
+		Whisper:         whisper.NewService(),
+		BuyWatch:        buywatch.NewService(config.Dir()),
 		ln:              ln,
 		addr:            ln.Addr().String(),
 	}
@@ -112,6 +125,13 @@ func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
 	mux.HandleFunc("/api/arbitrage/runs", s.handleArbitrageRuns)
 	mux.HandleFunc("/api/bases/radar", s.handleBasesRadar)
 	mux.HandleFunc("/api/bases/decide", s.handleBasesDecide)
+	mux.HandleFunc("/api/tablet/decide", s.handleTabletDecide)
+	mux.HandleFunc("/api/tablet/batch", s.handleTabletBatch)
+	mux.HandleFunc("/api/waystone/decide", s.handleWaystoneDecide)
+	mux.HandleFunc("/api/whisper/context", s.handleWhisperContext)
+	mux.HandleFunc("/api/whisper/poll", s.handleWhisperPoll)
+	mux.HandleFunc("/api/buypick", s.handleBuyPick)
+	mux.HandleFunc("/api/buywatch", s.handleBuyWatch)
 	mux.HandleFunc("/api/trade2/", s.handleTradeProxy)
 	mux.Handle("/", noStoreStatic(http.FileServer(http.FS(web.Assets()))))
 
@@ -126,6 +146,7 @@ func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
 	}()
 	s.startExperienceAutoWatch()
 	s.startArbitrageAutoWatch()
+	s.startBuyWatchLoop()
 
 	return s, nil
 }
@@ -139,6 +160,7 @@ func (s *Server) URL() string {
 func (s *Server) Close() error {
 	s.stopExperienceAutoWatch()
 	s.stopArbitrageAutoWatch()
+	s.stopBuyWatchLoop()
 	if s.srv != nil {
 		return s.srv.Close()
 	}
@@ -416,6 +438,7 @@ func configResponseMap(cfg config.Config, includeVersion bool) map[string]any {
 		"arbCapitalExalted":      cfg.ArbCapitalExalted,
 		"arbCapitalChaos":        cfg.ArbCapitalChaos,
 		"arbCapitalDivine":       cfg.ArbCapitalDivine,
+		"poeLogPath":             cfg.PoeLogPath,
 		"presets":                config.Presets,
 	}
 	if includeVersion {
@@ -447,6 +470,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		AIModel           *string         `json:"aiModel"`
 		AIAutoSelectMods  *bool           `json:"aiAutoSelectMods"`
 		ArbWatchMinutes   *int            `json:"arbWatchMinutes"`
+		PoeLogPath        *string         `json:"poeLogPath"`
 		ArbCapitalExalted json.RawMessage `json:"arbCapitalExalted"`
 		ArbCapitalChaos   json.RawMessage `json:"arbCapitalChaos"`
 		ArbCapitalDivine  json.RawMessage `json:"arbCapitalDivine"`
@@ -500,6 +524,9 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		cur.ArbWatchMinutes = config.ClampArbWatchMinutes(*payload.ArbWatchMinutes)
 		watchChanged = cur.ArbWatchMinutes != prevWatch
 	}
+	if payload.PoeLogPath != nil {
+		cur.PoeLogPath = strings.TrimSpace(*payload.PoeLogPath)
+	}
 	if ptr, ok := optionalCapitalJSON(payload.ArbCapitalExalted); ok {
 		cur.ArbCapitalExalted = ptr
 	}
@@ -528,6 +555,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	if watchChanged {
 		s.kickArbitrageWatchInterval()
+		s.kickBuyWatch()
 	}
 
 	_ = json.NewEncoder(w).Encode(configResponseMap(cur, false))
@@ -657,6 +685,7 @@ func (s *Server) handleAIEvaluate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	decision := ai.MergePriceAdvice(ai.DecidePrice(req), adv, req)
+	s.rememberAIDecision(req, decision)
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"ok":       true,
 		"advice":   adv,
@@ -680,6 +709,7 @@ func (s *Server) handlePriceDecide(w http.ResponseWriter, r *http.Request) {
 	s.injectLearnedMarket(&req)
 	decision := ai.DecidePrice(req)
 	s.ingestAndLearnAsync(req, nil)
+	s.rememberAIDecision(req, decision)
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"ok":       true,
 		"decision": decision,

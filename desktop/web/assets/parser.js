@@ -477,6 +477,21 @@
     '地圖碎片': 'map.fragment', 'map fragments': 'map.fragment',
   };
 
+  function isTabletItem(it) {
+    if (!it) return false;
+    const cls = String(it.itemClass || '');
+    const cat = String(tradeCategoryFor(cls) || it.tradeCategory || '').toLowerCase();
+    if (it.tabletUses != null) return true;
+    return cat === 'map.tablet' || /碑牌|tablet/i.test(cls);
+  }
+  function isWaystoneItem(it) {
+    if (!it) return false;
+    const cls = String(it.itemClass || '');
+    const cat = String(tradeCategoryFor(cls) || it.tradeCategory || '').toLowerCase();
+    if (it.waystoneTier != null) return true;
+    return cat === 'map.waystone' || /換界石|waystone/i.test(cls);
+  }
+
   function tradeCategoryFor(itemClass) {
     const key = String(itemClass || '').trim().toLowerCase();
     if (!key) return '';
@@ -1876,6 +1891,8 @@
     translateModLine,
     buildReverseIndex,
     tradeCategoryFor,
+    isTabletItem,
+    isWaystoneItem,
     parseMetricNumber,
     isSkillLevelMod,
     isExactValueMod,

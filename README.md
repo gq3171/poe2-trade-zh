@@ -5,7 +5,7 @@
 | 目錄 | 內容 | 版本 |
 | --- | --- | --- |
 | [`extension/`](extension/) | PoE2 國際服市集繁中漢化與橋接瀏覽器擴充（Chrome / Edge，Manifest V3） | v1.3.0 |
-| [`desktop/`](desktop/) | 流亡估價師 — PoE2 智能查價、通貨套利與交易所級 K 線終端 Windows 桌面懸浮窗 | v3.1.1 |
+| [`desktop/`](desktop/) | 流亡估價師 — PoE2 智能查價、通貨套利與交易所級 K 線終端 Windows 桌面懸浮窗 | v3.3.0 |
 
 ## extension/ — 市集繁中漢化與橋接擴充 v1.3.0
 
@@ -26,7 +26,7 @@
 
 更多說明見 [`extension/README.txt`](extension/README.txt)。
 
-## desktop/ — 流亡估價師 v3.1.1
+## desktop/ — 流亡估價師 v3.3.0
 
 純 Go（`CGO_ENABLED=0`）+ Windows 內建 WebView2 的單檔 Windows x64 程式。
 

@@ -166,7 +166,7 @@ func TestArbitrageJSSwitchesToBases(t *testing.T) {
 	src := string(js)
 	for _, need := range []string{
 		"mode-tab-bases",
-		"switchMode('bases')",
+		"bases:",
 		"__POE2_CURRENT_MODE__",
 		"__POE2_RENDER_BASES__",
 	} {

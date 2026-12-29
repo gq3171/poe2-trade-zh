@@ -35,6 +35,7 @@ type Config struct {
 	AIAPIKey          string   `json:"aiAPIKey,omitempty"`
 	AIModel           string   `json:"aiModel,omitempty"`
 	AIAutoSelectMods  *bool    `json:"aiAutoSelectMods,omitempty"`
+	PoeLogPath        string   `json:"poeLogPath,omitempty"`
 }
 
 // File is kept as an alias for compatibility.
@@ -123,6 +124,7 @@ func Normalize(c Config) Config {
 	c.AIBaseURL = strings.TrimSpace(c.AIBaseURL)
 	c.AIAPIKey = strings.TrimSpace(c.AIAPIKey)
 	c.AIModel = strings.TrimSpace(c.AIModel)
+	c.PoeLogPath = strings.TrimSpace(c.PoeLogPath)
 	return c
 }
 

@@ -168,6 +168,13 @@ func loadFromFS(fsys fs.FS) *bundle {
 	return b
 }
 
+// LookupStat resolves a mod line or official template to a Trade2 stat id
+// and Traditional Chinese display text. Unknown input returns empty strings.
+func LookupStat(text string) (id, tw, template string) {
+	id, tw, tmpl, _ := lookupStat(text)
+	return id, tw, tmpl
+}
+
 // CanonicalBaseEN returns the official English base type, or empty if unknown.
 func CanonicalBaseEN(s string) string {
 	s = strings.TrimSpace(s)
