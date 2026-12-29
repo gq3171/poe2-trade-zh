@@ -368,11 +368,18 @@ func TestJudgePairOutOfClosedVocab(t *testing.T) {
 		t.Fatalf("must not lean on the old phrase regexes: %q", price.Desc)
 	}
 	j := JudgePair(price, spark)
-	if !j.Interacts || j.Effect != EffectDamageBonus {
-		t.Fatalf("力量的代價 × 電球 from power-charge wording: interacts=%v effect=%q %s", j.Interacts, j.Effect, j.DetailTW)
+	if j.Interacts && j.Effect == EffectDamageBonus {
+		t.Fatalf("力量的代價 × 電球 must not be an unconditional damage bonus: %s", j.DetailTW)
 	}
-	if !strings.Contains(j.DetailTW, "暴擊球") && !strings.Contains(j.QuoteTW, "暴擊球") && !strings.Contains(strings.ToLower(j.QuoteEN), "power charge") {
+	if !j.BackedUp && j.Interacts {
+		t.Fatalf("expected a backed-up or rejected judgment, got interacts=%v %s", j.Interacts, j.DetailTW)
+	}
+	shown := j.TitleTW + j.DetailTW + j.QuoteTW + j.QuoteEN + j.ConditionTW
+	if !strings.Contains(shown, "暴擊球") && !strings.Contains(strings.ToLower(shown), "power charge") {
 		t.Fatalf("must quote power-charge evidence: QuoteTW=%q %s", j.QuoteTW, j.DetailTW)
+	}
+	if !strings.Contains(shown, "如果可以") && !strings.Contains(strings.ToLower(j.QuoteEN), "if able") {
+		t.Fatalf("must keep if-able wording: QuoteTW=%q %s", j.QuoteTW, j.DetailTW)
 	}
 }
 

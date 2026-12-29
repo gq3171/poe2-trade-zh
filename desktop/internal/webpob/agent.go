@@ -416,16 +416,17 @@ func appendSupport(s Snapshot, g Gem) Snapshot {
 }
 
 type walkState struct {
-	companionDone   bool
-	supportDone     bool
-	uniqueDone      bool
-	passiveDone     bool
-	ascendancyDone  bool
-	buffDone        bool
-	chainDone       bool
-	rejectedChain   bool
-	nonInteract     bool
-	nonInteractItem bool
+	companionDone    bool
+	supportDone      bool
+	uniqueDone       bool
+	passiveDone      bool
+	ascendancyDone   bool
+	buffDone         bool
+	chainDone        bool
+	rejectedChain    bool
+	nonInteract      bool
+	nonInteractItem  bool
+	conditionalBlock bool
 }
 
 // ChooseNext picks one change from live toward goal. done is true when the
@@ -646,6 +647,8 @@ func ParseSnapshot(xml string) Snapshot {
 }
 
 func chooseDescriptionStep(cur Snapshot, goal Goal, st *walkState) (next Snapshot, title, detail, tab string, ok bool) {
+	restore := setExamSnapshot(&cur)
+	defer restore()
 	mainID := primarySkillID(cur, goal)
 	if mainID == "" {
 		return cur, "", "", "", false
@@ -713,6 +716,17 @@ func chooseDescriptionStep(cur Snapshot, goal Goal, st *walkState) (next Snapsho
 				out = appendNote(out, judgmentNote(j))
 				return out, j.TitleTW, j.DetailTW, "skills", true
 			}
+		}
+	}
+	if !st.conditionalBlock {
+		st.conditionalBlock = true
+		if other, j := FirstConditionalBlock(main); other != nil && !j.Interacts && j.TitleTW != "" && !noted(j.TitleTW) {
+			out := appendNote(cur, judgmentNote(j))
+			tab := "tree"
+			if other.NodeID == 0 {
+				tab = "skills"
+			}
+			return out, j.TitleTW, j.DetailTW, tab, true
 		}
 	}
 	if !st.chainDone {

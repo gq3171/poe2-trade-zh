@@ -37,7 +37,7 @@ var (
 	reProduceContrib = regexp.MustCompile(`(?i)contributes to ([a-z][a-z0-9' -]{2,40})`)
 	reProduceBreak   = regexp.MustCompile(`(?i)break(?:s|ing)? ((?:fully )?broken armour|armour)`)
 	reProduceCharge  = regexp.MustCompile(`(?i)gain (?:a |an )?((?:power|frenzy|endurance) charges?)`)
-	reConsumePhrase  = regexp.MustCompile(`(?i)consumes? (?:a |an |all )?((?:power|frenzy|endurance) charges?|fully broken armour|broken armour|[a-z][a-z0-9' -]{2,40}?)(?: if| to| on| when|,|\.|$)`)
+	reConsumePhrase  = regexp.MustCompile(`(?i)consumes? (?:a |an |all )?((?:power|frenzy|endurance) charges?|(?:fire|cold|lightning) infusions?|fully broken armour|broken armour)`)
 )
 
 type quoteSpan struct {
@@ -46,22 +46,26 @@ type quoteSpan struct {
 }
 
 type modFact struct {
-	Effect   EffectKind
-	Applies  []string
-	Requires []token
-	QuoteEN  string
-	QuoteTW  string
+	Effect      EffectKind
+	Applies     []string
+	Requires    []token
+	Consume     []token
+	Conditional bool
+	QuoteEN     string
+	QuoteTW     string
 }
 
 type Facts struct {
-	Types       map[string]bool
-	Produce     map[token]quoteSpan
-	Consume     map[token]quoteSpan
-	Require     map[token]quoteSpan
-	NeedPartner map[string]quoteSpan
-	Cannot      map[token]bool
-	Mods        []modFact
-	Channel     bool
+	Types          map[string]bool
+	Produce        map[token]quoteSpan
+	Consume        map[token]quoteSpan
+	Require        map[token]quoteSpan
+	NeedPartner    map[string]quoteSpan
+	Cannot         map[token]bool
+	Mods           []modFact
+	Channel        bool
+	ReservesSpirit bool
+	ReservesAll    bool
 }
 
 var (
@@ -141,6 +145,9 @@ func addTypes(f *Facts, g *GemInfo) {
 		case "channelling", "channel", "channeled":
 			f.Channel = true
 			f.Types["channel"] = true
+		case "hasreservation":
+			f.ReservesSpirit = true
+			f.Types["hasreservation"] = true
 		}
 	}
 	for _, t := range g.Stypes {
@@ -320,12 +327,35 @@ func extractSentence(f *Facts, en, tw string) {
 	if consumePayoff {
 		hit = false
 	}
+	if wordingConditional(el, tl) {
+		mod.Conditional = true
+	}
+	for t, cq := range f.Consume {
+		if cq.EN == q.EN || (cq.TW != "" && cq.TW == q.TW) {
+			mod.Consume = appendUniqueToken(mod.Consume, t)
+		}
+	}
+	if hit && mod.Effect == EffectDamageBonus && len(mod.Consume) > 0 {
+		mod.Conditional = true
+	}
+	if containsAny(el, "reserves all spirit", "reserve all spirit") || strings.Contains(tl, "保留全部精魂") {
+		f.ReservesAll = true
+		f.ReservesSpirit = true
+	} else if (strings.Contains(el, "spirit") && containsAny(el, "reserv")) || (strings.Contains(tl, "精魂") && strings.Contains(tl, "保留")) {
+		f.ReservesSpirit = true
+	}
 	if hit {
 		if len(mod.Applies) == 0 {
 			mod.Applies = appliesFromSentence(el, tl)
 		}
 		f.Mods = append(f.Mods, mod)
 	}
+}
+
+func wordingConditional(el, tl string) bool {
+	return containsAny(el, "if able", "if possible", "if you have", "if you can", "if you are able") ||
+		strings.Contains(tl, "如果可以") || strings.Contains(tl, "若可以") ||
+		strings.Contains(tl, "可以時") || strings.Contains(tl, "情況許可")
 }
 
 func appendUniqueToken(dst []token, v token) []token {
@@ -423,10 +453,19 @@ func extractGenericTokens(f *Facts, en, tw string, q quoteSpan) {
 		}
 	}
 	if !containsAny(el, "cannot support", "skills which consume", "skills that consume") {
-		for _, m := range reConsumePhrase.FindAllStringSubmatch(el, -1) {
-			if len(m) > 1 {
-				addCons(m[1])
+		for _, m := range reConsumePhrase.FindAllStringSubmatchIndex(el, -1) {
+			if len(m) < 4 {
+				continue
 			}
+			prefix := el[:m[0]]
+			if len(prefix) > 28 {
+				prefix = prefix[len(prefix)-28:]
+			}
+			if strings.Contains(prefix, "not already") || strings.HasSuffix(strings.TrimSpace(prefix), "already") {
+				continue
+			}
+			raw := el[m[2]:m[3]]
+			addCons(raw)
 		}
 	}
 
@@ -471,6 +510,9 @@ func normalizeToken(raw string) token {
 		s = s[:i]
 	}
 	s = strings.TrimSpace(s)
+	if strings.Contains(s, "consume") || strings.Contains(s, "already") {
+		return ""
+	}
 	syn := map[string]token{
 		"shock": tokShock, "shocked": tokShock, "shock chance": tokShock, "shock chance.": tokShock,
 		"ignite": tokIgnite, "ignited": tokIgnite, "ignites": tokIgnite, "burning": tokIgnite,
@@ -904,12 +946,71 @@ func findBridgePref(a, b *GemInfo, ascendancy string) (*GemInfo, Judgment, bool)
 	return searchBridge(b, a, ascendancy)
 }
 
+func unmetModResources(need, have *Facts) []token {
+	var out []token
+	if need == nil {
+		return nil
+	}
+	for _, m := range need.Mods {
+		if !m.Conditional {
+			continue
+		}
+		for _, t := range m.Consume {
+			if have != nil {
+				if _, ok := have.Produce[t]; ok {
+					continue
+				}
+			}
+			out = appendUniqueToken(out, t)
+		}
+	}
+	return out
+}
+
+func tokenLabelTW(t token) string {
+	switch t {
+	case tokPowerCharge:
+		return "暴擊球"
+	case tokBrokenArmour:
+		return "完全破甲"
+	case tokShock:
+		return "感電"
+	case tokIgnite:
+		return "點燃"
+	case tokFreeze:
+		return "冰凍"
+	case tokChill:
+		return "冰緩"
+	case tokElectrocute:
+		return "觸電"
+	case tokInfFire:
+		return "火焰灌注"
+	case tokInfCold:
+		return "冰冷灌注"
+	case tokInfLight:
+		return "閃電灌注"
+	case tokBleed:
+		return "流血"
+	case tokPoison:
+		return "中毒"
+	default:
+		s := strings.ReplaceAll(string(t), "_", " ")
+		if s == "" {
+			return "條件"
+		}
+		return s
+	}
+}
+
 func searchBridge(need, target *GemInfo, ascendancy string) (*GemInfo, Judgment, bool) {
 	fn, ft := factsOf(need), factsOf(target)
 	if !partnerTypesOK(fn, ft) {
 		return nil, Judgment{}, false
 	}
 	needTok := unmatchedRequireOnly(fn, ft)
+	for _, t := range unmetModResources(fn, ft) {
+		needTok = appendUniqueToken(needTok, t)
+	}
 	if len(needTok) == 0 {
 		return nil, Judgment{}, false
 	}

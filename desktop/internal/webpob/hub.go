@@ -213,7 +213,7 @@ func (h *Hub) startTimed(source, note string, seq []Command, delay time.Duration
 
 const demoNoteTw = "這是固定示範腳本，不是 Agent。用來驗證本機配裝視窗會逐步顯示變更。"
 
-const agentNoteTw = "Agent 依目標選擇下一步，並細讀技能、道具、輔助、天賦、昇華、符文等敘述推演是否互動；兩邊對不上時會找中間效果銜接。只顯示這一條結果，不會請你比較方案。完整市集搜裝／天賦最優化尚未接入。"
+const agentNoteTw = "Agent 依目標選擇下一步，並從敘述條件、中間效果、傷害加成能否套用、技能類型與資源等角度核對後給出一個判斷；兩邊對不上時會找中間效果銜接，條件未成立就不把加成當已成立。只顯示這一條結果，不會請你比較方案。完整市集搜裝／天賦最優化尚未接入。"
 
 // StartDemo queues the scripted sequence. It is not the Agent.
 func (h *Hub) StartDemo(delay time.Duration) {

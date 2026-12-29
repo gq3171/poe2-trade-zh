@@ -1,0 +1,276 @@
+package webpob
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "webpob-lessons")
+	if err != nil {
+		os.Exit(1)
+	}
+	os.Setenv("POE2_WEBPOB_LESSONS", filepath.Join(dir, "lessons.json"))
+	ResetLessonStore(filepath.Join(dir, "lessons.json"))
+	code := m.Run()
+	_ = os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+func loadCatalog(t *testing.T) {
+	t.Helper()
+	if err := LoadDescribedCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+}
+
+func TestMultiAngleTypeConflict(t *testing.T) {
+	loadCatalog(t)
+	spark := LookupGem("SparkPlayer")
+	ash := LookupGem("HeraldOfAshPlayer")
+	if spark == nil || ash == nil {
+		t.Fatal("missing Spark or Herald of Ash")
+	}
+	j := JudgePair(ash, spark)
+	if j.Interacts {
+		t.Fatalf("灰燼之捷 × 電球 must fail the type angle: %s", j.DetailTW)
+	}
+	if _, _, ok := FindBridge(ash, spark); ok {
+		t.Fatal("type conflict must not be rescued by a shock/ignite bridge")
+	}
+	_, rejected := FirstRejectedChain(spark)
+	if rejected.Interacts || !strings.Contains(rejected.TitleTW, "中間效果無法銜接") {
+		t.Fatalf("rejected chain: %q %s", rejected.TitleTW, rejected.DetailTW)
+	}
+	if !strings.Contains(rejected.DetailTW, "攻擊") {
+		t.Fatalf("must explain leftover attack requirement: %s", rejected.DetailTW)
+	}
+}
+
+func TestMultiAngleConditionalPowerCharge(t *testing.T) {
+	loadCatalog(t)
+	dir := t.TempDir()
+	prev := UseLessonStore(OpenLessonStore(filepath.Join(dir, "lessons.json")))
+	t.Cleanup(func() { UseLessonStore(prev) })
+	spark := LookupGem("SparkPlayer")
+	price := LookupDescribed("2516")
+	if spark == nil || price == nil {
+		t.Fatal("missing Spark or Price of Power")
+	}
+	naive := naiveRelation(price, spark)
+	if !naive.Interacts || naive.Effect != EffectDamageBonus {
+		t.Fatalf("provisional path should still see a spell damage bonus: interacts=%v effect=%q", naive.Interacts, naive.Effect)
+	}
+	j := JudgePair(price, spark)
+	if j.Interacts && j.Effect == EffectDamageBonus {
+		t.Fatalf("must back up from the provisional damage bonus: %s", j.DetailTW)
+	}
+	if !j.BackedUp {
+		t.Fatalf("expected backup after resource/wording check, got %+v %s", j, j.DetailTW)
+	}
+	if j.MissedAngle != angleResource && j.MissedAngle != angleWording && j.MissedAngle != angleDamage {
+		t.Fatalf("missed angle=%q, want resource/wording/damage", j.MissedAngle)
+	}
+	shown := j.TitleTW + j.DetailTW + j.QuoteTW + j.ConditionTW
+	if !strings.Contains(shown, "如果可以") && !strings.Contains(strings.ToLower(j.QuoteEN), "if able") {
+		t.Fatalf("must quote if-able wording: %s", shown)
+	}
+	if !strings.Contains(shown, "暴擊球") {
+		t.Fatalf("must name the missing charge: %s", shown)
+	}
+	if j.ReusedLesson {
+		t.Fatal("first check in this store must not claim a reused lesson")
+	}
+}
+
+func TestMultiAnglePowerChargeAppliesWhenProduced(t *testing.T) {
+	loadCatalog(t)
+	spark := LookupGem("SparkPlayer")
+	price := LookupDescribed("2516")
+	devour := LookupGem("WyvernDevourPlayer")
+	if devour == nil {
+		devour = LookupGem("Devour")
+	}
+	if spark == nil || price == nil || devour == nil {
+		t.Fatal("missing Spark, Price of Power, or Devour")
+	}
+	if _, ok := factsOf(devour).Produce[tokPowerCharge]; !ok {
+		t.Fatalf("fixture Devour must produce a power charge: %q", devour.Desc)
+	}
+	sid := playerSkillID(devour)
+	snap := Snapshot{Skills: []SkillGroup{{Gems: []Gem{{
+		NameSpec: devour.En,
+		SkillID:  sid,
+		Level:    20,
+	}}}}}
+	got := snapshotDescribed(&snap)
+	if len(got) == 0 {
+		t.Fatalf("snapshot did not resolve Devour skillId=%q name=%q", sid, devour.En)
+	}
+	foundCharge := false
+	for _, g := range got {
+		if _, ok := factsOf(g).Produce[tokPowerCharge]; ok {
+			foundCharge = true
+		}
+	}
+	if !foundCharge {
+		t.Fatalf("snapshot gems %#v do not produce power charges", func() []string {
+			var n []string
+			for _, g := range got {
+				n = append(n, g.ID+"/"+g.En)
+			}
+			return n
+		}())
+	}
+	j := examinePair(price, spark, examOpts{Snap: &snap})
+	if !j.Interacts || j.Effect != EffectDamageBonus {
+		t.Fatalf("with a described charge source the bonus can apply: interacts=%v effect=%q %s", j.Interacts, j.Effect, j.DetailTW)
+	}
+}
+
+func TestMultiAngleArmourBreakChain(t *testing.T) {
+	loadCatalog(t)
+	spark := LookupGem("SparkPlayer")
+	hvr := LookupGem("HighVelocityRoundsPlayer")
+	if spark == nil || hvr == nil {
+		t.Fatal("missing Spark or High Velocity Rounds")
+	}
+	if JudgePair(hvr, spark).Interacts {
+		t.Fatalf("direct pair must fail without broken armour: %s", JudgePair(hvr, spark).DetailTW)
+	}
+	bridge, j, ok := FindBridge(hvr, spark)
+	if !ok || bridge == nil {
+		t.Fatal("must connect via a described armour-break effect")
+	}
+	if strings.Contains(j.TitleTW, "導雷") || hvr.ZhTw == "導雷" {
+		t.Fatalf("must not be a named 導雷 pair: %s", j.TitleTW)
+	}
+	if !strings.Contains(j.TitleTW, "經") {
+		t.Fatalf("title must show the intermediate: %q", j.TitleTW)
+	}
+	ev := j.DetailTW + j.QuoteTW + bridge.DescZhTw
+	if !strings.Contains(ev, "破甲") && !strings.Contains(ev, "護甲") {
+		t.Fatalf("must quote armour-break evidence: %s", j.DetailTW)
+	}
+	other, br, best := BestChainFor(spark, "Warbringer")
+	if other == nil || br == nil || !best.Interacts {
+		t.Fatalf("Warbringer search must find a described chain: %s", best.TitleTW)
+	}
+	if playerSkillID(other) == "LightningConduitPlayer" || other.ZhTw == "導雷" {
+		t.Fatalf("must not prefer 導雷 by name: %s", best.TitleTW)
+	}
+}
+
+func TestCalcRefutesDamageBonus(t *testing.T) {
+	loadCatalog(t)
+	spark := LookupGem("SparkPlayer")
+	arch := LookupGem("ArchmagePlayer")
+	if spark == nil || arch == nil {
+		t.Fatal("missing Spark or Archmage")
+	}
+	ok := JudgePair(arch, spark)
+	if !ok.Interacts || ok.Effect != EffectDamageBonus {
+		t.Fatalf("without a calc the descriptions still support 大法師: %s", ok.DetailTW)
+	}
+	restore := setExamCalc(func(j Judgment) CalcReport {
+		return CalcReport{Available: true, Supports: false, NoteTW: "計算未出現傷害上升"}
+	})
+	defer restore()
+	j := JudgePair(arch, spark)
+	if j.Interacts {
+		t.Fatalf("available calc that does not support the bonus must back up: %s", j.DetailTW)
+	}
+	if !j.BackedUp || j.MissedAngle != angleCalc {
+		t.Fatalf("missed angle=%q backed=%v", j.MissedAngle, j.BackedUp)
+	}
+	if !strings.Contains(j.TitleTW+j.DetailTW, "計算") {
+		t.Fatalf("must mention the calculation: %s", j.DetailTW)
+	}
+}
+
+func TestLessonPersistAndReuse(t *testing.T) {
+	loadCatalog(t)
+	spark := LookupGem("SparkPlayer")
+	price := LookupDescribed("2516")
+	if spark == nil || price == nil {
+		t.Fatal("missing Spark or Price of Power")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "lessons.json")
+	prev := currentStore()
+	t.Cleanup(func() { UseLessonStore(prev) })
+	s1 := ResetLessonStore(path)
+	first := JudgePair(price, spark)
+	if first.ReusedLesson {
+		t.Fatal("first run must not claim a lesson was reused")
+	}
+	if first.Interacts && first.Effect == EffectDamageBonus {
+		t.Fatalf("first run still accepted an unconditional bonus: %s", first.DetailTW)
+	}
+	if !s1.HasPattern("consume_if_able:power_charge") {
+		t.Fatalf("must store a wording/resource pattern, not a named combo, store=%s", path)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("persist: %v", err)
+	}
+	if strings.Contains(string(raw), "導雷") || strings.Contains(string(raw), "LightningConduit") {
+		t.Fatalf("lesson file must not be a named 導雷 table: %s", raw)
+	}
+
+	s2 := OpenLessonStore(path)
+	UseLessonStore(s2)
+	second := JudgePair(price, spark)
+	if !second.ReusedLesson {
+		t.Fatal("later run must reuse the stored checked result")
+	}
+	if second.Interacts && second.Effect == EffectDamageBonus {
+		t.Fatalf("reused lesson must still block the unconditional bonus: %s", second.DetailTW)
+	}
+	if !strings.Contains(second.DetailTW, "先前已核對") {
+		t.Fatalf("reused lesson must say so: %s", second.DetailTW)
+	}
+	if !s2.HasPattern("consume_if_able:power_charge") {
+		t.Fatal("reloaded store missing the checked pattern")
+	}
+}
+
+func TestAgentSequenceShowsConditionalCharge(t *testing.T) {
+	loadCatalog(t)
+	seq := AgentSequence(BlankStart(), DefaultGoal())
+	var sawConditional, sawRejected, sawChain bool
+	for _, s := range seq {
+		blob := s.TitleTW + s.DetailTW
+		if strings.Contains(s.TitleTW, "傷害加成需") || strings.Contains(s.TitleTW, "力量的代價") {
+			sawConditional = true
+			if !strings.Contains(blob, "暴擊球") && !strings.Contains(blob, "如果可以") {
+				t.Errorf("conditional step missing charge evidence: %s", blob)
+			}
+			if strings.Contains(s.XML, `nodes="`) && strings.Contains(s.XML, "2516") && strings.HasPrefix(s.TitleTW, "互動：") {
+				t.Error("must not allocate 力量的代價 as an applied damage-bonus change")
+			}
+		}
+		if strings.Contains(s.TitleTW, "中間效果無法銜接") {
+			sawRejected = true
+		}
+		if strings.Contains(s.TitleTW, "經") && strings.HasPrefix(s.TitleTW, "互動：") {
+			sawChain = true
+		}
+		for _, bad := range []string{"藏身处战神", "藏身處戰神", "Hideout Warrior"} {
+			if strings.Contains(blob, bad) {
+				t.Errorf("forbidden %q", bad)
+			}
+		}
+	}
+	if !sawConditional {
+		t.Fatalf("missing conditional charge judgment: %#v", titlesOf(seq))
+	}
+	if !sawRejected {
+		t.Fatalf("missing rejected type-conflict chain: %#v", titlesOf(seq))
+	}
+	if !sawChain {
+		t.Fatalf("missing intermediate chain: %#v", titlesOf(seq))
+	}
+}

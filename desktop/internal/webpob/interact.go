@@ -28,6 +28,10 @@ type Judgment struct {
 	BridgeQuoteTW string
 	TitleTW       string
 	DetailTW      string
+	ReusedLesson  bool
+	BackedUp      bool
+	MissedAngle   string
+	ConditionTW   string
 }
 
 var (
@@ -66,30 +70,35 @@ var (
 
 // JudgePair reads both descriptions and decides whether they interact.
 // Left and right may be skills, supports, items, passives, ascendancy nodes, or runes.
-// It does not use a list of famous combos.
+// It does not use a list of famous combos. It examines wording, types,
+// resources, and (when present) a local calculation before settling.
 func JudgePair(a, b *GemInfo) Judgment {
+	return examinePair(a, b, examOpts{})
+}
+
+func naiveRelation(a, b *GemInfo) Judgment {
 	if a == nil || b == nil || a.ID == b.ID {
 		return Judgment{}
 	}
 	if j, ok := judgeSupport(a, b); ok {
-		return finishJudgment(j)
+		return j
 	}
 	if j, ok := judgeSupport(b, a); ok {
-		return finishJudgment(j)
+		return j
 	}
 	if j, ok := matchFacts(a, b); ok {
-		return finishJudgment(j)
+		return j
 	}
 	if j, ok := matchFacts(b, a); ok {
-		return finishJudgment(j)
+		return j
 	}
 	if j, ok := judgeMechanic(a, b); ok {
-		return finishJudgment(j)
+		return j
 	}
 	if j, ok := judgeMechanic(b, a); ok {
-		return finishJudgment(j)
+		return j
 	}
-	return finishJudgment(Judgment{Interacts: false, Left: a, Right: b})
+	return Judgment{Interacts: false, Left: a, Right: b}
 }
 
 func judgeSupport(sup, skill *GemInfo) (Judgment, bool) {
@@ -419,6 +428,21 @@ func finishJudgment(j Judgment) Judgment {
 		} else {
 			j.DetailTW = "Agent 讀" + pairKindLabel(j.Left, j.Right) + "敘述後判斷兩者互動，效果是" + effectTW + "。" + quoteReason(j)
 		}
+		if j.ReusedLesson {
+			j.DetailTW += "先前已核對過同樣條件的敘述。"
+		}
+	} else if strings.TrimSpace(j.ConditionTW) != "" {
+		j.TitleTW = "不互動：" + left + " × " + right + "　" + j.ConditionTW
+		reason := "Agent 讀" + pairKindLabel(j.Left, j.Right) + "敘述後核對條件與資源，判斷不能把傷害加成當已成立。"
+		if j.MissedAngle == "calc" {
+			reason = "Agent 讀" + pairKindLabel(j.Left, j.Right) + "敘述後，本機計算未支持此判斷，因此撤回。"
+		} else if j.MissedAngle == "types" {
+			reason = "Agent 讀" + pairKindLabel(j.Left, j.Right) + "敘述後判斷技能類型衝突，因此不套用。"
+		}
+		if j.ReusedLesson {
+			reason += "先前已核對過同樣條件的敘述。"
+		}
+		j.DetailTW = reason + quoteReason(j)
 	} else {
 		j.TitleTW = "不互動：" + left + " × " + right
 		j.DetailTW = "Agent 讀" + pairKindLabel(j.Left, j.Right) + "敘述後判斷兩者不互動，因此不連結、不改裝備。" + quoteReason(j) + mismatchHint(j)

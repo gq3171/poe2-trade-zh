@@ -1,0 +1,374 @@
+package webpob
+
+import (
+	"strconv"
+	"strings"
+	"sync"
+)
+
+// CalcReport is a local WebPoB number check. Available is false when the
+// window has not produced a calculation yet; the Agent then skips this angle.
+type CalcReport struct {
+	Available bool
+	Supports  bool
+	NoteTW    string
+}
+
+type CalcFunc func(j Judgment) CalcReport
+
+type examOpts struct {
+	Snap *Snapshot
+	Calc CalcFunc
+}
+
+var (
+	examMu   sync.Mutex
+	examSnap *Snapshot
+	examCalc CalcFunc
+)
+
+func mergeExam(opt examOpts) examOpts {
+	examMu.Lock()
+	defer examMu.Unlock()
+	if opt.Snap == nil {
+		opt.Snap = examSnap
+	}
+	if opt.Calc == nil {
+		opt.Calc = examCalc
+	}
+	return opt
+}
+
+func setExamSnapshot(s *Snapshot) func() {
+	examMu.Lock()
+	prev := examSnap
+	examSnap = s
+	examMu.Unlock()
+	return func() {
+		examMu.Lock()
+		examSnap = prev
+		examMu.Unlock()
+	}
+}
+
+func setExamCalc(fn CalcFunc) func() {
+	examMu.Lock()
+	prev := examCalc
+	examCalc = fn
+	examMu.Unlock()
+	return func() {
+		examMu.Lock()
+		examCalc = prev
+		examMu.Unlock()
+	}
+}
+
+func examinePair(a, b *GemInfo, opt examOpts) Judgment {
+	if a == nil || b == nil || a.ID == b.ID {
+		return Judgment{}
+	}
+	opt = mergeExam(opt)
+	j := naiveRelation(a, b)
+	if j.Left == nil {
+		j.Left = a
+	}
+	if j.Right == nil {
+		j.Right = b
+	}
+
+	if j.Interacts {
+		if drop, angle, cond := failAngles(j, a, b, opt); drop {
+			j.Interacts = false
+			j.Effect = EffectNone
+			j.BackedUp = true
+			j.MissedAngle = angle
+			j.ConditionTW = cond
+			fillConditionalQuotes(&j, a, b)
+		}
+	}
+
+	key, outcome := lessonPattern(a, b, j)
+	if key != "" {
+		st := currentStore()
+		if les, ok := st.lookup(key); ok && les.Outcome == outcome {
+			j.ReusedLesson = true
+			if les.ConditionTW != "" && j.ConditionTW == "" {
+				j.ConditionTW = les.ConditionTW
+			}
+			st.bumpReuse(key)
+		} else if !j.ReusedLesson {
+			st.remember(Lesson{
+				Key:         key,
+				Angle:       firstNonEmpty(j.MissedAngle, angleFromOutcome(outcome)),
+				Outcome:     outcome,
+				ConditionTW: j.ConditionTW,
+				QuoteTW:     j.QuoteTW,
+				QuoteEN:     j.QuoteEN,
+				Checked:     true,
+			})
+		}
+	}
+	return finishJudgment(j)
+}
+
+func failAngles(j Judgment, a, b *GemInfo, opt examOpts) (drop bool, angle, cond string) {
+	fa, fb := factsOf(a), factsOf(b)
+	if !partnerTypesOK(fa, fb) && !partnerTypesOK(fb, fa) {
+		return true, angleTypes, "技能類型衝突"
+	}
+
+	uncond := hasApplicableUnconditionalMod(fa, fb, opt) || hasApplicableUnconditionalMod(fb, fa, opt)
+	if uncond {
+		return failCalc(j, opt)
+	}
+
+	unmet := filterAvailable(unmetModResources(fa, fb), opt.Snap)
+	need := a
+	if len(unmet) == 0 {
+		unmet = filterAvailable(unmetModResources(fb, fa), opt.Snap)
+		need = b
+	}
+	if len(unmet) > 0 && (j.Effect == EffectDamageBonus || effectFromText(need) == EffectDamageBonus) {
+		return true, angleResource, "傷害加成需" + tokenLabelTW(unmet[0])
+	}
+
+	if factsOf(a).ReservesAll && factsOf(b).ReservesSpirit || factsOf(b).ReservesAll && factsOf(a).ReservesSpirit {
+		return true, angleResource, "精魂不足"
+	}
+	return failCalc(j, opt)
+}
+
+func failCalc(j Judgment, opt examOpts) (bool, string, string) {
+	if opt.Calc == nil || j.Effect != EffectDamageBonus {
+		return false, "", ""
+	}
+	rep := opt.Calc(j)
+	if !rep.Available || rep.Supports {
+		return false, "", ""
+	}
+	note := strings.TrimSpace(rep.NoteTW)
+	if note == "" {
+		note = "計算未支持此傷害加成"
+	}
+	return true, angleCalc, note
+}
+
+func filterAvailable(toks []token, snap *Snapshot) []token {
+	if snap == nil || len(toks) == 0 {
+		return toks
+	}
+	var still []token
+	for _, t := range toks {
+		if snapshotProduces(snap, t) {
+			continue
+		}
+		still = append(still, t)
+	}
+	return still
+}
+
+func resourceUnmet(m modFact, have *Facts, opt examOpts) bool {
+	for _, t := range m.Consume {
+		if have != nil {
+			if _, ok := have.Produce[t]; ok {
+				continue
+			}
+		}
+		if snapshotProduces(opt.Snap, t) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func hasApplicableUnconditionalMod(need, have *Facts, opt examOpts) bool {
+	if need == nil || have == nil {
+		return false
+	}
+	for _, m := range need.Mods {
+		if m.Effect != EffectDamageBonus && m.Effect != EffectOther {
+			continue
+		}
+		if !modAppliesTo(m, have) {
+			continue
+		}
+		if m.Conditional && resourceUnmet(m, have, opt) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func quoteConditional(f *Facts) quoteSpan {
+	if f == nil {
+		return quoteSpan{}
+	}
+	for _, m := range f.Mods {
+		if m.Conditional {
+			return quoteSpan{EN: m.QuoteEN, TW: m.QuoteTW}
+		}
+	}
+	return quoteSpan{}
+}
+
+func snapshotProduces(s *Snapshot, t token) bool {
+	if s == nil {
+		return false
+	}
+	for _, g := range snapshotDescribed(s) {
+		if g == nil {
+			continue
+		}
+		if _, ok := factsOf(g).Produce[t]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func snapshotDescribed(s *Snapshot) []*GemInfo {
+	if s == nil {
+		return nil
+	}
+	var out []*GemInfo
+	seen := map[string]bool{}
+	add := func(g *GemInfo) {
+		if g == nil || seen[g.Kind+"|"+g.ID] {
+			return
+		}
+		seen[g.Kind+"|"+g.ID] = true
+		out = append(out, g)
+	}
+	for _, grp := range s.Skills {
+		for _, gem := range grp.Gems {
+			add(LookupGem(gem.SkillID))
+			if gem.NameSpec != "" {
+				add(LookupDescribed(gem.NameSpec))
+			}
+		}
+	}
+	for _, id := range s.Nodes {
+		add(LookupDescribed(strconv.Itoa(id)))
+	}
+	for _, it := range s.Items {
+		for _, line := range it.Lines {
+			line = strings.TrimSpace(line)
+			if line == "" || strings.Contains(line, ":") {
+				continue
+			}
+			add(LookupDescribed(line))
+		}
+	}
+	return out
+}
+
+func lessonPattern(a, b *GemInfo, j Judgment) (key, outcome string) {
+	if a == nil || b == nil {
+		return "", ""
+	}
+	if j.BackedUp && j.MissedAngle == angleCalc {
+		return "calc_refute|damage_bonus", outcomeCalcRefute
+	}
+	if j.BackedUp && j.MissedAngle == angleTypes {
+		need := typeNeedKey(a, b)
+		if need == "" {
+			return "", ""
+		}
+		return "need_partner:" + need + "|unmet", outcomeTypeConflict
+	}
+	if j.BackedUp {
+		fa, fb := factsOf(a), factsOf(b)
+		toks := unmetModResources(fa, fb)
+		if len(toks) == 0 {
+			toks = unmetModResources(fb, fa)
+		}
+		if len(toks) == 0 {
+			return "", ""
+		}
+		return "consume_if_able:" + string(toks[0]) + "|unmet", outcomeBlockUncond
+	}
+	if j.Bridge != nil && j.Interacts {
+		fa := factsOf(j.Left)
+		for t := range fa.Require {
+			return "require:" + string(t) + "|bridge", outcomeChainOK
+		}
+		for _, t := range unmetModResources(fa, &Facts{Produce: map[token]quoteSpan{}}) {
+			return "require:" + string(t) + "|bridge", outcomeChainOK
+		}
+	}
+	return "", ""
+}
+
+func typeNeedKey(a, b *GemInfo) string {
+	for _, g := range []*GemInfo{a, b} {
+		for t := range factsOf(g).NeedPartner {
+			return t
+		}
+	}
+	return ""
+}
+
+func angleFromOutcome(outcome string) string {
+	switch outcome {
+	case outcomeBlockUncond:
+		return angleResource
+	case outcomeTypeConflict:
+		return angleTypes
+	case outcomeChainOK:
+		return angleLink
+	case outcomeCalcRefute:
+		return angleCalc
+	default:
+		return angleWording
+	}
+}
+
+func fillConditionalQuotes(j *Judgment, a, b *GemInfo) {
+	if j == nil {
+		return
+	}
+	if strings.TrimSpace(j.QuoteTW) != "" || strings.TrimSpace(j.QuoteEN) != "" {
+		return
+	}
+	q := quoteConditional(factsOf(a))
+	if q.EN == "" && q.TW == "" {
+		q = quoteConditional(factsOf(b))
+	}
+	if j.QuoteEN == "" {
+		j.QuoteEN = q.EN
+	}
+	if j.QuoteTW == "" {
+		j.QuoteTW = q.TW
+	}
+}
+
+func FirstConditionalBlock(main *GemInfo) (*GemInfo, Judgment) {
+	if main == nil {
+		return nil, Judgment{}
+	}
+	scan := make([]*GemInfo, 0, 256)
+	scan = append(scan, allAscendancies()...)
+	scan = append(scan, allPassives()...)
+	for _, g := range scan {
+		if g == nil || g.ID == main.ID {
+			continue
+		}
+		j := JudgePair(g, main)
+		if j.Interacts || !j.BackedUp {
+			continue
+		}
+		if j.MissedAngle != angleResource && j.MissedAngle != angleDamage && j.MissedAngle != angleWording {
+			continue
+		}
+		if !strings.Contains(j.ConditionTW, "傷害加成") && j.Effect == EffectDamageBonus {
+			continue
+		}
+		if strings.TrimSpace(j.TitleTW) == "" {
+			continue
+		}
+		return g, j
+	}
+	return nil, Judgment{}
+}
