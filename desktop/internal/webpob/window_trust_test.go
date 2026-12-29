@@ -495,6 +495,85 @@ func TestOfficializeLeavesLightningDamageAffix(t *testing.T) {
 	}
 }
 
+func TestReplyFactMismatchesTreeCountAndOffhand(t *testing.T) {
+	snap := Snapshot{
+		ClassName: "Sorceress",
+		Level:     99,
+		Nodes:     []int{54447, 1, 2, 3, 4, 5, 6},
+		Items:     []Item{siphoningWand()},
+		Skills: []SkillGroup{{
+			Gems: []Gem{{SkillID: "SparkPlayer", NameSpec: "Spark"}},
+		}},
+	}
+	reply := "我認為該用女術者風暴編織者電球。天賦：從女術者起點往閃電法術、能量護盾與魔力方向鋪，共 30 個點。單手魔杖配法器。"
+	got := replyFactMismatches(reply, snap)
+	if len(got) < 2 {
+		t.Fatalf("must flag both tree count and empty offhand, got %v", got)
+	}
+	if replyFitsWindow(reply, snap) {
+		t.Fatal("false tree count and 法器 must not fit the window")
+	}
+	stripped := stripFalseTreeAndGearClaims(reply, snap)
+	if strings.Contains(stripped, "30") || strings.Contains(stripped, "法器") {
+		t.Fatalf("strip must drop the false claims: %s", stripped)
+	}
+	if !strings.Contains(stripped, "我認為") || !strings.Contains(stripped, "電球") {
+		t.Fatalf("must keep the model's judgment: %s", stripped)
+	}
+	if isCannedWindowHeld(stripped) {
+		t.Fatalf("must not replace with windowHeldTW: %s", stripped)
+	}
+	ok := "我認為該用女術者風暴編織者電球，輔助細思施法。天賦仍是職業起點。主手魔杖。"
+	if len(replyFactMismatches(ok, snap)) != 0 {
+		t.Fatalf("honest judgment without false counts/offhand must pass: %v", replyFactMismatches(ok, snap))
+	}
+	withFocus := snap
+	withFocus.Items = append(append([]Item(nil), snap.Items...), Item{Slot: "Weapon 2", Lines: []string{"Rarity: RARE", "法器"}})
+	if n := replyFactMismatches("單手魔杖配法器。", withFocus); len(n) != 0 {
+		t.Fatalf("法器 is allowed when Weapon 2 is filled: %v", n)
+	}
+}
+
+func TestChatDoesNotClaimMissingTreeAndOffhand(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	judgment := "我認為該用女術者風暴編織者電球，輔助細思施法。天賦：從女術者起點往閃電法術、能量護盾與魔力方向鋪，共 30 個點。單手魔杖配法器。"
+	h := NewHub()
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if strings.Contains(messageBlob(messages), "你剛才對玩家說") {
+			return ai.TurnResult{Content: judgment}, nil
+		}
+		if len(tools) > 0 && !alreadyCalled(messages, ToolNewBuild) {
+			return callTool(ToolNewBuild, newBuildArgsForSpeech("帮我配个炸裂的BD吧，要求等级最高99级")), nil
+		}
+		return ai.TurnResult{Content: judgment}, nil
+	}})
+	res := h.StartChat("帮我配个炸裂的BD吧，要求等级最高99级", "")
+	if !res.Done {
+		t.Fatalf("applied BD must mark done; reply=%q tools=%v", res.Reply, res.Tools)
+	}
+	if isCannedWindowHeld(res.Reply) {
+		t.Fatalf("must keep the model's own judgment, not windowHeldTW: %s", res.Reply)
+	}
+	if strings.Contains(res.Reply, "30") || strings.Contains(res.Reply, "法器") {
+		t.Fatalf("must not claim tree count or offhand the window does not have: %s", res.Reply)
+	}
+	if !strings.Contains(res.Reply, "我認為") || !strings.Contains(res.Reply, "電球") {
+		t.Fatalf("must keep the model's judgment: %s", res.Reply)
+	}
+	if res.Reply == NeedAISupportReply {
+		t.Fatal("must keep model communication, not the no-AI string")
+	}
+	pending := h.Pending(0)
+	if len(pending) == 0 {
+		t.Fatal("pending command missing")
+	}
+	if !strings.Contains(pending[0].DetailTW, res.Reply) {
+		t.Fatalf("banner must match chat\nchat=%s\nbanner=%s", res.Reply, pending[0].DetailTW)
+	}
+}
+
 func TestCannedHeldNotUsedWhenModelSpoke(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)

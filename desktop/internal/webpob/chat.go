@@ -320,18 +320,27 @@ func (h *Hub) alignReplyToSnap(ctx context.Context, model ai.ChatModel, settings
 		return reply
 	}
 	missing := replyNamesAbsentFromWindow(reply, snap)
-	fact := "本機配裝視窗實際持有：" + windowHeldTW(snap)
+	fact := "本機配裝視窗實際持有：" + windowHeldTW(snap) + windowConstraintFact(snap)
 	if len(missing) > 0 {
 		fact += " 你提到了視窗沒有的：" + strings.Join(missing, "、") + "。"
 	}
 	if unofficial := unofficialSupportClaims(reply, snap); len(unofficial) > 0 {
 		fact += " 你用了非正式名稱：" + strings.Join(unofficial, "、") + "，請改成視窗裡的官方繁中。"
 	}
-	fact += " 遊戲內技能與輔助名稱必須用官方繁中。保留你自己的判斷、原因和你改了什麼，只把名稱改成視窗裡的官方繁中，只改跟視窗不符的部分。不可說視窗還是起始配裝、原本那一套或沒有套用。不要用「本機配裝視窗目前是」開頭。"
+	if mismatches := replyFactMismatches(reply, snap); len(mismatches) > 0 {
+		fact += " " + strings.Join(mismatches, " ")
+	}
+	fact += " 遊戲內技能與輔助名稱必須用官方繁中。保留你自己的判斷、原因和你改了什麼，只把名稱改成視窗裡的官方繁中，只改跟視窗不符的部分。不可說視窗沒有的天賦點數或沒裝備的副手／法器／盾牌。不可說視窗還是起始配裝、原本那一套或沒有套用。不要用「本機配裝視窗目前是」開頭。"
 	out := officializeGemNames(h.rewriteReplyToWindowFact(ctx, model, settings, reply, fact, snap))
 	if isCannedWindowHeld(out) && !isCannedWindowHeld(original) && !isNoJudgmentFallback(original) &&
-		len(replyNamesAbsentFromWindow(reply, snap)) == 0 {
+		len(replyNamesAbsentFromWindow(reply, snap)) == 0 && len(replyFactMismatches(reply, snap)) == 0 {
 		return reply
+	}
+	if (isCannedWindowHeld(out) || replyNeedsWindowRewrite(out, snap)) && !isCannedWindowHeld(original) {
+		if stripped := stripFalseTreeAndGearClaims(reply, snap); stripped != "" && !isCannedWindowHeld(stripped) &&
+			len(replyNamesAbsentFromWindow(stripped, snap)) == 0 && len(replyFactMismatches(stripped, snap)) == 0 {
+			return officializeGemNames(stripped)
+		}
 	}
 	return out
 }

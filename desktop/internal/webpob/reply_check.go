@@ -707,3 +707,182 @@ func windowHeldTW(snap Snapshot) string {
 	b.WriteString("。")
 	return b.String()
 }
+
+func allocatedTreeCount(snap Snapshot) int {
+	seen := map[int]bool{}
+	n := 0
+	for _, id := range snap.Nodes {
+		if id == 0 || seen[id] {
+			continue
+		}
+		seen[id] = true
+		n++
+	}
+	return n
+}
+
+func windowHasOffhand(snap Snapshot) bool {
+	for _, it := range snap.Items {
+		switch strings.TrimSpace(it.Slot) {
+		case "Weapon 2", "Offhand", "Shield", "Focus":
+			if len(it.Lines) > 0 || strings.TrimSpace(it.StoreID) != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func windowConstraintFact(snap Snapshot) string {
+	var b strings.Builder
+	b.WriteString("已配置天賦")
+	b.WriteString(strconv.Itoa(allocatedTreeCount(snap)))
+	b.WriteString("個點。")
+	if !windowHasOffhand(snap) {
+		b.WriteString("副手／盾牌／法器是空欄位。")
+	}
+	return b.String()
+}
+
+func claimedAllocatedNodes(reply string) (int, bool) {
+	reply = tradify(strings.TrimSpace(reply))
+	if reply == "" {
+		return 0, false
+	}
+	patterns := []string{
+		`共\s*(\d{1,3})\s*個點`,
+		`(\d{1,3})\s*個(?:天賦)?點`,
+		`點了\s*(\d{1,3})`,
+		`配置了?\s*(\d{1,3})\s*個點`,
+	}
+	for _, p := range patterns {
+		m := regexp.MustCompile(p).FindStringSubmatch(reply)
+		if len(m) < 2 {
+			continue
+		}
+		n, err := strconv.Atoi(m[1])
+		if err != nil || n < 1 || n > 150 {
+			continue
+		}
+		return n, true
+	}
+	return 0, false
+}
+
+func treeCountFits(claimed, have int) bool {
+	if claimed <= 0 || have < 0 {
+		return true
+	}
+	d := claimed - have
+	if d < 0 {
+		d = -d
+	}
+	return d <= 2
+}
+
+func claimsEquippedOffhand(reply string) bool {
+	reply = tradify(strings.TrimSpace(reply))
+	if reply == "" {
+		return false
+	}
+	for _, name := range []string{"法器", "盾牌", "副手"} {
+		if nameMentioned(reply, name) && !nameNegated(reply, name) && !offhandEmptyMention(reply, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func offhandEmptyMention(reply, name string) bool {
+	idx := strings.Index(reply, name)
+	if idx < 0 {
+		return false
+	}
+	start := idx
+	if start > 8 {
+		start = idx - 8
+	}
+	end := idx + len(name) + 8
+	if end > len(reply) {
+		end = len(reply)
+	}
+	win := reply[start:end]
+	for _, p := range []string{"空", "沒有", "没有", "沒配", "未配"} {
+		if strings.Contains(win, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func replyFactMismatches(reply string, snap Snapshot) []string {
+	reply = tradify(strings.TrimSpace(reply))
+	if reply == "" {
+		return nil
+	}
+	var out []string
+	if n, ok := claimedAllocatedNodes(reply); ok {
+		have := allocatedTreeCount(snap)
+		if !treeCountFits(n, have) {
+			out = append(out, "你說已點"+strconv.Itoa(n)+"個天賦，視窗只有"+strconv.Itoa(have)+"個。")
+		}
+	}
+	if claimsEquippedOffhand(reply) && !windowHasOffhand(snap) {
+		out = append(out, "你說配了法器、盾牌或副手，視窗副手是空欄位。")
+	}
+	return out
+}
+
+func stripFalseTreeAndGearClaims(reply string, snap Snapshot) string {
+	s := strings.TrimSpace(reply)
+	if s == "" {
+		return s
+	}
+	if n, ok := claimedAllocatedNodes(s); ok && !treeCountFits(n, allocatedTreeCount(snap)) {
+		s = dropSentencesWithWrongTreeCount(s)
+	}
+	if claimsEquippedOffhand(s) && !windowHasOffhand(snap) {
+		s = dropOffhandClaims(s)
+	}
+	s = strings.TrimSpace(s)
+	s = strings.Trim(s, "，、；")
+	return s
+}
+
+func dropSentencesWithWrongTreeCount(s string) string {
+	parts := regexp.MustCompile(`[。！？\n]`).Split(s, -1)
+	var keep []string
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		if n, ok := claimedAllocatedNodes(p); ok && n > 0 {
+			continue
+		}
+		keep = append(keep, p)
+	}
+	if len(keep) == 0 {
+		return ""
+	}
+	return strings.Join(keep, "。") + "。"
+}
+
+func dropOffhandClaims(s string) string {
+	reps := []string{
+		"配法器", "與法器", "和法器", "、法器", "法器、",
+		"配盾牌", "與盾牌", "和盾牌", "、盾牌", "盾牌、",
+		"副手法器", "副手盾牌", "配副手",
+	}
+	for _, from := range reps {
+		s = strings.ReplaceAll(s, from, "")
+	}
+	if claimsEquippedOffhand(s) {
+		s = strings.ReplaceAll(s, "法器", "")
+		s = strings.ReplaceAll(s, "盾牌", "")
+	}
+	s = strings.ReplaceAll(s, "  ", " ")
+	s = strings.ReplaceAll(s, "，，", "，")
+	s = strings.ReplaceAll(s, "、、", "、")
+	return strings.TrimSpace(s)
+}

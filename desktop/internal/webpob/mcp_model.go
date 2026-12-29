@@ -318,13 +318,21 @@ func (h *Hub) rewriteReplyToWindowFact(ctx context.Context, model ai.ChatModel, 
 	}
 	if original != "" && !claimsStillOriginal(original) && !isNoJudgmentFallback(original) &&
 		!isCannedWindowHeld(original) &&
-		len(replyNamesAbsentFromWindow(original, snap)) == 0 {
+		len(replyNamesAbsentFromWindow(original, snap)) == 0 &&
+		len(replyFactMismatches(original, snap)) == 0 {
 		return original
 	}
 	if candidate != "" && !claimsStillOriginal(candidate) && !isNoJudgmentFallback(candidate) &&
 		!isCannedWindowHeld(candidate) &&
-		len(replyNamesAbsentFromWindow(candidate, snap)) == 0 {
+		len(replyNamesAbsentFromWindow(candidate, snap)) == 0 &&
+		len(replyFactMismatches(candidate, snap)) == 0 {
 		return candidate
+	}
+	if stripped := stripFalseTreeAndGearClaims(original, snap); stripped != "" &&
+		!isCannedWindowHeld(stripped) && !isNoJudgmentFallback(stripped) &&
+		len(replyNamesAbsentFromWindow(stripped, snap)) == 0 &&
+		len(replyFactMismatches(stripped, snap)) == 0 {
+		return officializeGemNames(stripped)
 	}
 	return held
 }
@@ -332,7 +340,7 @@ func (h *Hub) rewriteReplyToWindowFact(ctx context.Context, model ai.ChatModel, 
 func (h *Hub) askRewriteFromWindow(ctx context.Context, model ai.ChatModel, settings ai.Settings, original, fact string) string {
 	turn, err := model.ChatTurn(ctx, settings, []ai.TurnMessage{
 		{Role: "system", Content: modelSystemPrompt},
-		{Role: "user", Content: "本機配裝視窗實際持有的內容：" + fact + "\n你剛才對玩家說：「" + original + "」。用你自己的判斷、原因和你改了什麼改寫給玩家，技能與輔助名稱改成視窗裡的官方繁中，視窗裡有的輔助都要說到，只拿掉或改掉跟視窗不符的部分。不要改成固定短句，不要用「本機配裝視窗目前是」開頭，不要重開話題。"},
+		{Role: "user", Content: "本機配裝視窗實際持有的內容：" + fact + "\n你剛才對玩家說：「" + original + "」。用你自己的判斷、原因和你改了什麼改寫給玩家，技能與輔助名稱改成視窗裡的官方繁中，視窗裡有的輔助都要說到，只拿掉或改掉跟視窗不符的部分。不可說視窗沒有的天賦點數，也不可說配了視窗沒有的副手、法器或盾牌。不要改成固定短句，不要用「本機配裝視窗目前是」開頭，不要重開話題。"},
 	}, nil)
 	if err != nil || strings.TrimSpace(turn.Content) == "" {
 		return ""
@@ -438,7 +446,7 @@ func replyFitsWindow(reply string, snap Snapshot) bool {
 	if !isPlaceholderStart(snap) && (claimsStillOriginal(reply) || mentionsFailedApply(reply)) {
 		return false
 	}
-	return len(replyNamesAbsentFromWindow(reply, snap)) == 0
+	return len(replyNamesAbsentFromWindow(reply, snap)) == 0 && len(replyFactMismatches(reply, snap)) == 0
 }
 
 func requestedCharLevel(text string) int {
