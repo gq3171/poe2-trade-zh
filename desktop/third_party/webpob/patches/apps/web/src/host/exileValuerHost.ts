@@ -167,7 +167,7 @@ async function ack(seq: number): Promise<void> {
     await fetch('/api/webpob/ack', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ seq }),
+      body: JSON.stringify({ seq, generation: readGeneration() }),
     });
   } catch {
     /* overlay poll still works without ack */

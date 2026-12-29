@@ -237,6 +237,87 @@ func TestLessonPersistAndReuse(t *testing.T) {
 	}
 }
 
+func TestFailAnglesNeedPartnerOneSided(t *testing.T) {
+	loadCatalog(t)
+	spark := LookupGem("SparkPlayer")
+	if spark == nil {
+		t.Fatal("missing Spark")
+	}
+	need := &GemInfo{
+		ID:       "audit-need-attack",
+		En:       "Need Attack",
+		ZhTw:     "需攻擊",
+		Cat:      "active",
+		Kind:     "notable",
+		Desc:     "Non-herald attacks deal 40% more Damage. 40% increased Spell Damage.",
+		DescZhTw: "非捷光環攻擊造成 40% 更多傷害。法術傷害提高 40%。",
+	}
+	if _, ok := factsOf(need).NeedPartner["attack"]; !ok {
+		t.Fatalf("fixture must require an attack partner: %#v", factsOf(need))
+	}
+	j := JudgePair(need, spark)
+	if j.Interacts {
+		t.Fatalf("one-sided attack requirement must drop: %s", j.DetailTW)
+	}
+	if j.MissedAngle != angleTypes && !strings.Contains(j.TitleTW+j.DetailTW, "攻擊") {
+		t.Fatalf("must fail the type angle or name the leftover attack requirement: angle=%q %s", j.MissedAngle, j.DetailTW)
+	}
+}
+
+func TestQuotedConditionalWinsOverUncondSibling(t *testing.T) {
+	loadCatalog(t)
+	spark := LookupGem("SparkPlayer")
+	if spark == nil {
+		t.Fatal("missing Spark")
+	}
+	mixed := &GemInfo{
+		ID:       "audit-cond-first",
+		En:       "Mixed Notable",
+		ZhTw:     "混合要點",
+		Kind:     "notable",
+		Desc:     "Spells which do not already consume Power Charges consume a Power Charge if able to deal 40% more Damage. Projectiles deal 10% increased Damage.",
+		DescZhTw: "原本不消耗暴擊球的法術會在可以時消耗一個暴擊球，使傷害總增 40%。投射物傷害提高 10%。",
+	}
+	naive := naiveRelation(mixed, spark)
+	if !naive.Interacts || naive.Effect != EffectDamageBonus {
+		t.Fatalf("provisional path should see a damage bonus: %+v", naive)
+	}
+	if !strings.Contains(strings.ToLower(naive.QuoteEN), "if able") && !strings.Contains(naive.QuoteTW, "如果可以") {
+		t.Fatalf("provisional quote should be the if-able consume: en=%q tw=%q", naive.QuoteEN, naive.QuoteTW)
+	}
+	j := JudgePair(mixed, spark)
+	if j.Interacts && j.Effect == EffectDamageBonus {
+		t.Fatalf("unconditional sibling must not keep the quoted if-able bonus: %s", j.DetailTW)
+	}
+	if !j.BackedUp {
+		t.Fatalf("expected resource backup, got %+v %s", j, j.DetailTW)
+	}
+}
+
+func TestConsumeSkipsNotAlreadyButKeepsAlreadyWording(t *testing.T) {
+	skip := &GemInfo{
+		ID:   "audit-not-already",
+		En:   "Skip Consume",
+		ZhTw: "略過消耗",
+		Kind: "notable",
+		Desc: "You do not already consume a Power Charge when you use a Skill.",
+	}
+	if _, ok := factsOf(skip).Consume[tokPowerCharge]; ok {
+		t.Fatalf("must not tag consume on 'not already consume': %#v", factsOf(skip).Consume)
+	}
+	keep := &GemInfo{
+		ID:       "audit-already-consume",
+		En:       "Keep Consume",
+		ZhTw:     "保留消耗",
+		Kind:     "notable",
+		Desc:     "Your spells already consume a Power Charge if able to deal 40% more Damage.",
+		DescZhTw: "如果可以，你的法術已消耗一個暴擊球以造成 40% 更多傷害。",
+	}
+	if _, ok := factsOf(keep).Consume[tokPowerCharge]; !ok {
+		t.Fatalf("must still tag consume when wording is 'already consume': %#v", factsOf(keep))
+	}
+}
+
 func TestAgentSequenceShowsConditionalCharge(t *testing.T) {
 	loadCatalog(t)
 	seq := AgentSequence(BlankStart(), DefaultGoal())

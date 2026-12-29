@@ -103,7 +103,23 @@ func (s *LessonStore) persist() {
 	if err != nil {
 		return
 	}
-	_ = os.WriteFile(path, b, 0o644)
+	tmp, err := os.CreateTemp(filepath.Dir(path), "webpob-agent-lessons-*.tmp")
+	if err != nil {
+		return
+	}
+	tmpName := tmp.Name()
+	_, werr := tmp.Write(b)
+	cerr := tmp.Close()
+	if werr != nil || cerr != nil {
+		_ = os.Remove(tmpName)
+		return
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(path)
+		if err := os.Rename(tmpName, path); err != nil {
+			_ = os.Remove(tmpName)
+		}
+	}
 }
 
 func (s *LessonStore) lookup(key string) (Lesson, bool) {

@@ -46,13 +46,14 @@ func (s *Server) handleWebPoBAPI(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && rest == "ack":
 		defer r.Body.Close()
 		var payload struct {
-			Seq int `json:"seq"`
+			Seq        int `json:"seq"`
+			Generation int `json:"generation"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&payload); err != nil || payload.Seq <= 0 {
 			writeJSONErr(w, http.StatusBadRequest, "無效的步驟編號", false)
 			return
 		}
-		s.WebPoB.Ack(payload.Seq)
+		s.WebPoB.AckGen(payload.Seq, payload.Generation)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "appliedSeq": payload.Seq})
 	case r.Method == http.MethodPost && rest == "open":
 		if r.Body != nil {

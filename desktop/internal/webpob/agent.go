@@ -218,10 +218,6 @@ func ParseGoal(goalTw string) Goal {
 		return DefaultGoal()
 	}
 	switch {
-	case strings.Contains(orig, "女術者") || strings.Contains(raw, "sorceress") ||
-		strings.Contains(orig, "風暴編織者") || strings.Contains(raw, "stormweaver") ||
-		strings.Contains(orig, "電球") || strings.Contains(raw, "spark"):
-		return sorceressGoal()
 	case strings.Contains(orig, "僧侶") || strings.Contains(orig, "行者") || strings.Contains(raw, "monk") ||
 		strings.Contains(orig, "祈靈者") || strings.Contains(orig, "祈求者") || strings.Contains(raw, "invoker") ||
 		strings.Contains(orig, "霜星") || strings.Contains(raw, "ice strike"):
@@ -234,6 +230,10 @@ func ParseGoal(goalTw string) Goal {
 		strings.Contains(orig, "獄火") || strings.Contains(orig, "驅炎") || strings.Contains(raw, "infernalist") ||
 		strings.Contains(orig, "靈魂吸取") || strings.Contains(raw, "essence drain"):
 		return witchGoal()
+	case strings.Contains(orig, "女術者") || strings.Contains(raw, "sorceress") ||
+		strings.Contains(orig, "風暴編織者") || strings.Contains(raw, "stormweaver") ||
+		strings.Contains(orig, "電球") || strings.Contains(raw, "spark"):
+		return sorceressGoal()
 	default:
 		g := DefaultGoal()
 		if skill := findSkillInGoal(orig); skill != nil {
@@ -567,6 +567,8 @@ var (
 	reNodes      = regexp.MustCompile(`\snodes="([^"]*)"`)
 	reSkillID    = regexp.MustCompile(`skillId="([^"]*)"`)
 	reNameSpec   = regexp.MustCompile(`nameSpec="([^"]*)"`)
+	reSkillBlock = regexp.MustCompile(`(?is)<Skill\b([^>]*)>(.*?)</Skill>`)
+	reSkillSlot  = regexp.MustCompile(`\bslot="([^"]*)"`)
 	reSlotName   = regexp.MustCompile(`<Slot name="([^"]*)"`)
 	reItemBlock  = regexp.MustCompile(`(?s)<Item id="[^"]*">\s*(.*?)\s*</Item>`)
 )
@@ -607,18 +609,8 @@ func ParseSnapshot(xml string) Snapshot {
 			}
 		}
 	}
-	ids := reSkillID.FindAllStringSubmatch(xml, -1)
-	names := reNameSpec.FindAllStringSubmatch(xml, -1)
-	if len(ids) > 0 {
-		gems := make([]Gem, 0, len(ids))
-		for i, id := range ids {
-			g := Gem{SkillID: id[1], Level: 1}
-			if i < len(names) {
-				g.NameSpec = names[i][1]
-			}
-			gems = append(gems, g)
-		}
-		s.Skills = []SkillGroup{{Gems: gems}}
+	if groups := parseSkillGroups(xml); len(groups) > 0 {
+		s.Skills = groups
 	}
 	slots := reSlotName.FindAllStringSubmatch(xml, -1)
 	blocks := reItemBlock.FindAllStringSubmatch(xml, -1)
@@ -644,6 +636,52 @@ func ParseSnapshot(xml string) Snapshot {
 		s.Level = 90
 	}
 	return s
+}
+
+func parseSkillGroups(xml string) []SkillGroup {
+	blocks := reSkillBlock.FindAllStringSubmatch(xml, -1)
+	if len(blocks) == 0 {
+		ids := reSkillID.FindAllStringSubmatch(xml, -1)
+		names := reNameSpec.FindAllStringSubmatch(xml, -1)
+		if len(ids) == 0 {
+			return nil
+		}
+		gems := make([]Gem, 0, len(ids))
+		for i, id := range ids {
+			g := Gem{SkillID: id[1], Level: 1}
+			if i < len(names) {
+				g.NameSpec = names[i][1]
+			}
+			gems = append(gems, g)
+		}
+		return []SkillGroup{{Gems: gems}}
+	}
+	out := make([]SkillGroup, 0, len(blocks))
+	for _, block := range blocks {
+		grp := SkillGroup{}
+		if len(block) > 1 {
+			if m := reSkillSlot.FindStringSubmatch(block[1]); len(m) == 2 {
+				grp.Slot = m[1]
+			}
+		}
+		inner := ""
+		if len(block) > 2 {
+			inner = block[2]
+		}
+		ids := reSkillID.FindAllStringSubmatch(inner, -1)
+		names := reNameSpec.FindAllStringSubmatch(inner, -1)
+		for i, id := range ids {
+			g := Gem{SkillID: id[1], Level: 1}
+			if i < len(names) {
+				g.NameSpec = names[i][1]
+			}
+			grp.Gems = append(grp.Gems, g)
+		}
+		if len(grp.Gems) > 0 {
+			out = append(out, grp)
+		}
+	}
+	return out
 }
 
 func chooseDescriptionStep(cur Snapshot, goal Goal, st *walkState) (next Snapshot, title, detail, tab string, ok bool) {

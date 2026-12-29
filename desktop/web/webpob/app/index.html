@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" translate="no" class="dark notranslate">
+<html lang="zh-TW" translate="no" class="dark notranslate">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -8,12 +8,12 @@
     <meta name="theme-color" content="#0b0e14" />
     <meta
       name="description"
-      content="WebPoB — 100% pure TypeScript web port of Path of Building for Path of Exile 1 (3.30) & Path of Exile 2 (0.5) with full English & Simplified Chinese support. 流放之路 1 & 2 纯前端中文/英文在线构筑模拟器。"
+      content="流亡估價師本機配裝視窗。配裝畫面由 Apache-2.0 開源專案 WebPoB 在本機執行，不是 WebPoB 官方產品。"
     />
-    <meta property="og:title" content="WebPoB — Path of Building for Web (PoE 1 & PoE 2)" />
+    <meta property="og:title" content="流亡估價師 — 本機配裝視窗" />
     <meta
       property="og:description"
-      content="Pure TypeScript Path of Building web planner for PoE 1 (3.30) & PoE 2 (0.5) — 60fps Passive Tree, Full DPS, Multi-Spec/ItemSet/SkillSet, EN/ZH-CN bilingual."
+      content="流亡估價師本機配裝視窗。配裝畫面由 Apache-2.0 開源專案 WebPoB 在本機執行，不是 WebPoB 官方產品。"
     />
     <meta property="og:type" content="website" />
     <link rel="icon" type="image/svg+xml" href="/webpob/webpob.svg" />
@@ -31,7 +31,7 @@
     <div id="root">
       <div style="height:100vh;width:100vw;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#0b0e14;color:#eef0f5;font-family:system-ui,-apple-system,sans-serif">
         <div style="width:44px;height:44px;border-radius:999px;border:3px solid rgba(232,189,126,.22);border-top-color:#e8bd7e;animation:wp-spin .85s linear infinite"></div>
-        <div id="wp-boot-title" style="font-size:16px;font-weight:700;letter-spacing:.3px;color:#ffe4b9;font-family:Georgia,'Songti SC','STSong','SimSun',serif">WebPoB · Path of Building for Web</div>
+        <div id="wp-boot-title" style="font-size:16px;font-weight:700;letter-spacing:.3px;color:#ffe4b9;font-family:Georgia,'Songti SC','STSong','SimSun',serif">流亡估價師 · 本機配裝視窗</div>
         <div id="wp-boot-sub" style="font-size:12px;color:#a0aabc">Loading passive tree &amp; calc engine (cached locally after first load)…</div>
         <style>@keyframes wp-spin{to{transform:rotate(360deg)}}</style>
         <script>
@@ -42,12 +42,12 @@
               try { saved = (JSON.parse(localStorage.getItem('webpob_state_v1') || '{}') || {}).locale || ''; } catch(e){}
               var nav = (navigator.languages && navigator.languages[0]) || navigator.language || '';
               var isZh = /^zh(?:$|[-_])/i.test(q) || (!/^en(?:$|[-_])/i.test(q) && (saved ? saved === 'zh-CN' : /^zh(?:$|[-_])/i.test(nav)));
-              document.documentElement.lang = isZh ? 'zh-CN' : 'en';
+              document.documentElement.lang = isZh ? 'zh-TW' : 'en';
               if (isZh) {
                 var t = document.getElementById('wp-boot-title');
                 var s = document.getElementById('wp-boot-sub');
-                if (t) t.textContent = 'WebPoB · 流放之路网页版模拟器';
-                if (s) s.textContent = '正在加载天赋树与计算引擎（首次加载后自动本地缓存秒开）…';
+                if (t) t.textContent = '流亡估價師 · 本機配裝視窗';
+                if (s) s.textContent = '正在載入天賦樹與計算引擎（首次載入後會留在本機）…';
               }
             } catch(e) {}
           })();

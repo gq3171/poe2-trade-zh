@@ -22,9 +22,11 @@ type examOpts struct {
 }
 
 var (
-	examMu   sync.Mutex
-	examSnap *Snapshot
-	examCalc CalcFunc
+	examMu      sync.Mutex
+	examSnap    *Snapshot
+	examCalc    CalcFunc
+	examSnapGen int
+	examCalcGen int
 )
 
 func mergeExam(opt examOpts) examOpts {
@@ -42,11 +44,15 @@ func mergeExam(opt examOpts) examOpts {
 func setExamSnapshot(s *Snapshot) func() {
 	examMu.Lock()
 	prev := examSnap
+	examSnapGen++
+	id := examSnapGen
 	examSnap = s
 	examMu.Unlock()
 	return func() {
 		examMu.Lock()
-		examSnap = prev
+		if examSnapGen == id {
+			examSnap = prev
+		}
 		examMu.Unlock()
 	}
 }
@@ -54,11 +60,15 @@ func setExamSnapshot(s *Snapshot) func() {
 func setExamCalc(fn CalcFunc) func() {
 	examMu.Lock()
 	prev := examCalc
+	examCalcGen++
+	id := examCalcGen
 	examCalc = fn
 	examMu.Unlock()
 	return func() {
 		examMu.Lock()
-		examCalc = prev
+		if examCalcGen == id {
+			examCalc = prev
+		}
 		examMu.Unlock()
 	}
 }
@@ -113,8 +123,12 @@ func examinePair(a, b *GemInfo, opt examOpts) Judgment {
 
 func failAngles(j Judgment, a, b *GemInfo, opt examOpts) (drop bool, angle, cond string) {
 	fa, fb := factsOf(a), factsOf(b)
-	if !partnerTypesOK(fa, fb) && !partnerTypesOK(fb, fa) {
+	if !partnerTypesOK(fa, fb) || !partnerTypesOK(fb, fa) {
 		return true, angleTypes, "技能類型衝突"
+	}
+
+	if tok, ok := quotedUnmetConsume(j, a, b, opt); ok {
+		return true, angleResource, "傷害加成需" + tokenLabelTW(tok)
 	}
 
 	uncond := hasApplicableUnconditionalMod(fa, fb, opt) || hasApplicableUnconditionalMod(fb, fa, opt)
@@ -199,6 +213,26 @@ func hasApplicableUnconditionalMod(need, have *Facts, opt examOpts) bool {
 		return true
 	}
 	return false
+}
+
+func quotedUnmetConsume(j Judgment, a, b *GemInfo, opt examOpts) (token, bool) {
+	for _, pair := range [][2]*GemInfo{{a, b}, {b, a}} {
+		need, have := pair[0], pair[1]
+		if need == nil || have == nil {
+			continue
+		}
+		haveF := factsOf(have)
+		for _, m := range factsOf(need).Mods {
+			quoted := (j.QuoteEN != "" && m.QuoteEN == j.QuoteEN) || (j.QuoteTW != "" && m.QuoteTW == j.QuoteTW)
+			if !quoted || !m.Conditional || len(m.Consume) == 0 {
+				continue
+			}
+			if resourceUnmet(m, haveF, opt) {
+				return m.Consume[0], true
+			}
+		}
+	}
+	return "", false
 }
 
 func quoteConditional(f *Facts) quoteSpan {
@@ -362,7 +396,7 @@ func FirstConditionalBlock(main *GemInfo) (*GemInfo, Judgment) {
 		if j.MissedAngle != angleResource && j.MissedAngle != angleDamage && j.MissedAngle != angleWording {
 			continue
 		}
-		if !strings.Contains(j.ConditionTW, "傷害加成") && j.Effect == EffectDamageBonus {
+		if !strings.Contains(j.ConditionTW, "傷害加成") {
 			continue
 		}
 		if strings.TrimSpace(j.TitleTW) == "" {

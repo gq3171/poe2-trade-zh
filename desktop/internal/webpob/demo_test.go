@@ -129,3 +129,47 @@ func TestHubPendingResetsWhenNewRunReplacesAppliedQueue(t *testing.T) {
 		t.Fatalf("new demo must replay from step 1, got %+v", got)
 	}
 }
+
+func TestHubIgnoresStaleGenerationAckAndAppend(t *testing.T) {
+	h := NewHub()
+	h.StartDemo(time.Hour)
+	oldGen := h.Generation()
+	h.Ack(1)
+	h.StartDemo(5 * time.Millisecond)
+	newGen := h.Generation()
+	if newGen == oldGen {
+		t.Fatal("second run must bump generation")
+	}
+	h.AckGen(7, oldGen)
+	st := h.Status()
+	if st["appliedSeq"] != 0 {
+		t.Fatalf("stale ack must not apply: %v", st["appliedSeq"])
+	}
+	h.appendFor(oldGen, Command{Seq: 99, TitleTW: "stale", Kind: "import_xml"})
+	for _, s := range h.Pending(0) {
+		if s.Seq == 99 {
+			t.Fatal("stale append must not join the new run")
+		}
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		all := h.Pending(0)
+		if len(all) == 7 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("replacement demo queued %d steps, want 7", len(all))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if running, _ := h.Status()["running"].(bool); !running {
+		t.Fatal("run must stay marked running until the window acks the last step")
+	}
+	h.AckGen(7, newGen)
+	if running, _ := h.Status()["running"].(bool); running {
+		t.Fatal("ack of last step should clear running")
+	}
+	if h.Status()["appliedSeq"] != 7 {
+		t.Fatalf("appliedSeq=%v", h.Status()["appliedSeq"])
+	}
+}

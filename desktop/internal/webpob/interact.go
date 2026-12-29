@@ -400,7 +400,7 @@ func finishJudgment(j Judgment) Judgment {
 	if left == "" || right == "" {
 		return j
 	}
-	if j.QuoteEN == "" && j.Left != nil {
+	if j.QuoteEN == "" && j.Left != nil && !j.BackedUp {
 		if !j.Interacts {
 			if qEN, _ := matchingSentence(sentences(j.Left.Desc, false), nil, reAttackDmgEN, nil); qEN != "" {
 				j.QuoteEN = qEN
@@ -410,7 +410,7 @@ func finishJudgment(j Judgment) Judgment {
 			j.QuoteEN = firstSentence(j.Left.Desc)
 		}
 	}
-	if j.QuoteTW == "" && j.Left != nil && strings.TrimSpace(j.Left.DescZhTw) != "" && j.Left.DescZhTw != j.Left.Desc {
+	if j.QuoteTW == "" && !j.BackedUp && j.Left != nil && strings.TrimSpace(j.Left.DescZhTw) != "" && j.Left.DescZhTw != j.Left.Desc {
 		j.QuoteTW = firstSentence(j.Left.DescZhTw)
 	}
 	if j.Interacts {

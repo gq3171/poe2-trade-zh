@@ -77,7 +77,7 @@ func factsOf(g *GemInfo) *Facts {
 	if g == nil {
 		return &Facts{}
 	}
-	key := g.Kind + "|" + g.ID
+	key := g.Kind + "|" + g.ID + "|" + g.Desc + "|" + g.DescZhTw
 	factsMu.Lock()
 	if f, ok := factsCache[key]; ok {
 		factsMu.Unlock()
@@ -234,7 +234,10 @@ func extractSentence(f *Facts, en, tw string) {
 		}
 	}
 
-	if containsAny(el, "non-herald attack") || (strings.Contains(el, "attack hit") && strings.Contains(el, "shocked")) {
+	if containsAny(el, "non-herald attack") || (strings.Contains(tl, "非捷") && strings.Contains(tl, "攻擊")) {
+		f.NeedPartner["attack"] = q
+	}
+	if strings.Contains(el, "attack hit") && containsAny(el, "shocked") {
 		f.NeedPartner["attack"] = q
 		f.Require[tokShock] = q
 	}
@@ -457,11 +460,13 @@ func extractGenericTokens(f *Facts, en, tw string, q quoteSpan) {
 			if len(m) < 4 {
 				continue
 			}
-			prefix := el[:m[0]]
-			if len(prefix) > 28 {
-				prefix = prefix[len(prefix)-28:]
+			prefix := strings.ToLower(strings.TrimSpace(el[:m[0]]))
+			if len(prefix) > 24 {
+				prefix = prefix[len(prefix)-24:]
 			}
-			if strings.Contains(prefix, "not already") || strings.HasSuffix(strings.TrimSpace(prefix), "already") {
+			if strings.HasSuffix(strings.TrimSpace(prefix), "not already") ||
+				strings.HasSuffix(strings.TrimSpace(prefix), "do not already") ||
+				strings.HasSuffix(strings.TrimSpace(prefix), "don't already") {
 				continue
 			}
 			raw := el[m[2]:m[3]]

@@ -113,16 +113,26 @@ func (h *Hub) Generation() int {
 	return h.generation
 }
 
-// Ack records that the WebPoB window applied seq.
+// Ack records that the WebPoB window applied seq. Missing generation (0)
+// is accepted so older clients and tests still work.
 func (h *Hub) Ack(seq int) {
+	h.AckGen(seq, 0)
+}
+
+// AckGen ignores acks from a previous run so a stale window cannot mark
+// the new queue applied.
+func (h *Hub) AckGen(seq, gen int) {
 	h.mu.Lock()
+	defer h.mu.Unlock()
+	if gen != 0 && gen != h.generation {
+		return
+	}
 	if seq > h.applied {
 		h.applied = seq
 	}
-	if h.applied >= len(h.steps) {
+	if len(h.steps) > 0 && h.applied >= len(h.steps) {
 		h.running = false
 	}
-	h.mu.Unlock()
 }
 
 func (h *Hub) Replace(steps []Command) {
@@ -148,6 +158,17 @@ func (h *Hub) beginRun(source, note string, steps []Command) (push func()) {
 
 func (h *Hub) Append(step Command) {
 	h.mu.Lock()
+	gen := h.generation
+	h.mu.Unlock()
+	h.appendFor(gen, step)
+}
+
+func (h *Hub) appendFor(gen int, step Command) {
+	h.mu.Lock()
+	if gen != 0 && h.generation != gen {
+		h.mu.Unlock()
+		return
+	}
 	h.steps = append(h.steps, step)
 	push := h.onPush
 	h.mu.Unlock()
@@ -184,6 +205,7 @@ func (h *Hub) startTimed(source, note string, seq []Command, delay time.Duration
 	ctx, cancel := context.WithCancel(context.Background())
 	h.cancel = cancel
 	h.generation++
+	runGen := h.generation
 	h.source = source
 	h.noteTw = note
 	h.steps = []Command{seq[0]}
@@ -194,7 +216,7 @@ func (h *Hub) startTimed(source, note string, seq []Command, delay time.Duration
 	if push != nil {
 		push()
 	}
-	go func() {
+	go func(runGen int) {
 		for i := 1; i < len(seq); i++ {
 			timer := time.NewTimer(delay)
 			select {
@@ -203,12 +225,11 @@ func (h *Hub) startTimed(source, note string, seq []Command, delay time.Duration
 				return
 			case <-timer.C:
 			}
-			h.Append(seq[i])
+			h.appendFor(runGen, seq[i])
 		}
-		h.mu.Lock()
-		h.running = false
-		h.mu.Unlock()
-	}()
+		// running stays true until AckGen of the last applied step, so the
+		// overlay does not claim the run finished while the window is still applying.
+	}(runGen)
 }
 
 const demoNoteTw = "這是固定示範腳本，不是 Agent。用來驗證本機配裝視窗會逐步顯示變更。"

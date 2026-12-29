@@ -84,6 +84,27 @@ func TestUniqueAmuletXMLKeepsNameAndSlot(t *testing.T) {
 	}
 }
 
+func TestParseSnapshotKeepsSeparateSkillGroups(t *testing.T) {
+	xml := RenderXML(Snapshot{
+		ClassName:  "Sorceress",
+		Ascendancy: "Stormweaver",
+		Skills: []SkillGroup{
+			{Gems: []Gem{sparkGem(), consideredCastingGem()}},
+			{Slot: "Weapon 1", Gems: []Gem{{NameSpec: "Flame Wall", SkillID: "FlameWallPlayer", Level: 20}}},
+		},
+	})
+	got := ParseSnapshot(xml)
+	if len(got.Skills) != 2 {
+		t.Fatalf("imported XML flattened skill groups: %#v", got.Skills)
+	}
+	if len(got.Skills[0].Gems) != 2 || got.Skills[0].Gems[0].SkillID != "SparkPlayer" {
+		t.Fatalf("first group: %#v", got.Skills[0])
+	}
+	if got.Skills[1].Slot != "Weapon 1" || len(got.Skills[1].Gems) != 1 || got.Skills[1].Gems[0].SkillID != "FlameWallPlayer" {
+		t.Fatalf("second group: %#v", got.Skills[1])
+	}
+}
+
 func TestEncodeDecodePobCodeRoundTrip(t *testing.T) {
 	xml := RenderXML(Snapshot{ClassName: "Witch", Nodes: []int{54447}})
 	code, err := EncodePobCode(xml)

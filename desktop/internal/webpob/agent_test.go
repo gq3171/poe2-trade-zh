@@ -108,6 +108,8 @@ func TestParseGoalDistinctClasses(t *testing.T) {
 		{"僧侶", "Monk", "Invoker", "IceStrikePlayer"},
 		{"傭兵", "Mercenary", "Witchhunter", "ExplosiveShotPlayer"},
 		{"女巫", "Witch", "Infernalist", "EssenceDrainPlayer"},
+		{"僧侶 電球", "Monk", "Invoker", "IceStrikePlayer"},
+		{"女巫 電球", "Witch", "Infernalist", "EssenceDrainPlayer"},
 	}
 	for _, tc := range cases {
 		g := ParseGoal(tc.in)

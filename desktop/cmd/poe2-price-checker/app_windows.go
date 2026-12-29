@@ -1899,7 +1899,7 @@ func (a *desktopApp) showTrayMenu() {
 	procAppendMenuW.Call(hMenu, mfString, menuCheckClipboard, uintptr(unsafe.Pointer(utf16Ptr("立即用剪貼簿查價"))))
 	procAppendMenuW.Call(hMenu, mfString, menuOpenVerify, uintptr(unsafe.Pointer(utf16Ptr("驗證／登入國際服市集（解決 Cloudflare）"))))
 	procAppendMenuW.Call(hMenu, mfString, menuOpenTradeWeb, uintptr(unsafe.Pointer(utf16Ptr("打開國際服市集"))))
-	procAppendMenuW.Call(hMenu, mfString, menuOpenWebPoB, uintptr(unsafe.Pointer(utf16Ptr("本機配裝視窗（WebPoB）"))))
+	procAppendMenuW.Call(hMenu, mfString, menuOpenWebPoB, uintptr(unsafe.Pointer(utf16Ptr("本機配裝視窗"))))
 	procAppendMenuW.Call(hMenu, mfString, menuToggleOverlay, uintptr(unsafe.Pointer(utf16Ptr("顯示／隱藏查價浮窗"))))
 	procAppendMenuW.Call(hMenu, mfSeparator, 0, 0)
 	procAppendMenuW.Call(hMenu, mfString, menuExit, uintptr(unsafe.Pointer(utf16Ptr("結束程式"))))

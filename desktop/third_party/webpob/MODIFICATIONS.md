@@ -14,6 +14,8 @@ These edits live in `patches/` and were applied on top of the pinned commit:
      `importBuildInWorker` + `replaceBuild({ skipBeforeReplaceBackup: true })`.
    - When `generation` changes, clears `exileValuerAfterSeq` so a new run
      replays from step 1 even if the Windows window was only hidden.
+   - POST `/api/webpob/ack` includes `generation` so a hidden window cannot
+     acknowledge steps from a previous run.
    - Banner prefix is `示範：` for the scripted demo and `Agent：` for Agent
      steps. The demo is not presented as the Agent.
    - Draws a 流亡估價師 chrome banner so the window is not branded as WebPoB
@@ -25,8 +27,9 @@ These edits live in `patches/` and were applied on top of the pinned commit:
      so the embedded copy does not hijack the desktop overlay origin.
 3. `apps/web/vite.config.ts`
    - Sets `base` from `WEBPOB_BASE` (build uses `/webpob/`).
-4. `apps/web/index.html`
+4. `apps/web/index.html` (applied on the embedded copy)
    - Window title is `流亡估價師 — 本機配裝視窗`.
+   - Splash and document language are 流亡估價師 / zh-TW, not WebPoB or 流放之路.
 
 ## Object-form pruning of the embedded copy
 

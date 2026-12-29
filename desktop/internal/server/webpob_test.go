@@ -41,6 +41,12 @@ func TestWebPoBStaticIsLocalAndNotPublicSite(t *testing.T) {
 	if strings.Contains(html, "https://webpob.pages.dev") {
 		t.Fatal("local index must not point at the public WebPoB site")
 	}
+	if strings.Contains(html, "流放之路") {
+		t.Fatal("local splash must not use 流放之路")
+	}
+	if !strings.Contains(html, "流亡估價師 · 本機配裝視窗") {
+		t.Fatal("local splash must brand 流亡估價師")
+	}
 	for _, bad := range []string{"藏身处战神", "藏身處戰神", "Hideout Warrior"} {
 		if strings.Contains(html, bad) {
 			t.Errorf("forbidden name %q", bad)
@@ -454,7 +460,7 @@ func TestWebPoBLicenseFilesAndHostPatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(host)
-	for _, want := range []string{"/api/webpob/pending", "replaceBuild", "importBuildInWorker", "流亡估價師", "zh-TW", "exileValuerGeneration", "generation=", "switchGame", "exile-valuer-detail", "detailTw"} {
+	for _, want := range []string{"/api/webpob/pending", "replaceBuild", "importBuildInWorker", "流亡估價師", "zh-TW", "exileValuerGeneration", "generation=", "generation: readGeneration()", "switchGame", "exile-valuer-detail", "detailTw"} {
 		if !strings.Contains(src, want) {
 			t.Errorf("host patch missing %q", want)
 		}
@@ -471,7 +477,7 @@ func TestWebPoBLicenseFilesAndHostPatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	js := string(bundle)
-	for _, want := range []string{"/api/webpob/pending", "__exileValuerWebPoB", "replaceBuild", "流亡估價師", "exileValuerGeneration", "generation=", "switchGame(\"poe2\")", "exile-valuer-detail"} {
+	for _, want := range []string{"/api/webpob/pending", "__exileValuerWebPoB", "replaceBuild", "流亡估價師", "exileValuerGeneration", "generation=", `JSON.stringify({seq:e,generation:g})`, "switchGame(\"poe2\")", "exile-valuer-detail"} {
 		if !strings.Contains(js, want) {
 			t.Errorf("embedded WebPoB bundle missing host bridge %q", want)
 		}
@@ -524,5 +530,8 @@ func TestOverlayMentionsLocalWebPoBWindow(t *testing.T) {
 	}
 	if strings.Contains(wsrc, "https://webpob.pages.dev") {
 		t.Error("Windows host must not open the public WebPoB website")
+	}
+	if strings.Contains(wsrc, "本機配裝視窗（WebPoB）") {
+		t.Error("tray must not present the app as WebPoB")
 	}
 }
