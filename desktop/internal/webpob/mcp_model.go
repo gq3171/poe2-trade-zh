@@ -176,11 +176,12 @@ func slimToolOut(out map[string]any) map[string]any {
 func (h *Hub) rewriteReplyToWindowFact(ctx context.Context, model ai.ChatModel, settings ai.Settings, original, fact string, snap Snapshot) string {
 	original = strings.TrimSpace(original)
 	fact = strings.TrimSpace(fact)
+	held := windowHeldTW(snap)
 	if fact == "" {
 		return original
 	}
 	if model == nil {
-		return fact
+		return held
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -189,14 +190,14 @@ func (h *Hub) rewriteReplyToWindowFact(ctx context.Context, model ai.ChatModel, 
 	for attempt := 0; attempt < 2; attempt++ {
 		out := h.askRewriteFromWindow(ctx, model, settings, candidate, fact)
 		if out == "" {
-			return fact
+			return held
 		}
 		if len(replyNamesAbsentFromWindow(out, snap)) == 0 {
 			return out
 		}
 		candidate = out
 	}
-	return fact
+	return held
 }
 
 func (h *Hub) askRewriteFromWindow(ctx context.Context, model ai.ChatModel, settings ai.Settings, original, fact string) string {

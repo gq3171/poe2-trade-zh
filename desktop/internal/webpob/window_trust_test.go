@@ -153,6 +153,13 @@ func TestRewriteThatRepeatsAbsentNamesIsNotShown(t *testing.T) {
 	if strings.Contains(res.Reply, "加了導雷") || strings.Contains(res.Reply, "鑲了時間失落") {
 		t.Fatalf("rewrite that repeats absent names must not be shown: %s", res.Reply)
 	}
+	if strings.Contains(res.Reply, "{") || strings.Contains(res.Reply, "SparkPlayer") || strings.Contains(res.Reply, "Stormweaver") {
+		t.Fatalf("fallback must not show JSON or English ids: %s", res.Reply)
+	}
+	if !strings.Contains(res.Reply, "電球") && !strings.Contains(res.Reply, "風暴編織者") {
+		t.Fatalf("fallback must use official Traditional Chinese window names: %s", res.Reply)
+	}
+	t.Logf("fallback: %s", res.Reply)
 }
 
 func TestNeedAIReplyUnchangedWhenWindowUnused(t *testing.T) {

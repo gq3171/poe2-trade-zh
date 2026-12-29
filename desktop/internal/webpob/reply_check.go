@@ -246,3 +246,127 @@ func windowNameBlob(snap Snapshot) string {
 	}
 	return b.String()
 }
+
+func hasCJK(s string) bool {
+	for _, r := range s {
+		if r >= 0x4E00 && r <= 0x9FFF {
+			return true
+		}
+	}
+	return false
+}
+
+func gemNameTW(g Gem) string {
+	if info := LookupGem(g.SkillID); info != nil {
+		if n := displayNameTW(info); n != "" && hasCJK(n) {
+			return n
+		}
+	}
+	if g.NameSpec != "" && hasCJK(g.NameSpec) {
+		return g.NameSpec
+	}
+	return ""
+}
+
+func itemDisplayTW(it Item) string {
+	ident := itemIdentity(it)
+	if hasCJK(ident) {
+		return ident
+	}
+	for _, line := range it.Lines {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "Rarity:") || line == "--------" {
+			continue
+		}
+		if hasCJK(line) {
+			return line
+		}
+	}
+	return ""
+}
+
+func uniqueTW(names []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(names))
+	for _, n := range names {
+		n = strings.TrimSpace(n)
+		if n == "" || seen[n] || !hasCJK(n) {
+			continue
+		}
+		seen[n] = true
+		out = append(out, n)
+	}
+	return out
+}
+
+// windowHeldTW is a short Traditional Chinese sentence of what the window holds.
+// It is not a BD recipe or keyword judgment.
+func windowHeldTW(snap Snapshot) string {
+	_, classTW := resolveClassName(snap.ClassName)
+	_, ascTW := resolveAscendancy(snap.Ascendancy)
+	who := uniqueTW([]string{classTW, ascTW})
+
+	skillTW := ""
+	if id := mainSkillID(snap); id != "" {
+		skillTW = gemNameTW(Gem{SkillID: id})
+	}
+	var supports []string
+	for _, grp := range snap.Skills {
+		for _, g := range grp.Gems {
+			if !isSupportGem(g) {
+				continue
+			}
+			if n := gemNameTW(g); n != "" && n != skillTW {
+				supports = append(supports, n)
+			}
+		}
+	}
+	supports = uniqueTW(supports)
+	if len(supports) > 4 {
+		supports = supports[:4]
+	}
+
+	var gear []string
+	for _, it := range snap.Items {
+		if n := itemDisplayTW(it); n != "" {
+			gear = append(gear, n)
+		}
+	}
+	for node, id := range snap.Jewels {
+		ref := ""
+		if snap.JewelRefs != nil {
+			ref = snap.JewelRefs[node]
+		}
+		if it, ok := findJewelItem(snap, id, ref); ok {
+			if n := itemDisplayTW(it); n != "" {
+				gear = append(gear, n)
+			}
+		}
+	}
+	gear = uniqueTW(gear)
+	if len(gear) > 4 {
+		gear = gear[:4]
+	}
+
+	var b strings.Builder
+	b.WriteString("本機配裝視窗目前是")
+	if len(who) > 0 {
+		b.WriteString(strings.Join(who, "、"))
+	} else {
+		b.WriteString("這一套")
+	}
+	if skillTW != "" {
+		b.WriteString("，主技能")
+		b.WriteString(skillTW)
+	}
+	if len(supports) > 0 {
+		b.WriteString("，輔助")
+		b.WriteString(strings.Join(supports, "、"))
+	}
+	if len(gear) > 0 {
+		b.WriteString("，裝備")
+		b.WriteString(strings.Join(gear, "、"))
+	}
+	b.WriteString("。")
+	return b.String()
+}
