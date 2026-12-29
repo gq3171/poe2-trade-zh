@@ -285,6 +285,69 @@ type chatMessage struct {
 	ReasoningContent string         `json:"reasoning_content,omitempty"`
 }
 
+func (m *chatMessage) UnmarshalJSON(raw []byte) error {
+	type wire struct {
+		Role             string          `json:"role"`
+		Content          json.RawMessage `json:"content"`
+		ToolCalls        []chatToolCall  `json:"tool_calls"`
+		ToolCallID       string          `json:"tool_call_id"`
+		ReasoningContent string          `json:"reasoning_content"`
+	}
+	var w wire
+	if err := json.Unmarshal(raw, &w); err != nil {
+		return err
+	}
+	m.Role = w.Role
+	m.ToolCalls = w.ToolCalls
+	m.ToolCallID = w.ToolCallID
+	m.ReasoningContent = w.ReasoningContent
+	m.Content = decodeMessageContent(w.Content)
+	return nil
+}
+
+func decodeMessageContent(raw json.RawMessage) string {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	if raw[0] == '"' {
+		var s string
+		if json.Unmarshal(raw, &s) != nil {
+			return ""
+		}
+		return s
+	}
+	if raw[0] != '[' {
+		return ""
+	}
+	var parts []json.RawMessage
+	if json.Unmarshal(raw, &parts) != nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, p := range parts {
+		p = bytes.TrimSpace(p)
+		if len(p) == 0 || string(p) == "null" {
+			continue
+		}
+		if p[0] == '"' {
+			var s string
+			if json.Unmarshal(p, &s) == nil {
+				b.WriteString(s)
+			}
+			continue
+		}
+		var obj map[string]any
+		if json.Unmarshal(p, &obj) != nil {
+			continue
+		}
+		if s, ok := obj["text"].(string); ok {
+			b.WriteString(s)
+		}
+	}
+	return b.String()
+}
+
 type chatToolCall struct {
 	ID       string `json:"id"`
 	Type     string `json:"type,omitempty"`

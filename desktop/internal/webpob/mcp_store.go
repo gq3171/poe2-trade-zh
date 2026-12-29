@@ -714,7 +714,7 @@ func equippedSlots(s Snapshot) []Item {
 		if it.Slot == "" {
 			continue
 		}
-		out = append(out, Item{ID: it.ID, Slot: it.Slot, Active: it.Active})
+		out = append(out, Item{ID: it.ID, Slot: normalizeEquipmentSlot(it.Slot), Active: it.Active})
 	}
 	return out
 }

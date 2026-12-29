@@ -727,11 +727,8 @@ func allocatedTreeCount(snap Snapshot) int {
 
 func windowHasOffhand(snap Snapshot) bool {
 	for _, it := range snap.Items {
-		switch strings.TrimSpace(it.Slot) {
-		case "Weapon 2", "Offhand", "Shield", "Focus":
-			if itemSlotFilled(it) {
-				return true
-			}
+		if normalizeEquipmentSlot(it.Slot) == "Weapon 2" && itemSlotFilled(it) {
+			return true
 		}
 	}
 	return false

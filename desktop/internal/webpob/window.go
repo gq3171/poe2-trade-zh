@@ -507,7 +507,7 @@ func asStoreItems(items any, equipped any, flasks any) []Item {
 	slotOf := map[string]string{}
 	if em, ok := equipped.(map[string]any); ok {
 		for slot, id := range em {
-			slotOf[asStoreString(id)] = slot
+			slotOf[asStoreString(id)] = normalizeEquipmentSlot(slot)
 		}
 	}
 	var out []Item
@@ -599,6 +599,7 @@ func storeItem(row any, fallbackID int, storeID string, slotOf map[string]string
 			}
 		}
 	}
+	it.Slot = normalizeEquipmentSlot(it.Slot)
 	it.Active = active[it.Slot] || asStoreBool(m["active"])
 	return it
 }

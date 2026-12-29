@@ -122,3 +122,39 @@ func TestEncodeDecodePobCodeRoundTrip(t *testing.T) {
 		t.Fatalf("round trip mismatch\nwant %q\ngot  %q", xml, got)
 	}
 }
+
+func TestRenderXMLWritesOffhandAsWeapon2(t *testing.T) {
+	xml := RenderXML(Snapshot{
+		ClassName:  "Sorceress",
+		Ascendancy: "Stormweaver",
+		Items: []Item{{
+			ID:   1,
+			Slot: "Offhand",
+			Lines: []string{
+				"Rarity: RARE",
+				"雷鳴之核",
+				"Expert Crackling Focus",
+				"增加 90% 能量護盾",
+			},
+		}},
+	})
+	if !strings.Contains(xml, `Slot name="Weapon 2"`) {
+		t.Fatalf("existing Offhand must serialize as Weapon 2:\n%s", xml)
+	}
+	if strings.Contains(xml, `Slot name="Offhand"`) {
+		t.Fatal("XML must not keep Offhand")
+	}
+	got := ParseSnapshot(xml)
+	found := false
+	for _, it := range got.Items {
+		if it.Slot == "Weapon 2" {
+			found = true
+		}
+		if it.Slot == "Offhand" {
+			t.Fatal("parse must not restore Offhand")
+		}
+	}
+	if !found {
+		t.Fatalf("parsed items=%+v", got.Items)
+	}
+}

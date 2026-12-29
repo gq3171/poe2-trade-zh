@@ -729,8 +729,9 @@ func nextItemID(s Snapshot) int {
 
 func upsertItem(s Snapshot, it Item) Snapshot {
 	out := cloneSnap(s)
+	it.Slot = normalizeEquipmentSlot(it.Slot)
 	for i := range out.Items {
-		if out.Items[i].Slot == it.Slot {
+		if normalizeEquipmentSlot(out.Items[i].Slot) == it.Slot && it.Slot != "" {
 			id := out.Items[i].ID
 			out.Items[i] = it
 			out.Items[i].ID = id

@@ -446,3 +446,40 @@ func TestChatTurnDoesNotRetryHTTP401(t *testing.T) {
 		t.Fatalf("401 must not retry, calls=%d", n.Load())
 	}
 }
+
+func TestChatTurnDecodesArrayAndNullContent(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"model":"mock",
+			"choices":[{"message":{"role":"assistant","content":[{"type":"text","text":"我認為該用女術者，"},{"type":"text","text":"主技能電弧。"}]}}]
+		}`))
+	}))
+	defer srv.Close()
+	res, err := NewClient().ChatTurn(context.Background(), Settings{
+		Provider: "custom", BaseURL: srv.URL + "/v1", APIKey: "k", Model: "m",
+	}, []TurnMessage{{Role: "user", Content: "bd"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Content != "我認為該用女術者，主技能電弧。" {
+		t.Fatalf("array content=%q", res.Content)
+	}
+
+	nullTools := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"1","type":"function","function":{"name":"webpob_read_build","arguments":"{}"}}]}}]
+		}`))
+	}))
+	defer nullTools.Close()
+	res, err = NewClient().ChatTurn(context.Background(), Settings{
+		Provider: "custom", BaseURL: nullTools.URL + "/v1", APIKey: "k", Model: "m",
+	}, []TurnMessage{{Role: "user", Content: "bd"}}, []ToolDef{{Name: "webpob_read_build", Parameters: map[string]any{"type": "object"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Content != "" || len(res.ToolCalls) != 1 || res.ToolCalls[0].Name != "webpob_read_build" {
+		t.Fatalf("null content with tools: %+v", res)
+	}
+}

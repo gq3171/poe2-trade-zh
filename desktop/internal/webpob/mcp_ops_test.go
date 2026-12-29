@@ -428,3 +428,149 @@ func TestParseSnapshotKeepsGemLevelAndNotes(t *testing.T) {
 		t.Fatalf("notes=%q", got.Notes)
 	}
 }
+
+func TestOffhandAliasesBecomeWeapon2(t *testing.T) {
+	for _, alias := range []string{"Offhand", "Focus", "Shield", "Weapon2", "副手", "法器", "盾牌", "焦點"} {
+		it := itemFromModel(map[string]any{
+			"slot":  alias,
+			"base":  "Expert Crackling Focus",
+			"name":  "雷鳴之核",
+			"lines": []any{"增加 90% 能量護盾"},
+		})
+		if it.Slot != "Weapon 2" {
+			t.Errorf("slot %q -> %q, want Weapon 2", alias, it.Slot)
+		}
+	}
+	if got := normalizeEquipmentSlot("Weapon 2"); got != "Weapon 2" {
+		t.Fatalf("Weapon 2 stayed %q", got)
+	}
+	if got := normalizeEquipmentSlot("Weapon 1"); got != "Weapon 1" {
+		t.Fatalf("Weapon 1 must not remap, got %q", got)
+	}
+}
+
+func TestItemFromModelKeepsNameBaseWithLines(t *testing.T) {
+	it := itemFromModel(map[string]any{
+		"slot":  "Offhand",
+		"base":  "Expert Crackling Focus",
+		"name":  "雷鳴之核",
+		"lines": []any{"增加 90% 能量護盾"},
+	})
+	want := []string{"Rarity: RARE", "雷鳴之核", "Expert Crackling Focus", "增加 90% 能量護盾"}
+	if it.Slot != "Weapon 2" {
+		t.Fatalf("slot=%q", it.Slot)
+	}
+	if strings.Join(it.Lines, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("lines=%q", it.Lines)
+	}
+	only := itemFromModel(map[string]any{
+		"slot": "Focus",
+		"name": "雷鳴之核",
+		"base": "Expert Crackling Focus",
+	})
+	if strings.Join(only.Lines, "\n") != strings.Join([]string{"Rarity: RARE", "雷鳴之核", "Expert Crackling Focus"}, "\n") {
+		t.Fatalf("name/base only: %q", only.Lines)
+	}
+	mods := itemFromModel(map[string]any{
+		"slot":  "Offhand",
+		"lines": []any{"增加 90% 能量護盾"},
+	})
+	if mods.Slot != "Weapon 2" || strings.Join(mods.Lines, "\n") != "增加 90% 能量護盾" {
+		t.Fatalf("lines-only must keep mods and map slot: %+v", mods)
+	}
+}
+
+func TestNewBuildOffhandWritesWeapon2XML(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	out, err := sess.Call(ToolNewBuild, map[string]any{
+		"class":      "Sorceress",
+		"ascendancy": "Stormweaver",
+		"skill":      "ArcPlayer",
+		"level":      99,
+		"equipment": []any{map[string]any{
+			"slot":  "Offhand",
+			"base":  "Expert Crackling Focus",
+			"name":  "雷鳴之核",
+			"lines": []any{"增加 90% 能量護盾"},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("new build: %v", out)
+	}
+	live := sess.live()
+	found := false
+	for _, it := range live.Items {
+		if it.Slot == "Offhand" {
+			t.Fatal("live snapshot must not keep Offhand")
+		}
+		if it.Slot != "Weapon 2" {
+			continue
+		}
+		found = true
+		text := strings.Join(it.Lines, "\n")
+		for _, want := range []string{"Rarity: RARE", "雷鳴之核", "Expert Crackling Focus", "增加 90% 能量護盾"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("item missing %q in %q", want, text)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("live items=%+v", live.Items)
+	}
+	xml := RenderXML(live)
+	if !strings.Contains(xml, `Slot name="Weapon 2"`) {
+		t.Fatalf("XML must write Weapon 2:\n%s", xml)
+	}
+	if strings.Contains(xml, `Slot name="Offhand"`) {
+		t.Fatal("XML must not write Offhand")
+	}
+}
+
+func TestEditEquipmentOffhandBecomesWeapon2(t *testing.T) {
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(sparkLiveSnap())
+	out, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot":  "Offhand",
+		"name":  "雷鳴之核",
+		"base":  "Expert Crackling Focus",
+		"lines": []any{"增加 90% 能量護盾"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("edit: %v", out)
+	}
+	var off Item
+	for _, it := range sess.live().Items {
+		if it.Slot == "Weapon 2" {
+			off = it
+		}
+		if it.Slot == "Offhand" {
+			t.Fatal("edit must not leave Offhand")
+		}
+	}
+	if off.Slot != "Weapon 2" || !strings.Contains(strings.Join(off.Lines, "\n"), "雷鳴之核") {
+		t.Fatalf("weapon 2=%+v", off)
+	}
+	out, err = sess.Call(ToolEditEquipment, map[string]any{"slot": "Offhand", "remove": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("remove: %v", out)
+	}
+	for _, it := range sess.live().Items {
+		if it.Slot == "Weapon 2" || it.Slot == "Offhand" {
+			t.Fatalf("Offhand remove must drop Weapon 2, still %+v", it)
+		}
+	}
+}

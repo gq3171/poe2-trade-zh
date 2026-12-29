@@ -608,7 +608,7 @@ func replaceActiveInGroup(s Snapshot, idx int, main Gem) Snapshot {
 func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 	live := s.live()
 	if asBool(args["remove"]) {
-		slot := firstArg(args, "slot")
+		slot := normalizeEquipmentSlot(firstArg(args, "slot"))
 		if slot == "" {
 			return toolFail("webpob_edit_equipment remove requires slot you chose.")
 		}
@@ -648,14 +648,14 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 }
 
 func removeItemSlot(s Snapshot, slot string) Snapshot {
-	slot = strings.TrimSpace(slot)
+	slot = normalizeEquipmentSlot(strings.TrimSpace(slot))
 	out := cloneSnap(s)
 	if slot == "" {
 		return out
 	}
 	kept := make([]Item, 0, len(out.Items))
 	for _, it := range out.Items {
-		if strings.EqualFold(it.Slot, slot) {
+		if normalizeEquipmentSlot(it.Slot) == slot {
 			continue
 		}
 		kept = append(kept, it)
@@ -1124,36 +1124,87 @@ func itemFromModel(v any) Item {
 		}
 		return Item{Slot: "Weapon 1", Lines: splitItemLines(block)}
 	case map[string]any:
-		slot := strings.TrimSpace(asString(t["slot"]))
+		slot := normalizeEquipmentSlot(asString(t["slot"]))
 		if slot == "" {
 			slot = "Weapon 1"
 		}
 		if raw := strings.TrimSpace(asString(t["item"])); raw != "" {
 			return Item{Slot: slot, Lines: splitItemLines(raw)}
 		}
-		if lines := asStrings(t["lines"]); len(lines) > 0 {
-			return Item{Slot: slot, Lines: lines}
-		}
 		name := strings.TrimSpace(asString(firstPresent(t, "name", "title")))
 		base := strings.TrimSpace(asString(firstPresent(t, "base", "baseType", "type")))
-		if name == "" && base == "" {
+		rarity := strings.TrimSpace(asString(t["rarity"]))
+		given := asStrings(t["lines"])
+		if name == "" && base == "" && len(given) == 0 {
 			return Item{}
 		}
-		rarity := strings.TrimSpace(asString(t["rarity"]))
-		if rarity == "" {
-			rarity = "RARE"
-		}
-		lines := []string{"Rarity: " + rarity}
-		if name != "" {
-			lines = append(lines, name)
-		}
-		if base != "" {
-			lines = append(lines, base)
-		}
-		return Item{Slot: slot, Lines: lines}
+		return Item{Slot: slot, Lines: assembleItemLines(rarity, name, base, given)}
 	default:
 		return Item{}
 	}
+}
+
+// normalizeEquipmentSlot maps model offhand aliases to the WebPoB slot the
+// equipment page reads. Weapon 1 and other real slots stay as written.
+func normalizeEquipmentSlot(slot string) string {
+	s := strings.TrimSpace(slot)
+	if s == "" {
+		return ""
+	}
+	key := strings.ToLower(s)
+	key = strings.ReplaceAll(key, "-", " ")
+	key = strings.ReplaceAll(key, "_", " ")
+	key = strings.Join(strings.Fields(key), " ")
+	switch key {
+	case "offhand", "off hand", "focus", "shield", "weapon2", "weapon 2",
+		"副手", "法器", "盾牌", "焦點", "焦点":
+		return "Weapon 2"
+	default:
+		return s
+	}
+}
+
+func assembleItemLines(rarity, name, base string, given []string) []string {
+	mods := given
+	if len(mods) > 0 && isRarityLine(mods[0]) {
+		if rarity == "" {
+			rarity = rarityFromLine(mods[0])
+		}
+		mods = mods[1:]
+	}
+	if name != "" && len(mods) > 0 && strings.EqualFold(strings.TrimSpace(mods[0]), name) {
+		mods = mods[1:]
+	}
+	if base != "" && len(mods) > 0 && strings.EqualFold(strings.TrimSpace(mods[0]), base) {
+		mods = mods[1:]
+	}
+	if name == "" && base == "" {
+		return given
+	}
+	if rarity == "" {
+		rarity = "RARE"
+	}
+	out := []string{"Rarity: " + rarity}
+	if name != "" {
+		out = append(out, name)
+	}
+	if base != "" {
+		out = append(out, base)
+	}
+	return append(out, mods...)
+}
+
+func isRarityLine(s string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(s)), "rarity:")
+}
+
+func rarityFromLine(s string) string {
+	s = strings.TrimSpace(s)
+	i := strings.Index(s, ":")
+	if i < 0 {
+		return ""
+	}
+	return strings.TrimSpace(s[i+1:])
 }
 
 func itemsFromModel(v any) []Item {

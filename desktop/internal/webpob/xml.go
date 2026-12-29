@@ -450,7 +450,7 @@ func renderAllItems(s Snapshot) string {
 			if it.Active {
 				active = ` active="true"`
 			}
-			fmt.Fprintf(&b, "\n      <Slot name=\"%s\" itemId=\"%d\"%s />", xmlEscape(it.Slot), it.ID, active)
+			fmt.Fprintf(&b, "\n      <Slot name=\"%s\" itemId=\"%d\"%s />", xmlEscape(normalizeEquipmentSlot(it.Slot)), it.ID, active)
 		}
 		if i == s.ActiveItemSet {
 			for nodeID, itemID := range s.Jewels {
@@ -486,7 +486,7 @@ func renderItems(items []Item, weaponSet int) string {
 		if it.Active {
 			active = ` active="true"`
 		}
-		fmt.Fprintf(&b, "\n      <Slot name=\"%s\" itemId=\"%d\"%s />", xmlEscape(it.Slot), it.ID, active)
+		fmt.Fprintf(&b, "\n      <Slot name=\"%s\" itemId=\"%d\"%s />", xmlEscape(normalizeEquipmentSlot(it.Slot)), it.ID, active)
 	}
 	b.WriteString("\n    </ItemSet>")
 	return b.String()
@@ -1236,7 +1236,7 @@ func parseItemSets(xml string) ([]Item, []ItemSetData) {
 			if strings.HasPrefix(strings.ToLower(name), "jewel") {
 				continue
 			}
-			it := Item{ID: itemID, Slot: name, Active: xmlAttrTrue(sl[1], "active")}
+			it := Item{ID: itemID, Slot: normalizeEquipmentSlot(name), Active: xmlAttrTrue(sl[1], "active")}
 			if src, ok := byID[itemID]; ok {
 				it.Lines = src.Lines
 			}
