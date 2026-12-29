@@ -315,7 +315,7 @@ func finishedDetailTW(snap Snapshot, goal Goal, reply string, kind ChangeKind, f
 // the window or omits official support names, rewrites before the banner is pushed.
 func (h *Hub) alignReplyToSnap(ctx context.Context, model ai.ChatModel, settings ai.Settings, reply string, snap Snapshot) string {
 	original := strings.TrimSpace(reply)
-	reply = officializeGemNames(original)
+	reply = tidyBrokenReplyPunct(officializeGemNames(original))
 	if !replyNeedsWindowRewrite(reply, snap) {
 		return reply
 	}
@@ -333,7 +333,7 @@ func (h *Hub) alignReplyToSnap(ctx context.Context, model ai.ChatModel, settings
 	if asksPlayerToChoose(reply) {
 		fact += " 不要問玩家選哪邊、哪個方向或要不要繼續；你自己給判斷和要做的下一步。"
 	}
-	fact += " 遊戲內技能與輔助名稱必須用官方繁中。保留你自己的判斷、原因和你改了什麼，只把名稱改成視窗裡的官方繁中，只改跟視窗不符的部分。不可說視窗沒有的天賦點數或沒裝備的副手／法器／盾牌／護符／戒指／頭身手套鞋。主技能組裡的主動技能不要說成輔助。不可說視窗還是起始配裝、原本那一套或沒有套用。不要用「本機配裝視窗目前是」開頭。"
+	fact += " 遊戲內技能與輔助名稱必須用官方繁中。保留你自己的判斷、原因和你改了什麼，只把名稱改成視窗裡的官方繁中，只改跟視窗不符的部分。不可說視窗沒有的職業（例如把女術者說成女巫）。不可說視窗沒有的天賦點數或沒裝備的副手／法器／盾牌／焦點／護符／戒指／頭身手套鞋。主技能組裡的主動技能不要說成輔助。不可說視窗還是起始配裝、原本那一套或沒有套用。不要用「本機配裝視窗目前是」開頭。"
 	out := officializeGemNames(h.rewriteReplyToWindowFact(ctx, model, settings, reply, fact, snap))
 	if isCannedWindowHeld(out) && !isCannedWindowHeld(original) && !isNoJudgmentFallback(original) &&
 		len(replyNamesAbsentFromWindow(reply, snap)) == 0 && len(replyFactMismatches(reply, snap)) == 0 {
@@ -476,14 +476,15 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 				reply = h.speakWindowTruth(ctx, model, settings, reply, fact)
 			} else {
 				applied = true
+				goal = fillDisplayNames(goal, windowSnap)
 				aligned := h.alignReplyToSnap(ctx, model, settings, reply, windowSnap)
 				if isCannedWindowHeld(aligned) && !isCannedWindowHeld(reply) {
 					aligned = reply
 				}
 				if aligned != reply {
 					reply = aligned
-					h.updateCommandDetail(c.Seq, finishedDetailTW(windowSnap, goal, reply, kind, followUp))
 				}
+				h.updateCommandDetail(c.Seq, finishedDetailTW(windowSnap, goal, reply, kind, followUp))
 			}
 		}
 	} else {
@@ -593,15 +594,23 @@ func fillDisplayNames(g Goal, snap Snapshot) Goal {
 	} else if g.SkillID == "" {
 		g.SkillID = id
 	}
-	if snap.ClassName != "" && snap.ClassName != g.ClassName {
+	if snap.ClassName != "" {
 		g.ClassName = snap.ClassName
-		g.ClassTW = ""
+		if _, tw := resolveClassName(snap.ClassName); tw != "" {
+			g.ClassTW = tw
+		} else {
+			g.ClassTW = ""
+		}
 	} else if g.ClassName == "" {
 		g.ClassName = snap.ClassName
 	}
-	if snap.Ascendancy != "" && snap.Ascendancy != g.Ascendancy {
+	if snap.Ascendancy != "" {
 		g.Ascendancy = snap.Ascendancy
-		g.AscendTW = ""
+		if _, tw := resolveAscendancy(snap.Ascendancy); tw != "" && tw != snap.Ascendancy {
+			g.AscendTW = tw
+		} else if g.AscendTW == "" {
+			g.AscendTW = ""
+		}
 	} else if g.Ascendancy == "" {
 		g.Ascendancy = snap.Ascendancy
 	}

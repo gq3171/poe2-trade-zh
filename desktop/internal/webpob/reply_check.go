@@ -729,7 +729,7 @@ func windowHasOffhand(snap Snapshot) bool {
 	for _, it := range snap.Items {
 		switch strings.TrimSpace(it.Slot) {
 		case "Weapon 2", "Offhand", "Shield", "Focus":
-			if len(it.Lines) > 0 || strings.TrimSpace(it.StoreID) != "" {
+			if itemSlotFilled(it) {
 				return true
 			}
 		}
@@ -743,7 +743,7 @@ func windowConstraintFact(snap Snapshot) string {
 	b.WriteString(strconv.Itoa(allocatedTreeCount(snap)))
 	b.WriteString("個點。")
 	if !windowHasOffhand(snap) {
-		b.WriteString("副手／盾牌／法器是空欄位。")
+		b.WriteString("副手／盾牌／法器／焦點是空欄位。")
 	}
 	return b.String()
 }
@@ -971,8 +971,8 @@ func claimsEquippedOffhand(reply string) bool {
 	if reply == "" {
 		return false
 	}
-	for _, name := range []string{"法器", "盾牌", "副手"} {
-		if nameMentioned(reply, name) && !nameNegated(reply, name) && !offhandEmptyMention(reply, name) {
+	for _, name := range []string{"法器", "盾牌", "副手", "焦點"} {
+		if listNameMentioned(reply, name) && !nameNegated(reply, name) && !offhandEmptyMention(reply, name) {
 			return true
 		}
 	}
@@ -1014,7 +1014,10 @@ func replyFactMismatches(reply string, snap Snapshot) []string {
 		}
 	}
 	if claimsEquippedOffhand(reply) && !windowHasOffhand(snap) {
-		out = append(out, "你說配了法器、盾牌或副手，視窗副手是空欄位。")
+		out = append(out, "你說配了法器、盾牌、副手或焦點，視窗副手是空欄位。")
+	}
+	if wrong := claimedWrongClassTW(reply, snap); wrong != "" {
+		out = append(out, "你說職業是"+wrong+"，視窗是"+windowClassTW(snap)+"。")
 	}
 	if actives := activeSkillsClaimedAsSupports(reply, snap); len(actives) > 0 {
 		out = append(out, strings.Join(actives, "、")+"是技能不是輔助。")
@@ -1048,11 +1051,100 @@ func stripFalseTreeAndGearClaims(reply string, snap Snapshot) string {
 	if claimsEquippedOffhand(s) && !windowHasOffhand(snap) {
 		s = dropOffhandClaims(s)
 	}
+	s = correctClassClaims(s, snap)
 	s = dropActivesFromSupportLists(s, snap)
 	s = dropEmptyEquippedSlotClaims(s, snap)
 	s = stripPlayerChoiceAsk(s)
+	s = tidyBrokenReplyPunct(s)
 	s = strings.TrimSpace(s)
 	s = strings.Trim(s, "，、；")
+	return s
+}
+
+func knownClassTW() []string {
+	return []string{"女術者", "女巫", "僧侶", "傭兵", "遊俠", "女獵手", "戰士", "德魯伊"}
+}
+
+func windowClassTW(snap Snapshot) string {
+	_, tw := resolveClassName(snap.ClassName)
+	if tw != "" {
+		return tw
+	}
+	return ""
+}
+
+func claimedWrongClassTW(reply string, snap Snapshot) string {
+	have := windowClassTW(snap)
+	if have == "" {
+		return ""
+	}
+	reply = tradify(strings.TrimSpace(reply))
+	for _, name := range knownClassTW() {
+		if name == have {
+			continue
+		}
+		if listNameMentioned(reply, name) && !nameNegated(reply, name) {
+			return name
+		}
+	}
+	return ""
+}
+
+func correctClassClaims(s string, snap Snapshot) string {
+	have := windowClassTW(snap)
+	if have == "" {
+		return s
+	}
+	for _, name := range knownClassTW() {
+		if name == have {
+			continue
+		}
+		if listNameMentioned(s, name) {
+			s = replaceIndependentName(s, name, have)
+		}
+	}
+	return s
+}
+
+func replaceIndependentName(s, from, to string) string {
+	if from == "" || from == to || !strings.Contains(s, from) {
+		return s
+	}
+	var b strings.Builder
+	search := 0
+	for {
+		i := strings.Index(s[search:], from)
+		if i < 0 {
+			b.WriteString(s[search:])
+			break
+		}
+		i += search
+		end := i + len(from)
+		if cjkFollowedByHan(s, end) {
+			b.WriteString(s[search:end])
+			search = end
+			continue
+		}
+		b.WriteString(s[search:i])
+		b.WriteString(to)
+		search = end
+	}
+	return b.String()
+}
+
+func tidyBrokenReplyPunct(s string) string {
+	s = strings.ReplaceAll(s, "**", "")
+	s = strings.ReplaceAll(s, "__", "")
+	for strings.Contains(s, "：。") {
+		s = strings.ReplaceAll(s, "：。", "：")
+	}
+	s = strings.ReplaceAll(s, "：.", "：")
+	s = strings.ReplaceAll(s, ":。", "：")
+	s = regexp.MustCompile(`([：:。])\s*-\s+`).ReplaceAllString(s, "$1")
+	s = strings.ReplaceAll(s, "＋＋", "＋")
+	s = strings.ReplaceAll(s, "＋。", "。")
+	s = strings.ReplaceAll(s, "＋，", "，")
+	s = strings.TrimSpace(s)
 	return s
 }
 
@@ -1212,6 +1304,8 @@ func dropOffhandClaims(s string) string {
 		"配法器", "與法器", "和法器", "、法器", "法器、",
 		"配盾牌", "與盾牌", "和盾牌", "、盾牌", "盾牌、",
 		"副手法器", "副手盾牌", "配副手",
+		"＋焦點", "+焦點", "與焦點", "和焦點", "、焦點", "焦點、", "配焦點",
+		"＋焦点", "+焦点",
 	}
 	for _, from := range reps {
 		s = strings.ReplaceAll(s, from, "")
@@ -1219,9 +1313,13 @@ func dropOffhandClaims(s string) string {
 	if claimsEquippedOffhand(s) {
 		s = strings.ReplaceAll(s, "法器", "")
 		s = strings.ReplaceAll(s, "盾牌", "")
+		s = strings.ReplaceAll(s, "焦點", "")
+		s = strings.ReplaceAll(s, "焦点", "")
 	}
 	s = strings.ReplaceAll(s, "  ", " ")
 	s = strings.ReplaceAll(s, "，，", "，")
 	s = strings.ReplaceAll(s, "、、", "、")
+	s = strings.ReplaceAll(s, "＋＋", "＋")
+	s = strings.Trim(s, "＋+")
 	return strings.TrimSpace(s)
 }

@@ -346,7 +346,7 @@ func (h *Hub) rewriteReplyToWindowFact(ctx context.Context, model ai.ChatModel, 
 func (h *Hub) askRewriteFromWindow(ctx context.Context, model ai.ChatModel, settings ai.Settings, original, fact string) string {
 	turn, err := model.ChatTurn(ctx, settings, []ai.TurnMessage{
 		{Role: "system", Content: modelSystemPrompt},
-		{Role: "user", Content: "本機配裝視窗實際持有的內容：" + fact + "\n你剛才對玩家說：「" + original + "」。用你自己的判斷、原因和你改了什麼改寫給玩家，技能與輔助名稱改成視窗裡的官方繁中，視窗裡有的輔助都要說到，只拿掉或改掉跟視窗不符的部分。不可說視窗沒有的天賦點數，也不可說配了視窗沒有的副手、法器、盾牌、護符、戒指或頭身手套鞋。主技能組裡的主動技能不要說成輔助。不要問玩家選哪邊、哪個方向或要不要繼續；你自己給判斷和要做的下一步。不要改成固定短句，不要用「本機配裝視窗目前是」開頭，不要重開話題。"},
+		{Role: "user", Content: "本機配裝視窗實際持有的內容：" + fact + "\n你剛才對玩家說：「" + original + "」。用你自己的判斷、原因和你改了什麼改寫給玩家，技能與輔助名稱改成視窗裡的官方繁中，視窗裡有的輔助都要說到，只拿掉或改掉跟視窗不符的部分。視窗職業是女術者就不要說女巫。不可說視窗沒有的天賦點數，也不可說配了視窗沒有的副手、法器、盾牌、焦點、護符、戒指或頭身手套鞋。主技能組裡的主動技能不要說成輔助。不要問玩家選哪邊、哪個方向或要不要繼續；你自己給判斷和要做的下一步。不要改成固定短句，不要用「本機配裝視窗目前是」開頭，不要重開話題。"},
 	}, nil)
 	if err != nil || strings.TrimSpace(turn.Content) == "" {
 		return ""

@@ -961,3 +961,121 @@ func TestChatDropsArcAsSupportEmptyCharmsAndChoiceAsk(t *testing.T) {
 		t.Fatalf("banner must match chat\nchat=%s\nbanner=%s", res.Reply, pending[0].DetailTW)
 	}
 }
+
+func TestReplyCorrectsWitchClassEmptyFocusAndBrokenPunct(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	snap := Snapshot{
+		ClassName:  "Sorceress",
+		Ascendancy: "Stormweaver",
+		Level:      99,
+		Items:      []Item{siphoningWand()},
+		Skills: []SkillGroup{{
+			Gems: []Gem{
+				{SkillID: "ArcPlayer", NameSpec: "Arc"},
+				{SkillID: "SupportConsideredCastingPlayer", NameSpec: "Considered Casting"},
+				{SkillID: "SupportLightningPenetrationPlayer", NameSpec: "Lightning Penetration"},
+				{SkillID: "SupportControlledDestructionPlayer", NameSpec: "Controlled Destruction"},
+			},
+		}},
+	}
+	reply := "我認為女巫 → 風暴編織者打圖最快。法杖＋焦點。我做了這些改動：。- **主技能**改成電弧，輔助細思施法、閃電穿透、精準破壞。"
+	if claimedWrongClassTW(reply, snap) != "女巫" {
+		t.Fatalf("must flag 女巫 vs 女術者, got %q", claimedWrongClassTW(reply, snap))
+	}
+	if !claimsEquippedOffhand(reply) {
+		t.Fatal("法杖＋焦點 must count as an offhand claim")
+	}
+	if replyFitsWindow(reply, snap) {
+		t.Fatal("wrong class and empty 焦點 must not fit the window")
+	}
+	stripped := stripFalseTreeAndGearClaims(reply, snap)
+	if isCannedWindowHeld(stripped) {
+		t.Fatalf("must not replace with windowHeldTW: %s", stripped)
+	}
+	if !strings.Contains(stripped, "我認為") || !strings.Contains(stripped, "電弧") {
+		t.Fatalf("must keep the model's judgment: %s", stripped)
+	}
+	if !strings.Contains(stripped, "女術者") {
+		t.Fatalf("must correct 女巫 to 女術者: %s", stripped)
+	}
+	if strings.Contains(stripped, "女巫") {
+		t.Fatalf("must not leave 女巫: %s", stripped)
+	}
+	if strings.Contains(stripped, "焦點") || strings.Contains(stripped, "**") || strings.Contains(stripped, "：。") {
+		t.Fatalf("must drop empty 焦點 and broken punct: %s", stripped)
+	}
+	if !strings.Contains(stripped, "法杖") {
+		t.Fatalf("must keep the main-hand 法杖 claim: %s", stripped)
+	}
+	hunter := correctClassClaims("昇華是女巫獵人。", snap)
+	if strings.Contains(hunter, "女術者獵人") {
+		t.Fatalf("must not rewrite 女巫獵人: %s", hunter)
+	}
+}
+
+func TestChatCorrectsWitchClassEmptyFocusAndBrokenPunct(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	judgment := "我認為女巫 → 風暴編織者打圖最快。法杖＋焦點。我做了這些改動：。- **主技能**改成電弧，輔助細思施法、閃電穿透、精準破壞。天賦只留職業起點。"
+	h := NewHub()
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if strings.Contains(messageBlob(messages), "你剛才對玩家說") {
+			return ai.TurnResult{Content: judgment}, nil
+		}
+		if len(tools) > 0 && !alreadyCalled(messages, ToolNewBuild) {
+			w := siphoningWand()
+			return callTool(ToolNewBuild, map[string]any{
+				"class":      "Sorceress",
+				"ascendancy": "Stormweaver",
+				"skill":      "ArcPlayer",
+				"supports": []any{
+					"SupportConsideredCastingPlayer",
+					"SupportLightningPenetrationPlayer",
+					"SupportControlledDestructionPlayer",
+				},
+				"nodes":     intsAsAny(esManaPath),
+				"equipment": []any{map[string]any{"slot": w.Slot, "lines": w.Lines}},
+				"level":     99,
+			}), nil
+		}
+		return ai.TurnResult{Content: judgment}, nil
+	}})
+	res := h.StartChat("帮我配个炸裂的BD吧，要求等级最高99级", "")
+	if !res.Done {
+		t.Fatalf("applied BD must mark done; reply=%q tools=%v", res.Reply, res.Tools)
+	}
+	if isCannedWindowHeld(res.Reply) {
+		t.Fatalf("must keep the model's own judgment, not windowHeldTW: %s", res.Reply)
+	}
+	if !strings.Contains(res.Reply, "我認為") {
+		t.Fatalf("must keep the model's judgment: %s", res.Reply)
+	}
+	if res.Class != "Sorceress" || res.ClassTW != "女術者" {
+		t.Fatalf("API class must be 女術者/Sorceress, got %s/%s", res.Class, res.ClassTW)
+	}
+	if strings.Contains(res.Reply, "女巫") {
+		t.Fatalf("chat must not call 女術者 女巫: %s", res.Reply)
+	}
+	if !strings.Contains(res.Reply, "女術者") {
+		t.Fatalf("chat must say 女術者: %s", res.Reply)
+	}
+	for _, bad := range []string{"焦點", "**", "：。", "女巫／"} {
+		if strings.Contains(res.Reply, bad) {
+			t.Fatalf("left false claim or broken punct %q: %s", bad, res.Reply)
+		}
+	}
+	pending := h.Pending(0)
+	if len(pending) == 0 {
+		t.Fatal("pending command missing")
+	}
+	detail := pending[0].DetailTW
+	if strings.Contains(detail, "女巫／") || strings.Contains(detail, "女巫") {
+		t.Fatalf("banner must not say 女巫: %s", detail)
+	}
+	if !strings.Contains(detail, "女術者") || !strings.Contains(detail, res.Reply) {
+		t.Fatalf("banner must match window class and chat\nchat=%s\nbanner=%s", res.Reply, detail)
+	}
+}
