@@ -79,6 +79,7 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 
 	s.liveStatus("正在思考流派方向…")
 	var reply string
+	sawMarkup := false
 	nudgedAutonomous := false
 	nudgedTree := false
 	spent := 0
@@ -115,7 +116,10 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 			}
 		}
 		if len(turn.ToolCalls) == 0 {
-			content := strings.TrimSpace(turn.Content)
+			content, marked := cleanSpeak(turn.Content)
+			if marked {
+				sawMarkup = true
+			}
 			noWrite := !callsWroteBuild(s.Calls())
 			if writing && isCannedWindowHeld(content) {
 				if content != "" {
@@ -231,13 +235,33 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 						}
 						msgs = append(msgs, ai.TurnMessage{Role: "tool", ToolCallID: tc.ID, Content: text})
 					}
-					if strings.TrimSpace(turn.Content) != "" {
-						reply = strings.TrimSpace(turn.Content)
+					clean, marked := cleanSpeak(turn.Content)
+					if marked {
+						sawMarkup = true
 					}
-				} else if strings.TrimSpace(turn.Content) != "" {
-					reply = strings.TrimSpace(turn.Content)
+					if clean != "" {
+						reply = clean
+					}
+				} else {
+					clean, marked := cleanSpeak(turn.Content)
+					if marked {
+						sawMarkup = true
+					}
+					if clean != "" {
+						reply = clean
+					}
 				}
 			}
+		}
+	}
+	reply, marked := cleanSpeak(reply)
+	if marked {
+		sawMarkup = true
+	}
+	if sawMarkup && callsWroteBuild(s.Calls()) {
+		if sum := s.finalCleanSummary(ctx, model, settings, msgs); sum != "" {
+			reply = sum
+			sawMarkup = false
 		}
 	}
 	if reply == "" && callsWroteBuild(s.Calls()) {
@@ -249,10 +273,13 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 			if err != nil {
 				break
 			}
-			out := strings.TrimSpace(turn.Content)
+			out, marked := cleanSpeak(turn.Content)
+			if marked {
+				sawMarkup = true
+			}
 			if out == "" || isCannedWindowHeld(out) {
-				if out != "" {
-					msgs = append(msgs, ai.TurnMessage{Role: "assistant", Content: out})
+				if strings.TrimSpace(turn.Content) != "" {
+					msgs = append(msgs, ai.TurnMessage{Role: "assistant", Content: turn.Content})
 				}
 				continue
 			}
@@ -271,12 +298,16 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 			reply = speakWithoutCanned
 		}
 	}
+	reply, _ = cleanSpeak(reply)
 	reply = stripPlayerChoiceAsk(scrubForbidden(reply))
+	if containsToolMarkup(reply) || playerTextTooThin(reply) {
+		reply = ""
+	}
 	if reply == "" || isCannedWindowHeld(reply) {
 		if c := lastAssistantJudgment(msgs); c != "" {
 			reply = stripPlayerChoiceAsk(c)
 		}
-		if reply == "" || isCannedWindowHeld(reply) {
+		if reply == "" || isCannedWindowHeld(reply) || containsToolMarkup(reply) {
 			if callsWroteBuild(s.Calls()) {
 				reply = windowHeldAfterApply(s.live())
 			} else {
@@ -363,7 +394,7 @@ func (s *MCPSession) continueDroppedTree(ctx context.Context, model ai.ChatModel
 				msgs = append(msgs, ai.TurnMessage{Role: "user", Content: nudge})
 				continue
 			}
-			reply = strings.TrimSpace(turn.Content)
+			reply, _ = cleanSpeak(turn.Content)
 			break
 		}
 		msgs = append(msgs, ai.TurnMessage{
@@ -401,8 +432,8 @@ func (s *MCPSession) continueDroppedTree(ctx context.Context, model ai.ChatModel
 		nudge := "不要再呼叫工具。根據本機目前這一套說出你的判斷、原因和你改了什麼。天賦點數用視窗保留的個數。不要用「本機配裝視窗目前是」開頭。"
 		turn, err := model.ChatTurn(ctx, settings, append(msgs, ai.TurnMessage{Role: "user", Content: nudge + fact}), nil)
 		if err == nil {
-			out := strings.TrimSpace(turn.Content)
-			if out != "" && !isCannedWindowHeld(out) {
+			out, _ := cleanSpeak(turn.Content)
+			if out != "" && !isCannedWindowHeld(out) && !containsToolMarkup(out) {
 				reply = out
 			}
 		}
@@ -473,8 +504,8 @@ func lastAssistantJudgment(msgs []ai.TurnMessage) string {
 		if msgs[i].Role != "assistant" {
 			continue
 		}
-		c := strings.TrimSpace(msgs[i].Content)
-		if c == "" || isCannedWindowHeld(c) || isNoJudgmentFallback(c) {
+		c, _ := cleanSpeak(msgs[i].Content)
+		if c == "" || isCannedWindowHeld(c) || isNoJudgmentFallback(c) || containsToolMarkup(c) {
 			continue
 		}
 		if !hasCJK(c) {

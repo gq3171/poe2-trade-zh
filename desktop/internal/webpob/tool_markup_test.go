@@ -1,0 +1,256 @@
+package webpob
+
+import (
+	"strings"
+	"testing"
+
+	"poe2-price-checker/internal/ai"
+)
+
+func TestStripDSMLAndWebPoBMarkup(t *testing.T) {
+	raw := "<｜DSML｜function_calls begin｜>\nDSML invoke webpob_apply {\"xml\":\"<Build/>\"}\n<tool_call>webpob_apply</tool_call>\nwebpob_calc {}"
+	if !containsToolMarkup(raw) {
+		t.Fatal("raw DeepSeek DSML / webpob_apply must be detected as tool markup")
+	}
+	got, marked := cleanSpeak(raw)
+	if !marked {
+		t.Fatal("cleanSpeak must report that markup was present")
+	}
+	if got != "" {
+		t.Fatalf("stripping DSML-only content must leave empty player text, got %q", got)
+	}
+	for _, bad := range []string{"DSML", "webpob_apply", "webpob_calc", "<tool_call>", "<｜"} {
+		if strings.Contains(got, bad) {
+			t.Fatalf("stripped text still contains %q: %q", bad, got)
+		}
+	}
+
+	mixed := "這套傭兵女巫獵人已經配好攻城十字弓了。\nDSML invoke webpob_apply {\"slot\":\"Weapon 1\"}\n<tool_call>webpob_edit_equipment</tool_call>"
+	out, marked := cleanSpeak(mixed)
+	if !marked {
+		t.Fatal("mixed DSML must be marked")
+	}
+	if !strings.Contains(out, "這套傭兵女巫獵人已經配好攻城十字弓了") {
+		t.Fatalf("must keep the human sentence, got %q", out)
+	}
+	for _, bad := range []string{"DSML", "webpob_apply", "webpob_edit_equipment", "<tool_call>"} {
+		if strings.Contains(out, bad) {
+			t.Fatalf("mixed strip left %q in %q", bad, out)
+		}
+	}
+}
+
+func TestPlayWithModelStripsDSMLAndRunsFinalSummary(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	const dsml = "<｜DSML｜function_calls begin｜>\nDSML invoke webpob_apply {\"xml\":\"<PathOfBuilding/>\"}\n</tool_call>"
+	const summary = "傭兵女巫獵人這套攻城十字弓爆彈投擲已寫入視窗。目前 DPS 3902，生命 1891，有效生命 4290，火焰／冰冷／閃電抗性 75%。"
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{
+		Available:    true,
+		DPS:          3902,
+		Life:         1891,
+		EffectiveHP:  4290,
+		FireRes:      75,
+		ColdRes:      75,
+		LightningRes: 75,
+		ChaosRes:     50,
+		Armour:       1195,
+		Evasion:      346,
+	})
+	start := classStart("Mercenary")[0]
+	connected := walkNormalPassives(start, 100)
+	asc := ascendancyNodeIDs("Witchhunter", true)
+	if len(asc) > 8 {
+		asc = asc[:8]
+	}
+	full := append(append([]int(nil), connected...), asc...)
+	var summaryCalls int
+	var summarySawCalc bool
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		blob := messageBlob(messages)
+		if len(tools) == 0 {
+			summaryCalls++
+			if strings.Contains(blob, `"dps":3902`) || strings.Contains(blob, `"dps": 3902`) || strings.Contains(blob, "3902") {
+				summarySawCalc = true
+			}
+			if strings.Contains(blob, "也不要輸出 DSML") || strings.Contains(blob, "不要再呼叫工具") {
+				return ai.TurnResult{Content: summary}, nil
+			}
+			return ai.TurnResult{Content: summary}, nil
+		}
+		if alreadyCalled(messages, ToolNewBuild) {
+			return ai.TurnResult{Content: dsml}, nil
+		}
+		return callTool(ToolNewBuild, map[string]any{
+			"class":      "Mercenary",
+			"ascendancy": "Witchhunter",
+			"skill":      "ExplosiveGrenadePlayer",
+			"level":      99,
+			"nodes":      intsAsAny(full),
+			"equipment": []any{
+				map[string]any{"slot": "Weapon 1", "rarity": "Rare", "name": "圍城之弩", "base": "Siege Crossbow"},
+				map[string]any{"slot": "Helmet", "rarity": "Rare", "name": "鬥士之冠", "base": "Gladiatorial Helm"},
+				map[string]any{"slot": "Body Armour", "rarity": "Rare", "name": "瓦爾胸甲", "base": "Vaal Cuirass"},
+				map[string]any{"slot": "Gloves", "rarity": "Rare", "name": "黑鋼護手", "base": "Blacksteel Gauntlets"},
+				map[string]any{"slot": "Boots", "rarity": "Rare", "name": "瓦爾脛甲", "base": "Vaal Greaves"},
+				map[string]any{"slot": "Belt", "rarity": "Rare", "name": "華美腰帶", "base": "Ornate Belt"},
+				map[string]any{"slot": "Amulet", "rarity": "Rare", "name": "星辰護符", "base": "Stellar Amulet"},
+				map[string]any{"slot": "Ring 1", "rarity": "Rare", "name": "藍玉戒指", "base": "Sapphire Ring"},
+				map[string]any{"slot": "Ring 2", "rarity": "Rare", "name": "紅玉戒指", "base": "Ruby Ring"},
+			},
+		}), nil
+	}})
+	res := h.StartChat("幫我做一套佣兵女巫獵人爆彈投擲，等級99", "")
+	if !res.Done {
+		t.Fatalf("applied BD must mark done; reply=%q tools=%v", res.Reply, res.Tools)
+	}
+	if summaryCalls < 1 {
+		t.Fatalf("must run one tools-omitted final summary after DSML, summaryCalls=%d", summaryCalls)
+	}
+	if !summarySawCalc {
+		t.Fatal("final summary prompt must include the live webpob_calc snapshot (DPS 3902)")
+	}
+	if containsToolMarkup(res.Reply) {
+		t.Fatalf("chat must not leak DSML / tool-call markup: %s", res.Reply)
+	}
+	for _, bad := range []string{"DSML", "webpob_apply", "<tool_call>", "<｜", "webpob_"} {
+		if strings.Contains(res.Reply, bad) {
+			t.Fatalf("chat leaked %q: %s", bad, res.Reply)
+		}
+	}
+	if !strings.Contains(res.Reply, "3902") && !strings.Contains(res.Reply, "傭兵") {
+		t.Fatalf("player must receive the clean Traditional Chinese summary, got %s", res.Reply)
+	}
+	pending := h.Pending(0)
+	if len(pending) == 0 {
+		t.Fatal("banner command missing")
+	}
+	detail := pending[0].DetailTW
+	if containsToolMarkup(detail) {
+		t.Fatalf("banner must not leak DSML: %s", detail)
+	}
+	for _, bad := range []string{"DSML", "webpob_apply", "<tool_call>", "<｜"} {
+		if strings.Contains(detail, bad) {
+			t.Fatalf("banner leaked %q: %s", bad, detail)
+		}
+	}
+	if !strings.Contains(detail, res.Reply) {
+		t.Fatalf("banner must carry the same clean chat reply\nchat=%s\nbanner=%s", res.Reply, detail)
+	}
+}
+
+func TestCrossbowWeapon1DoesNotDuplicateWeapon2(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	sess := h.ensureMCP()
+	out, err := sess.Call(ToolNewBuild, map[string]any{
+		"class":      "Mercenary",
+		"ascendancy": "Witchhunter",
+		"skill":      "ExplosiveGrenadePlayer",
+		"level":      99,
+		"equipment": []any{
+			map[string]any{"slot": "Weapon 1", "rarity": "Rare", "name": "圍城之弩", "base": "Siege Crossbow", "lines": []any{"增加 40% 攻擊速度"}},
+			map[string]any{"slot": "Weapon 2", "rarity": "Rare", "name": "圍城之弩", "base": "Siege Crossbow", "lines": []any{"增加 40% 攻擊速度"}},
+			map[string]any{"slot": "Helmet", "rarity": "Rare", "name": "鬥士之冠", "base": "Gladiatorial Helm"},
+			map[string]any{"slot": "Body Armour", "rarity": "Rare", "name": "瓦爾胸甲", "base": "Vaal Cuirass"},
+			map[string]any{"slot": "Gloves", "rarity": "Rare", "name": "黑鋼護手", "base": "Blacksteel Gauntlets"},
+			map[string]any{"slot": "Boots", "rarity": "Rare", "name": "瓦爾脛甲", "base": "Vaal Greaves"},
+			map[string]any{"slot": "Belt", "rarity": "Rare", "name": "華美腰帶", "base": "Ornate Belt"},
+			map[string]any{"slot": "Amulet", "rarity": "Rare", "name": "星辰護符", "base": "Stellar Amulet"},
+			map[string]any{"slot": "Ring 1", "rarity": "Rare", "name": "藍玉戒指", "base": "Sapphire Ring"},
+			map[string]any{"slot": "Ring 2", "rarity": "Rare", "name": "紅玉戒指", "base": "Ruby Ring"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("new_build: %v", out)
+	}
+	live := sess.live()
+	var w1, w2 Item
+	for _, it := range live.Items {
+		switch normalizeEquipmentSlot(it.Slot) {
+		case "Weapon 1":
+			w1 = it
+		case "Weapon 2":
+			w2 = it
+		}
+	}
+	if itemDeclaredBase(w1.Lines) != "Siege Crossbow" && !strings.Contains(strings.Join(w1.Lines, "\n"), "Siege Crossbow") {
+		t.Fatalf("Weapon 1 must stay Siege Crossbow, lines=%q", w1.Lines)
+	}
+	if itemSlotFilled(w2) {
+		t.Fatalf("Weapon 2 must not keep a duplicate two-handed crossbow: %+v", w2)
+	}
+	if twoHandedDuplicated(live) {
+		t.Fatal("sanitized crossbow build must not flag twoHandedDuplicated")
+	}
+	empty := jsonStrings(out["emptySlots"])
+	if containsStr(empty, "Weapon 2") {
+		t.Fatalf("Weapon 1 Crossbow must not list Weapon 2 in emptySlots: %v", empty)
+	}
+	read, err := sess.Call(ToolReadBuild, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if containsStr(jsonStrings(read["emptySlots"]), "Weapon 2") {
+		t.Fatalf("read_build emptySlots must omit Weapon 2 for a crossbow: %v", read["emptySlots"])
+	}
+
+	if _, err := sess.Call(ToolNewBuild, map[string]any{
+		"class": "Ranger",
+		"skill": "SparkPlayer",
+		"equipment": []any{
+			map[string]any{"slot": "Weapon 1", "rarity": "Rare", "name": "遊俠之弓", "base": "Artillery Bow"},
+			map[string]any{"slot": "Weapon 2", "rarity": "Rare", "name": "鈍頭箭袋", "base": "Blunt Quiver"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var bowOff Item
+	for _, it := range sess.live().Items {
+		if normalizeEquipmentSlot(it.Slot) == "Weapon 2" {
+			bowOff = it
+		}
+	}
+	if !itemSlotFilled(bowOff) || itemDeclaredBase(bowOff.Lines) != "Blunt Quiver" {
+		t.Fatalf("Bow must keep a Quiver in Weapon 2, got %+v", bowOff)
+	}
+
+	staffOut, err := sess.Call(ToolNewBuild, map[string]any{
+		"class": "Sorceress",
+		"skill": "SparkPlayer",
+		"equipment": []any{
+			map[string]any{"slot": "Weapon 1", "rarity": "Rare", "name": "灰燼法杖", "base": "Ashen Staff"},
+			map[string]any{"slot": "Weapon 2", "rarity": "Rare", "name": "灰燼法杖", "base": "Ashen Staff"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var staffOff Item
+	for _, it := range sess.live().Items {
+		if normalizeEquipmentSlot(it.Slot) == "Weapon 2" {
+			staffOff = it
+		}
+	}
+	if itemSlotFilled(staffOff) {
+		t.Fatalf("Staff must not duplicate into Weapon 2: %+v", staffOff)
+	}
+	if containsStr(jsonStrings(staffOut["emptySlots"]), "Weapon 2") {
+		t.Fatalf("Staff must not list Weapon 2 in emptySlots: %v", staffOut["emptySlots"])
+	}
+}

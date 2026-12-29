@@ -35,7 +35,7 @@ type LiveCalc struct {
 
 func emptyCoreSlots(snap Snapshot) []string {
 	cores := []string{"Weapon 1", "Helmet", "Body Armour", "Gloves", "Boots", "Amulet", "Ring 1", "Ring 2", "Belt"}
-	if !weaponIsTwoHanded(snap) {
+	if !weaponBlocksOffhand(snap) {
 		cores = append(cores, "Weapon 2")
 	}
 	var empty []string
@@ -64,29 +64,115 @@ func slotFilledNormalized(snap Snapshot, slot string) bool {
 }
 
 func weaponIsTwoHanded(snap Snapshot) bool {
-	for _, it := range snap.Items {
-		if normalizeEquipmentSlot(it.Slot) != "Weapon 1" || !itemSlotFilled(it) {
-			continue
-		}
-		if b := LookupItemBase(itemDeclaredBase(it.Lines)); b != nil && b.TwoHanded {
-			return true
-		}
-		blob := strings.ToLower(strings.Join(it.Lines, "\n"))
-		for _, k := range []string{
-			"two hand", "two-hand", "twohanded", "2h ",
-			"crossbow", "quarterstaff",
-			"雙手", "十字弓", "長杖", "細杖",
-			"短弓", "長弓", "戰弓",
-		} {
-			if strings.Contains(blob, k) {
-				return true
-			}
-		}
-		if strings.Contains(blob, " bow") || strings.HasSuffix(strings.TrimSpace(blob), "bow") {
+	it := slotItem(snap, "Weapon 1")
+	if !itemSlotFilled(it) {
+		return false
+	}
+	if b := itemBaseOf(it); b != nil && b.TwoHanded {
+		return true
+	}
+	blob := strings.ToLower(strings.Join(it.Lines, "\n"))
+	for _, k := range []string{
+		"two hand", "two-hand", "twohanded", "2h ",
+		"crossbow", "quarterstaff",
+		"雙手", "十字弓", "長杖", "細杖",
+		"短弓", "長弓", "戰弓",
+	} {
+		if strings.Contains(blob, k) {
 			return true
 		}
 	}
+	if strings.Contains(blob, " bow") || strings.HasSuffix(strings.TrimSpace(blob), "bow") {
+		return true
+	}
 	return false
+}
+
+func slotItem(snap Snapshot, slot string) Item {
+	slot = normalizeEquipmentSlot(slot)
+	for _, it := range snap.Items {
+		if normalizeEquipmentSlot(it.Slot) == slot {
+			return it
+		}
+	}
+	return Item{}
+}
+
+func itemBaseOf(it Item) *ItemBase {
+	if b := LookupItemBase(itemDeclaredBase(it.Lines)); b != nil {
+		return b
+	}
+	return LookupItemBase(itemRareName(it.Lines))
+}
+
+func typeBlocksOffhand(t string) bool {
+	switch t {
+	case "Crossbow", "Staff", "Quarterstaff", "Two Hand Mace", "Two Hand Sword", "Two Hand Axe":
+		return true
+	default:
+		return false
+	}
+}
+
+func weaponBlocksOffhand(snap Snapshot) bool {
+	it := slotItem(snap, "Weapon 1")
+	if !itemSlotFilled(it) {
+		return false
+	}
+	if b := itemBaseOf(it); b != nil {
+		if b.Type == "Bow" {
+			return false
+		}
+		if typeBlocksOffhand(b.Type) || (b.TwoHanded && b.Type != "Bow") {
+			return true
+		}
+	}
+	blob := strings.ToLower(strings.Join(it.Lines, "\n"))
+	for _, k := range []string{
+		"crossbow", "quarterstaff", "two hand", "two-hand", "twohanded",
+		"雙手", "十字弓", "長杖", "細杖",
+	} {
+		if strings.Contains(blob, k) {
+			return true
+		}
+	}
+	if strings.Contains(blob, "staff") && !strings.Contains(blob, "wand") {
+		return true
+	}
+	return false
+}
+
+func offhandPermitted(main, off Item) bool {
+	if !itemSlotFilled(off) {
+		return true
+	}
+	if !itemSlotFilled(main) {
+		return true
+	}
+	mb := itemBaseOf(main)
+	ob := itemBaseOf(off)
+	if mb != nil && mb.Type == "Bow" {
+		return ob != nil && ob.Type == "Quiver"
+	}
+	if mb != nil && (typeBlocksOffhand(mb.Type) || mb.TwoHanded) {
+		return false
+	}
+	if weaponBlocksOffhand(Snapshot{Items: []Item{{Slot: "Weapon 1", Lines: main.Lines}}}) {
+		return false
+	}
+	if ob != nil && (typeBlocksOffhand(ob.Type) || ob.TwoHanded) {
+		return false
+	}
+	return true
+}
+
+func sanitizeTwoHandedOffhand(s Snapshot) Snapshot {
+	main := slotItem(s, "Weapon 1")
+	off := slotItem(s, "Weapon 2")
+	if offhandPermitted(main, off) {
+		return s
+	}
+	return removeItemSlot(s, "Weapon 2")
 }
 
 func resGaps(c LiveCalc) map[string]float64 {
@@ -314,10 +400,7 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 }
 
 func twoHandedDuplicated(snap Snapshot) bool {
-	if !weaponIsTwoHanded(snap) {
-		return false
-	}
-	return slotFilledNormalized(snap, "Weapon 2")
+	return !offhandPermitted(slotItem(snap, "Weapon 1"), slotItem(snap, "Weapon 2"))
 }
 
 func mainSkillDisabled(snap Snapshot) bool {

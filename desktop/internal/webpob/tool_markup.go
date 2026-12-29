@@ -1,0 +1,143 @@
+package webpob
+
+import (
+	"context"
+	"encoding/json"
+	"regexp"
+	"strings"
+	"unicode"
+
+	"poe2-price-checker/internal/ai"
+)
+
+var (
+	reDSMLToken         = regexp.MustCompile(`<｜[^｜\n]*｜[^>\n]*>`)
+	reToolCallXML       = regexp.MustCompile(`(?is)</?tool_calls?>`)
+	reToolCallBlock     = regexp.MustCompile(`(?is)<tool_calls?>.*?</tool_calls?>`)
+	reFunctionCallBlock = regexp.MustCompile(`(?is)<function_calls?>.*?</function_calls?>`)
+	reWebPoBInvokeLine  = regexp.MustCompile(`(?i)^\s*(?:DSML\b.*)?webpob_[a-z0-9_]+(\s|$|\{|<)`)
+	reWebPoBBare        = regexp.MustCompile(`(?i)\bwebpob_[a-z0-9_]+\b`)
+	reMultiSpace        = regexp.MustCompile(`[ \t]{2,}`)
+	reMultiBlank        = regexp.MustCompile(`\n{3,}`)
+)
+
+func containsToolMarkup(s string) bool {
+	if strings.TrimSpace(s) == "" {
+		return false
+	}
+	if strings.Contains(s, "DSML") || strings.Contains(s, "<｜") || strings.Contains(s, "｜DSML") {
+		return true
+	}
+	low := strings.ToLower(s)
+	if strings.Contains(low, "<tool_call") || strings.Contains(low, "</tool_call>") {
+		return true
+	}
+	if strings.Contains(low, "<function_call") {
+		return true
+	}
+	if reWebPoBInvokeLine.MatchString(strings.TrimSpace(s)) {
+		return true
+	}
+	for _, line := range strings.Split(s, "\n") {
+		if isToolMarkupLine(strings.TrimSpace(line)) {
+			return true
+		}
+	}
+	return false
+}
+
+func isToolMarkupLine(s string) bool {
+	if s == "" {
+		return false
+	}
+	if strings.Contains(s, "DSML") || strings.Contains(s, "<｜") {
+		return true
+	}
+	low := strings.ToLower(s)
+	if strings.HasPrefix(low, "<tool_call") || strings.HasPrefix(low, "</tool_call") {
+		return true
+	}
+	if strings.HasPrefix(low, "<function_call") {
+		return true
+	}
+	return reWebPoBInvokeLine.MatchString(s)
+}
+
+func stripToolMarkup(s string) string {
+	if s == "" {
+		return ""
+	}
+	s = reToolCallBlock.ReplaceAllString(s, "\n")
+	s = reFunctionCallBlock.ReplaceAllString(s, "\n")
+	s = reDSMLToken.ReplaceAllString(s, "\n")
+	s = reToolCallXML.ReplaceAllString(s, "\n")
+	var lines []string
+	for _, line := range strings.Split(s, "\n") {
+		trim := strings.TrimSpace(line)
+		if isToolMarkupLine(trim) {
+			continue
+		}
+		if reWebPoBBare.MatchString(trim) && (strings.Contains(trim, "DSML") || strings.Contains(trim, "{") || strings.HasPrefix(strings.ToLower(trim), "webpob_")) {
+			continue
+		}
+		lines = append(lines, line)
+	}
+	s = strings.Join(lines, "\n")
+	s = strings.TrimSpace(s)
+	s = reMultiSpace.ReplaceAllString(s, " ")
+	s = reMultiBlank.ReplaceAllString(s, "\n\n")
+	return strings.TrimSpace(s)
+}
+
+func playerTextTooThin(s string) bool {
+	n := 0
+	for _, r := range s {
+		if unicode.Is(unicode.Han, r) || unicode.IsLetter(r) {
+			n++
+			if n >= 12 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func cleanSpeak(raw string) (string, bool) {
+	marked := containsToolMarkup(raw)
+	out := strings.TrimSpace(stripToolMarkup(raw))
+	if marked && playerTextTooThin(out) {
+		out = ""
+	}
+	return out, marked
+}
+
+func (s *MCPSession) finalCleanSummary(ctx context.Context, model ai.ChatModel, settings ai.Settings, msgs []ai.TurnMessage) string {
+	if model == nil {
+		return ""
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	snap := Snapshot{}
+	if s != nil {
+		snap = s.live()
+	}
+	calc := LiveCalc{}
+	if s != nil && s.hub != nil {
+		calc = s.hub.liveCalc()
+	}
+	payload, _ := json.Marshal(map[string]any{
+		"build": slimToolOut(compactBuild(snap)),
+		"calc":  liveCalcJSON(calc),
+	})
+	nudge := "不要再呼叫工具，也不要輸出 DSML、tool_call、webpob_ 工具標記。用繁體中文對玩家說明這套配裝：職業與昇華、主技能與輔助、關鍵裝備底材、已配置天賦與昇華，以及 calc 裡的真實 DPS、生命、有效生命、護甲、抗性。數字必須用下面這份快照，不可發明。\n" + string(payload)
+	turn, err := model.ChatTurn(ctx, settings, append(append([]ai.TurnMessage{}, msgs...), ai.TurnMessage{Role: "user", Content: nudge}), nil)
+	if err != nil {
+		return ""
+	}
+	out, _ := cleanSpeak(turn.Content)
+	if out == "" || isCannedWindowHeld(out) || containsToolMarkup(out) {
+		return ""
+	}
+	return out
+}

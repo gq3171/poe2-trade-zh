@@ -54,7 +54,8 @@ func lastPlayerText(msgs []ai.TurnMessage) string {
 			strings.Contains(c, "還沒點到符合等級") || strings.Contains(c, "已配置天賦") ||
 			strings.Contains(c, "剛才的輔助沒有寫進") ||
 			strings.Contains(c, "目前這套還沒做完") || strings.Contains(c, "不要用視窗快照帶過") ||
-			strings.Contains(c, "空欄位") || strings.Contains(c, "接續先前來回") {
+			strings.Contains(c, "空欄位") || strings.Contains(c, "接續先前來回") ||
+			strings.Contains(c, "也不要輸出 DSML") || strings.Contains(c, "不要輸出 DSML") {
 			continue
 		}
 		return msgs[i].Content

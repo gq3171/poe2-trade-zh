@@ -89,6 +89,7 @@ func (s *MCPSession) dispatchTool(name string, args map[string]any) (map[string]
 }
 
 func (s *MCPSession) setSnap(next Snapshot) {
+	next = sanitizeTwoHandedOffhand(next)
 	ensureItemIDs(&next)
 	s.mu.Lock()
 	prev := cloneSnap(s.snap)
@@ -772,6 +773,16 @@ func removeItemSlot(s Snapshot, slot string) Snapshot {
 		kept = append(kept, it)
 	}
 	out.Items = kept
+	for i := range out.ItemSets {
+		slots := make([]Item, 0, len(out.ItemSets[i].Slots))
+		for _, sl := range out.ItemSets[i].Slots {
+			if normalizeEquipmentSlot(sl.Slot) == slot {
+				continue
+			}
+			slots = append(slots, sl)
+		}
+		out.ItemSets[i].Slots = slots
+	}
 	return out
 }
 

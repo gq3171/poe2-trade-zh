@@ -306,6 +306,7 @@ func (h *Hub) pushAndWaitApply(snap Snapshot, goal Goal, reply string) (ApplyRep
 }
 
 func chatFinishedCommand(snap Snapshot, goal Goal, reply string) Command {
+	reply, _ = cleanSpeak(reply)
 	c := cmd(1, "配裝已完成", chatDetailTW(goal), "overview", snap)
 	c.Source = "mcp"
 	c.DetailTW = chatDetailTW(goal) + " 視窗寫入完整 XML 是傳輸方式，不代表這次是全局重做。" + reply
@@ -326,11 +327,12 @@ func finishedDetailTW(snap Snapshot, goal Goal, reply string, kind ChangeKind, f
 // alignReplyToSnap officializes gem names and, if the speech still contradicts
 // the window or omits official support names, rewrites before the banner is pushed.
 func (h *Hub) alignReplyToSnap(ctx context.Context, model ai.ChatModel, settings ai.Settings, reply string, snap Snapshot) string {
-	original := strings.TrimSpace(reply)
+	original, _ := cleanSpeak(reply)
 	reply = tidyBrokenReplyPunct(officializeGemNames(original))
 	reply = alignDisplayedTreeCounts(reply, snap)
 	if !replyNeedsWindowRewrite(reply, snap) {
-		return tidyBrokenReplyPunct(reply)
+		out, _ := cleanSpeak(tidyBrokenReplyPunct(reply))
+		return out
 	}
 	missing := replyNamesAbsentFromWindow(reply, snap)
 	fact := "本機配裝視窗實際持有：" + windowHeldTW(snap) + windowConstraintFact(snap)
@@ -350,16 +352,19 @@ func (h *Hub) alignReplyToSnap(ctx context.Context, model ai.ChatModel, settings
 	out := officializeGemNames(h.rewriteReplyToWindowFact(ctx, model, settings, reply, fact, snap))
 	if isCannedWindowHeld(out) && !isCannedWindowHeld(original) && !isNoJudgmentFallback(original) &&
 		len(replyNamesAbsentFromWindow(reply, snap)) == 0 && len(replyFactMismatches(reply, snap)) == 0 {
-		return tidyBrokenReplyPunct(reply)
+		cleaned, _ := cleanSpeak(tidyBrokenReplyPunct(reply))
+		return cleaned
 	}
 	if (isCannedWindowHeld(out) || replyNeedsWindowRewrite(out, snap)) && !isCannedWindowHeld(original) {
 		if stripped := stripFalseTreeAndGearClaims(reply, snap); stripped != "" && !isCannedWindowHeld(stripped) &&
 			!asksPlayerToChoose(stripped) &&
 			len(replyNamesAbsentFromWindow(stripped, snap)) == 0 && len(replyFactMismatches(stripped, snap)) == 0 {
-			return tidyBrokenReplyPunct(officializeGemNames(stripped))
+			cleaned, _ := cleanSpeak(tidyBrokenReplyPunct(officializeGemNames(stripped)))
+			return cleaned
 		}
 	}
-	return tidyBrokenReplyPunct(alignDisplayedTreeCounts(out, snap))
+	cleaned, _ := cleanSpeak(tidyBrokenReplyPunct(alignDisplayedTreeCounts(out, snap)))
+	return cleaned
 }
 
 // ChatResult is the JSON body for POST /api/webpob/chat.
@@ -442,11 +447,12 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 	if kind == "" {
 		kind = classifyChange(prevSnap, snap)
 	}
-	reply := strings.TrimSpace(play.reply)
-	if reply == "" {
+	reply, _ := cleanSpeak(play.reply)
+	if reply == "" || (containsToolMarkup(play.reply) && playerTextTooThin(reply)) {
 		reply = "模型沒有說出判斷。本機視窗以目前這一套為準。"
 	}
 	reply = scrubForbidden(reply)
+	reply, _ = cleanSpeak(reply)
 
 	applied := !isPlaceholderStart(snap)
 	if applied && strings.Contains(reply, "模型呼叫失敗") {
@@ -532,6 +538,7 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 	}
 	cancel()
 	reply = tidyBrokenReplyPunct(scrubForbidden(reply))
+	reply, _ = cleanSpeak(reply)
 	msgs := append(prev, ChatMessage{Role: "user", Text: message}, ChatMessage{Role: "agent", Text: reply})
 
 	shown := prevSnap
