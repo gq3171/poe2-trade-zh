@@ -183,9 +183,10 @@ type WindowStoreExport = {
   activeWeaponSet?: number;
   notes?: string;
   tree?: Record<string, unknown>;
+  treeSpecs?: unknown[];
   skills?: unknown[];
   skillSets?: { title?: string; skills?: unknown[] }[];
-  itemSets?: { title?: string }[];
+  itemSets?: { title?: string; equipped?: unknown; activeFlaskSlots?: unknown; weaponSet?: number }[];
   items?: unknown;
   equipped?: unknown;
   activeFlaskSlots?: unknown;
@@ -200,6 +201,7 @@ const exileValuerExportStore = (): WindowStoreExport | null => {
   const skills = Array.isArray(build.skills) ? build.skills : [];
   const skillSets = Array.isArray(build.skillSets) ? build.skillSets : [];
   const itemSets = Array.isArray(build.itemSets) ? build.itemSets : [];
+  const treeSpecs = Array.isArray(build.treeSpecs) ? build.treeSpecs : [];
   return {
     name: build.name as string | undefined,
     level: build.level as number | undefined,
@@ -219,6 +221,20 @@ const exileValuerExportStore = (): WindowStoreExport | null => {
       nodeOverrides: tree.nodeOverrides,
       title: tree.title,
     },
+    treeSpecs: treeSpecs.map((row) => {
+      const spec = (row || {}) as Record<string, unknown>;
+      return {
+        title: spec.title,
+        allocatedNodeIds: spec.allocatedNodeIds,
+        weaponSet1NodeIds: spec.weaponSet1NodeIds,
+        weaponSet2NodeIds: spec.weaponSet2NodeIds,
+        weaponSet3NodeIds: spec.weaponSet3NodeIds,
+        masteryEffects: spec.masteryEffects,
+        socketedJewels: spec.socketedJewels,
+        attributeOverrides: spec.attributeOverrides,
+        nodeOverrides: spec.nodeOverrides,
+      };
+    }),
     skills: skills.map((row) => {
       const g = row as {
         label?: string;
@@ -256,7 +272,10 @@ const exileValuerExportStore = (): WindowStoreExport | null => {
       const s = row as { title?: string; skills?: unknown[] };
       return { title: s.title, skills: s.skills };
     }),
-    itemSets: itemSets.map((row) => ({ title: (row as { title?: string }).title })),
+    itemSets: itemSets.map((row) => {
+      const s = row as { title?: string; equipped?: unknown; activeFlaskSlots?: unknown; weaponSet?: number };
+      return { title: s.title, equipped: s.equipped, activeFlaskSlots: s.activeFlaskSlots, weaponSet: s.weaponSet };
+    }),
     items: build.items,
     equipped: build.equipped,
     activeFlaskSlots: build.activeFlaskSlots,

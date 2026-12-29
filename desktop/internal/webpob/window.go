@@ -186,7 +186,7 @@ func ParseWindowStore(raw json.RawMessage) (Snapshot, bool) {
 		s.WeaponSet2 = asStoreIntSlice(tree["weaponSet2NodeIds"])
 		s.WeaponSet3 = asStoreIntSlice(tree["weaponSet3NodeIds"])
 		s.Mastery = asStoreIntStringMap(tree["masteryEffects"])
-		s.Jewels = asStoreJewelMap(tree["socketedJewels"])
+		s.Jewels, s.JewelRefs = asStoreJewelBindings(tree["socketedJewels"])
 		s.AttrStr, s.AttrDex, s.AttrInt = asStoreAttrOverrides(tree["attributeOverrides"])
 		s.NodeOverrides = asStoreNodeOverrides(tree["nodeOverrides"])
 		if title := asStoreString(tree["title"]); title != "" && s.Name == "" {
@@ -204,7 +204,8 @@ func ParseWindowStore(raw json.RawMessage) (Snapshot, bool) {
 		s.Skills = s.SkillSets[idx].Skills
 	}
 	s.Items = asStoreItems(root["items"], root["equipped"], root["activeFlaskSlots"])
-	s.ItemSets = asStoreItemSets(root["itemSets"])
+	s.ItemSets = asStoreItemSets(root["itemSets"], root["items"])
+	s.TreeSpecs = asStoreTreeSpecs(root["treeSpecs"])
 	s.Config = asStoreConfig(root["config"])
 	if planner, ok := root["poe2Planner"].(map[string]any); ok {
 		s.PlannerName = asStoreString(planner["name"])
@@ -333,23 +334,34 @@ func asStoreIntStringMap(v any) map[int]string {
 	return out
 }
 
-func asStoreJewelMap(v any) map[int]int {
+func asStoreJewelBindings(v any) (map[int]int, map[int]string) {
 	m, ok := v.(map[string]any)
 	if !ok {
-		return nil
+		return nil, nil
 	}
-	out := map[int]int{}
-	for k := range m {
+	ids := map[int]int{}
+	refs := map[int]string{}
+	for k, val := range m {
 		n, err := strconv.Atoi(k)
 		if err != nil || n == 0 {
 			continue
 		}
-		out[n] = 1
+		ref := asStoreString(val)
+		if ref == "" {
+			continue
+		}
+		refs[n] = ref
+		if num, err := strconv.Atoi(ref); err == nil && num > 0 && strconv.Itoa(num) == ref {
+			ids[n] = num
+		}
 	}
-	if len(out) == 0 {
-		return nil
+	if len(ids) == 0 {
+		ids = nil
 	}
-	return out
+	if len(refs) == 0 {
+		refs = nil
+	}
+	return ids, refs
 }
 
 func asStoreAttrOverrides(v any) (str, dex, intl []int) {
@@ -518,7 +530,10 @@ func storeItem(row any, fallbackID int, storeID string, slotOf map[string]string
 	if id <= 0 {
 		id = fallbackID
 	}
-	it := Item{ID: id, Slot: asStoreString(m["slot"])}
+	it := Item{ID: id, StoreID: storeID, Slot: asStoreString(m["slot"])}
+	if it.StoreID == "" {
+		it.StoreID = asStoreString(m["id"])
+	}
 	if it.Slot == "" && storeID != "" {
 		it.Slot = slotOf[storeID]
 	}
@@ -591,7 +606,7 @@ func containsLine(lines []string, want string) bool {
 	return false
 }
 
-func asStoreItemSets(v any) []ItemSetData {
+func asStoreItemSets(v any, items any) []ItemSetData {
 	arr, ok := v.([]any)
 	if !ok {
 		return nil
@@ -602,10 +617,46 @@ func asStoreItemSets(v any) []ItemSetData {
 		if !ok {
 			continue
 		}
-		out = append(out, ItemSetData{
-			ID:    strconv.Itoa(i + 1),
-			Title: asStoreString(m["title"]),
-		})
+		set := ItemSetData{
+			ID:        strconv.Itoa(i + 1),
+			Title:     asStoreString(m["title"]),
+			WeaponSet: asStoreInt(m["weaponSet"]),
+		}
+		full := asStoreItems(items, m["equipped"], m["activeFlaskSlots"])
+		for _, it := range full {
+			if it.Slot == "" {
+				continue
+			}
+			set.Slots = append(set.Slots, Item{ID: it.ID, StoreID: it.StoreID, Slot: it.Slot, Active: it.Active})
+		}
+		out = append(out, set)
+	}
+	return out
+}
+
+func asStoreTreeSpecs(v any) []TreeSpecData {
+	arr, ok := v.([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]TreeSpecData, 0, len(arr))
+	for _, row := range arr {
+		m, ok := row.(map[string]any)
+		if !ok {
+			continue
+		}
+		spec := TreeSpecData{
+			Title:      asStoreString(m["title"]),
+			Nodes:      asStoreIntSlice(m["allocatedNodeIds"]),
+			WeaponSet1: asStoreIntSlice(m["weaponSet1NodeIds"]),
+			WeaponSet2: asStoreIntSlice(m["weaponSet2NodeIds"]),
+			WeaponSet3: asStoreIntSlice(m["weaponSet3NodeIds"]),
+			Mastery:    asStoreIntStringMap(m["masteryEffects"]),
+		}
+		spec.Jewels, spec.JewelRefs = asStoreJewelBindings(m["socketedJewels"])
+		spec.AttrStr, spec.AttrDex, spec.AttrInt = asStoreAttrOverrides(m["attributeOverrides"])
+		spec.NodeOverrides = asStoreNodeOverrides(m["nodeOverrides"])
+		out = append(out, spec)
 	}
 	return out
 }

@@ -91,7 +91,7 @@ func TestWindowStoreExportComparesJewelsRunesConfig(t *testing.T) {
 			"allocatedNodeIds":[54447,2254,36774],
 			"weaponSet1NodeIds":[1500],"weaponSet2NodeIds":[1501,1502],"weaponSet3NodeIds":[1503],
 			"masteryEffects":{"9001":"10% increased Energy Shield"},
-			"socketedJewels":{"61259":"jewel-uuid"},
+			"socketedJewels":{"61259":"3"},
 			"attributeOverrides":{"2048":"str","2049":"dex","2050":"int"},
 			"nodeOverrides":{"777":{"name":"Conquered Notable","conqueredBy":"Baran","stats":["+10% to Fire Resistance"]}}
 		},
@@ -127,6 +127,133 @@ func TestWindowStoreExportComparesJewelsRunesConfig(t *testing.T) {
 	got.WeaponSet2 = []int{1501}
 	if lost := snapshotDiff(src, got); !containsDiff(lost, "weaponSet2Nodes") {
 		t.Fatalf("store partial weapon-set drop must flag, got %v", lost)
+	}
+}
+
+func TestSnapshotDiffFlagsResetPassivesLeftoverNodes(t *testing.T) {
+	want := sparkLiveSnap()
+	want.Nodes = nil
+	got := sparkLiveSnap()
+	lost := snapshotDiff(want, got)
+	if !containsDiff(lost, "nodes") {
+		t.Fatalf("empty intended tree vs leftover window nodes must mismatch, got %v", lost)
+	}
+
+	want = sparkLiveSnap()
+	want.Nodes = append([]int(nil), classStart("Sorceress")...)
+	got = sparkLiveSnap()
+	lost = snapshotDiff(want, got)
+	if !containsDiff(lost, "nodes") {
+		t.Fatalf("reset to class start vs leftover allocated nodes must mismatch, got %v", lost)
+	}
+}
+
+func TestSnapshotDiffFlagsClearedItemsAndSkillsLeftover(t *testing.T) {
+	want := sparkLiveSnap()
+	want.Items = nil
+	got := sparkLiveSnap()
+	lost := snapshotDiff(want, got)
+	if !containsDiff(lost, "items") {
+		t.Fatalf("unequip-all vs leftover window items must mismatch, got %v", lost)
+	}
+
+	want = sparkLiveSnap()
+	want.Skills = nil
+	got = sparkLiveSnap()
+	lost = snapshotDiff(want, got)
+	if !containsDiff(lost, "skills") {
+		t.Fatalf("remove-all skills vs leftover window groups must mismatch, got %v", lost)
+	}
+}
+
+func TestSnapshotDiffFlagsDifferentJewelInSameSocket(t *testing.T) {
+	want := richPoE2Snap()
+	got := cloneSnap(want)
+	got.Jewels = map[int]int{61259: 4}
+	got.Items = append(got.Items, Item{ID: 4, Lines: []string{"Rarity: RARE", "Crimson Jewel", "--------", "Jewel"}})
+	lost := snapshotDiff(want, got)
+	if !containsDiff(lost, "jewels") {
+		t.Fatalf("same socket with a different jewel id must mismatch, got %v", lost)
+	}
+
+	raw := []byte(`{
+		"name":"讀回核對配裝","level":84,"classId":"sorceress","ascendancyId":"Stormweaver",
+		"tree":{"allocatedNodeIds":[54447,2254,36774],"socketedJewels":{"61259":"other-uuid"}},
+		"skills":[{"gems":[{"gemId":"SparkPlayer","nameSpec":"Spark","level":17}]}],
+		"items":{
+			"1":{"id":"1","name":"Siphoning Wand","rawText":"Rarity: RARE\nSiphoning Wand\n--------"},
+			"jewel-uuid":{"id":"3","name":"Time-Lost Ruby","rawText":"Rarity: RARE\nTime-Lost Ruby\n--------\nJewel"},
+			"other-uuid":{"id":"4","name":"Crimson Jewel","rawText":"Rarity: RARE\nCrimson Jewel\n--------\nJewel"}
+		}
+	}`)
+	parsed, ok := ParseWindowStore(raw)
+	if !ok {
+		t.Fatal("store export must parse")
+	}
+	lost = snapshotDiff(want, parsed)
+	if !containsDiff(lost, "jewels") {
+		t.Fatalf("store jewel uuid pointing at a different jewel must mismatch, got %v", lost)
+	}
+}
+
+func TestSnapshotDiffFlagsInactiveTreeSpecAndItemSetContent(t *testing.T) {
+	want := sparkLiveSnap()
+	want.TreeSpecs = []TreeSpecData{
+		{Title: "Main", Nodes: append([]int(nil), esManaPath...)},
+		{Title: "Alt", Nodes: []int{54447, 99901}},
+	}
+	got := cloneSnap(want)
+	got.TreeSpecs[1].Nodes = nil
+	lost := snapshotDiff(want, got)
+	if !containsDiff(lost, "treeSpecs") {
+		t.Fatalf("inactive tree spec nodes dropped must mismatch, got %v", lost)
+	}
+
+	want = sparkLiveSnap()
+	want.ItemSets = []ItemSetData{
+		{Title: "Gear A", Slots: []Item{{ID: 1, Slot: "Weapon 1"}}},
+		{Title: "Gear B", Slots: []Item{{ID: 1, Slot: "Weapon 1"}, {ID: 2, Slot: "Flask 1", Active: true}}},
+	}
+	got = cloneSnap(want)
+	got.ItemSets[1].Slots = nil
+	lost = snapshotDiff(want, got)
+	if !containsDiff(lost, "itemSets") {
+		t.Fatalf("inactive item set equipment dropped must mismatch, got %v", lost)
+	}
+
+	raw := []byte(`{
+		"name":"讀回核對配裝","level":84,"classId":"sorceress","ascendancyId":"Stormweaver",
+		"tree":{"allocatedNodeIds":[54447,44871,30346,29695,43736,2254,13769,59636]},
+		"treeSpecs":[
+			{"title":"Main","allocatedNodeIds":[54447,44871,30346,29695,43736,2254,13769,59636]},
+			{"title":"Alt","allocatedNodeIds":[54447]}
+		],
+		"skills":[{"gems":[{"gemId":"SparkPlayer","nameSpec":"Spark","level":20}]}],
+		"items":{"1":{"id":"1","name":"Siphoning Wand","rawText":"Rarity: RARE\nSiphoning Wand\n--------"},"2":{"id":"2","name":"Life Flask","rawText":"Rarity: MAGIC\nLife Flask\n--------"}},
+		"itemSets":[
+			{"title":"Gear A","equipped":{"Weapon 1":"1"}},
+			{"title":"Gear B"}
+		]
+	}`)
+	parsed, ok := ParseWindowStore(raw)
+	if !ok {
+		t.Fatal("store export must parse")
+	}
+	src := sparkLiveSnap()
+	src.TreeSpecs = []TreeSpecData{
+		{Title: "Main", Nodes: append([]int(nil), esManaPath...)},
+		{Title: "Alt", Nodes: []int{54447, 99901}},
+	}
+	src.ItemSets = []ItemSetData{
+		{Title: "Gear A", Slots: []Item{{ID: 1, Slot: "Weapon 1"}}},
+		{Title: "Gear B", Slots: []Item{{ID: 1, Slot: "Weapon 1"}, {ID: 2, Slot: "Flask 1", Active: true}}},
+	}
+	lost = snapshotDiff(src, parsed)
+	if !containsDiff(lost, "treeSpecs") {
+		t.Fatalf("window export omitting inactive spec nodes must mismatch, got %v", lost)
+	}
+	if !containsDiff(lost, "itemSets") {
+		t.Fatalf("window export omitting inactive set equipment must mismatch, got %v", lost)
 	}
 }
 

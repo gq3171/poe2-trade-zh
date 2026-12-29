@@ -56,15 +56,16 @@ type ItemSetData struct {
 	ID        string
 	Title     string
 	WeaponSet int
-	Slots     []Item // Slot, ID, Active; Lines unused
+	Slots     []Item // Slot, ID, StoreID, Active; Lines unused
 }
 
 // Item is a pasted item block stored in <Items>.
 type Item struct {
-	ID     int
-	Slot   string
-	Lines  []string
-	Active bool // flask / charm Slot active="true"
+	ID      int
+	StoreID string // WebPoB store item id (UUID or numeric string)
+	Slot    string
+	Lines   []string
+	Active  bool // flask / charm Slot active="true"
 }
 
 // NodeOverride is a Spec <Override> (conquered notables, tattoos).
@@ -84,6 +85,7 @@ type TreeSpecData struct {
 	WeaponSet3    []int
 	Mastery       map[int]string
 	Jewels        map[int]int
+	JewelRefs     map[int]string // socketedJewels values as store item ids
 	AttrStr       []int
 	AttrDex       []int
 	AttrInt       []int
@@ -120,6 +122,7 @@ type Snapshot struct {
 	WeaponSet3          []int
 	Mastery             map[int]string
 	Jewels              map[int]int
+	JewelRefs           map[int]string
 	AttrStr             []int
 	AttrDex             []int
 	AttrInt             []int
@@ -538,6 +541,7 @@ func snapshotTree(s Snapshot) TreeSpecData {
 		WeaponSet3:    append([]int(nil), s.WeaponSet3...),
 		Mastery:       cloneIntStringMap(s.Mastery),
 		Jewels:        cloneIntIntMap(s.Jewels),
+		JewelRefs:     cloneIntStringMap(s.JewelRefs),
 		AttrStr:       append([]int(nil), s.AttrStr...),
 		AttrDex:       append([]int(nil), s.AttrDex...),
 		AttrInt:       append([]int(nil), s.AttrInt...),
@@ -552,6 +556,7 @@ func applyTree(s *Snapshot, spec TreeSpecData) {
 	s.WeaponSet3 = append([]int(nil), spec.WeaponSet3...)
 	s.Mastery = cloneIntStringMap(spec.Mastery)
 	s.Jewels = cloneIntIntMap(spec.Jewels)
+	s.JewelRefs = cloneIntStringMap(spec.JewelRefs)
 	s.AttrStr = append([]int(nil), spec.AttrStr...)
 	s.AttrDex = append([]int(nil), spec.AttrDex...)
 	s.AttrInt = append([]int(nil), spec.AttrInt...)
@@ -1037,6 +1042,10 @@ func parseTreeSpecs(xml string) []TreeSpecData {
 			itemID := xmlAttrInt(sock[1], "itemId")
 			if nodeID > 0 && itemID > 0 {
 				spec.Jewels[nodeID] = itemID
+				if spec.JewelRefs == nil {
+					spec.JewelRefs = map[int]string{}
+				}
+				spec.JewelRefs[nodeID] = strconv.Itoa(itemID)
 			}
 		}
 		if len(spec.Jewels) == 0 {

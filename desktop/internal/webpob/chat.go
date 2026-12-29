@@ -421,6 +421,9 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 				applied = false
 				fact := "本機配裝視窗已套用，但讀回和打算寫入的配裝不一樣（" + formatDiffList(lost) + "）。不能說已經改好。"
 				reply = h.speakWindowTruth(ctx, model, settings, reply, fact)
+			} else if missing := replyNamesAbsentFromWindow(reply, windowSnap); len(missing) > 0 {
+				fact := "本機配裝視窗實際持有：" + currentBuildContext(windowSnap) + "。你提到了視窗沒有的：" + strings.Join(missing, "、") + "。"
+				reply = h.rewriteReplyToWindowFact(ctx, model, settings, reply, fact)
 			}
 		}
 	}

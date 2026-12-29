@@ -18,7 +18,9 @@ These edits live in `patches/` and were applied on top of the pinned commit:
      acknowledge steps from a previous run.
    - After each applied step, POSTs `/api/webpob/apply-result` with the
      zustand store export (`exileValuerExportStore`) so chat can compare the
-     window's actual build, not a Go reparse. On `importBuildInWorker` /
+     window's actual build, not a Go reparse. The export includes `treeSpecs`
+     (allocated nodes, jewels, weapon-set nodes) and each item set's
+     `equipped` / `activeFlaskSlots`, not only titles. On `importBuildInWorker` /
      `replaceBuild` throw, POSTs `ok:false` and does not ack; `afterSeq` still
      advances so a failed import is not retried forever.
    - After each applied step, waits for `calcReady` and POSTs

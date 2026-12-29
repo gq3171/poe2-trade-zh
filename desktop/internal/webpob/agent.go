@@ -589,6 +589,7 @@ func cloneSnap(s Snapshot) Snapshot {
 	out.AttrInt = append([]int(nil), s.AttrInt...)
 	out.Mastery = cloneIntStringMap(s.Mastery)
 	out.Jewels = cloneIntIntMap(s.Jewels)
+	out.JewelRefs = cloneIntStringMap(s.JewelRefs)
 	out.NodeOverrides = append([]NodeOverride(nil), s.NodeOverrides...)
 	for i := range out.NodeOverrides {
 		out.NodeOverrides[i].Stats = append([]string(nil), s.NodeOverrides[i].Stats...)
@@ -631,6 +632,7 @@ func cloneTreeSpec(t TreeSpecData) TreeSpecData {
 	out.WeaponSet3 = append([]int(nil), t.WeaponSet3...)
 	out.Mastery = cloneIntStringMap(t.Mastery)
 	out.Jewels = cloneIntIntMap(t.Jewels)
+	out.JewelRefs = cloneIntStringMap(t.JewelRefs)
 	out.AttrStr = append([]int(nil), t.AttrStr...)
 	out.AttrDex = append([]int(nil), t.AttrDex...)
 	out.AttrInt = append([]int(nil), t.AttrInt...)

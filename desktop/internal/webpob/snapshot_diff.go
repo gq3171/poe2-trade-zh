@@ -3,6 +3,7 @@ package webpob
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -49,7 +50,7 @@ func snapshotDiff(want, got Snapshot) []string {
 		add("bandit")
 	}
 
-	if len(want.Nodes) > 0 && !sameNodeSet(want.Nodes, got.Nodes) {
+	if !sameNodeSet(want.Nodes, got.Nodes) {
 		add("nodes")
 	}
 	if !sameNodeSet(want.WeaponSet1, got.WeaponSet1) {
@@ -64,7 +65,7 @@ func snapshotDiff(want, got Snapshot) []string {
 	if !sameIntStringMap(want.Mastery, got.Mastery) {
 		add("mastery")
 	}
-	if !sameJewelNodes(want.Jewels, got.Jewels) {
+	if jewelsDiffer(want, got) {
 		add("jewels")
 	}
 	if !sameNodeSet(want.AttrStr, got.AttrStr) {
@@ -115,7 +116,7 @@ func snapshotDiff(want, got Snapshot) []string {
 	if itemSetsDiffer(want.ItemSets, got.ItemSets) {
 		add("itemSets")
 	}
-	if treeSpecsDiffer(want.TreeSpecs, got.TreeSpecs) {
+	if treeSpecsDiffer(want.TreeSpecs, got.TreeSpecs, want.Items, got.Items) {
 		add("treeSpecs")
 	}
 	if strings.TrimSpace(want.PlannerName) != "" && want.PlannerName != got.PlannerName {
@@ -150,16 +151,79 @@ func sameIntStringMap(a, b map[int]string) bool {
 	return true
 }
 
-func sameJewelNodes(a, b map[int]int) bool {
-	if len(a) != len(b) {
-		return len(a) == 0 && len(b) == 0
+func jewelSocketKeys(s Snapshot) []int {
+	seen := map[int]bool{}
+	var keys []int
+	add := func(n int) {
+		if n <= 0 || seen[n] {
+			return
+		}
+		seen[n] = true
+		keys = append(keys, n)
 	}
-	for k := range a {
-		if _, ok := b[k]; !ok {
-			return false
+	for n := range s.Jewels {
+		add(n)
+	}
+	for n := range s.JewelRefs {
+		add(n)
+	}
+	return keys
+}
+
+func findJewelItem(s Snapshot, id int, ref string) (Item, bool) {
+	ref = strings.TrimSpace(ref)
+	for _, it := range s.Items {
+		if ref != "" && (it.StoreID == ref || strconv.Itoa(it.ID) == ref) {
+			return it, true
+		}
+		if id > 0 && it.ID == id {
+			return it, true
 		}
 	}
-	return true
+	return Item{}, false
+}
+
+func jewelIdentityAt(s Snapshot, node int) string {
+	ref := ""
+	if s.JewelRefs != nil {
+		ref = strings.TrimSpace(s.JewelRefs[node])
+	}
+	id := 0
+	if s.Jewels != nil {
+		id = s.Jewels[node]
+	}
+	if it, ok := findJewelItem(s, id, ref); ok {
+		if ident := itemIdentity(it); ident != "" {
+			return ident
+		}
+	}
+	if id > 0 && ref != "" && strconv.Itoa(id) == ref {
+		return "id:" + ref
+	}
+	if id > 0 {
+		return "id:" + strconv.Itoa(id)
+	}
+	if ref != "" {
+		return "ref:" + ref
+	}
+	return ""
+}
+
+func jewelsDiffer(want, got Snapshot) bool {
+	wantKeys := jewelSocketKeys(want)
+	gotKeys := jewelSocketKeys(got)
+	if len(wantKeys) == 0 && len(gotKeys) == 0 {
+		return false
+	}
+	if !sameNodeSet(wantKeys, gotKeys) {
+		return true
+	}
+	for _, node := range wantKeys {
+		if jewelIdentityAt(want, node) != jewelIdentityAt(got, node) {
+			return true
+		}
+	}
+	return false
 }
 
 func sameNodeOverrides(a, b []NodeOverride) bool {
@@ -261,7 +325,7 @@ func firstActiveID(g SkillGroup) string {
 
 func skillGroupsDiffer(want, got []SkillGroup) bool {
 	if len(want) != len(got) {
-		return len(want) > 0
+		return true
 	}
 	used := map[int]bool{}
 	for _, w := range want {
@@ -421,9 +485,9 @@ func markUsedGroup(want SkillGroup, got []SkillGroup, used map[int]bool) {
 
 func itemsDiffer(want, got []Item) bool {
 	if len(want) == 0 {
-		return false
+		return len(got) > 0
 	}
-	if len(got) < len(want) {
+	if len(got) != len(want) {
 		return true
 	}
 	for _, w := range want {
@@ -625,43 +689,110 @@ func skillSetsDiffer(want, got []SkillSetData) bool {
 		if want[i].Title != "" && want[i].Title != got[i].Title {
 			return true
 		}
-		if len(want[i].Skills) > 0 && skillGroupsDiffer(want[i].Skills, got[i].Skills) {
+		if skillGroupsDiffer(want[i].Skills, got[i].Skills) {
 			return true
 		}
+	}
+	return false
+}
+
+func itemSetSlotsDiffer(want, got []Item) bool {
+	if len(want) == 0 {
+		return len(got) > 0
+	}
+	if len(got) != len(want) {
+		return true
+	}
+	for _, w := range want {
+		g, ok := findGotItem(w, got)
+		if !ok {
+			return true
+		}
+		if w.Slot != "" && g.Slot != w.Slot {
+			return true
+		}
+		if w.ID > 0 && g.ID > 0 && w.ID != g.ID {
+			if !itemIDsCompatible(w, g) {
+				return true
+			}
+		}
+		if isFlaskOrCharmSlot(w.Slot) && w.Active != g.Active {
+			return true
+		}
+	}
+	return false
+}
+
+func itemIDsCompatible(a, b Item) bool {
+	if a.ID == b.ID {
+		return true
+	}
+	if a.StoreID != "" && (a.StoreID == b.StoreID || a.StoreID == strconv.Itoa(b.ID)) {
+		return true
+	}
+	if b.StoreID != "" && (b.StoreID == a.StoreID || b.StoreID == strconv.Itoa(a.ID)) {
+		return true
 	}
 	return false
 }
 
 func itemSetsDiffer(want, got []ItemSetData) bool {
+	if len(want) <= 1 && len(got) <= 1 {
+		return false
+	}
+	if len(want) != len(got) {
+		return len(want) > 1 || len(got) > 1
+	}
 	if len(want) <= 1 {
 		return false
 	}
-	if len(got) < len(want) {
-		return true
-	}
 	for i := range want {
-		if i >= len(got) {
+		if want[i].Title != "" && want[i].Title != got[i].Title {
 			return true
 		}
-		if want[i].Title != "" && want[i].Title != got[i].Title {
+		if itemSetSlotsDiffer(want[i].Slots, got[i].Slots) {
 			return true
 		}
 	}
 	return false
 }
 
-func treeSpecsDiffer(want, got []TreeSpecData) bool {
+func treeSpecsDiffer(want, got []TreeSpecData, wantItems, gotItems []Item) bool {
+	if len(want) <= 1 && len(got) <= 1 {
+		return false
+	}
+	if len(want) != len(got) {
+		return len(want) > 1 || len(got) > 1
+	}
 	if len(want) <= 1 {
 		return false
 	}
-	if len(got) < len(want) {
-		return true
-	}
 	for i := range want {
-		if i >= len(got) {
+		if want[i].Title != "" && want[i].Title != got[i].Title {
 			return true
 		}
-		if want[i].Title != "" && want[i].Title != got[i].Title {
+		if !sameNodeSet(want[i].Nodes, got[i].Nodes) {
+			return true
+		}
+		if !sameNodeSet(want[i].WeaponSet1, got[i].WeaponSet1) {
+			return true
+		}
+		if !sameNodeSet(want[i].WeaponSet2, got[i].WeaponSet2) {
+			return true
+		}
+		if !sameNodeSet(want[i].WeaponSet3, got[i].WeaponSet3) {
+			return true
+		}
+		if !sameIntStringMap(want[i].Mastery, got[i].Mastery) {
+			return true
+		}
+		if jewelsDiffer(Snapshot{Jewels: want[i].Jewels, JewelRefs: want[i].JewelRefs, Items: wantItems}, Snapshot{Jewels: got[i].Jewels, JewelRefs: got[i].JewelRefs, Items: gotItems}) {
+			return true
+		}
+		if !sameNodeSet(want[i].AttrStr, got[i].AttrStr) || !sameNodeSet(want[i].AttrDex, got[i].AttrDex) || !sameNodeSet(want[i].AttrInt, got[i].AttrInt) {
+			return true
+		}
+		if !sameNodeOverrides(want[i].NodeOverrides, got[i].NodeOverrides) {
 			return true
 		}
 	}

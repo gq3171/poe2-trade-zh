@@ -100,6 +100,35 @@ func TestWindowNeverAcksDoesNotClaimSuccess(t *testing.T) {
 	}
 }
 
+func TestSuccessfulApplyRewritesReplyNamingAbsentWindowContent(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if strings.Contains(messageBlob(messages), "你剛才對玩家說") {
+			return ai.TurnResult{Content: "視窗裡是 Sorceress 電球加細思施法，沒有導雷，也沒有鑲時間失落紅寶石。"}, nil
+		}
+		if len(tools) > 0 && !alreadyCalled(messages, ToolNewBuild) {
+			return callTool(ToolNewBuild, newBuildArgsForSpeech("帮我做个能打图的电球")), nil
+		}
+		return ai.TurnResult{Content: "我加了導雷和細思施法，也鑲了時間失落紅寶石。"}, nil
+	}})
+	res := h.StartChat("帮我做个能打图的电球", "")
+	if !res.Done {
+		t.Fatalf("honest window apply must still count as success; reply=%q tools=%v", res.Reply, res.Tools)
+	}
+	if res.Reply == NeedAISupportReply {
+		t.Fatal("must keep model communication, not the no-AI string")
+	}
+	if strings.Contains(res.Reply, "加了導雷") || strings.Contains(res.Reply, "鑲了時間失落") {
+		t.Fatalf("successful apply must not leave a claim the window does not have: %s", res.Reply)
+	}
+	if !strings.Contains(res.Reply, "電球") && !strings.Contains(res.Reply, "細思") {
+		t.Fatalf("rewrite must describe the window build, got %s", res.Reply)
+	}
+}
+
 func TestNeedAIReplyUnchangedWhenWindowUnused(t *testing.T) {
 	h := NewHub()
 	res := h.StartChat("帮我做个能打图的电球", "")

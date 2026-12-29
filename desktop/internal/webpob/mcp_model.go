@@ -173,6 +173,28 @@ func slimToolOut(out map[string]any) map[string]any {
 	return slim
 }
 
+func (h *Hub) rewriteReplyToWindowFact(ctx context.Context, model ai.ChatModel, settings ai.Settings, original, fact string) string {
+	original = strings.TrimSpace(original)
+	fact = strings.TrimSpace(fact)
+	if fact == "" {
+		return original
+	}
+	if model == nil {
+		return fact
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	turn, err := model.ChatTurn(ctx, settings, []ai.TurnMessage{
+		{Role: "system", Content: modelSystemPrompt},
+		{Role: "user", Content: "本機配裝視窗實際持有的內容：" + fact + "\n你剛才對玩家說：「" + original + "」。那句話提到了視窗裡沒有的技能、輔助、裝備、珠寶或天賦。用你自己的話改寫，只根據視窗裡實際有的來說。不要套固定模板，不要重開話題。"},
+	}, nil)
+	if err != nil || strings.TrimSpace(turn.Content) == "" {
+		return fact
+	}
+	return scrubForbidden(strings.TrimSpace(turn.Content))
+}
+
 func (h *Hub) speakWindowTruth(ctx context.Context, model ai.ChatModel, settings ai.Settings, original, fact string) string {
 	original = strings.TrimSpace(original)
 	fact = strings.TrimSpace(fact)
