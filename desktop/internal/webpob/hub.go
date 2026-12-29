@@ -12,29 +12,36 @@ import (
 const DefaultStepDelay = 1400 * time.Millisecond
 
 // Hub holds the live command queue that the local WebPoB window polls.
+const maxChatActivity = 8
+
 type Hub struct {
-	mu           sync.Mutex
-	steps        []Command
-	applied      int
-	running      bool
-	generation   int
-	plan         int
-	source       string
-	noteTw       string
-	cancel       context.CancelFunc
-	onPush       func()
-	agentGoal    Goal
-	lastDPS      float64
-	lastDPSValid bool
-	chat         []ChatMessage
-	reply        string
-	lastSnap     Snapshot
-	mcp          *MCPSession
-	AI           ai.ChatModel
-	AISettings   func() ai.Settings
-	windowApply  func(Command) ApplyReport
-	applyTimeout time.Duration
-	applyWaiters map[applyWaitKey]chan ApplyReport
+	mu             sync.Mutex
+	steps          []Command
+	applied        int
+	running        bool
+	generation     int
+	plan           int
+	source         string
+	noteTw         string
+	cancel         context.CancelFunc
+	onPush         func()
+	agentGoal      Goal
+	lastDPS        float64
+	lastDPSValid   bool
+	chat           []ChatMessage
+	reply          string
+	lastSnap       Snapshot
+	mcp            *MCPSession
+	AI             ai.ChatModel
+	AISettings     func() ai.Settings
+	windowApply    func(Command) ApplyReport
+	applyTimeout   time.Duration
+	applyWaiters   map[applyWaitKey]chan ApplyReport
+	chatRunning    bool
+	chatStartedAt  int64
+	chatStatusTw   string
+	chatRound      int
+	chatActivity   []string
 }
 
 func NewHub() *Hub {
@@ -93,14 +100,85 @@ func (h *Hub) Status() map[string]any {
 		"calcLive":    calcLive,
 	}
 	h.mu.Lock()
+	if h.chatRunning {
+		st["running"] = true
+	}
+	st["chatRunning"] = h.chatRunning
+	st["chatStartedAt"] = h.chatStartedAt
+	st["chatStatusTw"] = h.chatStatusTw
+	st["chatRound"] = h.chatRound
+	act := append([]string(nil), h.chatActivity...)
+	if act == nil {
+		act = []string{}
+	}
+	st["chatActivity"] = act
 	if len(h.chat) > 0 {
 		st["messages"] = append([]ChatMessage(nil), h.chat...)
 		st["reply"] = h.reply
 		st["chat"] = true
-		st["done"] = !running && applied >= len(steps) && len(steps) > 0
+		st["done"] = !running && !h.chatRunning && applied >= len(steps) && len(steps) > 0
 	}
 	h.mu.Unlock()
 	return st
+}
+
+func (h *Hub) beginChatLive(userText string) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.chatRunning = true
+	h.chatStartedAt = time.Now().UnixMilli()
+	h.chatRound = 0
+	h.chatStatusTw = "正在思考流派方向…"
+	h.chatActivity = []string{h.chatStatusTw}
+	userText = strings.TrimSpace(userText)
+	if userText == "" {
+		return
+	}
+	if n := len(h.chat); n > 0 && h.chat[n-1].Role == "user" && h.chat[n-1].Text == userText {
+		return
+	}
+	h.chat = append(h.chat, ChatMessage{Role: "user", Text: userText})
+}
+
+func (h *Hub) noteChatRound() {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.chatRound++
+	h.mu.Unlock()
+}
+
+func (h *Hub) setChatStatus(status string) {
+	if h == nil {
+		return
+	}
+	status = strings.TrimSpace(status)
+	if status == "" {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.chatStatusTw = status
+	if n := len(h.chatActivity); n == 0 || h.chatActivity[n-1] != status {
+		h.chatActivity = append(h.chatActivity, status)
+		if len(h.chatActivity) > maxChatActivity {
+			h.chatActivity = append([]string(nil), h.chatActivity[len(h.chatActivity)-maxChatActivity:]...)
+		}
+	}
+}
+
+func (h *Hub) endChatLive() {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.chatRunning = false
+	h.chatStatusTw = ""
+	h.mu.Unlock()
 }
 
 // Pending returns commands with seq greater than after for this generation.

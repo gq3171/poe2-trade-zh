@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"poe2-price-checker/internal/ai"
 	"poe2-price-checker/internal/config"
 	"poe2-price-checker/internal/trade"
 	"poe2-price-checker/internal/webpob"
@@ -51,6 +53,9 @@ func TestWebPoBStaticIsLocalAndNotPublicSite(t *testing.T) {
 	}
 	if !strings.Contains(html, "流亡估價師 · 本機配裝視窗") {
 		t.Fatal("local splash must brand 流亡估價師")
+	}
+	if !strings.Contains(html, "/webpob/exile-valuer-chat.js") {
+		t.Fatal("local window must load the side-panel chat dock")
 	}
 	for _, bad := range []string{"藏身处战神", "藏身處戰神", "Hideout Warrior"} {
 		if strings.Contains(html, bad) {
@@ -792,7 +797,7 @@ func TestWebPoBLicenseFilesAndHostPatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(host)
-	for _, want := range []string{"/api/webpob/pending", "/api/webpob/calc", "/api/webpob/apply-result", "replaceBuild", "importBuildInWorker", "流亡估價師", "zh-TW", "exileValuerGeneration", "generation=", "generation: readGeneration()", "switchGame", "exile-valuer-detail", "detailTw", "calcReady", "exileValuerWaitForCalc", "exileValuerReportCalc", "exileValuerExportStore", "exileValuerReportApply", "exileValuerRefreshBanner", "treeSpecs", "activeFlaskSlots"} {
+	for _, want := range []string{"/api/webpob/pending", "/api/webpob/calc", "/api/webpob/apply-result", "replaceBuild", "importBuildInWorker", "流亡估價師", "zh-TW", "exileValuerGeneration", "generation=", "generation: readGeneration()", "switchGame", "exile-valuer-detail", "detailTw", "calcReady", "exileValuerWaitForCalc", "exileValuerReportCalc", "exileValuerExportStore", "exileValuerReportApply", "exileValuerRefreshBanner", "treeSpecs", "activeFlaskSlots", "/webpob/exile-valuer-chat.js"} {
 		if !strings.Contains(src, want) {
 			t.Errorf("host patch missing %q", want)
 		}
@@ -898,7 +903,7 @@ func TestOverlayMentionsLocalWebPoBWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(js)
-	for _, want := range []string{"/api/webpob/open", "/api/webpob/demo", "/api/webpob/chat", "開啟本機配裝視窗", "固定示範腳本", "不是 Agent", "webpob-chat-input", "webpob-import", "發送", "研究大師", "指哪打哪", "炸裂的bd", "這個功能需要 AI 支援"} {
+	for _, want := range []string{"/api/webpob/open", "/api/webpob/demo", "/api/webpob/chat", "開啟本機配裝視窗", "固定示範腳本", "不是 Agent", "webpob-chat-input", "webpob-import", "發送", "研究大師", "指哪打哪", "炸裂的bd", "這個功能需要 AI 支援", "webpob-chat-live", "chatRunning", "chatStatusTw"} {
 		if !strings.Contains(src, want) {
 			t.Errorf("app.js missing %q", want)
 		}
@@ -935,5 +940,120 @@ func TestOverlayMentionsLocalWebPoBWindow(t *testing.T) {
 	}
 	if strings.Contains(wsrc, "本機配裝視窗（WebPoB）") {
 		t.Error("tray must not present the app as WebPoB")
+	}
+}
+
+func TestWebPoBSidePanelChatAssets(t *testing.T) {
+	t.Setenv("POE2_CONFIG_DIR", t.TempDir())
+	srv, err := Start(trade.NewClient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL() + "/webpob/exile-valuer-chat.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /webpob/exile-valuer-chat.js %d", resp.StatusCode)
+	}
+	src := string(body)
+	for _, want := range []string{
+		"BD 研究大師 · 聊天配裝",
+		"exile-valuer-chat-dock",
+		"exile-valuer-chat-live",
+		"/api/webpob/chat",
+		"/api/webpob/session",
+		"發送",
+		"chatStatusTw",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("side-panel chat missing %q", want)
+		}
+	}
+	for _, bad := range []string{"webpob_new_build", "webpob_edit_passives", "webpob_read_description", "藏身处战神", "藏身處戰神", "Hideout Warrior"} {
+		if strings.Contains(src, bad) {
+			t.Errorf("side-panel chat leaked %q", bad)
+		}
+	}
+}
+
+type blockingChatModel struct {
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (m *blockingChatModel) ChatTurn(ctx context.Context, _ ai.Settings, _ []ai.TurnMessage, _ []ai.ToolDef) (ai.TurnResult, error) {
+	m.once.Do(func() { close(m.started) })
+	select {
+	case <-m.release:
+	case <-ctx.Done():
+		return ai.TurnResult{}, ctx.Err()
+	}
+	return ai.TurnResult{Content: "我認為先停一下。原因是測試。"}, nil
+}
+
+func TestWebPoBSessionExposesLiveChatFields(t *testing.T) {
+	t.Setenv("POE2_CONFIG_DIR", t.TempDir())
+	srv, err := Start(trade.NewClient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	srv.WebPoB.AI = &blockingChatModel{started: started, release: release}
+	srv.WebPoB.AISettings = func() ai.Settings {
+		return ai.Settings{Provider: "custom", BaseURL: "http://127.0.0.1:9/v1", APIKey: "k", Model: "m"}
+	}
+	srv.WebPoB.UseHonestWindow()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		resp, err := http.Post(srv.URL()+"/api/webpob/chat", "application/json", strings.NewReader(`{"message":"帮我做个能打图的电球"}`))
+		if err == nil {
+			resp.Body.Close()
+		}
+	}()
+	select {
+	case <-started:
+	case <-time.After(8 * time.Second):
+		t.Fatal("chat did not start")
+	}
+	st, err := http.Get(srv.URL() + "/api/webpob/session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(st.Body)
+	st.Body.Close()
+	body := string(raw)
+	if !strings.Contains(body, `"chatRunning":true`) {
+		t.Fatalf("session must expose chatRunning while Agent is working: %s", body)
+	}
+	if !strings.Contains(body, `"running":true`) {
+		t.Fatalf("running must be true while chat is live: %s", body)
+	}
+	if !strings.Contains(body, `"chatStatusTw"`) || !strings.Contains(body, "正在") {
+		t.Fatalf("session must expose Traditional Chinese chatStatusTw: %s", body)
+	}
+	if !strings.Contains(body, `"chatActivity"`) {
+		t.Fatalf("session must expose chatActivity: %s", body)
+	}
+	for _, bad := range []string{"webpob_new_build", "webpob_edit_passives", "webpob_read_description"} {
+		if strings.Contains(body, bad) {
+			t.Fatalf("session leaked MCP tool name %s: %s", bad, body)
+		}
+	}
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("chat did not finish")
 	}
 }

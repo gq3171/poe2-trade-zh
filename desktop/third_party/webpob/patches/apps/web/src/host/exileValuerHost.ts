@@ -80,6 +80,15 @@ function writeGeneration(gen: number): void {
   }
 }
 
+function injectChatDockScript(): void {
+  if (document.getElementById('exile-valuer-chat-script')) return;
+  const s = document.createElement('script');
+  s.id = 'exile-valuer-chat-script';
+  s.src = '/webpob/exile-valuer-chat.js';
+  s.defer = true;
+  document.head.appendChild(s);
+}
+
 function injectChrome(): void {
   if (document.getElementById('exile-valuer-webpob-chrome')) return;
   const bar = document.createElement('div');
@@ -452,6 +461,7 @@ export function installExileValuerHost(): void {
 
   const boot = (): void => {
     injectChrome();
+    injectChatDockScript();
     try {
       useWebPobStore.getState().setLocale('zh-TW');
     } catch {

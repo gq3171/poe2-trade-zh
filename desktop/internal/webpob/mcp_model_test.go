@@ -2,8 +2,11 @@ package webpob
 
 import (
 	"context"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"poe2-price-checker/internal/ai"
 )
@@ -45,6 +48,7 @@ func lastPlayerText(msgs []ai.TurnMessage) string {
 		c := msgs[i].Content
 		if strings.Contains(c, "工具轮次") || strings.Contains(c, "工具輪次") ||
 			strings.Contains(c, "還沒有把配裝寫進") || strings.Contains(c, "还没有把配装写进") ||
+			strings.Contains(c, "不要只說要查或要做") || strings.Contains(c, "直接呼叫工具執行") ||
 			strings.Contains(c, "玩家要求角色等級") || strings.Contains(c, "不要再呼叫工具") ||
 			strings.Contains(c, "天賦還只有職業起點") || strings.Contains(c, "本機視窗套用後只保留") ||
 			strings.Contains(c, "還沒點到符合等級") || strings.Contains(c, "已配置天賦") ||
@@ -533,5 +537,88 @@ func TestNewBuildWithoutChosenFieldsDoesNotUseRecipe(t *testing.T) {
 	}
 	if !isPlaceholderStart(live) && live.ClassName != "Witch" {
 		t.Fatalf("live after omitted fields: %+v", live)
+	}
+}
+
+func TestPlayWithModelContinuesAfterCheckFirstAnnouncement(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	const speech = "我现在没有思路，想让你帮我设计一套从1级开始到99级都强势的大范围构建"
+	var sawNudge bool
+	var turns int
+	h := NewHub()
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		turns++
+		blob := messageBlob(messages)
+		if strings.Contains(blob, "不要只說要查或要做") {
+			sawNudge = true
+		}
+		if !sawNudge && !alreadyCalled(messages, ToolReadDesc) && !alreadyCalled(messages, ToolNewBuild) {
+			return ai.TurnResult{Content: "目前工作階段只有 1 級女巫和火牆。我來設計一套從 1 級到 99 級都強、範圍大的流派。先確認幾個關鍵技能的官方敘述。"}, nil
+		}
+		return exploreBySpeech(messages, tools)
+	}})
+	res := h.StartChat(speech, "")
+	if !sawNudge {
+		t.Fatal("text-only 先確認 announcement must get the autonomous-loop reminder, not stop")
+	}
+	if turns < 2 {
+		t.Fatalf("must not return the announcement on the first text-only turn, turns=%d", turns)
+	}
+	joined := strings.Join(res.Tools, ",")
+	if !strings.Contains(joined, ToolReadDesc) && !strings.Contains(joined, ToolNewBuild) {
+		t.Fatalf("must call tools after the announcement, tools=%v reply=%s", res.Tools, res.Reply)
+	}
+	if strings.TrimSpace(res.Reply) == "目前工作階段只有 1 級女巫和火牆。我來設計一套從 1 級到 99 級都強、範圍大的流派。先確認幾個關鍵技能的官方敘述。" {
+		t.Fatal("must not return the check-first announcement as the final player reply")
+	}
+}
+
+func TestSessionStatusExposesLiveChatProgress(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	h := NewHub()
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		once.Do(func() { close(started) })
+		<-release
+		return exploreBySpeech(messages, tools)
+	}})
+	done := make(chan ChatResult, 1)
+	go func() { done <- h.StartChat("帮我做个能打图的电球", "") }()
+	select {
+	case <-started:
+	case <-time.After(8 * time.Second):
+		t.Fatal("chat did not start")
+	}
+	st := h.Status()
+	if st["chatRunning"] != true {
+		t.Fatalf("chatRunning=%v", st["chatRunning"])
+	}
+	if st["running"] != true {
+		t.Fatalf("running should be true while chat is live: %+v", st)
+	}
+	status, _ := st["chatStatusTw"].(string)
+	if strings.TrimSpace(status) == "" {
+		t.Fatal("chatStatusTw must be set while running")
+	}
+	blob := fmt.Sprint(st)
+	for _, bad := range []string{"webpob_new_build", "webpob_edit_passives", "webpob_read_description", "webpob_refresh_build"} {
+		if strings.Contains(blob, bad) {
+			t.Fatalf("live status leaked MCP tool name %s: %s", bad, blob)
+		}
+	}
+	close(release)
+	res := <-done
+	if !res.Model {
+		t.Fatalf("expected model reply, got %+v", res)
+	}
+	after := h.Status()
+	if after["chatRunning"] == true {
+		t.Fatal("chatRunning must clear when chat finishes")
 	}
 }

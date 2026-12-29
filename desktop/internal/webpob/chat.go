@@ -415,6 +415,9 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 		return h.needAIChat(prev, message)
 	}
 
+	h.beginChatLive(message)
+	defer h.endChatLive()
+
 	sess := h.ensureMCP()
 	sess.mu.Lock()
 	sess.users = append([]string(nil), users...)
@@ -461,6 +464,7 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 		}
 	}
 	if applied {
+		h.setChatStatus("正在寫入本機配裝視窗並核對…")
 		reply = h.alignReplyToSnap(ctx, model, settings, reply, snap)
 		written := cloneSnap(snap)
 		report, cmd, applyOK := h.pushAndWaitApply(written, goal, reply)
@@ -482,7 +486,7 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 				fact := "本機配裝視窗沒有更新，仍是起始配裝。" + windowHeldTW(windowSnap) + "不能當成已改好。"
 				reply = h.speakWindowTruth(ctx, model, settings, reply, fact)
 			} else {
-				for cycle := 0; cycle < 2 && wantsNewBuild(message) && treeMostlyDropped(written, windowSnap); cycle++ {
+				for cycle := 0; cycle < 2 && treeMostlyDropped(written, windowSnap); cycle++ {
 					sess.setSnap(windowSnap)
 					extra := sess.continueDroppedTree(ctx, model, settings, prev, message)
 					play.calls = extra.calls

@@ -42,6 +42,9 @@ These edits live in `patches/` and were applied on top of the pinned commit:
      `detailTw` changes. Empty `detailTw` is not shown, so the banner waits
      for the post-apply aligned reply.
    - Forces Traditional Chinese locale (`zh-TW`) when hosted locally.
+   - Loads `/webpob/exile-valuer-chat.js`, a collapsible right-side chat
+     dock (BD 研究大師 · 聊天配裝) that talks to `/api/webpob/chat` and
+     `/api/webpob/session` so the player can chat beside the local window.
 2. `apps/web/src/main.tsx`
    - Installs the host bridge.
    - Skips Service Worker registration when `BASE_URL` contains `/webpob`

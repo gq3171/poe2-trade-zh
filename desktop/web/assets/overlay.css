@@ -990,6 +990,57 @@ html, body {
   border-color: var(--border-gold);
 }
 
+.webpob-live {
+  display: none;
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  background: #12100e;
+  border: 1px solid var(--border-gold);
+  border-radius: 6px;
+}
+
+.webpob-live.active {
+  display: block;
+}
+
+.webpob-live-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.webpob-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--blue);
+  box-shadow: 0 0 6px 2px rgba(122, 179, 255, 0.45);
+  animation: webpob-live-pulse 1.2s ease-out infinite;
+  flex: 0 0 auto;
+}
+
+.webpob-live-status {
+  flex: 1;
+  font-size: 12.5px;
+  color: var(--blue);
+  line-height: 1.4;
+}
+
+.webpob-live-elapsed {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.webpob-live-activity {
+  margin: 6px 0 0 16px;
+  padding: 0;
+  list-style: disc;
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
 .webpob-chat-compose {
   display: flex;
   gap: 6px;

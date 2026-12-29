@@ -1,6 +1,13 @@
 (() => {
   'use strict';
 
+  if (!document.getElementById('webpob-live-keyframes')) {
+    const kf = document.createElement('style');
+    kf.id = 'webpob-live-keyframes';
+    kf.textContent = '@keyframes webpob-live-pulse{0%{box-shadow:0 0 0 0 rgba(122,179,255,.55)}70%{box-shadow:0 0 0 8px rgba(122,179,255,0)}100%{box-shadow:0 0 0 0 rgba(122,179,255,0)}}';
+    document.head.appendChild(kf);
+  }
+
   const P = window.PoE2Parser;
 
   const RARITY_COLOR_V2 = {
@@ -64,8 +71,8 @@
     settingsOpen: false,
     arbWatchMinutes: 10,
     reqSeq: 0,
-    appVersion: '3.4.16',
-    webpob: { running: false, appliedSeq: 0, total: 0, currentTw: '', steps: [], noteTw: '', source: '', messages: [], reply: '', chat: false, done: false },
+    appVersion: '3.4.17',
+    webpob: { running: false, appliedSeq: 0, total: 0, currentTw: '', steps: [], noteTw: '', source: '', messages: [], reply: '', chat: false, done: false, sending: false, chatRunning: false, chatStartedAt: 0, chatStatusTw: '', chatRound: 0, chatActivity: [] },
     fbVerdict: '',
     fbActualPrice: '',
     fbSaving: false,
@@ -169,7 +176,21 @@
     }).catch((err) => showOverlayToast('啟動示範腳本失敗：' + err.message, true));
   }
 
+  function webpobAgentBusy() {
+    const wp = state.webpob || {};
+    return !!(wp.chatRunning || wp.sending);
+  }
+
+  function updateWebPoBComposeLock() {
+    const busy = webpobAgentBusy();
+    const btn = document.getElementById('webpob-chat-send');
+    const ta = document.getElementById('webpob-chat-input');
+    if (btn) btn.disabled = busy;
+    if (ta) ta.disabled = busy;
+  }
+
   function sendWebPoBChat() {
+    if (webpobAgentBusy()) return;
     const input = document.getElementById('webpob-chat-input');
     const importEl = document.getElementById('webpob-import');
     const message = input && 'value' in input ? String(input.value || '').trim() : '';
@@ -182,8 +203,17 @@
     const pending = (state.webpob.messages || []).concat([{ role: 'user', text: message }]);
     state.webpob.messages = pending;
     state.webpob.chat = true;
+    state.webpob.sending = true;
+    state.webpob.chatRunning = true;
+    state.webpob.chatStartedAt = Date.now();
+    state.webpob.chatStatusTw = '正在思考流派方向…';
+    state.webpob.chatActivity = ['正在思考流派方向…'];
     const log = document.getElementById('webpob-chat-log');
     if (log) renderWebPoBChat(log);
+    const live = document.getElementById('webpob-chat-live');
+    if (live) renderWebPoBLive(live);
+    updateWebPoBComposeLock();
+    pollWebPoBSession();
     fetch('/api/webpob/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -205,7 +235,15 @@
       if (host) renderWebPoBChat(host);
       pollWebPoBSession();
       return data;
-    }).catch((err) => showOverlayToast('配裝失敗：' + err.message, true));
+    }).catch((err) => {
+      showOverlayToast('配裝失敗：' + err.message, true);
+      pollWebPoBSession();
+    }).finally(() => {
+      state.webpob.sending = false;
+      updateWebPoBComposeLock();
+      const live = document.getElementById('webpob-chat-live');
+      if (live) renderWebPoBLive(live);
+    });
   }
 
   let webpobPollTimer = 0;
@@ -214,6 +252,7 @@
       .then((resp) => resp.json())
       .then((data) => {
         if (!data || !data.ok) return;
+        const sending = !!(state.webpob && state.webpob.sending);
         state.webpob = {
           running: !!data.running,
           appliedSeq: data.appliedSeq || 0,
@@ -222,21 +261,59 @@
           steps: Array.isArray(data.steps) ? data.steps : [],
           noteTw: data.noteTw || '',
           source: data.source || '',
-          messages: Array.isArray(data.messages) ? data.messages : [],
+          messages: Array.isArray(data.messages) && data.messages.length ? data.messages : (state.webpob.messages || []),
           reply: data.reply || '',
           chat: !!data.chat,
           done: !!data.done,
+          sending: sending,
+          chatRunning: !!data.chatRunning,
+          chatStartedAt: data.chatStartedAt || (state.webpob && state.webpob.chatStartedAt) || 0,
+          chatStatusTw: data.chatStatusTw || '',
+          chatRound: data.chatRound || 0,
+          chatActivity: Array.isArray(data.chatActivity) ? data.chatActivity : [],
         };
         const card = document.getElementById('webpob-progress');
         if (card) renderWebPoBProgress(card);
         const log = document.getElementById('webpob-chat-log');
         if (log) renderWebPoBChat(log);
-        if (state.webpob.running || (state.webpob.appliedSeq > 0 && state.webpob.appliedSeq < state.webpob.total)) {
+        const live = document.getElementById('webpob-chat-live');
+        if (live) renderWebPoBLive(live);
+        updateWebPoBComposeLock();
+        if (state.webpob.chatRunning || state.webpob.sending || state.webpob.running || (state.webpob.appliedSeq > 0 && state.webpob.appliedSeq < state.webpob.total)) {
           clearTimeout(webpobPollTimer);
           webpobPollTimer = setTimeout(pollWebPoBSession, 500);
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (state.webpob && (state.webpob.chatRunning || state.webpob.sending)) {
+          clearTimeout(webpobPollTimer);
+          webpobPollTimer = setTimeout(pollWebPoBSession, 500);
+        }
+      });
+  }
+
+  function renderWebPoBLive(host) {
+    const wp = state.webpob || {};
+    const running = !!(wp.chatRunning || wp.sending);
+    if (!running) {
+      host.replaceChildren();
+      host.classList.remove('active');
+      return;
+    }
+    host.classList.add('active');
+    const started = Number(wp.chatStartedAt) || Date.now();
+    const elapsed = Math.max(0, Math.floor((Date.now() - started) / 1000));
+    const activity = Array.isArray(wp.chatActivity) ? wp.chatActivity : [];
+    host.replaceChildren(
+      h('div', { class: 'webpob-live-row' },
+        h('span', { class: 'webpob-live-dot', 'aria-hidden': 'true' }),
+        h('span', { class: 'webpob-live-status' }, wp.chatStatusTw || '正在思考流派方向…'),
+        h('span', { class: 'webpob-live-elapsed' }, elapsed + ' 秒'),
+      ),
+      activity.length ? h('ul', { class: 'webpob-live-activity' },
+        ...activity.map((line) => h('li', {}, line)),
+      ) : null,
+    );
   }
 
   function renderWebPoBChat(host) {
@@ -590,6 +667,7 @@
           h('li', {}, '「固定示範腳本」只用來驗證視窗會更新，不是 Agent。'),
         ),
         h('div', { id: 'webpob-chat-log', class: 'webpob-chat-log' }),
+        h('div', { id: 'webpob-chat-live', class: 'webpob-live' }),
         h('div', { class: 'webpob-chat-compose' },
           h('textarea', {
             id: 'webpob-chat-input',
@@ -603,7 +681,7 @@
               }
             },
           }),
-          h('button', { class: 'btn primary', type: 'button', onclick: sendWebPoBChat }, '發送'),
+          h('button', { id: 'webpob-chat-send', class: 'btn primary', type: 'button', onclick: sendWebPoBChat }, '發送'),
         ),
         h('details', { class: 'webpob-import-details' },
           h('summary', {}, '既有配裝（可選，XML 或分享碼）'),
@@ -627,6 +705,9 @@
     if (progress && ((state.webpob.steps || []).length || state.webpob.source === 'demo')) renderWebPoBProgress(progress);
     const chatLog = document.getElementById('webpob-chat-log');
     if (chatLog) renderWebPoBChat(chatLog);
+    const live = document.getElementById('webpob-chat-live');
+    if (live) renderWebPoBLive(live);
+    updateWebPoBComposeLock();
   }
 
 
