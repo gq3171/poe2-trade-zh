@@ -124,7 +124,7 @@ function setStepBanner(text: string, detail?: string): void {
   if (d) d.textContent = String(detail || '').trim();
 }
 
-async function waitUntilReady(): Promise<void> {
+const waitUntilReady = async (): Promise<void> => {
   await new Promise<void>((resolve) => {
     const started = Date.now();
     const tick = (): void => {
@@ -137,9 +137,9 @@ async function waitUntilReady(): Promise<void> {
     };
     tick();
   });
-}
+};
 
-async function applyCommand(cmd: HostCommand): Promise<void> {
+const applyCommand = async (cmd: HostCommand): Promise<void> => {
   const title = String(cmd.titleTw || '').trim();
   if (title) {
     const prefix = cmd.source === 'demo' ? '示範：' : cmd.source === 'agent' ? 'Agent：' : '';
@@ -160,9 +160,9 @@ async function applyCommand(cmd: HostCommand): Promise<void> {
   }
   const tab = parseTab(cmd.tab);
   if (tab) useWebPobStore.getState().setActiveTab(tab);
-}
+};
 
-async function ack(seq: number): Promise<void> {
+const ack = async (seq: number): Promise<void> => {
   try {
     await fetch('/api/webpob/ack', {
       method: 'POST',
@@ -172,7 +172,7 @@ async function ack(seq: number): Promise<void> {
   } catch {
     /* overlay poll still works without ack */
   }
-}
+};
 
 function readCalcDps(state: { calcReady?: boolean; calc?: { offence?: { fullDps?: number; totalDps?: number; hitDps?: number } } }): number {
   const off = state.calc?.offence;
@@ -180,7 +180,7 @@ function readCalcDps(state: { calcReady?: boolean; calc?: { offence?: { fullDps?
   return Number.isFinite(dps) ? dps : 0;
 }
 
-async function waitForCalc(): Promise<{ available: boolean; dps: number }> {
+const exileValuerWaitForCalc = async (): Promise<{ available: boolean; dps: number }> => {
   const started = Date.now();
   while (Date.now() - started < 1200) {
     const st = useWebPobStore.getState() as { calcReady?: boolean };
@@ -209,11 +209,11 @@ async function waitForCalc(): Promise<{ available: boolean; dps: number }> {
     return { available: true, dps };
   }
   return { available: false, dps: 0 };
-}
+};
 
-async function reportCalc(seq: number): Promise<void> {
+const exileValuerReportCalc = async (seq: number): Promise<void> => {
   try {
-    const calc = await waitForCalc();
+    const calc = await exileValuerWaitForCalc();
     await fetch('/api/webpob/calc', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -227,11 +227,11 @@ async function reportCalc(seq: number): Promise<void> {
   } catch {
     /* description judgment still stands if the window has no number */
   }
-}
+};
 
 let pollBusy = false;
 
-async function pollOnce(): Promise<void> {
+const pollOnce = async (): Promise<void> => {
   if (pollBusy) return;
   pollBusy = true;
   try {
@@ -264,7 +264,7 @@ async function pollOnce(): Promise<void> {
     const cmd = commands.find((c) => c && typeof c.seq === 'number' && c.seq > after);
     if (!cmd) return;
     await applyCommand(cmd);
-    await reportCalc(cmd.seq);
+    await exileValuerReportCalc(cmd.seq);
     writeAfterSeq(cmd.seq);
     await ack(cmd.seq);
   } catch (err) {
@@ -272,7 +272,7 @@ async function pollOnce(): Promise<void> {
   } finally {
     pollBusy = false;
   }
-}
+};
 
 export function installExileValuerHost(): void {
   if (!isLocalHostApp()) return;

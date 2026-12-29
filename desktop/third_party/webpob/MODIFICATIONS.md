@@ -21,6 +21,11 @@ These edits live in `patches/` and were applied on top of the pinned commit:
      pending command per poll so a withdraw can rewrite the remaining queue.
      If the window has no number, `available` is false and that step is not
      treated as calculation-checked.
+   - Host calc helpers are `const` arrows named `exileValuerWaitForCalc` /
+     `exileValuerReportCalc`, not top-level `function` declarations. Vite's
+     minifier had emitted `async function CU()` / `async function kU()` which
+     collided with existing `CU` (nav tabs) and `kU` (NotesTab import), so the
+     module failed to parse and the boot splash never went away.
    - Banner prefix is `示範：` for the scripted demo and `Agent：` for Agent
      steps. The demo is not presented as the Agent.
    - Draws a 流亡估價師 chrome banner so the window is not branded as WebPoB

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -496,10 +497,13 @@ func TestWebPoBLicenseFilesAndHostPatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(host)
-	for _, want := range []string{"/api/webpob/pending", "/api/webpob/calc", "replaceBuild", "importBuildInWorker", "流亡估價師", "zh-TW", "exileValuerGeneration", "generation=", "generation: readGeneration()", "switchGame", "exile-valuer-detail", "detailTw", "calcReady"} {
+	for _, want := range []string{"/api/webpob/pending", "/api/webpob/calc", "replaceBuild", "importBuildInWorker", "流亡估價師", "zh-TW", "exileValuerGeneration", "generation=", "generation: readGeneration()", "switchGame", "exile-valuer-detail", "detailTw", "calcReady", "exileValuerWaitForCalc", "exileValuerReportCalc"} {
 		if !strings.Contains(src, want) {
 			t.Errorf("host patch missing %q", want)
 		}
+	}
+	if strings.Contains(src, "async function waitForCalc") || strings.Contains(src, "async function reportCalc") {
+		t.Error("host calc helpers must be uniquely named const arrows, not async function waitForCalc/reportCalc")
 	}
 	if strings.Contains(src, "location.href") && strings.Contains(src, "webpob.pages.dev") {
 		t.Error("host patch must not navigate to the public site")
@@ -513,9 +517,26 @@ func TestWebPoBLicenseFilesAndHostPatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	js := string(bundle)
-	for _, want := range []string{"/api/webpob/pending", "/api/webpob/calc", "__exileValuerWebPoB", "replaceBuild", "流亡估價師", "exileValuerGeneration", "generation=", `JSON.stringify({seq:e,generation:g})`, "switchGame(\"poe2\")", "exile-valuer-detail", "calcReady"} {
+	for _, want := range []string{"/api/webpob/pending", "/api/webpob/calc", "__exileValuerWebPoB", "replaceBuild", "流亡估價師", "exileValuerGeneration", "generation=", `JSON.stringify({seq:e,generation:`, "switchGame(\"poe2\")", "exile-valuer-detail", "calcReady", "available:", "dps:"} {
 		if !strings.Contains(js, want) {
 			t.Errorf("embedded WebPoB bundle missing host bridge %q", want)
+		}
+	}
+	if strings.Contains(js, `CU=[{id:"tree"`) && strings.Contains(js, "async function CU(") {
+		t.Error("embedded bundle redeclares CU (nav tabs vs waitForCalc); splash never leaves")
+	}
+	if strings.Contains(js, "kU=ai(") && strings.Contains(js, "async function kU(") {
+		t.Error("embedded bundle redeclares kU (NotesTab vs reportCalc); splash never leaves")
+	}
+	if _, err := exec.LookPath("node"); err == nil {
+		cmd := exec.Command("node", "--experimental-vm-modules", "--input-type=module", "-e",
+			`import vm from 'node:vm'; import fs from 'node:fs';
+const src = fs.readFileSync(process.argv[1], 'utf8');
+try { new vm.SourceTextModule(src, { identifier: process.argv[1] }); }
+catch (e) { console.error(e && e.message ? e.message : e); process.exit(1); }`,
+			"--", matches[0])
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("shipped index bundle failed to parse: %v\n%s", err, out)
 		}
 	}
 	if strings.Contains(js, "location.href") && strings.Contains(js, "webpob.pages.dev") {
@@ -534,6 +555,45 @@ func TestWebPoBLicenseFilesAndHostPatch(t *testing.T) {
 	}
 	if !strings.Contains(string(nsi), `File "..\third_party\webpob\MODIFICATIONS.md"`) {
 		t.Fatal("installer must distribute MODIFICATIONS.md")
+	}
+}
+
+func TestWebPoBBundleParsesAndReplacesBootSplash(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed")
+	}
+	if findChrome() == "" {
+		t.Skip("chrome not on PATH")
+	}
+
+	t.Setenv("POE2_CONFIG_DIR", t.TempDir())
+	srv, err := Start(trade.NewClient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(root, "tests", "verify_webpob_boot.mjs")
+	shot := filepath.Join(t.TempDir(), "webpob_boot.png")
+	if _, err := os.Stat("/opt/cursor/artifacts"); err == nil {
+		shot = filepath.Join("/opt/cursor/artifacts", "webpob_boot.png")
+	}
+	cmd := exec.Command("node", "--experimental-vm-modules", script, srv.URL(), shot)
+	cmd.Dir = root
+	out, err := cmd.CombinedOutput()
+	t.Log(string(out))
+	if err != nil {
+		t.Fatalf("verify_webpob_boot.mjs: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "PARSE_OK") {
+		t.Fatal("boot check must parse the shipped bundle")
+	}
+	if !strings.Contains(string(out), "PASS webpob boot splash replaced") {
+		t.Fatal("boot splash was not replaced")
 	}
 }
 
