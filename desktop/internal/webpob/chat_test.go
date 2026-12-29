@@ -119,6 +119,9 @@ func TestStartChatAppliesOneFinishedBuild(t *testing.T) {
 	if !strings.Contains(res2.Reply, "已经改好") || !strings.Contains(res2.Reply, "僧侶") {
 		t.Fatalf("follow-up reply=%q", res2.Reply)
 	}
+	if !strings.Contains(res2.Reply, "新尝试") || !strings.Contains(res2.Reply, "不是局部修改") {
+		t.Fatalf("class change must be labeled a new attempt, not a local modification: %s", res2.Reply)
+	}
 	last := h.Pending(0)
 	if len(last) != 1 {
 		t.Fatalf("follow-up still one build, got %d", len(last))

@@ -12,7 +12,7 @@ type ChatMessage struct {
 
 // ChatNote is the session note after a chat-built BD. Overlay chrome is Simplified;
 // game names in the reply stay official Traditional Chinese.
-const ChatNote = "Agent 已根据聊天自行多轮摸索，做好一套配装并写入本机配装窗口。不用自己一件一件配装备，也不用比较方案。"
+const ChatNote = "Agent 已根据聊天自行多轮摸索，做好一套配装并写入本机配装窗口。局部修改只改当前配装的一部分；整套重做会标成新尝试。不用自己一件一件配装备，也不用比较方案。"
 
 var tradifier = strings.NewReplacer(
 	"女术者", "女術者",
@@ -206,10 +206,14 @@ func supportTitleTW(goal Goal, snap Snapshot) string {
 }
 
 // ChatReply is overlay audience text (Simplified) with official Traditional game names.
-func ChatReply(goal Goal, snap Snapshot, titles []string, followUp bool) string {
+func ChatReply(goal Goal, snap Snapshot, titles []string, followUp bool, kind ChangeKind) string {
 	verb := "已经做好"
 	if followUp {
-		verb = "已经改好"
+		if kind == ChangeNewAttempt {
+			verb = "已经改好（新尝试，不是局部修改）"
+		} else {
+			verb = "已经改好（局部修改，其余技能组、装备和天赋保留）"
+		}
 	}
 	parts := make([]string, 0, 5)
 	if goal.ClassTW != "" {
@@ -248,7 +252,7 @@ func chatDetailTW(goal Goal) string {
 func chatFinishedCommand(snap Snapshot, goal Goal, reply string) Command {
 	c := cmd(1, "配裝已完成", chatDetailTW(goal), "overview", snap)
 	c.Source = "agent"
-	c.DetailTW = chatDetailTW(goal) + " " + reply
+	c.DetailTW = chatDetailTW(goal) + " 視窗寫入完整 XML 是傳輸方式，不代表這次是全局重做。" + reply
 	return c
 }
 
@@ -277,6 +281,7 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 	message = strings.TrimSpace(message)
 	h.mu.Lock()
 	prev := append([]ChatMessage(nil), h.chat...)
+	prevSnap := cloneSnap(h.lastSnap)
 	h.mu.Unlock()
 
 	users := make([]string, 0, len(prev)+1)
@@ -288,11 +293,6 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 	users = append(users, message)
 	goal := GoalFromChat(users)
 
-	live := BlankStart()
-	if strings.TrimSpace(importedXML) != "" {
-		live = ParseImported(importedXML)
-	}
-	snap, titles, _ := ExploreBuild(live, goal, message)
 	followUp := false
 	for _, m := range prev {
 		if m.Role == "user" {
@@ -300,13 +300,26 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 			break
 		}
 	}
-	reply := ChatReply(goal, snap, titles, followUp)
+
+	live := BlankStart()
+	if strings.TrimSpace(importedXML) != "" {
+		live = ParseImported(importedXML)
+	} else if followUp && !isPlaceholderStart(prevSnap) && prevSnap.ClassName != "" {
+		live = prevSnap
+	}
+	snap, titles, rep := ExploreBuild(live, goal, message)
+	kind := rep.KeptKind
+	if kind == "" {
+		kind = classifyChange(live, snap)
+	}
+	reply := ChatReply(goal, snap, titles, followUp, kind)
 	msgs := append(prev, ChatMessage{Role: "user", Text: message}, ChatMessage{Role: "agent", Text: reply})
 
 	h.mu.Lock()
 	h.agentGoal = goal
 	h.chat = msgs
 	h.reply = reply
+	h.lastSnap = cloneSnap(snap)
 	h.mu.Unlock()
 
 	c := chatFinishedCommand(snap, goal, reply)

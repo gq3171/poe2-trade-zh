@@ -44,6 +44,8 @@ func siphoningWand() Item {
 }
 
 // Command is one step pushed to the local WebPoB window.
+// Command is one window update. Kind import_xml always carries a full
+// snapshot; that transport does not mean the Agent globally redid the build.
 type Command struct {
 	Seq      int    `json:"seq"`
 	Kind     string `json:"kind"`

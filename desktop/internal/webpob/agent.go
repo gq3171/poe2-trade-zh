@@ -311,6 +311,185 @@ func hasSkill(s Snapshot, skillID string) bool {
 	return false
 }
 
+// ChangeKind is whether a step revises the current build or starts over.
+// Window commands still send a full XML snapshot either way; that is transport,
+// not a global rebuild.
+type ChangeKind string
+
+const (
+	ChangeLocal      ChangeKind = "local"
+	ChangeNewAttempt ChangeKind = "new_attempt"
+)
+
+func isPlaceholderStart(s Snapshot) bool {
+	if s.ClassName == "" {
+		return true
+	}
+	return s.ClassName == "Witch" && s.Ascendancy == "" && s.Level <= 1 && len(s.Items) == 0 &&
+		hasSkill(s, "FlameWallPlayer") && len(s.Skills) <= 1
+}
+
+func classifyChange(from, to Snapshot) ChangeKind {
+	if isPlaceholderStart(from) || from.ClassName == "" {
+		return ChangeNewAttempt
+	}
+	if to.ClassName != "" && from.ClassName != to.ClassName {
+		return ChangeNewAttempt
+	}
+	return ChangeLocal
+}
+
+func isSupportGem(g Gem) bool {
+	if strings.HasPrefix(g.SkillID, "Support") {
+		return true
+	}
+	info := LookupGem(g.SkillID)
+	return info != nil && strings.EqualFold(info.Cat, "support")
+}
+
+func mainSkillGroupIndex(s Snapshot) int {
+	for i, grp := range s.Skills {
+		for _, g := range grp.Gems {
+			if !isSupportGem(g) {
+				return i
+			}
+		}
+	}
+	if len(s.Skills) > 0 {
+		return 0
+	}
+	return -1
+}
+
+func mainSkillID(s Snapshot) string {
+	idx := mainSkillGroupIndex(s)
+	if idx < 0 {
+		return ""
+	}
+	for _, g := range s.Skills[idx].Gems {
+		if !isSupportGem(g) {
+			return g.SkillID
+		}
+	}
+	return ""
+}
+
+func skillGroupOnly(grp SkillGroup, skillID string) bool {
+	if skillID == "" || len(grp.Gems) == 0 {
+		return false
+	}
+	for _, g := range grp.Gems {
+		if g.SkillID != skillID {
+			return false
+		}
+	}
+	return true
+}
+
+// replaceMainSkill changes only the main active gem. Other skill groups stay.
+func replaceMainSkill(s Snapshot, main Gem) Snapshot {
+	out := cloneSnap(s)
+	idx := mainSkillGroupIndex(out)
+	if idx < 0 {
+		out.Skills = append([]SkillGroup{{Gems: []Gem{main}}}, out.Skills...)
+		return out
+	}
+	grp := out.Skills[idx]
+	gems := []Gem{main}
+	mainInfo := LookupGem(main.SkillID)
+	for _, g := range grp.Gems {
+		if !isSupportGem(g) {
+			continue
+		}
+		if mainInfo != nil {
+			if info := LookupGem(g.SkillID); info != nil && !JudgePair(info, mainInfo).Interacts {
+				continue
+			}
+		}
+		gems = append(gems, g)
+	}
+	out.Skills[idx].Gems = gems
+	filtered := make([]SkillGroup, 0, len(out.Skills))
+	for i, g := range out.Skills {
+		if i == idx {
+			filtered = append(filtered, g)
+			continue
+		}
+		if skillGroupOnly(g, main.SkillID) {
+			continue
+		}
+		filtered = append(filtered, g)
+	}
+	out.Skills = filtered
+	return out
+}
+
+func markLocal(detail string) string {
+	detail = strings.TrimSpace(detail)
+	if strings.HasPrefix(detail, "局部修改：") {
+		return detail
+	}
+	if detail == "" {
+		detail = "只改被點到的那一部分。"
+	}
+	return "局部修改：" + detail + "其餘部分保留。視窗仍寫入完整 XML，但這次只改這一部分。"
+}
+
+func markNewAttempt(detail string) string {
+	detail = strings.TrimSpace(detail)
+	if strings.Contains(detail, "這是新嘗試") {
+		return detail
+	}
+	if detail == "" {
+		detail = "整套從這個職業重做。"
+	}
+	return "這是新嘗試，不是局部修改。" + detail
+}
+
+// localDropNonInteracting removes a non-interacting support on the main group
+// or a non-interacting ring/amulet/unique. Other skill groups stay.
+func localDropNonInteracting(s Snapshot, want Goal) Snapshot {
+	out := cloneSnap(s)
+	mainID := primarySkillID(out, want)
+	main := LookupGem(mainID)
+	if main == nil {
+		return out
+	}
+	idx := mainSkillGroupIndex(out)
+	if idx >= 0 {
+		kept := make([]Gem, 0, len(out.Skills[idx].Gems))
+		for _, g := range out.Skills[idx].Gems {
+			if g.SkillID == mainID || !isSupportGem(g) {
+				kept = append(kept, g)
+				continue
+			}
+			info := LookupGem(g.SkillID)
+			if info != nil && !JudgePair(info, main).Interacts {
+				continue
+			}
+			kept = append(kept, g)
+		}
+		out.Skills[idx].Gems = kept
+	}
+	items := make([]Item, 0, len(out.Items))
+	for _, it := range out.Items {
+		if it.Slot == "Weapon 1" || it.Slot == "Weapon 2" {
+			items = append(items, it)
+			continue
+		}
+		if describedItemInteracts(it, main) {
+			items = append(items, it)
+			continue
+		}
+		if itemLooksUnique(it) || strings.HasPrefix(it.Slot, "Ring") || it.Slot == "Amulet" {
+			continue
+		}
+		items = append(items, it)
+	}
+	out.Items = items
+	return out
+}
+
 func hasNode(s Snapshot, id int) bool {
 	for _, n := range s.Nodes {
 		if n == id {
@@ -447,20 +626,26 @@ func ChooseNext(live Snapshot, goal Goal, st *walkState) (next Snapshot, title, 
 	}
 
 	if cur.ClassName != goal.ClassName {
-		out := cloneSnap(cur)
-		out.ClassName = goal.ClassName
-		out.Level = 90
-		out.Ascendancy = ""
-		out.Nodes = classStart(goal.ClassName)
-		return out, "職業改為" + goal.ClassTW,
-			"Agent 判斷此目標走" + goal.ClassTW + "，只顯示這一條結果。", "overview", false
+		out := Snapshot{
+			Name:      cur.Name,
+			Level:     90,
+			ClassName: goal.ClassName,
+			Nodes:     classStart(goal.ClassName),
+			Skills:    placeholderSkills(),
+		}
+		if strings.TrimSpace(out.Name) == "" {
+			out.Name = "流亡估價師配裝"
+		}
+		return out, "新嘗試：職業改為" + goal.ClassTW,
+			markNewAttempt("職業更換會重設昇華、天賦樹、技能與裝備，從" + goal.ClassTW + "整套重做。視窗仍寫入完整 XML，那是傳輸方式，不代表這是局部修改。"),
+			"overview", false
 	}
 	if goal.Ascendancy != "" && cur.Ascendancy != goal.Ascendancy {
 		out := cloneSnap(cur)
 		out.Ascendancy = goal.Ascendancy
 		out.Level = 90
 		return out, "昇華：" + goal.AscendTW,
-			"Agent 選定" + goal.AscendTW + "（" + goal.ClassTW + "），不套用其他職業的昇華。", "tree", false
+			markLocal("選定" + goal.AscendTW + "（" + goal.ClassTW + "），不套用其他職業的昇華。"), "tree", false
 	}
 	if missingAnyNode(cur, goal.Tree) {
 		out := withNodes(cur, goal.Tree)
@@ -468,21 +653,20 @@ func ChooseNext(live Snapshot, goal Goal, st *walkState) (next Snapshot, title, 
 		if title == "" {
 			title = "配置天賦"
 		}
-		return out, title, "Agent 依" + goal.ClassTW + "目標點出天賦路徑。", "tree", false
+		return out, title, markLocal("依" + goal.ClassTW + "目標點出天賦路徑。"), "tree", false
 	}
-	if goal.SkillID != "" && !hasSkill(cur, goal.SkillID) {
-		out := cloneSnap(cur)
-		out.Skills = []SkillGroup{{Gems: []Gem{{
+	if goal.SkillID != "" && mainSkillID(cur) != goal.SkillID {
+		out := replaceMainSkill(cur, Gem{
 			NameSpec: goal.SkillName,
 			SkillID:  goal.SkillID,
 			Level:    20,
 			Quality:  20,
-		}}}}
+		})
 		return out, "主技能：" + goal.SkillTW,
-			"Agent 把主技能換成" + goal.SkillTW + "。", "skills", false
+			markLocal("只把主技能換成" + goal.SkillTW + "，其餘技能組保留。"), "skills", false
 	}
 	if next, title, detail, tab, ok := chooseDescriptionStep(cur, goal, st); ok {
-		return next, title, detail, tab, false
+		return next, title, markLocal(detail), tab, false
 	}
 	if goal.Weapon.Slot != "" && !hasGoalWeapon(cur, goal) {
 		out := upsertItem(cur, goal.Weapon)
@@ -490,11 +674,11 @@ func ChooseNext(live Snapshot, goal Goal, st *walkState) (next Snapshot, title, 
 		if title == "" {
 			title = "裝備主手"
 		}
-		return out, title, "Agent 為主手換上符合" + goal.ClassTW + "的武器。", "items", false
+		return out, title, markLocal("為主手換上符合" + goal.ClassTW + "的武器。"), "items", false
 	}
 	if len(goal.ExtraTree) > 0 && missingAnyNode(cur, goal.ExtraTree) {
 		out := withNodes(cur, goal.ExtraTree)
-		return out, "再點天賦", "目前配裝已有核心技能，Agent 繼續補天賦。", "tree", false
+		return out, "再點天賦", markLocal("目前配裝已有核心技能，Agent 繼續補天賦。"), "tree", false
 	}
 	if goal.ExtraSupport.SkillID != "" && !hasSkill(cur, goal.ExtraSupport.SkillID) {
 		main := LookupGem(primarySkillID(cur, goal))
@@ -511,7 +695,7 @@ func ChooseNext(live Snapshot, goal Goal, st *walkState) (next Snapshot, title, 
 			if detail == "" {
 				detail = "目前配裝已有主技能，Agent 繼續接輔助。"
 			}
-			return out, title, detail, "skills", false
+			return out, title, markLocal(detail), "skills", false
 		}
 	}
 	if goal.ExtraItem.Slot != "" {
@@ -524,7 +708,7 @@ func ChooseNext(live Snapshot, goal Goal, st *walkState) (next Snapshot, title, 
 		}
 		if !found {
 			out := upsertItem(cur, goal.ExtraItem)
-			return out, "裝備戒指", "目前配裝已有主手，Agent 繼續補戒指。", "items", false
+			return out, "裝備戒指", markLocal("目前配裝已有主手，Agent 繼續補戒指。"), "items", false
 		}
 	}
 	return cur, "", "", "", true

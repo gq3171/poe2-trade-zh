@@ -14,6 +14,9 @@ func TestExploreBuildRunsMultipleRounds(t *testing.T) {
 	if rep.Rounds < 2 {
 		t.Fatalf("one pass is not enough, rounds=%d", rep.Rounds)
 	}
+	if rep.NewAttempts < 1 {
+		t.Fatalf("first construction must be a new attempt, got local=%d new=%d", rep.LocalMods, rep.NewAttempts)
+	}
 	if snap.ClassName != "Sorceress" || !hasSkill(snap, "SparkPlayer") {
 		t.Fatalf("kept %+v skills=%+v", snap.ClassName, snap.Skills)
 	}

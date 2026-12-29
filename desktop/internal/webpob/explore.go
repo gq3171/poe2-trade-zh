@@ -8,9 +8,12 @@ const maxExploreRounds = 6
 
 // ExploreReport is the Agent's internal search, not shown as options to the user.
 type ExploreReport struct {
-	Rounds   int
-	Rejected int
-	ReasonTW string
+	Rounds      int
+	Rejected    int
+	ReasonTW    string
+	KeptKind    ChangeKind
+	LocalMods   int
+	NewAttempts int
 }
 
 type requestPins struct {
@@ -272,18 +275,40 @@ func ExploreBuild(live Snapshot, goal Goal, request string) (Snapshot, []string,
 		score  int
 		fail   string
 		goal   Goal
+		kind   ChangeKind
 	}
 	var kept, fallback att
 	rep := ExploreReport{}
+	var working Snapshot
+	hasWorking := false
 
 	for _, cand := range cands {
 		if rep.Rounds >= maxExploreRounds {
 			break
 		}
 		rep.Rounds++
-		snap, titles := FinishBuild(live, cand)
+		kind := ChangeNewAttempt
+		start := BlankStart()
+		if hasWorking && working.ClassName == cand.ClassName {
+			kind = ChangeLocal
+			start = working
+		} else if !isPlaceholderStart(live) && live.ClassName == cand.ClassName {
+			kind = ChangeLocal
+			start = live
+		}
+		if kind == ChangeLocal {
+			rep.LocalMods++
+		} else {
+			rep.NewAttempts++
+		}
+		snap, titles := FinishBuild(start, cand)
+		if kind == ChangeLocal {
+			snap = localDropNonInteracting(snap, cand)
+		}
+		working = snap
+		hasWorking = true
 		score, fail := scoreAttempt(snap, goal, pins)
-		a := att{snap: snap, titles: titles, score: score, fail: fail, goal: cand}
+		a := att{snap: snap, titles: titles, score: score, fail: fail, goal: cand, kind: kind}
 		if fail != "" {
 			rep.Rejected++
 			if fallback.snap.ClassName == "" || score > fallback.score {
@@ -300,11 +325,12 @@ func ExploreBuild(live Snapshot, goal Goal, request string) (Snapshot, []string,
 	}
 	if kept.snap.ClassName == "" {
 		snap, titles := FinishBuild(live, goal)
-		kept = att{snap: snap, titles: titles, goal: goal}
+		kept = att{snap: snap, titles: titles, goal: goal, kind: classifyChange(live, snap)}
 		if rep.Rounds == 0 {
 			rep.Rounds = 1
 		}
 	}
-	rep.ReasonTW = "Agent 已自行多輪摸索，核對技能、裝備、天賦與參數互動後留下這一套。"
+	rep.KeptKind = classifyChange(live, kept.snap)
+	rep.ReasonTW = "Agent 已自行多輪摸索，核對技能、裝備、天賦與參數互動後留下這一套。局部修改只改當前配裝被點到的那一部分；整套重做會標成新嘗試。"
 	return kept.snap, kept.titles, rep
 }

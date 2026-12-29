@@ -26,6 +26,7 @@ type Hub struct {
 	lastDPSValid bool
 	chat         []ChatMessage
 	reply        string
+	lastSnap     Snapshot
 }
 
 func NewHub() *Hub {
@@ -273,6 +274,7 @@ func (h *Hub) StartDemo(delay time.Duration) {
 	h.mu.Lock()
 	h.chat = nil
 	h.reply = ""
+	h.lastSnap = Snapshot{}
 	h.mu.Unlock()
 	seq := DemoSequence()
 	for i := range seq {
@@ -286,6 +288,7 @@ func (h *Hub) StartAgent(goal Goal, importedXML string, delay time.Duration) {
 	h.mu.Lock()
 	h.chat = nil
 	h.reply = ""
+	h.lastSnap = Snapshot{}
 	h.mu.Unlock()
 	live := BlankStart()
 	if strings.TrimSpace(importedXML) != "" {
