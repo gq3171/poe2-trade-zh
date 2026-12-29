@@ -5,7 +5,7 @@
 | 目錄 | 內容 | 版本 |
 | --- | --- | --- |
 | [`extension/`](extension/) | PoE2 國際服市集繁中漢化與橋接瀏覽器擴充（Chrome / Edge，Manifest V3） | v1.3.0 |
-| [`desktop/`](desktop/) | 流亡估價師 — PoE2 智能查價、通貨套利與交易所級 K 線終端 Windows 桌面懸浮窗 | v3.4.1 |
+| [`desktop/`](desktop/) | 流亡估價師 — PoE2 智能查價、通貨套利與交易所級 K 線終端 Windows 桌面懸浮窗 | v3.4.2 |
 
 ## extension/ — 市集繁中漢化與橋接擴充 v1.3.0
 
@@ -26,10 +26,11 @@
 
 更多說明見 [`extension/README.txt`](extension/README.txt)。
 
-## desktop/ — 流亡估價師 v3.4.1
+## desktop/ — 流亡估價師 v3.4.2
 
 純 Go（`CGO_ENABLED=0`）+ Windows 內建 WebView2 的單檔 Windows x64 程式。
 
+- v3.4.2：來信決策會自動尋找遊戲安裝目錄 logs\Client.txt，包括不在文件資料夾、也不在 C 槽的安裝位置。設定裡已填且仍存在的路徑優先。
 - v3.4.1：浮窗標題「流亡估價師」在 640 像素寬度維持一行；本機配裝視窗不再停在開機轉圈，因為內嵌腳本不再重複宣告 CU。
 - v3.4.0：可開啟獨立「本機配裝視窗」，在本機執行 WebPoB（不是 https://webpob.pages.dev）。Agent 依配裝目標逐步寫入職業、昇華、天賦、技能、輔助與裝備，並細讀技能／道具／天賦／昇華／符文等敘述推演是否互動（兩邊對不上時會找中間效果銜接）；另有固定示範腳本可驗證視窗更新路徑。本程式不是 WebPoB 官方產品。
 - v3.3.1：碑牌「加入批次／清空批次」與求購盯價刪除補上 `Content-Type: application/json`，通過 CSRF 媒體類型檢查；伺服器若回傳非 JSON，介面改顯示繁中說明而非原始解析錯誤。
