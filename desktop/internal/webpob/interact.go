@@ -123,7 +123,28 @@ func judgeSupport(sup, skill *GemInfo) (Judgment, bool) {
 }
 
 func supportMatches(sup, skill *GemInfo) bool {
-	for _, req := range sup.ReqTypes {
+	reqs := supportReqTypes(sup)
+	if len(reqs) == 0 {
+		return false
+	}
+	and := false
+	if sup != nil {
+		for _, req := range sup.ReqTypes {
+			if strings.EqualFold(strings.TrimSpace(req), "and") {
+				and = true
+				break
+			}
+		}
+	}
+	if and {
+		for _, req := range reqs {
+			if !gemHasType(skill, req) {
+				return false
+			}
+		}
+		return true
+	}
+	for _, req := range reqs {
 		if gemHasType(skill, req) {
 			return true
 		}

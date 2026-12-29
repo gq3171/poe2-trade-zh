@@ -143,7 +143,7 @@ func MCPTools() []map[string]any {
 	}
 	return []map[string]any{
 		obj(ToolRefreshBuild, OpRefresh, "Refresh: reload the current local WebPoB build. Like refreshing a browser page. Does not create a new BD and does not replace the current one.", nil),
-		obj(ToolReadBuild, OpRefresh, "Reread the current build (class, skills, supports, tree, equipment). Like looking at the open page. Does not replace it. Same family as refresh, not new-page.", nil),
+		obj(ToolReadBuild, OpRefresh, "Reread the current build (class, skills, supports, tree, equipment, emptySlots, skillWarnings, live calc/resGaps). Like looking at the open page. Does not replace it. Same family as refresh, not new-page.", nil),
 		obj(ToolNewBuild, OpNewPage, "New page: create a new complete BD you chose. Use for 「我想做一套炸裂的bd」. You must pass class and skill (and optionally ascendancy, supports, nodes, equipment). Do not send only player speech. Missing fields return an error so you can choose. This is a new build, not a local modification.", map[string]any{
 			"class":      map[string]any{"type": "string", "description": "Class you chose, e.g. Monk or 僧侶."},
 			"ascendancy": map[string]any{"type": "string", "description": "Ascendancy you chose, e.g. Invoker."},
@@ -178,7 +178,7 @@ func MCPTools() []map[string]any {
 			"remove":  map[string]any{"type": "boolean", "description": "Remove this extra skill group."},
 			"replace": map[string]any{"type": "string", "description": "Existing extra skill to replace with skill."},
 		}),
-		obj(ToolEditSupport, OpLocal, "Local operation: add, replace, or remove a support on the skill group you name. You must pass support and skill (the group). Omitting either returns an error. Supports attach to that group, not Skills[0] by default.", map[string]any{
+		obj(ToolEditSupport, OpLocal, "Local operation: add, replace, or remove a support on the skill group you name. You must pass support and skill (the group). Omitting either returns an error. Supports attach to that group, not Skills[0] by default. If a linked support's requireSkillTypes do not match the active skill, the result includes skillWarnings so you can replace the dead support.", map[string]any{
 			"support": map[string]any{"type": "string", "description": "Support gem id or official name you chose."},
 			"skill":   map[string]any{"type": "string", "description": "Active skill of the group this support attaches to, or main."},
 			"remove":  map[string]any{"type": "boolean"},
@@ -226,7 +226,7 @@ func MCPTools() []map[string]any {
 			"class":      map[string]any{"type": "string"},
 			"ascendancy": map[string]any{"type": "string"},
 		}),
-		obj(ToolReadDesc, OpInspect, "Inspect: read a skill, support, item, passive, ascendancy, or rune description. For kind=passive or kind=ascendancy, also returns matches[] (up to 18) from the tree, prioritizing notables, keystones, and the current ascendancy. Repeat queries are marked so you should pick nodeIds from matches and call webpob_edit_passives instead of searching the same smalls again. Does not edit the build.", map[string]any{
+		obj(ToolReadDesc, OpInspect, "Inspect: read a skill, support, item, passive, ascendancy, or rune description. For active skill gems, also returns tags, skillTypes, weaponRequirements, and compatibleSupports from the embedded gem data (mechanic-specific supports first). For kind=passive or kind=ascendancy, also returns matches[] (up to 18) from the tree, prioritizing notables, keystones, and the current ascendancy. Repeat queries are marked so you should pick nodeIds from matches and call webpob_edit_passives instead of searching the same smalls again. Does not edit the build.", map[string]any{
 			"query": map[string]any{"type": "string"},
 			"kind":  map[string]any{"type": "string", "description": "skill, support, passive, ascendancy, item, or rune."},
 		}),
@@ -234,7 +234,7 @@ func MCPTools() []map[string]any {
 			"left":  map[string]any{"type": "string"},
 			"right": map[string]any{"type": "string"},
 		}),
-		obj(ToolCalc, OpInspect, "Inspect: read the last local WebPoB calculation when the window has reported one. Does not edit the build.", nil),
+		obj(ToolCalc, OpInspect, "Inspect: read the last local WebPoB calculation when the window has reported one (dps, life, energyShield, effectiveHP, fire/cold/lightning/chaos res, armour, evasion, block, resGaps, emptySlots). Does not edit the build.", nil),
 		obj(ToolApply, OpLocal, "Show the current session build in the local WebPoB window as one finished XML snapshot. Transport is a full XML; that is not a global redo. Fails if the XML would drop stored fields (field-by-field read-back). Chat waits for the window store export after import.", nil),
 		obj(ToolUndo, OpLocal, "Undo the last build-changing MCP edit in this session (WebPoB store undo). Does not change inspect-only reads.", nil),
 		obj(ToolRedo, OpLocal, "Redo the last undone build-changing MCP edit in this session (WebPoB store redo).", nil),
@@ -450,6 +450,13 @@ func (s *MCPSession) Call(name string, args map[string]any) (map[string]any, err
 		out = map[string]any{}
 	}
 	out["tool"] = name
+	if asBool(out["ok"]) && shouldDecorateLiveFeedback(name) {
+		live := s.live()
+		s.attachLiveFeedback(out, live)
+		if rb, ok := out["readBack"].(map[string]any); ok {
+			s.attachLiveFeedback(rb, live)
+		}
+	}
 	return out, nil
 }
 
@@ -680,7 +687,7 @@ func compactBuild(s Snapshot) map[string]any {
 	for _, in := range s.Config {
 		cfg = append(cfg, in.Name)
 	}
-	return map[string]any{
+	out := map[string]any{
 		"name":              s.Name,
 		"class":             s.ClassName,
 		"ascendancy":        s.Ascendancy,
@@ -704,8 +711,13 @@ func compactBuild(s Snapshot) map[string]any {
 		"passiveBudget":     displayedPassiveBudget(s.Level),
 		"ascendancyUsed":    displayedAscendancyCount(s),
 		"ascendancyBudget":  8,
+		"emptySlots":        emptyCoreSlots(s),
 		"xml":               RenderXML(s),
 	}
+	if w := skillWarnings(s); len(w) > 0 {
+		out["skillWarnings"] = w
+	}
+	return out
 }
 
 func forbiddenName(s string) bool {

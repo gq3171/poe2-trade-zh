@@ -28,6 +28,7 @@ type Hub struct {
 	agentGoal      Goal
 	lastDPS        float64
 	lastDPSValid   bool
+	lastCalc       LiveCalc
 	chat           []ChatMessage
 	reply          string
 	lastSnap       Snapshot
@@ -272,6 +273,7 @@ func (h *Hub) beginRun(source, note string, steps []Command) (push func()) {
 	h.running = len(steps) > 0
 	h.lastDPS = 0
 	h.lastDPSValid = false
+	h.lastCalc = LiveCalc{}
 	push = h.onPush
 	h.mu.Unlock()
 	return push
@@ -423,6 +425,11 @@ func bonusPairTitle(title string) string {
 // If that step claimed a damage bonus and the numbers do not support it, the
 // bonus is withdrawn and later queued steps are rebuilt from the reverted build.
 func (h *Hub) ReportCalc(gen, seq int, available bool, dps float64) {
+	h.ReportLiveCalc(gen, seq, LiveCalc{Available: available, DPS: dps})
+}
+
+// ReportLiveCalc stores DPS plus defence/res numbers from the local window.
+func (h *Hub) ReportLiveCalc(gen, seq int, calc LiveCalc) {
 	if h == nil || seq <= 0 {
 		return
 	}
@@ -431,10 +438,14 @@ func (h *Hub) ReportCalc(gen, seq int, available bool, dps float64) {
 		h.mu.Unlock()
 		return
 	}
+	available := calc.Available
+	dps := calc.DPS
 	if h.source != "agent" {
 		if available {
 			h.lastDPS = dps
 			h.lastDPSValid = true
+			calc.Available = true
+			h.lastCalc = calc
 		}
 		h.mu.Unlock()
 		return
@@ -444,6 +455,8 @@ func (h *Hub) ReportCalc(gen, seq int, available bool, dps float64) {
 	if available {
 		h.lastDPS = dps
 		h.lastDPSValid = true
+		calc.Available = true
+		h.lastCalc = calc
 	} else {
 		h.mu.Unlock()
 		return

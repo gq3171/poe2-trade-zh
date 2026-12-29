@@ -458,7 +458,79 @@ function readCalcDps(state: { calcReady?: boolean; calc?: { offence?: { fullDps?
   return Number.isFinite(dps) ? dps : 0;
 }
 
-const exileValuerWaitForCalc = async (): Promise<{ available: boolean; dps: number }> => {
+type LiveCalcReport = {
+  available: boolean;
+  dps: number;
+  life: number;
+  energyShield: number;
+  effectiveHP: number;
+  fireRes: number;
+  coldRes: number;
+  lightningRes: number;
+  chaosRes: number;
+  armour: number;
+  evasion: number;
+  block: number;
+};
+
+function finiteNum(...vals: unknown[]): number {
+  for (const v of vals) {
+    const n = Number(v);
+    if (Number.isFinite(n)) return n;
+  }
+  return 0;
+}
+
+function readCalcStats(state: {
+  calcReady?: boolean;
+  calc?: {
+    offence?: { fullDps?: number; totalDps?: number; hitDps?: number };
+    defence?: Record<string, unknown>;
+    life?: number;
+    energyShield?: number;
+    effectiveHitPool?: number;
+    fireResist?: number;
+    coldResist?: number;
+    lightningResist?: number;
+    chaosResist?: number;
+    armour?: number;
+    evasion?: number;
+    blockChance?: number;
+  };
+}): Omit<LiveCalcReport, 'available'> {
+  const def = state.calc?.defence ?? {};
+  const calc = state.calc ?? {};
+  return {
+    dps: readCalcDps(state),
+    life: finiteNum(def.life, calc.life),
+    energyShield: finiteNum(def.energyShield, calc.energyShield),
+    effectiveHP: finiteNum(def.effectiveHitPool, def.totalEhp, calc.effectiveHitPool),
+    fireRes: finiteNum(def.fireResist, def.fireRes, calc.fireResist),
+    coldRes: finiteNum(def.coldResist, def.coldRes, calc.coldResist),
+    lightningRes: finiteNum(def.lightningResist, def.lightningRes, calc.lightningResist),
+    chaosRes: finiteNum(def.chaosResist, def.chaosRes, calc.chaosResist),
+    armour: finiteNum(def.armour, calc.armour),
+    evasion: finiteNum(def.evasion, calc.evasion),
+    block: finiteNum(def.blockChance, def.block, calc.blockChance),
+  };
+}
+
+const emptyCalc = (): LiveCalcReport => ({
+  available: false,
+  dps: 0,
+  life: 0,
+  energyShield: 0,
+  effectiveHP: 0,
+  fireRes: 0,
+  coldRes: 0,
+  lightningRes: 0,
+  chaosRes: 0,
+  armour: 0,
+  evasion: 0,
+  block: 0,
+});
+
+const exileValuerWaitForCalc = async (): Promise<LiveCalcReport> => {
   const started = Date.now();
   while (Date.now() - started < 1200) {
     const st = useWebPobStore.getState() as { calcReady?: boolean };
@@ -470,23 +542,23 @@ const exileValuerWaitForCalc = async (): Promise<{ available: boolean; dps: numb
     const st = useWebPobStore.getState() as {
       calcReady?: boolean;
       dataLoading?: boolean;
-      calc?: { offence?: { fullDps?: number; totalDps?: number; hitDps?: number } };
+      calc?: { offence?: { fullDps?: number; totalDps?: number; hitDps?: number }; defence?: Record<string, unknown> };
     };
-    const dps = readCalcDps(st);
-    if (st.calcReady && !st.dataLoading && Number.isFinite(dps) && dps >= 0) {
-      return { available: true, dps };
+    const stats = readCalcStats(st);
+    if (st.calcReady && !st.dataLoading && Number.isFinite(stats.dps) && stats.dps >= 0) {
+      return { available: true, ...stats };
     }
     await new Promise((resolve) => window.setTimeout(resolve, 80));
   }
   const st = useWebPobStore.getState() as {
     calcReady?: boolean;
-    calc?: { offence?: { fullDps?: number; totalDps?: number; hitDps?: number } };
+    calc?: { offence?: { fullDps?: number; totalDps?: number; hitDps?: number }; defence?: Record<string, unknown> };
   };
-  const dps = readCalcDps(st);
-  if (st.calcReady && Number.isFinite(dps) && dps >= 0) {
-    return { available: true, dps };
+  const stats = readCalcStats(st);
+  if (st.calcReady && Number.isFinite(stats.dps) && stats.dps >= 0) {
+    return { available: true, ...stats };
   }
-  return { available: false, dps: 0 };
+  return emptyCalc();
 };
 
 const exileValuerReportCalc = async (seq: number): Promise<void> => {
@@ -500,6 +572,16 @@ const exileValuerReportCalc = async (seq: number): Promise<void> => {
         generation: readGeneration(),
         available: calc.available,
         dps: calc.dps,
+        life: calc.life,
+        energyShield: calc.energyShield,
+        effectiveHP: calc.effectiveHP,
+        fireRes: calc.fireRes,
+        coldRes: calc.coldRes,
+        lightningRes: calc.lightningRes,
+        chaosRes: calc.chaosRes,
+        armour: calc.armour,
+        evasion: calc.evasion,
+        block: calc.block,
       }),
     });
   } catch {

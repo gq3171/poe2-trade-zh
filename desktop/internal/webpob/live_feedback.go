@@ -1,0 +1,454 @@
+package webpob
+
+import (
+	"sort"
+	"strings"
+
+	"poe2-price-checker/internal/ai"
+)
+
+const elementalResCap = 75.0
+const maxCompatibleSupports = 12
+const maxChatHistoryMsgs = 16
+
+const followUpHistoryPreamble = "接續先前來回，不要用視窗快照帶過，不要用「本機配裝視窗目前是」開頭。玩家要你繼續或全部搞定時，必須真的呼叫工具把配裝做完，不可只複誦目前視窗。"
+
+const rejectCannedNudge = "不要用「本機配裝視窗目前是」這種視窗快照帶過。請接續先前對話，呼叫工具把還沒做完的欄位、輔助與抗性做完，或用你自己的判斷說明改了什麼。"
+
+const speakWithoutCanned = "模型沒有說出判斷。本機視窗以目前這一套為準。"
+
+// LiveCalc is the last number set the local WebPoB window reported.
+type LiveCalc struct {
+	Available    bool
+	DPS          float64
+	Life         float64
+	EnergyShield float64
+	EffectiveHP  float64
+	FireRes      float64
+	ColdRes      float64
+	LightningRes float64
+	ChaosRes     float64
+	Armour       float64
+	Evasion      float64
+	Block        float64
+}
+
+func emptyCoreSlots(snap Snapshot) []string {
+	cores := []string{"Weapon 1", "Helmet", "Body Armour", "Gloves", "Boots", "Amulet", "Ring 1", "Ring 2", "Belt"}
+	if !weaponIsTwoHanded(snap) {
+		cores = append(cores, "Weapon 2")
+	}
+	var empty []string
+	for _, slot := range cores {
+		if !slotFilledNormalized(snap, slot) {
+			empty = append(empty, slot)
+		}
+	}
+	return empty
+}
+
+func slotFilledNormalized(snap Snapshot, slot string) bool {
+	slot = normalizeEquipmentSlot(slot)
+	if slot == "" {
+		return false
+	}
+	for _, it := range snap.Items {
+		if normalizeEquipmentSlot(it.Slot) != slot {
+			continue
+		}
+		if itemSlotFilled(it) {
+			return true
+		}
+	}
+	return false
+}
+
+func weaponIsTwoHanded(snap Snapshot) bool {
+	for _, it := range snap.Items {
+		if normalizeEquipmentSlot(it.Slot) != "Weapon 1" || !itemSlotFilled(it) {
+			continue
+		}
+		blob := strings.ToLower(strings.Join(it.Lines, "\n"))
+		for _, k := range []string{
+			"two hand", "two-hand", "twohanded", "2h ",
+			"crossbow", "quarterstaff",
+			"雙手", "十字弓", "長杖", "細杖",
+			"短弓", "長弓", "戰弓",
+		} {
+			if strings.Contains(blob, k) {
+				return true
+			}
+		}
+		if strings.Contains(blob, " bow") || strings.HasSuffix(strings.TrimSpace(blob), "bow") {
+			return true
+		}
+	}
+	return false
+}
+
+func resGaps(c LiveCalc) map[string]float64 {
+	if !c.Available {
+		return map[string]float64{}
+	}
+	gaps := map[string]float64{}
+	add := func(name string, have float64) {
+		if have < elementalResCap {
+			gaps[name] = elementalResCap - have
+		}
+	}
+	add("fire", c.FireRes)
+	add("cold", c.ColdRes)
+	add("lightning", c.LightningRes)
+	return gaps
+}
+
+func liveCalcJSON(c LiveCalc) map[string]any {
+	return map[string]any{
+		"available":    c.Available,
+		"dps":          c.DPS,
+		"life":         c.Life,
+		"energyShield": c.EnergyShield,
+		"effectiveHP":  c.EffectiveHP,
+		"fireRes":      c.FireRes,
+		"coldRes":      c.ColdRes,
+		"lightningRes": c.LightningRes,
+		"chaosRes":     c.ChaosRes,
+		"armour":       c.Armour,
+		"evasion":      c.Evasion,
+		"block":        c.Block,
+		"resGaps":      resGaps(c),
+	}
+}
+
+func (h *Hub) liveCalc() LiveCalc {
+	if h == nil {
+		return LiveCalc{}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.lastCalc.Available {
+		return h.lastCalc
+	}
+	if h.lastDPSValid {
+		return LiveCalc{Available: true, DPS: h.lastDPS}
+	}
+	return LiveCalc{}
+}
+
+func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[string]any {
+	if out == nil {
+		out = map[string]any{}
+	}
+	empty := emptyCoreSlots(snap)
+	out["emptySlots"] = empty
+	warns := skillWarnings(snap)
+	if len(warns) > 0 {
+		out["skillWarnings"] = warns
+	} else {
+		delete(out, "skillWarnings")
+	}
+	calc := LiveCalc{}
+	if s != nil && s.hub != nil {
+		calc = s.hub.liveCalc()
+	}
+	out["calc"] = liveCalcJSON(calc)
+	summary := map[string]any{
+		"emptySlots": empty,
+		"calc":       out["calc"],
+	}
+	if len(warns) > 0 {
+		summary["skillWarnings"] = warns
+	}
+	out["summary"] = summary
+	if hint := liveFeedbackHint(empty, warns, calc); hint != "" {
+		if _, ok := out["hint"]; !ok {
+			out["hint"] = hint
+		}
+	}
+	return out
+}
+
+func liveFeedbackHint(empty []string, warns []map[string]any, calc LiveCalc) string {
+	var parts []string
+	if len(empty) > 0 {
+		parts = append(parts, "emptySlots 仍空："+strings.Join(empty, "、")+"。請用真實 PoE2 底材／傳奇與詞綴填滿所有核心欄位，不要只放 4 件占位。")
+	}
+	if len(warns) > 0 {
+		parts = append(parts, "skillWarnings：有輔助的 requireSkillTypes／tags 與主動技能不符，請立刻換成匹配該技能標籤與機制的輔助。")
+	}
+	if calc.Available {
+		if gaps := resGaps(calc); len(gaps) > 0 {
+			parts = append(parts, "calc.resGaps 顯示元素抗未到 75%。請改詞綴／天賦補抗，不可說四抗拉滿或抗性已接近上限。")
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+func skillWarnings(snap Snapshot) []map[string]any {
+	var out []map[string]any
+	for _, grp := range snap.Skills {
+		var active *GemInfo
+		var activeGem Gem
+		for _, g := range grp.Gems {
+			if isSupportGem(g) {
+				continue
+			}
+			info := LookupGem(g.SkillID)
+			if info == nil {
+				info = LookupGem(g.NameSpec)
+			}
+			if info != nil {
+				active = info
+				activeGem = g
+				break
+			}
+		}
+		if active == nil {
+			continue
+		}
+		for _, g := range grp.Gems {
+			if !isSupportGem(g) {
+				continue
+			}
+			sup := LookupGem(g.SkillID)
+			if sup == nil {
+				sup = LookupGem(g.NameSpec)
+			}
+			if sup == nil {
+				continue
+			}
+			reason := ""
+			if supportExcluded(sup, active) {
+				reason = "excludedTypes"
+			} else if len(supportReqTypes(sup)) > 0 && !supportMatches(sup, active) {
+				reason = "requireSkillTypes"
+			}
+			if reason == "" {
+				continue
+			}
+			out = append(out, map[string]any{
+				"skill":     activeGem.SkillID,
+				"skillTw":   displayNameTW(active),
+				"support":   g.SkillID,
+				"supportTw": displayNameTW(sup),
+				"reason":    reason,
+			})
+		}
+	}
+	return out
+}
+
+func compatibleSupports(skill *GemInfo, limit int) []map[string]any {
+	if skill == nil {
+		return nil
+	}
+	if limit <= 0 {
+		limit = maxCompatibleSupports
+	}
+	type scored struct {
+		g     *GemInfo
+		score int
+	}
+	var hits []scored
+	for _, g := range allGems() {
+		if g == nil || !strings.EqualFold(g.Cat, "support") {
+			continue
+		}
+		if supportExcluded(g, skill) || !supportMatches(g, skill) {
+			continue
+		}
+		hits = append(hits, scored{g: g, score: supportSpecificity(g, skill)})
+	}
+	sort.SliceStable(hits, func(i, j int) bool {
+		if hits[i].score != hits[j].score {
+			return hits[i].score > hits[j].score
+		}
+		return displayNameTW(hits[i].g) < displayNameTW(hits[j].g)
+	})
+	if len(hits) > limit {
+		hits = hits[:limit]
+	}
+	out := make([]map[string]any, 0, len(hits))
+	for _, h := range hits {
+		out = append(out, map[string]any{
+			"id":       h.g.ID,
+			"en":       h.g.En,
+			"zhTw":     displayNameTW(h.g),
+			"reqTypes": append([]string(nil), h.g.ReqTypes...),
+		})
+	}
+	return out
+}
+
+func supportSpecificity(sup, skill *GemInfo) int {
+	if sup == nil || skill == nil {
+		return 0
+	}
+	score := 0
+	for _, req := range supportReqTypes(sup) {
+		if !gemHasType(skill, req) {
+			continue
+		}
+		switch strings.ToLower(req) {
+		case "grenade", "detonatesaftertime", "cooldown", "crossbowammoskill", "crossbow",
+			"projectile", "attack", "spell", "duration", "ailment", "charge", "fragment":
+			score += 4
+		case "area", "fire", "cold", "lightning", "chaos", "hit", "damage":
+			score += 1
+		default:
+			score += 2
+		}
+	}
+	return score
+}
+
+func supportReqTypes(sup *GemInfo) []string {
+	if sup == nil {
+		return nil
+	}
+	var out []string
+	for _, req := range sup.ReqTypes {
+		switch strings.ToLower(strings.TrimSpace(req)) {
+		case "", "not", "and", "or":
+			continue
+		default:
+			out = append(out, req)
+		}
+	}
+	return out
+}
+
+func gemTypeList(g *GemInfo) []string {
+	if g == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	add := func(v string) {
+		v = strings.TrimSpace(v)
+		if v == "" || seen[strings.ToLower(v)] {
+			return
+		}
+		seen[strings.ToLower(v)] = true
+		out = append(out, v)
+	}
+	for _, t := range g.Stypes {
+		add(t)
+	}
+	for _, t := range g.Tags {
+		add(t)
+	}
+	return out
+}
+
+func weaponRequirementTypes(g *GemInfo) []string {
+	var out []string
+	for _, t := range gemTypeList(g) {
+		switch strings.ToLower(t) {
+		case "crossbow", "bow", "wand", "staff", "quarterstaff", "mace", "spear", "sword",
+			"axe", "claw", "dagger", "flail", "unarmed", "melee", "rangedattack", "crossbowammoskill":
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func decorateSkillDescription(out map[string]any, info *GemInfo) {
+	if out == nil || info == nil {
+		return
+	}
+	out["tags"] = append([]string(nil), info.Tags...)
+	out["skillTypes"] = append([]string(nil), info.Stypes...)
+	out["requireSkillTypes"] = append([]string(nil), info.ReqTypes...)
+	out["excludedSkillTypes"] = append([]string(nil), info.ExcTypes...)
+	if weap := weaponRequirementTypes(info); len(weap) > 0 {
+		out["weaponRequirements"] = weap
+	}
+	if !strings.EqualFold(info.Cat, "support") {
+		if comps := compatibleSupports(info, maxCompatibleSupports); len(comps) > 0 {
+			out["compatibleSupports"] = comps
+		}
+	}
+}
+
+func liveBuildIncomplete(s *MCPSession) bool {
+	if s == nil {
+		return false
+	}
+	snap := s.live()
+	if isPlaceholderStart(snap) || strings.TrimSpace(snap.ClassName) == "" {
+		return false
+	}
+	if len(emptyCoreSlots(snap)) > 0 {
+		return true
+	}
+	if len(skillWarnings(snap)) > 0 {
+		return true
+	}
+	if treeIsOnlyClassStart(snap) && snap.Level >= 20 {
+		return true
+	}
+	calc := LiveCalc{}
+	if s.hub != nil {
+		calc = s.hub.liveCalc()
+	}
+	return calc.Available && len(resGaps(calc)) > 0
+}
+
+func incompleteBuildNudge(s *MCPSession) string {
+	if s == nil {
+		return rejectCannedNudge
+	}
+	snap := s.live()
+	parts := []string{"目前這套還沒做完。請繼續呼叫工具補齊，不要用視窗快照帶過。"}
+	if empty := emptyCoreSlots(snap); len(empty) > 0 {
+		parts = append(parts, "空欄位："+strings.Join(empty, "、")+"。請用真實底材／傳奇與詞綴填滿所有核心欄位。")
+	}
+	if warns := skillWarnings(snap); len(warns) > 0 {
+		parts = append(parts, "有輔助寶石的 requireSkillTypes 與主動技能不符，請換成真正匹配技能標籤與機制的輔助。")
+	}
+	calc := LiveCalc{}
+	if s.hub != nil {
+		calc = s.hub.liveCalc()
+	}
+	if calc.Available && len(resGaps(calc)) > 0 {
+		parts = append(parts, "抗性未到 75%。請改詞綴／天賦補抗，不可說四抗拉滿。")
+	}
+	if treeIsOnlyClassStart(snap) {
+		parts = append(parts, allocateTreeNudge)
+	}
+	parts = append(parts, "選輔助前先看主動技能的 tags／skillTypes 與 compatibleSupports，並用 webpob_calc 核對有掛上。同時配上符合機制的副技能與精魂（Spirit）持續增益。")
+	return strings.Join(parts, " ")
+}
+
+func appendChatHistory(msgs []ai.TurnMessage, history []ChatMessage) []ai.TurnMessage {
+	if len(history) == 0 {
+		return msgs
+	}
+	msgs = append(msgs, ai.TurnMessage{Role: "system", Content: followUpHistoryPreamble})
+	if len(history) > maxChatHistoryMsgs {
+		history = history[len(history)-maxChatHistoryMsgs:]
+	}
+	for _, m := range history {
+		role := "assistant"
+		if m.Role == "user" {
+			role = "user"
+		}
+		text := strings.TrimSpace(m.Text)
+		if text == "" {
+			continue
+		}
+		msgs = append(msgs, ai.TurnMessage{Role: role, Content: text})
+	}
+	return msgs
+}
+
+func shouldDecorateLiveFeedback(name string) bool {
+	switch name {
+	case ToolReadBuild, ToolRefreshBuild, ToolApply, ToolEditSkill, ToolEditSupport,
+		ToolEditActive, ToolNewBuild, ToolEditEquipment, ToolCalc, ToolEditGem:
+		return true
+	default:
+		return false
+	}
+}

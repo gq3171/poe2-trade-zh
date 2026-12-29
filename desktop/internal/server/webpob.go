@@ -59,16 +59,39 @@ func (s *Server) handleWebPoBAPI(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && rest == "calc":
 		defer r.Body.Close()
 		var payload struct {
-			Seq        int     `json:"seq"`
-			Generation int     `json:"generation"`
-			Available  bool    `json:"available"`
-			DPS        float64 `json:"dps"`
+			Seq          int     `json:"seq"`
+			Generation   int     `json:"generation"`
+			Available    bool    `json:"available"`
+			DPS          float64 `json:"dps"`
+			Life         float64 `json:"life"`
+			EnergyShield float64 `json:"energyShield"`
+			EffectiveHP  float64 `json:"effectiveHP"`
+			FireRes      float64 `json:"fireRes"`
+			ColdRes      float64 `json:"coldRes"`
+			LightningRes float64 `json:"lightningRes"`
+			ChaosRes     float64 `json:"chaosRes"`
+			Armour       float64 `json:"armour"`
+			Evasion      float64 `json:"evasion"`
+			Block        float64 `json:"block"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&payload); err != nil || payload.Seq <= 0 {
 			writeJSONErr(w, http.StatusBadRequest, "無效的計算回報", false)
 			return
 		}
-		s.WebPoB.ReportCalc(payload.Generation, payload.Seq, payload.Available, payload.DPS)
+		s.WebPoB.ReportLiveCalc(payload.Generation, payload.Seq, webpob.LiveCalc{
+			Available:    payload.Available,
+			DPS:          payload.DPS,
+			Life:         payload.Life,
+			EnergyShield: payload.EnergyShield,
+			EffectiveHP:  payload.EffectiveHP,
+			FireRes:      payload.FireRes,
+			ColdRes:      payload.ColdRes,
+			LightningRes: payload.LightningRes,
+			ChaosRes:     payload.ChaosRes,
+			Armour:       payload.Armour,
+			Evasion:      payload.Evasion,
+			Block:        payload.Block,
+		})
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "seq": payload.Seq, "available": payload.Available})
 	case r.Method == http.MethodPost && rest == "open":
 		if r.Body != nil {

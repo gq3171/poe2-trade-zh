@@ -1064,7 +1064,7 @@ func (s *MCPSession) toolReadDescription(args map[string]any) map[string]any {
 	if info == nil {
 		return map[string]any{"ok": false, "error": "not found", "query": query}
 	}
-	return map[string]any{
+	out := map[string]any{
 		"ok":        true,
 		"operation": OpInspect,
 		"id":        info.ID,
@@ -1077,6 +1077,29 @@ func (s *MCPSession) toolReadDescription(args map[string]any) map[string]any {
 		"nodeId":    info.NodeID,
 		"slot":      info.Slot,
 	}
+	decorateSkillDescription(out, info)
+	kindKey := kind
+	if kindKey == "" {
+		kindKey = info.Cat
+		if kindKey == "" {
+			kindKey = "skill"
+		}
+	}
+	if n := s.noteDescQuery(kindKey, query); n > 2 {
+		out["repeated"] = true
+		out["note"] = "你已經反覆查這個技能／輔助。請用 tags／skillTypes／compatibleSupports 選真正匹配的輔助，呼叫 webpob_edit_support，再用 webpob_calc 核對，不要連查同一顆寶石幾十次。"
+		if s != nil {
+			live := s.live()
+			calc := LiveCalc{}
+			if s.hub != nil {
+				calc = s.hub.liveCalc()
+			}
+			if hint := liveFeedbackHint(emptyCoreSlots(live), skillWarnings(live), calc); hint != "" {
+				out["hint"] = hint
+			}
+		}
+	}
+	return out
 }
 
 func (s *MCPSession) toolJudgePair(args map[string]any) map[string]any {
@@ -1105,16 +1128,13 @@ func (s *MCPSession) toolJudgePair(args map[string]any) map[string]any {
 }
 
 func (s *MCPSession) toolCalc() map[string]any {
-	out := map[string]any{"ok": true, "operation": OpInspect, "available": false, "dps": 0}
-	if s.hub == nil {
-		return out
+	calc := LiveCalc{}
+	if s != nil && s.hub != nil {
+		calc = s.hub.liveCalc()
 	}
-	s.hub.mu.Lock()
-	ok := s.hub.lastDPSValid
-	dps := s.hub.lastDPS
-	s.hub.mu.Unlock()
-	out["available"] = ok
-	out["dps"] = dps
+	out := liveCalcJSON(calc)
+	out["ok"] = true
+	out["operation"] = OpInspect
 	return out
 }
 

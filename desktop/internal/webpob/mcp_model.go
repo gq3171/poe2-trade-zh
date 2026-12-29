@@ -43,6 +43,8 @@ const modelSystemPrompt = `你是專業的《流亡黯道 2》BD 研究大師，
 - webpob_edit_passives：傳你選的目標節點（notable／昇華 notable）。本機會沿最短路徑從目前天賦樹連過去，像 WebPoB 點擊節點。不要只丟互不相連的小點 id。回覆的昇華 x/8 必須和視窗一致。
 合成模擬與市集搜尋不是配裝狀態操作；比較頁是檢視，不要叫玩家比較方案。你可以讀 calc。
 PoE2 的 BD 本質上要同時把輸出和防禦拉滿。設計或微調時用 webpob_calc 核對主技能 DPS，也核對火／冰／電抗、混沌抗、生命／能量護盾／護甲／閃避／格擋與有效生命池；再主動用裝備詞綴與天賦把抗性推向上限、把主防禦層、有效生命和主技能 DPS 一起往上推。不要停在玻璃大炮或只有骨架的半成品。
+選輔助之前，先用 webpob_read_description 看主動技能的 tags／skillTypes（Attack 還是 Spell、Projectile、AoE、Grenade、Duration、Cooldown、Ailment、Charge 等）、weaponRequirements，以及 compatibleSupports。只掛真正匹配那些標籤、能放大該技能機制的輔助（例如擲彈要看承載／引線／冷卻，不要只丟火焰穿透／火焰同調／集中範圍這種通用填料；範圍清圖不要掛集中範圍除非你在換爆發）。webpob_edit_support／webpob_read_build 若回 skillWarnings，立刻換掉不相容的輔助。再用 webpob_calc 核對掛上的輔助真的有效並拉高 DPS。同時配上符合機制的副技能／協同技能，以及精魂（Spirit）持續光環／增益，不要只留一組主技能。
+新 BD 必須填滿所有核心欄位（主手、頭盔、胸甲、手套、鞋子、腰帶、護符、雙戒指；非雙手武器還要副手），用真實的 PoE2 底材或傳奇與合理詞綴，不要只放 4 件占位。回覆必須引用 webpob_calc／read_build 的真實數字（DPS、生命／能量護盾／有效生命、火冰電抗），不可在任何元素抗未到 75% 時說「四抗拉滿」或「抗性已接近上限」；先改詞綴與天賦把抗性補上。遊戲內名稱只用官方繁中，不要寫英文傳奇名（例如 Rise of the Phoenix、Painter's Servant）。完成時直接給判斷，不要說「接下來我會…」然後停。
 工具若失敗會回 error，不可對玩家說已經改好。寫入視窗前會用 XML 欄位對欄位核對；套用後會等本機視窗 import/replace，再讀回視窗 store 裡實際持有的配裝。對不上或視窗沒回報，不可說已經改好。
 技能／裝備方案沒有 rename（WebPoB store 沒有這個動作）；天賦方案 rename 用 webpob_edit_tree_spec。符文、塗油寫在物品文本，用 webpob_edit_equipment。護符槽用 webpob_toggle_flask。盟友／幽魂用 webpob_add_granted_skill 與 webpob_edit_gem 的 minion。征服名望用 webpob_edit_node_override。
 你可以多輪呼叫工具、看結果、再試，直到做出一套符合請求的配裝。不要讓玩家一件一件配裝備、比較方案或填目標。
@@ -70,13 +72,7 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 			Content: "目前本機視窗裡的配裝（請接續這套與這段對話，不要重來）：" + ctxJSON,
 		})
 	}
-	for _, m := range history {
-		role := "assistant"
-		if m.Role == "user" {
-			role = "user"
-		}
-		msgs = append(msgs, ai.TurnMessage{Role: role, Content: m.Text})
-	}
+	msgs = appendChatHistory(msgs, history)
 	msgs = append(msgs, ai.TurnMessage{Role: "user", Content: message})
 	tools := mcpToolDefs()
 
@@ -118,13 +114,26 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 			}
 		}
 		if len(turn.ToolCalls) == 0 {
+			content := strings.TrimSpace(turn.Content)
 			noWrite := !callsWroteBuild(s.Calls())
-			if noWrite && writing && (looksLikeActAnnouncement(turn.Content) || !nudgedAutonomous) {
-				nudgedAutonomous = true
-				if strings.TrimSpace(turn.Content) != "" {
+			if writing && isCannedWindowHeld(content) {
+				if content != "" {
 					msgs = append(msgs, ai.TurnMessage{
 						Role:             "assistant",
-						Content:          turn.Content,
+						Content:          content,
+						ReasoningContent: turn.ReasoningContent,
+					})
+				}
+				msgs = append(msgs, ai.TurnMessage{Role: "user", Content: rejectCannedNudge})
+				bumpSpent()
+				continue
+			}
+			if noWrite && writing && (looksLikeActAnnouncement(turn.Content) || !nudgedAutonomous) {
+				nudgedAutonomous = true
+				if content != "" {
+					msgs = append(msgs, ai.TurnMessage{
+						Role:             "assistant",
+						Content:          content,
 						ReasoningContent: turn.ReasoningContent,
 					})
 				}
@@ -133,10 +142,10 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 				continue
 			}
 			if workUnfinished && writing {
-				if strings.TrimSpace(turn.Content) != "" {
+				if content != "" {
 					msgs = append(msgs, ai.TurnMessage{
 						Role:             "assistant",
-						Content:          turn.Content,
+						Content:          content,
 						ReasoningContent: turn.ReasoningContent,
 					})
 				}
@@ -145,7 +154,10 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 				bumpSpent()
 				continue
 			}
-			reply = strings.TrimSpace(turn.Content)
+			if isCannedWindowHeld(content) {
+				content = ""
+			}
+			reply = content
 			break
 		}
 		msgs = append(msgs, ai.TurnMessage{
@@ -246,22 +258,29 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 			reply = out
 		}
 	}
+	if isCannedWindowHeld(reply) {
+		reply = ""
+	}
 	if reply == "" {
 		if c := lastAssistantJudgment(msgs); c != "" {
 			reply = c
 		} else if callsWroteBuild(s.Calls()) {
 			reply = windowHeldAfterApply(s.live())
 		} else {
-			reply = "模型在多輪工具呼叫後沒有給出判斷。本機視窗以目前這一套為準。"
+			reply = speakWithoutCanned
 		}
 	}
 	reply = stripPlayerChoiceAsk(scrubForbidden(reply))
-	if reply == "" {
+	if reply == "" || isCannedWindowHeld(reply) {
 		if c := lastAssistantJudgment(msgs); c != "" {
 			reply = stripPlayerChoiceAsk(c)
 		}
-		if reply == "" && callsWroteBuild(s.Calls()) {
-			reply = windowHeldAfterApply(s.live())
+		if reply == "" || isCannedWindowHeld(reply) {
+			if callsWroteBuild(s.Calls()) {
+				reply = windowHeldAfterApply(s.live())
+			} else {
+				reply = speakWithoutCanned
+			}
 		}
 	}
 	kind, part := kindFromCalls(s.Calls())
@@ -307,13 +326,7 @@ func (s *MCPSession) continueDroppedTree(ctx context.Context, model ai.ChatModel
 			Content: "目前本機視窗實際保留的配裝：" + ctxJSON,
 		})
 	}
-	for _, m := range history {
-		role := "assistant"
-		if m.Role == "user" {
-			role = "user"
-		}
-		msgs = append(msgs, ai.TurnMessage{Role: role, Content: m.Text})
-	}
+	msgs = appendChatHistory(msgs, history)
 	msgs = append(msgs, ai.TurnMessage{Role: "user", Content: message})
 	msgs = append(msgs, ai.TurnMessage{Role: "user", Content: droppedTreeNudge(s.live())})
 	tools := mcpToolDefs()
@@ -484,7 +497,6 @@ func replyNeedsWindowRewrite(reply string, snap Snapshot) bool {
 func (h *Hub) rewriteReplyToWindowFact(ctx context.Context, model ai.ChatModel, settings ai.Settings, original, fact string, snap Snapshot) string {
 	original = strings.TrimSpace(original)
 	fact = strings.TrimSpace(fact)
-	held := windowHeldTW(snap)
 	if !replyNeedsWindowRewrite(original, snap) {
 		return original
 	}
@@ -492,10 +504,10 @@ func (h *Hub) rewriteReplyToWindowFact(ctx context.Context, model ai.ChatModel, 
 		return original
 	}
 	if model == nil {
-		if original != "" && !claimsStillOriginal(original) && !isNoJudgmentFallback(original) {
+		if original != "" && !claimsStillOriginal(original) && !isNoJudgmentFallback(original) && !isCannedWindowHeld(original) {
 			return original
 		}
-		return held
+		return windowHeldAfterApply(snap)
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -534,7 +546,11 @@ func (h *Hub) rewriteReplyToWindowFact(ctx context.Context, model ai.ChatModel, 
 	if stripped := stripFalseTreeAndGearClaims(candidate, snap); keep(stripped) {
 		return officializeGemNames(stripped)
 	}
-	return held
+	if original != "" && !isCannedWindowHeld(original) &&
+		len(replyNamesAbsentFromWindow(original, snap)) == 0 {
+		return original
+	}
+	return windowHeldAfterApply(snap)
 }
 
 func (h *Hub) askRewriteFromWindow(ctx context.Context, model ai.ChatModel, settings ai.Settings, original, fact string) string {
@@ -724,6 +740,9 @@ func treeOrSupportNudge(message string, s *MCPSession) string {
 	if s != nil && s.supportWritePending() && !newBuildTreeUnfinished(message, s) {
 		return supportNameNudge
 	}
+	if s != nil && liveBuildIncomplete(s) && !callsWroteBuild(s.Calls()) {
+		return incompleteBuildNudge(s)
+	}
 	if s == nil {
 		return allocateTreeNudge
 	}
@@ -791,10 +810,13 @@ func newBuildTreeUnfinished(message string, s *MCPSession) bool {
 }
 
 func newBuildWorkUnfinished(message string, s *MCPSession) bool {
-	if s == nil || !callsWroteBuild(s.Calls()) {
+	if s == nil {
 		return false
 	}
-	return newBuildTreeUnfinished(message, s) || s.supportWritePending()
+	if callsWroteBuild(s.Calls()) {
+		return newBuildTreeUnfinished(message, s) || s.supportWritePending()
+	}
+	return liveBuildIncomplete(s)
 }
 
 func (s *MCPSession) liveStatus(status string) {
