@@ -142,8 +142,33 @@ func nameMentioned(reply, name string) bool {
 	return cjkNameMentionedIndependently(reply, name)
 }
 
+func cjkFollowedByHan(s string, end int) bool {
+	if end >= len(s) {
+		return false
+	}
+	r, _ := utf8.DecodeRuneInString(s[end:])
+	return unicode.Is(unicode.Han, r)
+}
+
 func cjkNameMentionedIndependently(reply, name string) bool {
 	if !strings.Contains(reply, name) {
+		return false
+	}
+	search := 0
+	bounded := false
+	for {
+		i := strings.Index(reply[search:], name)
+		if i < 0 {
+			break
+		}
+		i += search
+		if !cjkFollowedByHan(reply, i+len(name)) {
+			bounded = true
+			break
+		}
+		search = i + len(name)
+	}
+	if !bounded {
 		return false
 	}
 	for _, g := range allGems() {
@@ -410,7 +435,7 @@ func replaceIndependentCJK(s, from, to string, catalogCJK []string) string {
 			return b.String()
 		}
 		j += i
-		if cjkSpanInsideLongerName(s, j, j+len(from), catalogCJK) {
+		if cjkFollowedByHan(s, j+len(from)) || cjkSpanInsideLongerName(s, j, j+len(from), catalogCJK) {
 			b.WriteString(s[i : j+len(from)])
 			i = j + len(from)
 			continue
@@ -634,7 +659,13 @@ func windowHeldTW(snap Snapshot) string {
 			gear = append(gear, n)
 		}
 	}
-	for node, id := range snap.Jewels {
+	nodes := make([]int, 0, len(snap.Jewels))
+	for node := range snap.Jewels {
+		nodes = append(nodes, node)
+	}
+	sort.Ints(nodes)
+	for _, node := range nodes {
+		id := snap.Jewels[node]
 		ref := ""
 		if snap.JewelRefs != nil {
 			ref = snap.JewelRefs[node]

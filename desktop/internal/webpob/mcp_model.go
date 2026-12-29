@@ -181,15 +181,26 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 	}
 	if reply == "" && callsWroteBuild(s.Calls()) {
 		fact := currentBuildContext(s.live())
-		msgs = append(msgs, ai.TurnMessage{Role: "user", Content: "不要再呼叫工具。根據本機目前這一套說出你的判斷、原因和你改了什麼。視窗已套用目前這一套，不可說還是起始配裝、原本那一套或沒有套用。" + fact})
-		turn, err := model.ChatTurn(ctx, settings, msgs, nil)
-		if err == nil {
-			reply = strings.TrimSpace(turn.Content)
+		nudge := "不要再呼叫工具。根據本機目前這一套說出你的判斷、原因和你改了什麼。視窗已套用目前這一套，不可說還是起始配裝、原本那一套或沒有套用。不要用「本機配裝視窗目前是」開頭。"
+		for attempt := 0; attempt < 2 && reply == ""; attempt++ {
+			msgs = append(msgs, ai.TurnMessage{Role: "user", Content: nudge + fact})
+			turn, err := model.ChatTurn(ctx, settings, msgs, nil)
+			if err != nil {
+				break
+			}
+			out := strings.TrimSpace(turn.Content)
+			if out == "" || isCannedWindowHeld(out) {
+				if out != "" {
+					msgs = append(msgs, ai.TurnMessage{Role: "assistant", Content: out})
+				}
+				continue
+			}
+			reply = out
 		}
 	}
 	if reply == "" {
-		if live := s.live(); !isPlaceholderStart(live) {
-			reply = windowHeldTW(live)
+		if c := lastAssistantJudgment(msgs); c != "" {
+			reply = c
 		} else {
 			reply = "模型在多輪工具呼叫後沒有給出判斷。本機視窗以目前這一套為準。"
 		}
@@ -246,8 +257,29 @@ func slimToolOut(out map[string]any) map[string]any {
 	return slim
 }
 
+func isCannedWindowHeld(reply string) bool {
+	return strings.HasPrefix(strings.TrimSpace(reply), "本機配裝視窗目前是")
+}
+
+func lastAssistantJudgment(msgs []ai.TurnMessage) string {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role != "assistant" {
+			continue
+		}
+		c := strings.TrimSpace(msgs[i].Content)
+		if c == "" || isCannedWindowHeld(c) || isNoJudgmentFallback(c) {
+			continue
+		}
+		if !hasCJK(c) {
+			continue
+		}
+		return c
+	}
+	return ""
+}
+
 func replyNeedsWindowRewrite(reply string, snap Snapshot) bool {
-	return !replyFitsWindow(reply, snap) || len(unofficialSupportClaims(reply, snap)) > 0
+	return !replyFitsWindow(reply, snap) || len(unofficialSupportClaims(reply, snap)) > 0 || isCannedWindowHeld(reply)
 }
 
 func (h *Hub) rewriteReplyToWindowFact(ctx context.Context, model ai.ChatModel, settings ai.Settings, original, fact string, snap Snapshot) string {
@@ -276,15 +308,23 @@ func (h *Hub) rewriteReplyToWindowFact(ctx context.Context, model ai.ChatModel, 
 			break
 		}
 		out = officializeGemNames(out)
+		if isCannedWindowHeld(out) {
+			continue
+		}
 		if !replyNeedsWindowRewrite(out, snap) {
 			return out
 		}
 		candidate = out
 	}
 	if original != "" && !claimsStillOriginal(original) && !isNoJudgmentFallback(original) &&
-		len(replyNamesAbsentFromWindow(original, snap)) == 0 &&
-		len(unofficialSupportClaims(original, snap)) == 0 {
+		!isCannedWindowHeld(original) &&
+		len(replyNamesAbsentFromWindow(original, snap)) == 0 {
 		return original
+	}
+	if candidate != "" && !claimsStillOriginal(candidate) && !isNoJudgmentFallback(candidate) &&
+		!isCannedWindowHeld(candidate) &&
+		len(replyNamesAbsentFromWindow(candidate, snap)) == 0 {
+		return candidate
 	}
 	return held
 }
@@ -292,7 +332,7 @@ func (h *Hub) rewriteReplyToWindowFact(ctx context.Context, model ai.ChatModel, 
 func (h *Hub) askRewriteFromWindow(ctx context.Context, model ai.ChatModel, settings ai.Settings, original, fact string) string {
 	turn, err := model.ChatTurn(ctx, settings, []ai.TurnMessage{
 		{Role: "system", Content: modelSystemPrompt},
-		{Role: "user", Content: "本機配裝視窗實際持有的內容：" + fact + "\n你剛才對玩家說：「" + original + "」。用你自己的判斷、原因和你改了什麼改寫給玩家，技能與輔助名稱改成視窗裡的官方繁中，視窗裡有的輔助都要說到，只拿掉或改掉跟視窗不符的部分。不要改成固定短句，不要重開話題。"},
+		{Role: "user", Content: "本機配裝視窗實際持有的內容：" + fact + "\n你剛才對玩家說：「" + original + "」。用你自己的判斷、原因和你改了什麼改寫給玩家，技能與輔助名稱改成視窗裡的官方繁中，視窗裡有的輔助都要說到，只拿掉或改掉跟視窗不符的部分。不要改成固定短句，不要用「本機配裝視窗目前是」開頭，不要重開話題。"},
 	}, nil)
 	if err != nil || strings.TrimSpace(turn.Content) == "" {
 		return ""

@@ -314,7 +314,8 @@ func finishedDetailTW(snap Snapshot, goal Goal, reply string, kind ChangeKind, f
 // alignReplyToSnap officializes gem names and, if the speech still contradicts
 // the window or omits official support names, rewrites before the banner is pushed.
 func (h *Hub) alignReplyToSnap(ctx context.Context, model ai.ChatModel, settings ai.Settings, reply string, snap Snapshot) string {
-	reply = officializeGemNames(strings.TrimSpace(reply))
+	original := strings.TrimSpace(reply)
+	reply = officializeGemNames(original)
 	if !replyNeedsWindowRewrite(reply, snap) {
 		return reply
 	}
@@ -326,8 +327,13 @@ func (h *Hub) alignReplyToSnap(ctx context.Context, model ai.ChatModel, settings
 	if unofficial := unofficialSupportClaims(reply, snap); len(unofficial) > 0 {
 		fact += " 你用了非正式名稱：" + strings.Join(unofficial, "、") + "，請改成視窗裡的官方繁中。"
 	}
-	fact += " 遊戲內技能與輔助名稱必須用官方繁中。保留你自己的判斷、原因和你改了什麼，只把名稱改成視窗裡的官方繁中，只改跟視窗不符的部分。不可說視窗還是起始配裝、原本那一套或沒有套用。"
-	return officializeGemNames(h.rewriteReplyToWindowFact(ctx, model, settings, reply, fact, snap))
+	fact += " 遊戲內技能與輔助名稱必須用官方繁中。保留你自己的判斷、原因和你改了什麼，只把名稱改成視窗裡的官方繁中，只改跟視窗不符的部分。不可說視窗還是起始配裝、原本那一套或沒有套用。不要用「本機配裝視窗目前是」開頭。"
+	out := officializeGemNames(h.rewriteReplyToWindowFact(ctx, model, settings, reply, fact, snap))
+	if isCannedWindowHeld(out) && !isCannedWindowHeld(original) && !isNoJudgmentFallback(original) &&
+		len(replyNamesAbsentFromWindow(reply, snap)) == 0 {
+		return reply
+	}
+	return out
 }
 
 // ChatResult is the JSON body for POST /api/webpob/chat.
@@ -455,6 +461,9 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 			} else {
 				applied = true
 				aligned := h.alignReplyToSnap(ctx, model, settings, reply, windowSnap)
+				if isCannedWindowHeld(aligned) && !isCannedWindowHeld(reply) {
+					aligned = reply
+				}
 				if aligned != reply {
 					reply = aligned
 					h.updateCommandDetail(c.Seq, finishedDetailTW(windowSnap, goal, reply, kind, followUp))

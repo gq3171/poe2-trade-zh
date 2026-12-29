@@ -481,6 +481,113 @@ func TestOfficializeGemNamesMapsUnofficialAndHuiVariant(t *testing.T) {
 	}
 }
 
+func TestOfficializeLeavesLightningDamageAffix(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	in := "裝備增加 25% 閃電傷害、增加 30% 閃電傷害、+80 最大能量護盾。"
+	got := officializeGemNames(in)
+	if strings.Contains(got, "雷彈") {
+		t.Fatalf("must not turn 閃電傷害 into 雷彈傷害: %s", got)
+	}
+	if !strings.Contains(got, "閃電傷害") {
+		t.Fatalf("must keep 閃電傷害: %s", got)
+	}
+}
+
+func TestCannedHeldNotUsedWhenModelSpoke(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	judgment := "我認為該用女術者風暴編織者電球，輔助法術回響、深思熟慮施放、精準破壞、閃電穿透。原因是爆發。天賦仍是職業起點。角色等級99。"
+	h := NewHub()
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		blob := messageBlob(messages)
+		if strings.Contains(blob, "你剛才對玩家說") {
+			return ai.TurnResult{Content: windowHeldTW(ParseSnapshot(""))}, nil
+		}
+		if len(tools) > 0 && !alreadyCalled(messages, ToolNewBuild) {
+			w := siphoningWand()
+			return callTool(ToolNewBuild, map[string]any{
+				"class":      "Sorceress",
+				"ascendancy": "Stormweaver",
+				"skill":      "SparkPlayer",
+				"supports": []any{
+					"SupportSpellEchoPlayer",
+					"SupportConsideredCastingPlayer",
+					"SupportControlledDestructionPlayer",
+					"SupportLightningPenetrationPlayer",
+				},
+				"nodes":     intsAsAny(esManaPath),
+				"equipment": []any{map[string]any{"slot": w.Slot, "lines": w.Lines}},
+				"level":     99,
+			}), nil
+		}
+		return ai.TurnResult{Content: judgment}, nil
+	}})
+	res := h.StartChat("帮我配个炸裂的BD吧，要求等级最高99级", "")
+	if !res.Done {
+		t.Fatalf("applied BD must mark done; reply=%q tools=%v", res.Reply, res.Tools)
+	}
+	if isCannedWindowHeld(res.Reply) {
+		t.Fatalf("must keep the model's own judgment, not windowHeldTW: %s", res.Reply)
+	}
+	if !strings.Contains(res.Reply, "我認為") || !strings.Contains(res.Reply, "天賦仍是職業起點") {
+		t.Fatalf("must keep the model's judgment: %s", res.Reply)
+	}
+	if strings.Contains(res.Reply, "雷彈傷害") {
+		t.Fatalf("must not invent 雷彈傷害: %s", res.Reply)
+	}
+	pending := h.Pending(0)
+	if len(pending) == 0 {
+		t.Fatal("pending command missing")
+	}
+	if !strings.Contains(pending[0].DetailTW, res.Reply) {
+		t.Fatalf("banner must match chat\nchat=%s\nbanner=%s", res.Reply, pending[0].DetailTW)
+	}
+}
+
+func TestSpeakAfterWriteEmptyRetriesNotCanned(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	judgment := "我認為該用女術者風暴編織者電球，輔助細思施法。原因是爆發。天賦仍是職業起點。"
+	h := NewHub()
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		blob := messageBlob(messages)
+		if n := strings.Count(blob, "根據本機目前這一套"); n > 0 {
+			if n == 1 {
+				return ai.TurnResult{}, nil
+			}
+			return ai.TurnResult{Content: judgment}, nil
+		}
+		if len(tools) > 0 && !alreadyCalled(messages, ToolNewBuild) {
+			return callTool(ToolNewBuild, newBuildArgsForSpeech("帮我配个炸裂的BD吧，要求等级最高99级")), nil
+		}
+		return ai.TurnResult{}, nil
+	}})
+	res := h.StartChat("帮我配个炸裂的BD吧，要求等级最高99级", "")
+	if !res.Done {
+		t.Fatalf("applied BD must mark done; reply=%q tools=%v", res.Reply, res.Tools)
+	}
+	if isCannedWindowHeld(res.Reply) {
+		t.Fatalf("empty first speak must retry, not windowHeldTW: %s", res.Reply)
+	}
+	if res.Reply != judgment && !strings.Contains(res.Reply, "我認為") {
+		t.Fatalf("must use the model's retried judgment: %s", res.Reply)
+	}
+	if res.Reply == NeedAISupportReply {
+		t.Fatal("must keep model communication, not the no-AI string")
+	}
+	pending := h.Pending(0)
+	if len(pending) == 0 {
+		t.Fatal("pending command missing")
+	}
+	if !strings.Contains(pending[0].DetailTW, res.Reply) {
+		t.Fatalf("banner must match chat\nchat=%s\nbanner=%s", res.Reply, pending[0].DetailTW)
+	}
+}
+
 func TestBannerMatchesOfficialChatReply(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)
