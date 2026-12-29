@@ -1,0 +1,297 @@
+package webpob
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"poe2-price-checker/internal/ai"
+)
+
+func testAISettings() ai.Settings {
+	return ai.Settings{
+		Provider: "custom",
+		BaseURL:  "http://127.0.0.1:9/v1",
+		APIKey:   "k",
+		Model:    "m",
+	}
+}
+
+func (h *Hub) useModel(m ai.ChatModel) {
+	h.AI = m
+	h.AISettings = func() ai.Settings { return testAISettings() }
+}
+
+type scriptedModel struct {
+	fn func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error)
+}
+
+func (m *scriptedModel) ChatTurn(_ context.Context, _ ai.Settings, messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+	return m.fn(messages, tools)
+}
+
+func (h *Hub) useExploreModel() {
+	h.useModel(&scriptedModel{fn: exploreBySpeech})
+}
+
+func lastPlayerText(msgs []ai.TurnMessage) string {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role != "user" {
+			continue
+		}
+		if strings.Contains(msgs[i].Content, "工具轮次") || strings.Contains(msgs[i].Content, "工具輪次") {
+			continue
+		}
+		return msgs[i].Content
+	}
+	return ""
+}
+
+func messageBlob(msgs []ai.TurnMessage) string {
+	var b strings.Builder
+	for _, m := range msgs {
+		b.WriteString(m.Role)
+		b.WriteString(":")
+		b.WriteString(m.Content)
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
+func hasLiveBuild(msgs []ai.TurnMessage) bool {
+	s := messageBlob(msgs)
+	return strings.Contains(s, `"class":"Sorceress"`) ||
+		strings.Contains(s, `"class":"Monk"`) ||
+		strings.Contains(s, `"class":"Witch"`) ||
+		strings.Contains(s, `"class":"Mercenary"`)
+}
+
+func alreadyCalled(msgs []ai.TurnMessage, name string) bool {
+	for _, m := range msgs {
+		for _, c := range m.ToolCalls {
+			if c.Name == name {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func callTool(name string, args map[string]any) ai.TurnResult {
+	if args == nil {
+		args = map[string]any{}
+	}
+	return ai.TurnResult{ToolCalls: []ai.CalledTool{{ID: "c_" + name, Name: name, Arguments: args}}}
+}
+
+func exploreBySpeech(messages []ai.TurnMessage, _ []ai.ToolDef) (ai.TurnResult, error) {
+	text := lastPlayerText(messages)
+	if pointedPartOf(text) == partTree {
+		if !alreadyCalled(messages, ToolRefreshBuild) {
+			return callTool(ToolRefreshBuild, nil), nil
+		}
+		if !alreadyCalled(messages, ToolReadDesc) {
+			return callTool(ToolReadDesc, map[string]any{"query": "SparkPlayer", "kind": "skill"}), nil
+		}
+		if !alreadyCalled(messages, ToolEditPassives) {
+			return callTool(ToolEditPassives, map[string]any{"request": text}), nil
+		}
+		return ai.TurnResult{Content: "你說天賦加點不對。我認為只該改被動樹（指哪打哪）。我讀了技能敘述後只改了天賦，技能和裝備留下。"}, nil
+	}
+	if hasLiveBuild(messages) && !wantsNewBuild(text) {
+		if skill := findSkillInGoal(tradify(text)); skill != nil {
+			if !alreadyCalled(messages, ToolRefreshBuild) {
+				return callTool(ToolRefreshBuild, nil), nil
+			}
+			if !alreadyCalled(messages, ToolReadDesc) {
+				return callTool(ToolReadDesc, map[string]any{"query": playerSkillID(skill), "kind": "skill"}), nil
+			}
+			if !alreadyCalled(messages, ToolEditSkill) {
+				return callTool(ToolEditSkill, map[string]any{"skill": playerSkillID(skill)}), nil
+			}
+			return ai.TurnResult{Content: "你要換主技能。我認為只該換" + displayNameTW(skill) + "，其餘留下。我讀了敘述後只改了技能。"}, nil
+		}
+	}
+	if !alreadyCalled(messages, ToolRefreshBuild) {
+		return callTool(ToolRefreshBuild, nil), nil
+	}
+	if !alreadyCalled(messages, ToolReadDesc) {
+		return callTool(ToolReadDesc, map[string]any{"query": "SparkPlayer", "kind": "skill"}), nil
+	}
+	if !alreadyCalled(messages, ToolNewBuild) {
+		return callTool(ToolNewBuild, map[string]any{"request": text}), nil
+	}
+	if !alreadyCalled(messages, ToolJudgePair) {
+		return callTool(ToolJudgePair, map[string]any{"left": "SupportConsideredCastingPlayer", "right": "SparkPlayer"}), nil
+	}
+	if !alreadyCalled(messages, ToolCalc) {
+		return callTool(ToolCalc, nil), nil
+	}
+	return ai.TurnResult{Content: "我認為該新開一套。原因是你要一套新的 BD，不是改現在這一套。我讀了敘述並核對互動後留下這一套。"}, nil
+}
+
+func TestChatDoesNotKeywordRouteWhenAIAvailable(t *testing.T) {
+	h := NewHub()
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if len(tools) == 0 {
+			return ai.TurnResult{Content: "我认为先读叙述再决定。"}, nil
+		}
+		if !alreadyCalled(messages, ToolReadDesc) {
+			return callTool(ToolReadDesc, map[string]any{"query": "SparkPlayer", "kind": "skill"}), nil
+		}
+		return ai.TurnResult{Content: "我认为先读叙述再决定。原因是还没看官方描述。"}, nil
+	}})
+	res := h.StartChat("帮我做个能打图的电球", "")
+	if !res.Model || res.NeedsAI {
+		t.Fatalf("must use the model when AI is configured: %+v", res)
+	}
+	joined := strings.Join(res.Tools, ",")
+	if strings.Contains(joined, ToolNewBuild) {
+		t.Fatalf("keyword Play would call new_build; the model did not: tools=%v", res.Tools)
+	}
+	if !strings.Contains(joined, ToolReadDesc) {
+		t.Fatalf("model tool loop must actually call tools, got %v", res.Tools)
+	}
+	if !strings.Contains(res.Reply, "我认为先读叙述") {
+		t.Fatalf("reply must be the model's words: %s", res.Reply)
+	}
+	if strings.Contains(res.Reply, NeedAISupportReply) {
+		t.Fatal("configured AI must not use the no-key message")
+	}
+}
+
+func TestModelToolLoopCreatesNewBuild(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	h.useModel(&scriptedModel{fn: exploreBySpeech})
+	res := h.StartChat("我想做一套炸裂的bd", "")
+	if !res.Model {
+		t.Fatal("must be a model reply")
+	}
+	joined := strings.Join(res.Tools, ",")
+	if !strings.Contains(joined, ToolNewBuild) {
+		t.Fatalf("model must call new_build, tools=%v", res.Tools)
+	}
+	if strings.Contains(res.Reply, "局部修改") {
+		t.Fatalf("new BD reply: %s", res.Reply)
+	}
+	if !strings.Contains(res.Reply, "我認為") || !strings.Contains(res.Reply, "原因") {
+		t.Fatalf("model must speak a judgment: %s", res.Reply)
+	}
+	xml := h.Pending(0)[0].XML
+	if !strings.Contains(xml, `className="`) || !strings.Contains(xml, `skillId="`) {
+		t.Fatal("new BD must write a complete build")
+	}
+	if len(h.lastSnap.Items) == 0 || len(h.lastSnap.Nodes) < 2 {
+		t.Fatal("new BD needs tree and gear")
+	}
+}
+
+func TestModelToolLoopEditsPassivesOnly(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	h.useModel(&scriptedModel{fn: exploreBySpeech})
+	first := h.StartChat("帮我做个能打图的电球", "")
+	if first.Skill != "SparkPlayer" && !hasSkill(h.lastSnap, "SparkPlayer") {
+		t.Fatalf("first %+v snap %+v", first, h.lastSnap)
+	}
+	before := cloneSnap(h.lastSnap)
+	res := h.StartChat("天赋加点有点不对", "")
+	joined := strings.Join(res.Tools, ",")
+	if !strings.Contains(joined, ToolEditPassives) {
+		t.Fatalf("model must call edit_passives, tools=%v", res.Tools)
+	}
+	if strings.Contains(joined, ToolNewBuild) {
+		t.Fatalf("tree complaint must not create a new BD, tools=%v", res.Tools)
+	}
+	if skillSignature(h.lastSnap) != skillSignature(before) {
+		t.Fatal("edit_passives must not rebuild skills")
+	}
+	if itemSignature(h.lastSnap) != itemSignature(before) {
+		t.Fatal("edit_passives must not rebuild equipment")
+	}
+	if sameNodeSet(before.Nodes, h.lastSnap.Nodes) {
+		t.Fatal("edit_passives must change the tree")
+	}
+	if !strings.Contains(res.Reply, "我認為") || !strings.Contains(res.Reply, "天賦") {
+		t.Fatalf("model judgment: %s", res.Reply)
+	}
+}
+
+func TestChatWithoutAITellsUserItNeedsSupport(t *testing.T) {
+	h := NewHub()
+	before := cloneSnap(h.lastSnap)
+	res := h.StartChat("帮我做个能打图的电球", "")
+	if res.Model || !res.NeedsAI {
+		t.Fatalf("no key must ask for AI support: %+v", res)
+	}
+	if res.Reply != NeedAISupportReply {
+		t.Fatalf("reply=%q", res.Reply)
+	}
+	if res.Done {
+		t.Fatal("must not finish a build without AI")
+	}
+	if len(res.Tools) != 0 {
+		t.Fatalf("must not call MCP tools without AI: %v", res.Tools)
+	}
+	if len(h.Pending(0)) != 0 {
+		t.Fatal("must not write a recipe build to the window")
+	}
+	if h.lastSnap.ClassName != before.ClassName {
+		t.Fatal("must not substitute a keyword build")
+	}
+	for _, bad := range []string{"我認為", "我认为", "已经做好", "女術者", "多轮摸索", "本机规则"} {
+		if strings.Contains(res.Reply, bad) {
+			t.Fatalf("must not substitute judgment or a recipe: %q in %s", bad, res.Reply)
+		}
+	}
+}
+
+func TestChatStaysConnectedOnFollowUp(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	var sawHistory, sawLive bool
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		blob := messageBlob(messages)
+		if strings.Contains(blob, "帮我做个能打图的电球") && strings.Contains(blob, "我認為該新開一套") {
+			sawHistory = true
+		}
+		if strings.Contains(blob, "目前本機視窗") && strings.Contains(blob, "Sorceress") {
+			sawLive = true
+		}
+		return exploreBySpeech(messages, tools)
+	}})
+	first := h.StartChat("帮我做个能打图的电球", "")
+	if !first.Model {
+		t.Fatal(first.Reply)
+	}
+	_ = h.StartChat("天赋加点有点不对", "")
+	if !sawHistory {
+		t.Fatal("follow-up must include the ongoing chat")
+	}
+	if !sawLive {
+		t.Fatal("follow-up must include the current window build")
+	}
+}
+
+func TestChatResearcherReadsDescriptions(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	h.useExploreModel()
+	res := h.StartChat("我想做一套炸裂的bd", "")
+	joined := strings.Join(res.Tools, ",")
+	if !strings.Contains(joined, ToolReadDesc) {
+		t.Fatalf("researcher must read descriptions, tools=%v", res.Tools)
+	}
+	if !strings.Contains(joined, ToolJudgePair) && !strings.Contains(joined, ToolCalc) {
+		t.Fatalf("researcher must check interaction or calc, tools=%v", res.Tools)
+	}
+}

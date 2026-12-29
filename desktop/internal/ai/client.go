@@ -278,23 +278,43 @@ type SelectedMod struct {
 }
 
 type chatMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role       string         `json:"role"`
+	Content    string         `json:"content"`
+	ToolCalls  []chatToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string         `json:"tool_call_id,omitempty"`
+}
+
+type chatToolCall struct {
+	ID       string `json:"id"`
+	Type     string `json:"type,omitempty"`
+	Function struct {
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
+	} `json:"function"`
 }
 
 type chatRequest struct {
 	Model       string        `json:"model"`
 	Messages    []chatMessage `json:"messages"`
+	Tools       []chatToolDef `json:"tools,omitempty"`
+	ToolChoice  string        `json:"tool_choice,omitempty"`
 	MaxTokens   int           `json:"max_tokens,omitempty"`
 	Temperature float64       `json:"temperature,omitempty"`
+}
+
+type chatToolDef struct {
+	Type     string `json:"type"`
+	Function struct {
+		Name        string         `json:"name"`
+		Description string         `json:"description,omitempty"`
+		Parameters  map[string]any `json:"parameters"`
+	} `json:"function"`
 }
 
 type chatResponse struct {
 	Model   string `json:"model"`
 	Choices []struct {
-		Message struct {
-			Content string `json:"content"`
-		} `json:"message"`
+		Message chatMessage `json:"message"`
 	} `json:"choices"`
 	Error *struct {
 		Message string `json:"message"`
@@ -370,14 +390,19 @@ func validateSettings(s Settings) (string, error) {
 }
 
 func (c *Client) doChat(ctx context.Context, s Settings, reqBody chatRequest) (string, string, int64, error) {
+	msg, model, latency, err := c.chatOnce(ctx, s, reqBody)
+	return msg.Content, model, latency, err
+}
+
+func (c *Client) chatOnce(ctx context.Context, s Settings, reqBody chatRequest) (chatMessage, string, int64, error) {
 	ep, err := validateSettings(s)
 	if err != nil {
-		return "", s.Model, 0, err
+		return chatMessage{}, s.Model, 0, err
 	}
 
 	raw, err := json.Marshal(reqBody)
 	if err != nil {
-		return "", s.Model, 0, err
+		return chatMessage{}, s.Model, 0, err
 	}
 
 	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
@@ -388,7 +413,7 @@ func (c *Client) doChat(ctx context.Context, s Settings, reqBody chatRequest) (s
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, ep, bytes.NewReader(raw))
 	if err != nil {
-		return "", s.Model, 0, fmt.Errorf("建立請求失敗：%w", err)
+		return chatMessage{}, s.Model, 0, fmt.Errorf("建立請求失敗：%w", err)
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/json")
@@ -406,15 +431,15 @@ func (c *Client) doChat(ctx context.Context, s Settings, reqBody chatRequest) (s
 	latency := time.Since(start).Milliseconds()
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || strings.Contains(strings.ToLower(err.Error()), "timeout") {
-			return "", s.Model, latency, errors.New("AI 服務連線逾時（35 秒），請檢查網路或更換模型")
+			return chatMessage{}, s.Model, latency, errors.New("AI 服務連線逾時（35 秒），請檢查網路或更換模型")
 		}
-		return "", s.Model, latency, fmt.Errorf("無法連線至 AI 服務：%v", sanitizeErr(err, s.APIKey))
+		return chatMessage{}, s.Model, latency, fmt.Errorf("無法連線至 AI 服務：%v", sanitizeErr(err, s.APIKey))
 	}
 	defer resp.Body.Close()
 
 	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if err != nil {
-		return "", s.Model, latency, fmt.Errorf("讀取 AI 回應失敗：%v", err)
+		return chatMessage{}, s.Model, latency, fmt.Errorf("讀取 AI 回應失敗：%v", err)
 	}
 
 	var parsed chatResponse
@@ -427,27 +452,27 @@ func (c *Client) doChat(ctx context.Context, s Settings, reqBody chatRequest) (s
 		}
 		switch resp.StatusCode {
 		case http.StatusUnauthorized:
-			return "", s.Model, latency, errors.New("API Key 無效或未授權 (HTTP 401)" + detail)
+			return chatMessage{}, s.Model, latency, errors.New("API Key 無效或未授權 (HTTP 401)" + detail)
 		case http.StatusForbidden:
-			return "", s.Model, latency, errors.New("無權限存取此模型或區域受限 (HTTP 403)" + detail)
+			return chatMessage{}, s.Model, latency, errors.New("無權限存取此模型或區域受限 (HTTP 403)" + detail)
 		case http.StatusNotFound:
-			return "", s.Model, latency, errors.New("找不到指定的模型或端點，請確認 Base URL 與 Model 名稱 (HTTP 404)" + detail)
+			return chatMessage{}, s.Model, latency, errors.New("找不到指定的模型或端點，請確認 Base URL 與 Model 名稱 (HTTP 404)" + detail)
 		case http.StatusTooManyRequests:
-			return "", s.Model, latency, errors.New("API 請求頻率超限或帳戶餘額不足 (HTTP 429)" + detail)
+			return chatMessage{}, s.Model, latency, errors.New("API 請求頻率超限或帳戶餘額不足 (HTTP 429)" + detail)
 		default:
-			return "", s.Model, latency, fmt.Errorf("AI 服務回傳 HTTP %d%s", resp.StatusCode, detail)
+			return chatMessage{}, s.Model, latency, fmt.Errorf("AI 服務回傳 HTTP %d%s", resp.StatusCode, detail)
 		}
 	}
 
 	if len(parsed.Choices) == 0 {
-		return "", s.Model, latency, errors.New("AI 服務未回傳任何內容 (choices 為空)")
+		return chatMessage{}, s.Model, latency, errors.New("AI 服務未回傳任何內容 (choices 為空)")
 	}
 
 	modelUsed := parsed.Model
 	if modelUsed == "" {
 		modelUsed = s.Model
 	}
-	return parsed.Choices[0].Message.Content, modelUsed, latency, nil
+	return parsed.Choices[0].Message, modelUsed, latency, nil
 }
 
 // CompleteText runs a single system+user completion for auxiliary tasks such as experience distillation.

@@ -151,7 +151,7 @@
     }).then((resp) => {
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
       return resp.json().catch(() => ({ ok: true }));
-    }).catch((err) => showOverlayToast('开启本机配装窗口失败：' + err.message, true));
+    }).catch((err) => showOverlayToast('開啟本機配裝視窗失敗：' + err.message, true));
   }
 
   function startWebPoBDemo() {
@@ -163,10 +163,10 @@
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
       return resp.json();
     }).then((data) => {
-      showOverlayToast('固定示范脚本开始（不是 Agent）', false);
+      showOverlayToast('固定示範腳本開始（不是 Agent）', false);
       pollWebPoBSession();
       return data;
-    }).catch((err) => showOverlayToast('启动示范脚本失败：' + err.message, true));
+    }).catch((err) => showOverlayToast('啟動示範腳本失敗：' + err.message, true));
   }
 
   function sendWebPoBChat() {
@@ -175,7 +175,7 @@
     const message = input && 'value' in input ? String(input.value || '').trim() : '';
     const xml = importEl && 'value' in importEl ? String(importEl.value || '').trim() : '';
     if (!message) {
-      showOverlayToast('请先说你想玩的配装', true);
+      showOverlayToast('請先說你想玩的配裝', true);
       return;
     }
     if (input) input.value = '';
@@ -205,7 +205,7 @@
       if (host) renderWebPoBChat(host);
       pollWebPoBSession();
       return data;
-    }).catch((err) => showOverlayToast('配装失败：' + err.message, true));
+    }).catch((err) => showOverlayToast('配裝失敗：' + err.message, true));
   }
 
   let webpobPollTimer = 0;
@@ -243,7 +243,7 @@
     const messages = (state.webpob && state.webpob.messages) || [];
     if (!messages.length) {
       host.replaceChildren(
-        h('div', { class: 'webpob-chat-empty' }, '直接跟 Agent 说你想玩的 BD。它会告诉你判断、原因和改了什么。'),
+        h('div', { class: 'webpob-chat-empty' }, '直接跟 Agent 說你想玩的 BD。它是專業的流亡黯道 2 BD 研究大師，會接你這句話用自己的判斷回你。沒有配置 AI 時會告訴你：這個功能需要 AI 支援。請先在設定中配置 AI。'),
       );
       return;
     }
@@ -264,10 +264,10 @@
     }
     const steps = wp.steps || [];
     host.replaceChildren(
-      h('div', { class: 'webpob-kicker' }, wp.source === 'demo' ? '本机配装窗口 · 固定示范脚本（不是 Agent）' : wp.source === 'mcp' ? '本机配装窗口 · Agent 已在聊天里做好这一套' : wp.source === 'agent' ? '本机配装窗口 · Agent 已做好这一套' : '本机配装窗口'),
+      h('div', { class: 'webpob-kicker' }, wp.source === 'demo' ? '本機配裝視窗 · 固定示範腳本（不是 Agent）' : wp.source === 'mcp' ? '本機配裝視窗 · Agent 已在聊天裡做好這一套' : wp.source === 'agent' ? '本機配裝視窗 · Agent 已做好這一套' : '本機配裝視窗'),
       wp.currentTw ? h('div', { class: 'webpob-current' }, '目前：' + wp.currentTw) : null,
       wp.source === 'demo' ? h('ol', { class: 'webpob-steps' },
-        ...steps.map((s) => h('li', { class: s.applied ? 'done' : (s.seq === (wp.appliedSeq || 0) + 1 ? 'now' : '') }, s.titleTw || ('步骤 ' + s.seq))),
+        ...steps.map((s) => h('li', { class: s.applied ? 'done' : (s.seq === (wp.appliedSeq || 0) + 1 ? 'now' : '') }, s.titleTw || ('步驟 ' + s.seq))),
       ) : null,
       wp.noteTw ? h('div', { class: 'webpob-note' }, wp.noteTw) : null,
     );
@@ -582,19 +582,19 @@
         ),
       ),
       h('div', { class: 'welcome-card webpob-card' },
-        h('div', { class: 'welcome-title' }, '📖 本机配装'),
+        h('div', { class: 'welcome-title' }, '📖 本機配裝'),
         h('ul', { class: 'welcome-list' },
-          h('li', {}, '在本机打开配装画面（不是 ', h('b', {}, 'webpob.pages.dev'), '）。配装画面由 Apache-2.0 开源项目 WebPoB 在本机运行，本程序不是 WebPoB 官方产品。'),
-          h('li', {}, '配装是在和 Agent 的聊天里完成的，不是填一个目标、也不是沉默提交。你说一句，Agent 回一句它的判断、原因和它对配装做了什么。它用 MCP 工具（', '/api/webpob/mcp', '）像操作浏览器一样操作本机 WebPoB：刷新是重读当前配装，不是替换；新建页面就是做一套新的 BD。说「我想做一套炸裂的bd」就是一套新的 BD（新尝试，不是局部修改）。说「天赋加点有点不对」就是指哪打哪，只改天赋，不重做技能、装备和职业。Agent 可多轮摸索，再告诉你结果。窗口每次仍写入完整 XML，那是传输方式，不代表改了整套。你等这一句和窗口里的配装即可，不用自己填目标、配装备或比较方案。游戏内名称用官方繁中。'),
-          h('li', {}, '接着聊就能改 BD。可选贴上现有 PoB XML／分享码，模型从那份开始做。'),
-          h('li', {}, '「固定示范脚本」只用来验证窗口会更新，不是 Agent。'),
+          h('li', {}, '在本機打開配裝畫面（不是 ', h('b', {}, 'webpob.pages.dev'), '）。配裝畫面由 Apache-2.0 開源專案 WebPoB 在本機執行，本程式不是 WebPoB 官方產品。'),
+          h('li', {}, '配裝是在和專業的流亡黯道 2 BD 研究大師聊天裡完成的，流程要順。設定裡要有 AI，模型才會拿到對話和 MCP 工具列表、讀敘述與計算、自己呼叫工具、看結果、再試。你說一句，它接這句話用自己的判斷回你。MCP 工具（', '/api/webpob/mcp', '）像操作瀏覽器一樣操作本機 WebPoB：刷新是重讀當前配裝，不是替換；新建頁面就是做一套新的 BD。說「我想做一套炸裂的bd」就是一套新的 BD。說「天賦加點有點不對」就是指哪打哪，只改天賦。沒有配置 AI 時會告訴你：這個功能需要 AI 支援。請先在設定中配置 AI。不會用規則替代模型判斷。視窗與回覆是同一套結果。遊戲內名稱用官方繁中。'),
+          h('li', {}, '接著聊就能改 BD。可選貼上現有 PoB XML／分享碼，模型從那份開始做。'),
+          h('li', {}, '「固定示範腳本」只用來驗證視窗會更新，不是 Agent。'),
         ),
         h('div', { id: 'webpob-chat-log', class: 'webpob-chat-log' }),
         h('div', { class: 'webpob-chat-compose' },
           h('textarea', {
             id: 'webpob-chat-input',
             rows: '2',
-            placeholder: '说说你想玩的配装，例如：帮我做个能打图的电球',
+            placeholder: '說說你想玩的配裝，例如：幫我做個能打圖的電球',
             autocomplete: 'off',
             onkeydown: (ev) => {
               if (ev.key === 'Enter' && !ev.shiftKey) {
@@ -603,19 +603,19 @@
               }
             },
           }),
-          h('button', { class: 'btn primary', type: 'button', onclick: sendWebPoBChat }, '发送'),
+          h('button', { class: 'btn primary', type: 'button', onclick: sendWebPoBChat }, '發送'),
         ),
         h('details', { class: 'webpob-import-details' },
-          h('summary', {}, '既有配装（可选，XML 或分享码）'),
+          h('summary', {}, '既有配裝（可選，XML 或分享碼）'),
           h('textarea', {
             id: 'webpob-import',
             rows: '2',
-            placeholder: '空白则从本机空白 PoE2 配装开始',
+            placeholder: '空白則從本機空白 PoE2 配裝開始',
           }),
         ),
         h('div', { class: 'quick-actions' },
-          h('button', { class: 'btn', type: 'button', onclick: openWebPoBWindow }, '📖 开启本机配装窗口'),
-          h('button', { class: 'btn', type: 'button', onclick: startWebPoBDemo }, '固定示范脚本'),
+          h('button', { class: 'btn', type: 'button', onclick: openWebPoBWindow }, '📖 開啟本機配裝視窗'),
+          h('button', { class: 'btn', type: 'button', onclick: startWebPoBDemo }, '固定示範腳本'),
         ),
         h('div', { id: 'webpob-progress', class: 'webpob-progress' }),
       ),

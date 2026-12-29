@@ -84,7 +84,11 @@ func TestMCPJSONRPCInitializeAndCall(t *testing.T) {
 }
 
 func TestStartChatUsesMCPNewBuildTool(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
 	h := NewHub()
+	h.useExploreModel()
 	res := h.StartChat("我想做一套炸裂的bd", "")
 	if !res.MCP {
 		t.Fatal("chat must go through MCP")
@@ -106,6 +110,7 @@ func TestStartChatTreeComplaintUsesEditPassives(t *testing.T) {
 		t.Fatalf("load: %v", err)
 	}
 	h := NewHub()
+	h.useExploreModel()
 	first := h.StartChat("帮我做个能打图的电球", "")
 	if first.Skill != "SparkPlayer" {
 		t.Fatalf("first %+v", first)
@@ -138,6 +143,7 @@ func TestMCPRefreshDoesNotReplaceBuild(t *testing.T) {
 		t.Fatalf("load: %v", err)
 	}
 	h := NewHub()
+	h.useExploreModel()
 	_ = h.StartChat("帮我做个能打图的电球", "")
 	before := cloneSnap(h.lastSnap)
 	if before.ClassName != "Sorceress" || !hasSkill(before, "SparkPlayer") {
@@ -202,6 +208,7 @@ func TestMCPEditSkillKeepsClassAndTree(t *testing.T) {
 		t.Fatalf("load: %v", err)
 	}
 	h := NewHub()
+	h.useExploreModel()
 	_ = h.StartChat("帮我做个能打图的电球", "")
 	before := cloneSnap(h.lastSnap)
 	sess := h.ensureMCP()

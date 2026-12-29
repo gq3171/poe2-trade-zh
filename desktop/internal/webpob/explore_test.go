@@ -93,10 +93,14 @@ func TestExploreBuildVagueRequestStillExplores(t *testing.T) {
 }
 
 func TestStartChatHidesFailedAttempts(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
 	h := NewHub()
+	h.useExploreModel()
 	res := h.StartChat("帮我做个能打图的电球", "")
-	if !strings.Contains(res.Reply, "多轮摸索") && !strings.Contains(res.Reply, "自行") {
-		t.Fatalf("reply should say the Agent explored by itself: %s", res.Reply)
+	if res.NeedsAI || !res.Model {
+		t.Fatalf("with AI the researcher must answer: %s", res.Reply)
 	}
 	for _, bad := range []string{"请选择", "方案一", "方案二", "第1轮", "第2轮", "尝试1", "比较一下"} {
 		if strings.Contains(res.Reply, bad) {

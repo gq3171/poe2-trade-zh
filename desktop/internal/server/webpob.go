@@ -20,6 +20,7 @@ func (s *Server) handleWebPoBAPI(w http.ResponseWriter, r *http.Request) {
 	if s.WebPoB == nil {
 		s.WebPoB = webpob.NewHub()
 	}
+	s.bindWebPoBAI()
 	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/webpob"), "/")
 	switch {
 	case r.Method == http.MethodGet && (rest == "" || rest == "session"):
@@ -169,12 +170,12 @@ func (s *Server) handleWebPoBAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		if r.Body != nil {
 			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&payload); err != nil && err != io.EOF {
-				writeJSONErr(w, http.StatusBadRequest, "请先说你想玩的配装", false)
+				writeJSONErr(w, http.StatusBadRequest, "請先說你想玩的配裝", false)
 				return
 			}
 		}
 		if strings.TrimSpace(payload.Message) == "" {
-			writeJSONErr(w, http.StatusBadRequest, "请先说你想玩的配装", false)
+			writeJSONErr(w, http.StatusBadRequest, "請先說你想玩的配裝", false)
 			return
 		}
 		result := s.WebPoB.StartChat(payload.Message, payload.XML)

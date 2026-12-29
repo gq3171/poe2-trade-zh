@@ -5,6 +5,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"poe2-price-checker/internal/ai"
 )
 
 const DefaultStepDelay = 1400 * time.Millisecond
@@ -28,6 +30,8 @@ type Hub struct {
 	reply        string
 	lastSnap     Snapshot
 	mcp          *MCPSession
+	AI           ai.ChatModel
+	AISettings   func() ai.Settings
 }
 
 func NewHub() *Hub {

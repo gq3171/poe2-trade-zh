@@ -1,0 +1,174 @@
+package ai
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+)
+
+// ChatModel is an LLM that can call tools and then speak a reply.
+type ChatModel interface {
+	ChatTurn(ctx context.Context, s Settings, messages []TurnMessage, tools []ToolDef) (TurnResult, error)
+}
+
+// ToolDef is one function the model may call (OpenAI-compatible tools).
+type ToolDef struct {
+	Name        string
+	Description string
+	Parameters  map[string]any
+}
+
+// CalledTool is one tool invocation from the model.
+type CalledTool struct {
+	ID        string
+	Name      string
+	Arguments map[string]any
+}
+
+// TurnMessage is one role in the tool-calling conversation.
+type TurnMessage struct {
+	Role       string
+	Content    string
+	ToolCallID string
+	ToolCalls  []CalledTool
+}
+
+// TurnResult is one model step: either tool calls or a spoken reply.
+type TurnResult struct {
+	Content   string
+	ToolCalls []CalledTool
+	Model     string
+}
+
+// Configured reports whether these settings are enough to invoke an LLM.
+// Local Ollama may omit an API key; remote providers may not.
+func (s Settings) Configured() bool {
+	if strings.TrimSpace(s.BaseURL) == "" || strings.TrimSpace(s.Model) == "" {
+		return false
+	}
+	if isLocalEndpoint(s.Provider, s.BaseURL) {
+		return true
+	}
+	return strings.TrimSpace(s.APIKey) != ""
+}
+
+var _ ChatModel = (*Client)(nil)
+
+// ChatTurn sends the conversation and tool list to the configured model.
+// The caller executes any tool calls and feeds results back in a later turn.
+func (c *Client) ChatTurn(ctx context.Context, s Settings, messages []TurnMessage, tools []ToolDef) (TurnResult, error) {
+	if c == nil {
+		return TurnResult{}, fmt.Errorf("no AI client")
+	}
+	req := chatRequest{
+		Model:       s.Model,
+		Messages:    encodeTurnMessages(messages),
+		MaxTokens:   1200,
+		Temperature: 0.3,
+	}
+	if len(tools) > 0 {
+		req.Tools = encodeToolDefs(tools)
+		req.ToolChoice = "auto"
+	}
+	msg, model, _, err := c.chatOnce(ctx, s, req)
+	if err != nil {
+		return TurnResult{}, err
+	}
+	calls := decodeToolCalls(msg.ToolCalls)
+	if strings.TrimSpace(msg.Content) == "" && len(calls) == 0 {
+		return TurnResult{}, fmt.Errorf("AI 服務未回傳內容或工具調用")
+	}
+	return TurnResult{
+		Content:   msg.Content,
+		ToolCalls: calls,
+		Model:     model,
+	}, nil
+}
+
+func encodeToolDefs(tools []ToolDef) []chatToolDef {
+	out := make([]chatToolDef, 0, len(tools))
+	for _, t := range tools {
+		params := t.Parameters
+		if params == nil {
+			params = map[string]any{"type": "object", "properties": map[string]any{}}
+		}
+		def := chatToolDef{Type: "function"}
+		def.Function.Name = t.Name
+		def.Function.Description = t.Description
+		def.Function.Parameters = params
+		out = append(out, def)
+	}
+	return out
+}
+
+func encodeTurnMessages(messages []TurnMessage) []chatMessage {
+	out := make([]chatMessage, 0, len(messages))
+	for _, m := range messages {
+		cm := chatMessage{
+			Role:       m.Role,
+			Content:    m.Content,
+			ToolCallID: m.ToolCallID,
+		}
+		if len(m.ToolCalls) > 0 {
+			cm.ToolCalls = encodeCalledTools(m.ToolCalls)
+		}
+		out = append(out, cm)
+	}
+	return out
+}
+
+func encodeCalledTools(calls []CalledTool) []chatToolCall {
+	out := make([]chatToolCall, 0, len(calls))
+	for _, c := range calls {
+		raw, _ := json.Marshal(c.Arguments)
+		if len(c.Arguments) == 0 {
+			raw = []byte(`{}`)
+		}
+		tc := chatToolCall{ID: c.ID, Type: "function"}
+		tc.Function.Name = c.Name
+		tc.Function.Arguments = raw
+		out = append(out, tc)
+	}
+	return out
+}
+
+func decodeToolCalls(raw []chatToolCall) []CalledTool {
+	out := make([]CalledTool, 0, len(raw))
+	for i, c := range raw {
+		id := strings.TrimSpace(c.ID)
+		if id == "" {
+			id = fmt.Sprintf("call_%d", i+1)
+		}
+		out = append(out, CalledTool{
+			ID:        id,
+			Name:      strings.TrimSpace(c.Function.Name),
+			Arguments: parseToolArgs(c.Function.Arguments),
+		})
+	}
+	return out
+}
+
+func parseToolArgs(raw json.RawMessage) map[string]any {
+	out := map[string]any{}
+	b := bytes.TrimSpace(raw)
+	if len(b) == 0 || string(b) == "null" {
+		return out
+	}
+	if b[0] == '"' {
+		var s string
+		if err := json.Unmarshal(b, &s); err != nil {
+			return out
+		}
+		b = bytes.TrimSpace([]byte(s))
+		if len(b) == 0 {
+			return out
+		}
+	}
+	_ = json.Unmarshal(b, &out)
+	if out == nil {
+		return map[string]any{}
+	}
+	return out
+}

@@ -1,7 +1,11 @@
 package webpob
 
 import (
+	"context"
 	"strings"
+	"time"
+
+	"poe2-price-checker/internal/ai"
 )
 
 // ChatMessage is one line in the overlay build chat.
@@ -10,9 +14,13 @@ type ChatMessage struct {
 	Text string `json:"text"`
 }
 
-// ChatNote is the session note after a chat-built BD. Overlay chrome is Simplified;
+// ChatNote is the session note after a chat-built BD. Desktop UI is Traditional Chinese;
 // game names in the reply stay official Traditional Chinese.
-const ChatNote = "配装是在和 Agent 的聊天里完成的。你说一句，Agent 回一句判断、原因和它改了什么。做一套新的就新开；点到哪一块就只改那一块（指哪打哪）。Agent 用 MCP 工具操作本机 WebPoB。不用自己一件一件配装备。"
+const ChatNote = "配裝是在和專業的流亡黯道 2 BD 研究大師聊天裡完成的。你說一句，模型接這句話、用 MCP 工具讀敘述與計算後回一句它自己的判斷。做一套新的就新開；點到哪一塊就只改那一塊（指哪打哪）。不用自己一件一件配裝備。"
+
+// NeedAISupportReply is the only chat answer when no AI is configured.
+// Do not substitute a keyword recipe or canned judgment.
+const NeedAISupportReply = "這個功能需要 AI 支援。請先在設定中配置 AI。"
 
 var tradifier = strings.NewReplacer(
 	"女术者", "女術者",
@@ -269,101 +277,12 @@ func supportTitleTW(goal Goal, snap Snapshot) string {
 	return goal.SupportTW
 }
 
-// ChatReply is overlay audience text (Simplified) with official Traditional game names.
-// It is a conversation turn: what the Agent thinks, why, and what it did to the build.
+// ChatReply is kept for MCP apply. Chat itself never uses this as the player's
+// spoken line: the model writes its own judgment, or NeedAISupportReply.
 func ChatReply(goal Goal, snap Snapshot, titles []string, followUp bool, kind ChangeKind, part pointedPart, message string, tools []string) string {
-	verb := "已经做好"
-	if followUp {
-		if kind == ChangeNewAttempt {
-			verb = "已经改好（新尝试，不是局部修改）"
-		} else {
-			switch part {
-			case partTree:
-				verb = "已经改好（局部修改，指哪打哪：只改天赋加点）"
-			case partSkill:
-				verb = "已经改好（局部修改，指哪打哪：只改技能）"
-			case partSupport:
-				verb = "已经改好（局部修改，指哪打哪：只改辅助）"
-			case partItem:
-				verb = "已经改好（局部修改，指哪打哪：只改装备）"
-			default:
-				verb = "已经改好（局部修改，其余技能组、装备和天赋保留）"
-			}
-		}
-	}
-	parts := make([]string, 0, 5)
-	if goal.ClassTW != "" {
-		parts = append(parts, "职业 "+goal.ClassTW)
-	}
-	if goal.AscendTW != "" {
-		parts = append(parts, "升华 "+goal.AscendTW)
-	}
-	if goal.SkillTW != "" {
-		parts = append(parts, "主技能 "+goal.SkillTW)
-	}
-	if s := supportTitleTW(goal, snap); s != "" {
-		parts = append(parts, "辅助 "+s)
-	}
-	if w := weaponTitleTW(goal, snap); w != "" {
-		parts = append(parts, "主手 "+w)
-	}
-	why := "原因是技能、装备、天赋和参数的互动已按官方叙述核对。"
-	for _, t := range titles {
-		if strings.HasPrefix(t, "互動：") {
-			why = "原因是技能、装备、天赋和参数的互动已按官方叙述核对，并写进配装。"
-			break
-		}
-	}
-	out := chatThought(message, followUp, kind, part) + chatDid(kind, part, tools) + verb + "。"
-	if len(parts) > 0 {
-		out += strings.Join(parts, "，") + "。"
-	}
-	return out + why + "配装已写进本机窗口。不用再一件一件配装备。"
-}
-
-func chatThought(message string, followUp bool, kind ChangeKind, part pointedPart) string {
-	if wantsNewBuild(message) {
-		return "你要一套新的 BD。我认为该新开，不是改现在这一套。"
-	}
-	if !followUp {
-		return "我听懂了你想玩的配装。我认为这一套能撑起来。"
-	}
-	if kind == ChangeNewAttempt {
-		return "你要换一套。我认为这是新尝试，不是局部修改。"
-	}
-	switch part {
-	case partTree:
-		return "你说天赋加点不对。我认为只该改被动树，技能和装备留下（指哪打哪）。"
-	case partSkill:
-		return "你要点技能。我认为只该换主技能，其余留下。"
-	case partSupport:
-		return "你点到了辅助。我认为只该改辅助，其余留下。"
-	case partItem:
-		return "你点到了装备。我认为只该改装备，其余留下。"
-	default:
-		return "我听懂了。我认为按你点到的那一块改。"
-	}
-}
-
-func chatDid(kind ChangeKind, part pointedPart, tools []string) string {
-	joined := strings.Join(tools, ",")
-	used := func(name string) bool { return strings.Contains(joined, name) }
-	if used(ToolNewBuild) || kind == ChangeNewAttempt {
-		return "我用 MCP 工具在本机 WebPoB 上新开了一套，多轮摸索后留下这一套。"
-	}
-	if used(ToolEditPassives) && part == partTree {
-		return "我先刷新了当前配装，再只改了天赋加点。"
-	}
-	if used(ToolEditSkill) {
-		return "我先刷新了当前配装，再只换了主技能。"
-	}
-	if used(ToolEditSupport) {
-		return "我先刷新了当前配装，再只改了辅助。"
-	}
-	if used(ToolEditEquipment) {
-		return "我先刷新了当前配装，再只改了装备。"
-	}
-	return "我用 MCP 工具改了当前这一套，多轮摸索后留下这一套。"
+	_, _, _, _, _ = titles, followUp, kind, part, message
+	_ = tools
+	return chatDetailTW(goal)
 }
 
 func chatDetailTW(goal Goal) string {
@@ -398,6 +317,8 @@ type ChatResult struct {
 	Tools     []string      `json:"tools,omitempty"`
 	Messages  []ChatMessage `json:"messages"`
 	NoteTw    string        `json:"noteTw"`
+	Model     bool          `json:"model"`
+	NeedsAI   bool          `json:"needsAi"`
 }
 
 func (h *Hub) StartChat(message, importedXML string) ChatResult {
@@ -414,7 +335,6 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 		}
 	}
 	users = append(users, message)
-	goal := GoalFromChat(users)
 
 	followUp := false
 	for _, m := range prev {
@@ -424,7 +344,12 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 		}
 	}
 
-	part := pointedPartOf(message)
+	model, settings, useModel := h.modelReady()
+	if !useModel {
+		return h.needAIChat(prev, message)
+	}
+
+	goal := GoalFromChat(users)
 	sess := h.ensureMCP()
 	sess.mu.Lock()
 	sess.users = append([]string(nil), users...)
@@ -432,44 +357,51 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 	sess.mu.Unlock()
 	if strings.TrimSpace(importedXML) != "" {
 		sess.setSnap(ParseImported(importedXML))
-	} else if followUp && !isPlaceholderStart(prevSnap) && prevSnap.ClassName != "" && !wantsNewBuild(message) {
+	} else if followUp && !isPlaceholderStart(prevSnap) && prevSnap.ClassName != "" {
 		sess.setSnap(cloneSnap(prevSnap))
-	} else if !followUp || wantsNewBuild(message) {
-		sess.setSnap(BlankStart())
 	} else {
-		sess.setSnap(cloneSnap(prevSnap))
+		sess.setSnap(BlankStart())
 	}
 
-	play := sess.Play(message, followUp)
-	if play.part != partNone {
-		part = play.part
-	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	play := sess.PlayWithModel(ctx, model, settings, prev, message)
+	cancel()
 	kind := play.kind
 	snap := sess.live()
 	sess.mu.Lock()
 	goal = sess.goal
 	sess.mu.Unlock()
+	goal = fillDisplayNames(goal, snap)
 	if kind == "" {
 		kind = classifyChange(prevSnap, snap)
 	}
-	reply := ChatReply(goal, snap, play.titles, followUp, kind, part, message, play.calls)
+	reply := strings.TrimSpace(play.reply)
+	if reply == "" {
+		reply = "模型沒有說出判斷。本機視窗以目前這一套為準。"
+	}
+	reply = scrubForbidden(reply)
 	msgs := append(prev, ChatMessage{Role: "user", Text: message}, ChatMessage{Role: "agent", Text: reply})
 
 	h.mu.Lock()
 	h.agentGoal = goal
 	h.chat = msgs
 	h.reply = reply
-	h.lastSnap = cloneSnap(snap)
+	if !isPlaceholderStart(snap) {
+		h.lastSnap = cloneSnap(snap)
+	}
 	h.mu.Unlock()
 
-	c := chatFinishedCommand(snap, goal, reply)
-	if kind == ChangeLocal {
-		c.DetailTW = markLocal(c.DetailTW)
-	} else if kind == ChangeNewAttempt && followUp {
-		c.DetailTW = markNewAttempt(c.DetailTW)
-	}
-	if push := h.beginRun("mcp", ChatNote, []Command{c}); push != nil {
-		push()
+	applied := !isPlaceholderStart(snap)
+	if applied {
+		c := chatFinishedCommand(snap, goal, reply)
+		if kind == ChangeLocal {
+			c.DetailTW = markLocal(c.DetailTW)
+		} else if kind == ChangeNewAttempt && followUp {
+			c.DetailTW = markNewAttempt(c.DetailTW)
+		}
+		if push := h.beginRun("mcp", ChatNote, []Command{c}); push != nil {
+			push()
+		}
 	}
 
 	return ChatResult{
@@ -478,7 +410,7 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 		Agent:     true,
 		MCP:       true,
 		Demo:      false,
-		Done:      true,
+		Done:      applied,
 		Chat:      true,
 		Reply:     reply,
 		Class:     goal.ClassName,
@@ -492,5 +424,89 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 		Tools:     play.calls,
 		Messages:  msgs,
 		NoteTw:    ChatNote,
+		Model:     play.model,
+		NeedsAI:   false,
 	}
+}
+
+func (h *Hub) needAIChat(prev []ChatMessage, message string) ChatResult {
+	reply := NeedAISupportReply
+	msgs := append(prev, ChatMessage{Role: "user", Text: message}, ChatMessage{Role: "agent", Text: reply})
+	h.mu.Lock()
+	h.chat = msgs
+	h.reply = reply
+	h.mu.Unlock()
+	return ChatResult{
+		OK:       true,
+		Action:   "open-webpob",
+		Agent:    true,
+		MCP:      true,
+		Demo:     false,
+		Done:     false,
+		Chat:     true,
+		Reply:    reply,
+		Messages: msgs,
+		NoteTw:   NeedAISupportReply,
+		Model:    false,
+		NeedsAI:  true,
+	}
+}
+
+func (h *Hub) modelReady() (ai.ChatModel, ai.Settings, bool) {
+	if h == nil || h.AI == nil {
+		return nil, ai.Settings{}, false
+	}
+	var s ai.Settings
+	if h.AISettings != nil {
+		s = h.AISettings()
+	}
+	if !s.Configured() {
+		return h.AI, s, false
+	}
+	return h.AI, s, true
+}
+
+func fillDisplayNames(g Goal, snap Snapshot) Goal {
+	if g.ClassName == "" {
+		g.ClassName = snap.ClassName
+	}
+	if g.Ascendancy == "" {
+		g.Ascendancy = snap.Ascendancy
+	}
+	if g.SkillID == "" {
+		g.SkillID = mainSkillID(snap)
+	}
+	if g.ClassTW == "" {
+		switch g.ClassName {
+		case "Sorceress":
+			g.ClassTW = "女術者"
+		case "Witch":
+			g.ClassTW = "女巫"
+		case "Monk":
+			g.ClassTW = "僧侶"
+		case "Mercenary":
+			g.ClassTW = "傭兵"
+		}
+	}
+	if g.AscendTW == "" {
+		switch g.Ascendancy {
+		case "Stormweaver":
+			g.AscendTW = "風暴編織者"
+		case "Infernalist":
+			g.AscendTW = "獄火師"
+		case "Invoker":
+			g.AscendTW = "祈靈者"
+		case "Witchhunter":
+			g.AscendTW = "女巫獵人"
+		}
+	}
+	if g.SkillTW == "" && g.SkillID != "" {
+		if info := LookupGem(g.SkillID); info != nil {
+			g.SkillTW = displayNameTW(info)
+			if g.SkillName == "" {
+				g.SkillName = info.En
+			}
+		}
+	}
+	return g
 }

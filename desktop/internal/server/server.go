@@ -103,6 +103,7 @@ func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
 		ln:              ln,
 		addr:            ln.Addr().String(),
 	}
+	s.bindWebPoBAI()
 	_ = webpob.LoadDescribedCatalogFS(webpobapp.Assets())
 
 	mux := http.NewServeMux()
@@ -159,6 +160,18 @@ func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
 	s.startBuyWatchLoop()
 
 	return s, nil
+}
+
+func (s *Server) bindWebPoBAI() {
+	if s == nil || s.WebPoB == nil {
+		return
+	}
+	if s.WebPoB.AI == nil && s.AIClient != nil {
+		s.WebPoB.AI = s.AIClient
+	}
+	if s.WebPoB.AISettings == nil {
+		s.WebPoB.AISettings = func() ai.Settings { return ai.FromConfig(config.LoadConfig()) }
+	}
 }
 
 // URL returns the local HTTP base URL (e.g. "http://127.0.0.1:54321").

@@ -156,15 +156,17 @@ func TestStartChatFollowUpSkillIsLocalMod(t *testing.T) {
 		t.Fatalf("load: %v", err)
 	}
 	h := NewHub()
+	h.useExploreModel()
 	first := h.StartChat("帮我做个能打图的电球", "")
 	if first.Class != "Sorceress" || first.Skill != "SparkPlayer" {
 		t.Fatalf("first %+v", first)
 	}
 	res := h.StartChat("换成导雷", "")
-	if !strings.Contains(res.Reply, "局部修改") {
-		t.Fatalf("follow-up skill change must be a local modification: %s", res.Reply)
+	joined := strings.Join(res.Tools, ",")
+	if !strings.Contains(joined, ToolEditSkill) {
+		t.Fatalf("follow-up skill change must call edit_skill, tools=%v", res.Tools)
 	}
-	if strings.Contains(res.Reply, "新尝试") {
+	if strings.Contains(joined, ToolNewBuild) {
 		t.Fatalf("must not present a local skill change as a new attempt: %s", res.Reply)
 	}
 	pending := h.Pending(0)
@@ -227,16 +229,20 @@ func TestExplorePointedTreeOnlyChangesPassives(t *testing.T) {
 }
 
 func TestStartChatZhaLieIsNewBuild(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
 	h := NewHub()
+	h.useExploreModel()
 	res := h.StartChat("我想做一套炸裂的bd", "")
-	if !res.OK || !res.Done {
+	if !res.OK || !res.Done || !res.Model {
 		t.Fatalf("result %+v", res)
 	}
 	if strings.Contains(res.Reply, "局部修改") {
 		t.Fatalf("new BD must not be labeled a modification: %s", res.Reply)
 	}
-	if !strings.Contains(res.Reply, "已经做好") {
-		t.Fatalf("new BD reply=%q", res.Reply)
+	if !strings.Contains(strings.Join(res.Tools, ","), ToolNewBuild) {
+		t.Fatalf("new BD tools=%v", res.Tools)
 	}
 	pending := h.Pending(0)
 	if len(pending) != 1 {
@@ -256,16 +262,17 @@ func TestStartChatTreeComplaintIsPointed(t *testing.T) {
 		t.Fatalf("load: %v", err)
 	}
 	h := NewHub()
+	h.useExploreModel()
 	first := h.StartChat("帮我做个能打图的电球", "")
 	if first.Skill != "SparkPlayer" {
 		t.Fatalf("first %+v", first)
 	}
 	before := cloneSnap(h.lastSnap)
 	res := h.StartChat("天赋加点有点不对", "")
-	if !strings.Contains(res.Reply, "局部修改") || !strings.Contains(res.Reply, "天赋") {
-		t.Fatalf("tree complaint must be a pointed local change: %s", res.Reply)
+	if !strings.Contains(strings.Join(res.Tools, ","), ToolEditPassives) {
+		t.Fatalf("tree complaint must be a pointed local change: %s tools=%v", res.Reply, res.Tools)
 	}
-	if strings.Contains(res.Reply, "新尝试") {
+	if strings.Contains(strings.Join(res.Tools, ","), ToolNewBuild) {
 		t.Fatalf("must not present a tree fix as a new BD: %s", res.Reply)
 	}
 	after := h.lastSnap

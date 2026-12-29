@@ -11,10 +11,12 @@ type mcpPlayResult struct {
 	part   pointedPart
 	titles []string
 	calls  []string
+	reply  string
+	model  bool
 }
 
-// Play is how chat uses the MCP scaffold: the player spoke, a model takes
-// many tool rounds against local WebPoB until one BD meets the request.
+// Play is the no-AI fallback. It routes by keywords only. Callers must not
+// present this as a model judgment or as multi-round exploration.
 func (s *MCPSession) Play(message string, followUp bool) mcpPlayResult {
 	s.mu.Lock()
 	s.calls = nil

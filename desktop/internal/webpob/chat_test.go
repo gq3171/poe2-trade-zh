@@ -75,24 +75,25 @@ func TestFinishBuildWritesFullLoadout(t *testing.T) {
 }
 
 func TestStartChatAppliesOneFinishedBuild(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
 	h := NewHub()
+	h.useExploreModel()
 	res := h.StartChat("帮我做个能打图的电球", "")
-	if !res.OK || !res.Agent || res.Demo || !res.Done || !res.Chat {
+	if !res.OK || !res.Agent || res.Demo || !res.Done || !res.Chat || !res.Model {
 		t.Fatalf("result %+v", res)
 	}
 	if res.Class != "Sorceress" || res.Skill != "SparkPlayer" {
 		t.Fatalf("result class/skill %+v", res)
 	}
-	if !strings.Contains(res.Reply, "已经做好") || !strings.Contains(res.Reply, "女術者") || !strings.Contains(res.Reply, "電球") {
-		t.Fatalf("reply=%q", res.Reply)
+	if !strings.Contains(res.Reply, "我認為") {
+		t.Fatalf("reply must be the model's judgment: %q", res.Reply)
 	}
-	for _, bad := range []string{"请选择", "方案一", "比较一下", "一件一件", "藏身处战神", "藏身處戰神", "Hideout Warrior"} {
-		if strings.Contains(res.Reply, bad) && bad != "一件一件" {
+	for _, bad := range []string{"请选择", "方案一", "比较一下", "藏身处战神", "藏身處戰神", "Hideout Warrior", NeedAISupportReply} {
+		if strings.Contains(res.Reply, bad) {
 			t.Errorf("reply has %q: %s", bad, res.Reply)
 		}
-	}
-	if !strings.Contains(res.Reply, "不用再一件一件配装备") {
-		t.Fatal("reply must say the user does not configure gear slot by slot")
 	}
 	pending := h.Pending(0)
 	if len(pending) != 1 {
@@ -116,11 +117,11 @@ func TestStartChatAppliesOneFinishedBuild(t *testing.T) {
 	}
 
 	res2 := h.StartChat("改成僧侣", "")
-	if !strings.Contains(res2.Reply, "已经改好") || !strings.Contains(res2.Reply, "僧侶") {
+	if !res2.Model || strings.Contains(res2.Reply, NeedAISupportReply) {
 		t.Fatalf("follow-up reply=%q", res2.Reply)
 	}
-	if !strings.Contains(res2.Reply, "新尝试") || !strings.Contains(res2.Reply, "不是局部修改") {
-		t.Fatalf("class change must be labeled a new attempt, not a local modification: %s", res2.Reply)
+	if !strings.Contains(strings.Join(res2.Tools, ","), ToolNewBuild) {
+		t.Fatalf("class change must be a new page, tools=%v", res2.Tools)
 	}
 	last := h.Pending(0)
 	if len(last) != 1 {
@@ -138,16 +139,20 @@ func TestStartChatAppliesOneFinishedBuild(t *testing.T) {
 }
 
 func TestChatReplyIsAConversation(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
 	h := NewHub()
+	h.useModel(&scriptedModel{fn: exploreBySpeech})
 	res := h.StartChat("帮我做个能打图的电球", "")
-	if !strings.Contains(res.Reply, "我认为") {
+	if !res.Model {
+		t.Fatal("conversation test needs a model")
+	}
+	if !strings.Contains(res.Reply, "我認為") && !strings.Contains(res.Reply, "我认为") {
 		t.Fatalf("agent must tell its judgment: %s", res.Reply)
 	}
 	if !strings.Contains(res.Reply, "原因") {
 		t.Fatalf("agent must tell why: %s", res.Reply)
-	}
-	if !strings.Contains(res.Reply, "我用 MCP") && !strings.Contains(res.Reply, "我先刷新") && !strings.Contains(res.Reply, "我用 MCP 工具") {
-		t.Fatalf("agent must say what it did: %s", res.Reply)
 	}
 	if len(res.Messages) != 2 || res.Messages[0].Role != "user" || res.Messages[1].Role != "agent" {
 		t.Fatalf("must be a user/agent conversation, got %#v", res.Messages)
@@ -157,7 +162,7 @@ func TestChatReplyIsAConversation(t *testing.T) {
 	}
 
 	tree := h.StartChat("天赋加点有点不对", "")
-	if !strings.Contains(tree.Reply, "我认为") || !strings.Contains(tree.Reply, "天赋") {
+	if (!strings.Contains(tree.Reply, "我認為") && !strings.Contains(tree.Reply, "我认为")) || (!strings.Contains(tree.Reply, "天賦") && !strings.Contains(tree.Reply, "天赋")) {
 		t.Fatalf("follow-up must still be a judgment: %s", tree.Reply)
 	}
 	if !strings.Contains(tree.Reply, "只改") && !strings.Contains(tree.Reply, "只该改") {

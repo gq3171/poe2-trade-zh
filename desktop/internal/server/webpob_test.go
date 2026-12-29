@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"poe2-price-checker/internal/config"
 	"poe2-price-checker/internal/trade"
 )
 
@@ -477,11 +479,16 @@ func TestWebPoBChatBuildsFromConversation(t *testing.T) {
 	if !strings.Contains(got, `"mcp":true`) {
 		t.Fatalf("chat must use MCP tools: %s", got)
 	}
-	if !strings.Contains(got, "已经做好") || !strings.Contains(got, "女術者") || !strings.Contains(got, "電球") {
-		t.Fatalf("chat reply missing finished build: %s", got)
+	if !strings.Contains(got, `"needsAi":true`) || strings.Contains(got, `"model":true`) {
+		t.Fatalf("without AI chat must not pretend to have a model: %s", got)
 	}
-	if !strings.Contains(got, "我认为") || !strings.Contains(got, "原因") {
-		t.Fatalf("chat reply must be a conversation (judgment + why): %s", got)
+	if !strings.Contains(got, "這個功能需要 AI 支援。請先在設定中配置 AI。") {
+		t.Fatalf("without AI must tell the user this feature needs AI support: %s", got)
+	}
+	for _, bad := range []string{"已经做好", "我認為", "我认为", "女術者", "電球", "多轮摸索", "本机规则", "AI 未配置"} {
+		if strings.Contains(got, bad) {
+			t.Fatalf("must not substitute a recipe or canned judgment %q: %s", bad, got)
+		}
 	}
 	if strings.Contains(got, "请选择") || strings.Contains(got, "方案一") {
 		t.Fatal("chat must not ask the user to compare options")
@@ -516,12 +523,9 @@ func TestWebPoBChatBuildsFromConversation(t *testing.T) {
 		return pending.Commands[0].TitleTW, pending.Commands[0].XML, len(pending.Commands)
 	}
 
-	title, xml, n := readPending()
-	if n != 1 || title != "配裝已完成" {
-		t.Fatalf("chat must push one finished XML, n=%d title=%q", n, title)
-	}
-	if !strings.Contains(xml, `className="Sorceress"`) || !strings.Contains(xml, `skillId="SparkPlayer"`) {
-		t.Fatalf("pending xml %s", xml)
+	_, _, n := readPending()
+	if n != 0 {
+		t.Fatalf("without AI must not push a recipe build, n=%d", n)
 	}
 
 	resp2, err := http.Post(srv.URL()+"/api/webpob/chat", "application/json", strings.NewReader(`{"message":"改成僧侣"}`))
@@ -533,18 +537,12 @@ func TestWebPoBChatBuildsFromConversation(t *testing.T) {
 	if resp2.StatusCode != http.StatusOK {
 		t.Fatalf("follow-up %d %s", resp2.StatusCode, body2)
 	}
-	if !strings.Contains(string(body2), "已经改好") || !strings.Contains(string(body2), "僧侶") {
-		t.Fatalf("follow-up reply %s", body2)
+	if !strings.Contains(string(body2), "這個功能需要 AI 支援。請先在設定中配置 AI。") {
+		t.Fatalf("follow-up without AI must still ask for AI support: %s", body2)
 	}
-	_, xml2, n2 := readPending()
-	if n2 != 1 {
-		t.Fatalf("follow-up still one build, n=%d", n2)
-	}
-	if !strings.Contains(xml2, `className="Monk"`) || !strings.Contains(xml2, `skillId="IceStrikePlayer"`) {
-		t.Fatalf("revised pending %s", xml2)
-	}
-	if strings.Contains(xml2, `className="Sorceress"`) {
-		t.Fatal("follow-up must replace 女術者")
+	_, _, n2 := readPending()
+	if n2 != 0 {
+		t.Fatalf("follow-up without AI must not write XML, n=%d", n2)
 	}
 
 	empty, err := http.Post(srv.URL()+"/api/webpob/chat", "application/json", strings.NewReader(`{"message":"  "}`))
@@ -553,8 +551,84 @@ func TestWebPoBChatBuildsFromConversation(t *testing.T) {
 	}
 	eb, _ := io.ReadAll(empty.Body)
 	empty.Body.Close()
-	if empty.StatusCode != http.StatusBadRequest || !strings.Contains(string(eb), "请先说你想玩的配装") {
+	if empty.StatusCode != http.StatusBadRequest || !strings.Contains(string(eb), "請先說你想玩的配裝") {
 		t.Fatalf("empty chat %d %s", empty.StatusCode, eb)
+	}
+}
+
+func TestWebPoBChatUsesAIToolLoopWhenConfigured(t *testing.T) {
+	t.Setenv("POE2_CONFIG_DIR", t.TempDir())
+	var n int
+	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n++
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		_, hasTools := body["tools"]
+		if n == 1 && !hasTools {
+			t.Error("first model turn must include the MCP tool list")
+		}
+		msg := map[string]any{"role": "assistant", "content": ""}
+		switch n {
+		case 1:
+			msg["tool_calls"] = []map[string]any{{
+				"id": "call_refresh", "type": "function",
+				"function": map[string]any{"name": "webpob_refresh_build", "arguments": "{}"},
+			}}
+		case 2:
+			msg["tool_calls"] = []map[string]any{{
+				"id": "call_new", "type": "function",
+				"function": map[string]any{"name": "webpob_new_build", "arguments": `{"request":"我想做一套炸裂的bd"}`},
+			}}
+		default:
+			msg["content"] = "我认为该新开一套炸裂的 BD。原因是你要一套新的。我调用了新建页面。"
+			delete(msg, "tool_calls")
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"model":   "mock-chat",
+			"choices": []map[string]any{{"message": msg}},
+		})
+	}))
+	defer llm.Close()
+
+	cfg := config.Default()
+	cfg.AIProvider = "custom"
+	cfg.AIBaseURL = llm.URL + "/v1"
+	cfg.AIAPIKey = "k"
+	cfg.AIModel = "mock-chat"
+	if err := config.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	srv, err := Start(trade.NewClient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	resp, err := http.Post(srv.URL()+"/api/webpob/chat", "application/json", strings.NewReader(`{"message":"我想做一套炸裂的bd"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	got := string(body)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d %s", resp.StatusCode, got)
+	}
+	if !strings.Contains(got, `"model":true`) || strings.Contains(got, `"needsAi":true`) {
+		t.Fatalf("must use the model: %s", got)
+	}
+	if strings.Contains(got, "這個功能需要 AI 支援") || strings.Contains(got, "AI 未配置") {
+		t.Fatalf("configured AI must not use the no-key message: %s", got)
+	}
+	if !strings.Contains(got, "我认为该新开") {
+		t.Fatalf("reply must be the model's words: %s", got)
+	}
+	if !strings.Contains(got, "webpob_new_build") {
+		t.Fatalf("model must call new_build: %s", got)
+	}
+	if n < 2 {
+		t.Fatalf("model loop must run multiple turns, n=%d", n)
 	}
 }
 
@@ -758,7 +832,7 @@ func TestOverlayMentionsLocalWebPoBWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(js)
-	for _, want := range []string{"/api/webpob/open", "/api/webpob/demo", "/api/webpob/chat", "/api/webpob/mcp", "开启本机配装窗口", "固定示范脚本", "不是 Agent", "webpob-chat-input", "webpob-import", "发送", "多轮摸索", "局部修改", "新尝试", "指哪打哪", "炸裂的bd", "MCP", "新建页面", "浏览器", "判断"} {
+	for _, want := range []string{"/api/webpob/open", "/api/webpob/demo", "/api/webpob/chat", "/api/webpob/mcp", "開啟本機配裝視窗", "固定示範腳本", "不是 Agent", "webpob-chat-input", "webpob-import", "發送", "研究大師", "指哪打哪", "炸裂的bd", "MCP", "新建頁面", "瀏覽器", "判斷", "這個功能需要 AI 支援"} {
 		if !strings.Contains(src, want) {
 			t.Errorf("app.js missing %q", want)
 		}
