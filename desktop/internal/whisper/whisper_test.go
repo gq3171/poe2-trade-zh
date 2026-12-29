@@ -167,6 +167,25 @@ func TestLongerEnglishBaseIsNotTheSameItem(t *testing.T) {
 	}
 }
 
+func TestHyphenatedLongerEnglishBaseIsNotTheSameItem(t *testing.T) {
+	cases := []struct {
+		baseEN, whisper string
+	}{
+		{"Ring", "Doom Loop Two-Stone Ring"},
+		{"Ring", "Doom Loop, Two-Stone Ring"},
+		{"Ring", "Sturdy Two-Stone Ring of the Brute"},
+		{"Diamond", "Doom Loop Time-Lost Diamond"},
+	}
+	for _, c := range cases {
+		q := Quote{ItemName: c.baseEN, BaseTypeEN: c.baseEN, ListAmount: 12, Currency: "崇高石", ListPrice: "12 崇高石"}
+		in := Incoming{From: "A", ItemName: c.whisper, Amount: 12, Currency: "崇高石", OfferTW: "12 崇高石", TradeLike: true, At: time.Now()}
+		d := DecideIncoming(in, q)
+		if d.Action == ActionAccept || d.Matched {
+			t.Fatalf("%q vs %q matched action=%s %s", c.whisper, c.baseEN, d.Action, d.SummaryTW)
+		}
+	}
+}
+
 func TestSubstringBaseDoesNotMatch(t *testing.T) {
 	q := Quote{ItemName: "戒指", BaseType: "戒指", ListAmount: 10, Currency: "崇高石", ListPrice: "10 崇高石"}
 	in := Incoming{From: "A", ItemName: "雙石戒指", Amount: 10, Currency: "崇高石", OfferTW: "10 崇高石", TradeLike: true, At: time.Now()}

@@ -137,7 +137,7 @@ func loadFromFS(fsys fs.FS) *bundle {
 		}
 		group := strings.Split(id, ".")[0]
 		c := modCand{id: id, group: group, template: text}
-		for _, k := range []string{indexKey(text), MatchKey(text)} {
+		for _, k := range []string{indexKey(text), MatchKey(text), particleFold(text)} {
 			if k == "" {
 				continue
 			}
@@ -398,6 +398,7 @@ func lookupVariants(text string) []string {
 	add(rewriteTrailingPolarity(text))
 	add(synonymMods(text))
 	add(synonymMods(rewriteTrailingPolarity(text)))
+	add(compactAllSpaces(synonymMods(rewriteTrailingPolarity(text))))
 	add(stripLocalMarker(text))
 	add(rewriteTrailingPolarity(stripLocalMarker(text)))
 	n := len(out)
@@ -407,9 +408,10 @@ func lookupVariants(text string) []string {
 		add(englishSingular(collapseIncreasedAllAttributes(out[i])))
 		add(raiseToIncrease(out[i]))
 		add(compactNumericSpaces(out[i]))
+		add(compactAllSpaces(out[i]))
 		add(compactNumericSpaces(raiseToIncrease(out[i])))
 		add(synonymMods(out[i]))
-		add(synonymMods(compactNumericSpaces(raiseToIncrease(out[i]))))
+		add(synonymMods(compactAllSpaces(raiseToIncrease(out[i]))))
 	}
 	return out
 }
@@ -433,11 +435,49 @@ func rewriteTrailingPolarity(s string) string {
 
 func synonymMods(s string) string {
 	t := s
-	t = strings.ReplaceAll(t, "怪物群規模", "怪物群大小")
-	t = strings.ReplaceAll(t, "怪物群规模", "怪物群大小")
-	t = strings.ReplaceAll(t, "地圖內的物品數量", "地圖內找到的物品數量")
-	t = strings.ReplaceAll(t, "地图内的物品数量", "地圖內找到的物品數量")
+	repl := [][2]string{
+		{"怪物群落規模", "怪物群大小"},
+		{"怪物群落规模", "怪物群大小"},
+		{"怪物群落大小", "怪物群大小"},
+		{"怪物群規模", "怪物群大小"},
+		{"怪物群规模", "怪物群大小"},
+		{"群落規模", "群大小"},
+		{"群落规模", "群大小"},
+		{"群落大小", "群大小"},
+		{"規模", "大小"},
+		{"规模", "大小"},
+		{"裂隙", "裂痕"},
+		{"地图", "地圖"},
+		{"地圖內的物品數量", "地圖內找到的物品數量"},
+		{"地图内的物品数量", "地圖內找到的物品數量"},
+	}
+	for _, p := range repl {
+		t = strings.ReplaceAll(t, p[0], p[1])
+	}
 	return t
+}
+
+func compactAllSpaces(s string) string {
+	return strings.Join(strings.Fields(s), "")
+}
+
+var particleRunes = map[rune]bool{
+	'的': true, '之': true, '中': true, '內': true, '内': true, '里': true, '裡': true, '在': true,
+}
+
+func particleFold(s string) string {
+	t := MatchKey(s)
+	if t == "" {
+		return ""
+	}
+	var b strings.Builder
+	for _, r := range t {
+		if particleRunes[r] {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // DecreaseLine reports a reduced/less clipboard line (not the swapped lookup form).
@@ -538,6 +578,7 @@ func lookupStatVariants(source string, variants []string, flipped bool) StatMatc
 		var cands []modCand
 		cands = append(cands, b.modIndex[indexKey(t)]...)
 		cands = append(cands, b.modIndex[MatchKey(t)]...)
+		cands = append(cands, b.modIndex[particleFold(t)]...)
 		cands = filterTemplateMatch(cands, t, srcEN)
 		if len(cands) == 0 {
 			continue
@@ -584,11 +625,32 @@ func filterTemplateMatch(cands []modCand, source string, preferEN bool) []modCan
 }
 
 func templateMatches(tmpl, foldedSrc string) bool {
-	re := templateRegex(tmpl)
-	if re == nil {
+	if re := templateRegex(tmpl); re != nil && re.MatchString(foldedSrc) {
+		return true
+	}
+	if !HasCJK(tmpl) && !HasCJK(foldedSrc) {
 		return false
 	}
-	return re.MatchString(foldedSrc)
+	t2 := stripParticles(tmpl)
+	s2 := stripParticles(foldedSrc)
+	if t2 == "" || (t2 == tmpl && s2 == foldedSrc) {
+		return false
+	}
+	if re := templateRegex(t2); re != nil && re.MatchString(s2) {
+		return true
+	}
+	return false
+}
+
+func stripParticles(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if particleRunes[r] {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 func templateRegex(tmpl string) *regexp.Regexp {

@@ -644,6 +644,27 @@ func BuildSearchQuery(it Item) ([]byte, error) {
 	return json.Marshal(map[string]any{"query": q, "sort": map[string]any{"price": "asc"}})
 }
 
+func isPropertyModLine(s string) bool {
+	t := strings.ToLower(strings.TrimSpace(s))
+	for _, p := range []string{
+		"剩餘使用次數", "剩余使用次数", "剩餘次數", "剩余次数",
+		"uses remaining", "物品等級", "物品等级", "item level",
+	} {
+		pl := strings.ToLower(p)
+		if !strings.HasPrefix(t, pl) {
+			continue
+		}
+		rest := strings.TrimSpace(t[len(pl):])
+		if rest == "" || strings.HasPrefix(rest, ":") || strings.HasPrefix(rest, "：") {
+			return true
+		}
+		if rest != "" && rest[0] >= '0' && rest[0] <= '9' {
+			return true
+		}
+	}
+	return false
+}
+
 func firstPositive(mod string) (float64, bool) {
 	m := numInMod.FindString(mod)
 	if m == "" {
@@ -660,7 +681,7 @@ func modSearchFilters(mods []string) (filters []any, omitted []string) {
 	seenStat := map[string]bool{}
 	for _, mod := range mods {
 		mod = strings.TrimSpace(mod)
-		if mod == "" {
+		if mod == "" || isPropertyModLine(mod) {
 			continue
 		}
 		hit := gamedict.LookupStatMatch(mod)

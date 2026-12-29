@@ -218,6 +218,76 @@ func TestBuildSearchQueryIncludesMods(t *testing.T) {
 	}
 }
 
+func TestSimplifiedPackSizeParserOutputInRareTabletQuery(t *testing.T) {
+	it := Item{
+		BaseType: "驱灵仪式石板", ItemClass: "石板", Rarity: "Rare", TabletUses: intPtr(10),
+		Mods: []string{"地圖內怪物群規模提高 15%"},
+	}
+	b, err := BuildSearchQuery(it)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	if !strings.Contains(s, "explicit.stat_2017682521") {
+		t.Fatalf("parser pack-size line missing stat: %s", s)
+	}
+	if !strings.Contains(s, "Ritual Tablet") {
+		t.Fatalf("must search Ritual Tablet: %s", s)
+	}
+	it.Mods = []string{"地圖 裂隙 中的怪物群落規模提高 12%"}
+	b, err = BuildSearchQuery(it)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = string(b)
+	if !strings.Contains(s, "explicit.stat_1210760818") {
+		t.Fatalf("parser breach pack-size line missing stat: %s", s)
+	}
+	it.Mods = []string{"地圖內怪物群規模降低 15%"}
+	b, err = BuildSearchQuery(it)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = string(b)
+	if !strings.Contains(s, "explicit.stat_2017682521") {
+		t.Fatalf("降低 pack-size missing stat: %s", s)
+	}
+	if strings.Contains(s, `"min":15`) || strings.Contains(s, `"min": 15`) {
+		t.Fatalf("降低 must not use positive min: %s", s)
+	}
+	it.Mods = []string{"地圖 裂隙 中的怪物群落規模降低 12%"}
+	b, err = BuildSearchQuery(it)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = string(b)
+	if !strings.Contains(s, "explicit.stat_1210760818") {
+		t.Fatalf("降低 breach pack-size missing stat: %s", s)
+	}
+}
+
+func TestPropertyLinesAreNotOmittedMods(t *testing.T) {
+	it := Item{
+		BaseType: "祭祀碑牌", Rarity: "Rare", TabletUses: intPtr(10),
+		Mods: []string{
+			"剩餘次數: 10",
+			"剩余次数 10",
+			"Uses Remaining: 10",
+			"物品等級: 80",
+			"Item Level: 80",
+			"增加 30% 地圖內找到的物品數量",
+		},
+	}
+	_, omitted := modSearchFilters(it.Mods)
+	if len(omitted) != 0 {
+		t.Fatalf("property lines must not count as omitted: %#v", omitted)
+	}
+	d := DecideFromEvidence(it, tradeq.Stats{Count: 4, Median: 5, HasMedian: true, Currency: "崇高石"}, Evidence{Searched: true})
+	if strings.Contains(strings.Join(d.Reasons, ""), "未納入可比搜尋") {
+		t.Fatalf("must not show omitted sentence when real mods were included: %v", d.Reasons)
+	}
+}
+
 func TestSimplifiedTrailingRaiseQuantityInQuery(t *testing.T) {
 	for _, line := range []string{
 		"地圖內的物品數量提高 30%",

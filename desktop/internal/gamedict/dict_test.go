@@ -110,6 +110,40 @@ func TestLookupStatSimplifiedTrailingRaiseQuantity(t *testing.T) {
 	}
 }
 
+func TestLookupStatSimplifiedPackSizeWording(t *testing.T) {
+	pack, _, _ := LookupStat("增加 15% 地圖內的怪物群大小")
+	if pack == "" {
+		t.Fatal("official pack size template must resolve")
+	}
+	for _, line := range []string{
+		"地圖內怪物群規模提高 15%",
+		"地圖內怪物群規模降低 15%",
+		"增加15%地圖內怪物群大小",
+		"地图内怪物群规模提高 15%",
+		"地图内怪物群规模降低 15%",
+	} {
+		id, _, _ := LookupStat(line)
+		if id != pack {
+			t.Fatalf("%q → %q, want pack-size %q", line, id, pack)
+		}
+	}
+	breach, _, _ := LookupStat("增加 12% 地圖內裂痕的怪物群大小")
+	if breach == "" {
+		t.Fatal("official breach pack size template must resolve")
+	}
+	for _, line := range []string{
+		"地圖 裂隙 中的怪物群落規模提高 12%",
+		"地圖 裂隙 中的怪物群落規模降低 12%",
+		"地圖裂隙中的怪物群落規模提高 12%",
+		"地图 裂隙 中的怪物群落规模降低 12%",
+	} {
+		id, _, _ := LookupStat(line)
+		if id != breach {
+			t.Fatalf("%q → %q, want breach pack-size %q", line, id, breach)
+		}
+	}
+}
+
 func TestLookupStatDecreaseDoesNotSilentlyBecomeIncrease(t *testing.T) {
 	m := LookupStatMatch("減少 15% 地圖內裂痕的怪物群大小")
 	if m.ID == "" {

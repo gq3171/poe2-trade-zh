@@ -323,7 +323,7 @@ func longerKnownBase(whisper, base string) bool {
 	for i := 0; i < len(words); i++ {
 		for j := i + 1; j <= len(words); j++ {
 			cand := strings.Join(words[i:j], " ")
-			en := gamedict.CanonicalBaseEN(cand)
+			en := canonicalBaseWindow(cand)
 			if en == "" || strings.EqualFold(en, want) {
 				continue
 			}
@@ -356,6 +356,25 @@ func containsPhrase(haystack, phrase string) bool {
 	return false
 }
 
+// canonicalBaseWindow looks up a token window, keeping hyphens in the
+// tokens and also trying the hyphenated dictionary form (Two-Stone Ring).
+func canonicalBaseWindow(cand string) string {
+	if en := gamedict.CanonicalBaseEN(cand); en != "" {
+		return en
+	}
+	if strings.Contains(cand, "-") {
+		if en := gamedict.CanonicalBaseEN(strings.ReplaceAll(cand, "-", " ")); en != "" {
+			return en
+		}
+	}
+	if strings.Contains(cand, " ") {
+		if en := gamedict.CanonicalBaseEN(strings.ReplaceAll(cand, " ", "-")); en != "" {
+			return en
+		}
+	}
+	return ""
+}
+
 func wordTokens(s string) []string {
 	var out []string
 	var b strings.Builder
@@ -368,6 +387,10 @@ func wordTokens(s string) []string {
 	}
 	for _, r := range strings.ToLower(s) {
 		if isWordChar(r) {
+			b.WriteRune(r)
+			continue
+		}
+		if r == '-' && b.Len() > 0 {
 			b.WriteRune(r)
 			continue
 		}
