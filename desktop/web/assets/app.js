@@ -64,7 +64,7 @@
     settingsOpen: false,
     arbWatchMinutes: 10,
     reqSeq: 0,
-    appVersion: '3.4.0',
+    appVersion: '3.4.1',
     webpob: { running: false, appliedSeq: 0, total: 0, currentTw: '', steps: [], noteTw: '', source: '' },
     fbVerdict: '',
     fbActualPrice: '',
