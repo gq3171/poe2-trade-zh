@@ -1236,3 +1236,206 @@ func TestStripQuotaAndContinueLaterAsk(t *testing.T) {
 		}
 	}
 }
+
+func disconnectedJunkNodes() []int {
+	out := []int{54447}
+	for id := 1543; id <= 1600; id++ {
+		out = append(out, id)
+	}
+	return out
+}
+
+func windowKeptAfterDrop() []int {
+	return []int{54447, 1543, 1546, 1579, 1583, 1594, 1599, 40721}
+}
+
+func looksDisconnectedJunk(nodes []int) bool {
+	n := 0
+	for _, id := range nodes {
+		if id >= 1543 && id <= 1600 {
+			n++
+		}
+	}
+	return n >= 20
+}
+
+func TestClaimedTreeCountWithoutGeMatchesWindow(t *testing.T) {
+	reply := "我認為女術者風暴編織者電球清圖最快。天賦：從女術者起點往施法速度與閃電傷害方向鋪開，共 59 點，已全部點完。"
+	n, ok := claimedAllocatedNodes(reply)
+	if !ok || n != 59 {
+		t.Fatalf("must read 共 59 點, got %d ok=%v", n, ok)
+	}
+	snap := Snapshot{ClassName: "Sorceress", Nodes: windowKeptAfterDrop()}
+	if treeCountFits(n, allocatedTreeCount(snap)) {
+		t.Fatal("59 must not fit an 8-node window")
+	}
+	got := stripFalseTreeAndGearClaims(reply, snap)
+	if strings.Contains(got, "59") || strings.Contains(got, "全部點完") {
+		t.Fatalf("must drop XML count and 全部點完: %s", got)
+	}
+	if !strings.Contains(got, "我認為") || !strings.Contains(got, "電球") {
+		t.Fatalf("must keep the model's judgment: %s", got)
+	}
+}
+
+func TestArcInMainGroupIsNotOtherSkillSet(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	snap := Snapshot{
+		ClassName:  "Sorceress",
+		Ascendancy: "Stormweaver",
+		Level:      99,
+		Skills: []SkillGroup{{
+			Gems: []Gem{
+				{SkillID: "SparkPlayer", NameSpec: "Spark"},
+				{SkillID: "ArcPlayer", NameSpec: "Arc"},
+				{SkillID: "SupportConsideredCastingPlayer", NameSpec: "Considered Casting"},
+			},
+		}},
+	}
+	reply := "我認為女術者風暴編織者電球清圖最快。電弧放在其他技能組當第二輸出。輔助細思施法。"
+	got := replyFactMismatches(reply, snap)
+	if len(got) == 0 {
+		t.Fatal("must flag 電弧 as a main-group active, not another skill set")
+	}
+	stripped := stripFalseTreeAndGearClaims(reply, snap)
+	if strings.Contains(stripped, "其他技能組") || strings.Contains(stripped, "第二輸出") {
+		t.Fatalf("must not describe 電弧 as another skill set: %s", stripped)
+	}
+	if i := strings.Index(stripped, "輔助"); i >= 0 && strings.Contains(stripped[i:], "電弧") {
+		t.Fatalf("電弧 is an active skill, not a support: %s", stripped)
+	}
+	if !strings.Contains(stripped, "我認為") || !strings.Contains(stripped, "電球") {
+		t.Fatalf("must keep the model's judgment: %s", stripped)
+	}
+}
+
+func TestChatArcInMainGroupNotOtherSet(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	judgment := "我認為女術者風暴編織者電球清圖最快。電弧放在其他技能組當第二輸出。輔助細思施法。"
+	h := NewHub()
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if strings.Contains(messageBlob(messages), "你剛才對玩家說") {
+			return ai.TurnResult{Content: judgment}, nil
+		}
+		if len(tools) > 0 && !alreadyCalled(messages, ToolNewBuild) {
+			return callTool(ToolNewBuild, map[string]any{
+				"class":      "Sorceress",
+				"ascendancy": "Stormweaver",
+				"skill":      "SparkPlayer",
+				"supports":   []any{"ArcPlayer", "SupportConsideredCastingPlayer"},
+				"nodes":      intsAsAny(esManaPath),
+				"level":      99,
+			}), nil
+		}
+		return ai.TurnResult{Content: judgment}, nil
+	}})
+	res := h.StartChat("帮我配个炸裂的BD吧，要求等级最高99级", "")
+	if !res.Done {
+		t.Fatalf("applied BD must mark done; reply=%q tools=%v", res.Reply, res.Tools)
+	}
+	pending := h.Pending(0)
+	if len(pending) == 0 {
+		t.Fatal("pending command missing")
+	}
+	snap := ParseSnapshot(pending[0].XML)
+	actives := mainGroupExtraActivesTW(snap)
+	foundArc := false
+	for _, n := range actives {
+		if n == "電弧" {
+			foundArc = true
+		}
+	}
+	if !foundArc {
+		t.Fatalf("fixture must put 電弧 in the main skill group, extra=%v xml=%s", actives, pending[0].XML)
+	}
+	if strings.Contains(res.Reply, "其他技能組") || strings.Contains(res.Reply, "第二輸出") {
+		t.Fatalf("must not describe 電弧 as another skill set: %s", res.Reply)
+	}
+	if i := strings.Index(res.Reply, "輔助"); i >= 0 && strings.Contains(res.Reply[i:], "電弧") {
+		t.Fatalf("電弧 is an active skill, not a support: %s", res.Reply)
+	}
+	if !strings.Contains(res.Reply, "我認為") || !strings.Contains(res.Reply, "電球") {
+		t.Fatalf("must keep the model's judgment: %s", res.Reply)
+	}
+	if res.Reply == NeedAISupportReply {
+		t.Fatal("must keep model communication, not the no-AI string")
+	}
+}
+
+func TestWindowDroppedPassivesContinueAndReplyUsesWindowCount(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	lie := "我認為女術者風暴編織者電球清圖最快。天賦：從女術者起點往施法速度與閃電傷害方向鋪開，共 59 點，已全部點完。"
+	judgment := "我認為女術者風暴編織者電球清圖最快。輔助細思施法。天賦從職業起點往施法與閃電方向點。"
+	h := NewHub()
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		blob := messageBlob(messages)
+		if strings.Contains(blob, "你剛才對玩家說") || strings.Contains(blob, "不要再呼叫工具") {
+			return ai.TurnResult{Content: judgment}, nil
+		}
+		if strings.Contains(blob, "本機視窗套用後只保留") && len(tools) > 0 && !alreadyCalled(messages, ToolEditPassives) {
+			return callTool(ToolEditPassives, map[string]any{"nodes": intsAsAny(esManaPath)}), nil
+		}
+		if alreadyCalled(messages, ToolEditPassives) {
+			return ai.TurnResult{Content: judgment}, nil
+		}
+		if len(tools) > 0 && !alreadyCalled(messages, ToolNewBuild) {
+			return callTool(ToolNewBuild, map[string]any{
+				"class":      "Sorceress",
+				"ascendancy": "Stormweaver",
+				"skill":      "SparkPlayer",
+				"supports":   []any{"SupportConsideredCastingPlayer"},
+				"nodes":      intsAsAny(disconnectedJunkNodes()),
+				"level":      99,
+			}), nil
+		}
+		return ai.TurnResult{Content: lie}, nil
+	}})
+	h.SetWindowApply(func(c Command) ApplyReport {
+		snap := ParseSnapshot(c.XML)
+		if looksDisconnectedJunk(snap.Nodes) {
+			snap.Nodes = append([]int(nil), windowKeptAfterDrop()...)
+		}
+		return ApplyReport{OK: true, Snap: snap, XML: RenderXML(snap)}
+	})
+	res := h.StartChat("帮我配个炸裂的BD吧，要求等级最高99级", "")
+	joined := strings.Join(res.Tools, ",")
+	if !strings.Contains(joined, ToolNewBuild) {
+		t.Fatalf("must write a new build, tools=%v", res.Tools)
+	}
+	if !strings.Contains(joined, ToolEditPassives) {
+		t.Fatalf("after the window drops most nodes, the model must keep allocating connected passives, tools=%v", res.Tools)
+	}
+	if !res.Done {
+		t.Fatalf("applied BD must mark done; reply=%q tools=%v", res.Reply, res.Tools)
+	}
+	pending := h.Pending(0)
+	if len(pending) == 0 {
+		t.Fatal("pending command missing")
+	}
+	snap := ParseSnapshot(pending[0].XML)
+	have := allocatedTreeCount(snap)
+	if have <= 1 {
+		t.Fatalf("window must keep a connected tree after continue, nodes=%v", snap.Nodes)
+	}
+	if n, ok := claimedAllocatedNodes(res.Reply); ok && !treeCountFits(n, have) {
+		t.Fatalf("reply must not quote the dropped XML count: reply=%s window=%d", res.Reply, have)
+	}
+	if strings.Contains(res.Reply, "59") || strings.Contains(res.Reply, "全部點完") {
+		t.Fatalf("must not say 59 points or 全部點完 when the window dropped them: %s", res.Reply)
+	}
+	if !strings.Contains(res.Reply, "我認為") || !strings.Contains(res.Reply, "電球") {
+		t.Fatalf("must keep the model's judgment: %s", res.Reply)
+	}
+	if isCannedWindowHeld(res.Reply) || res.Reply == NeedAISupportReply {
+		t.Fatalf("must keep the model's own judgment: %s", res.Reply)
+	}
+	if pending[0].DetailTW != "" && strings.Contains(pending[0].DetailTW, "59") {
+		t.Fatalf("banner must not quote the dropped XML count: %s", pending[0].DetailTW)
+	}
+}

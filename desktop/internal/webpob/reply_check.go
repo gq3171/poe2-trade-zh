@@ -943,9 +943,11 @@ func claimedAllocatedNodes(reply string) (int, bool) {
 	}
 	patterns := []string{
 		`共\s*(\d{1,3})\s*個點`,
+		`共\s*(\d{1,3})\s*點`,
 		`(\d{1,3})\s*個(?:天賦)?點`,
 		`點了\s*(\d{1,3})`,
 		`配置了?\s*(\d{1,3})\s*個點`,
+		`(?:天賦)?(?:已)?點\s*(\d{1,3})\s*點`,
 	}
 	for _, p := range patterns {
 		m := regexp.MustCompile(p).FindStringSubmatch(reply)
@@ -1019,6 +1021,12 @@ func replyFactMismatches(reply string, snap Snapshot) []string {
 			out = append(out, "你說已點"+strconv.Itoa(n)+"個天賦，視窗只有"+strconv.Itoa(have)+"個。")
 		}
 	}
+	if claimsFullTree(reply) && !fullTreeFits(snap) {
+		out = append(out, "你說天賦已全部點完，視窗只有"+strconv.Itoa(allocatedTreeCount(snap))+"個點。")
+	}
+	if others := mainGroupActivesClaimedAsOtherSet(reply, snap); len(others) > 0 {
+		out = append(out, strings.Join(others, "、")+"在主技能組裡，不是其他技能組。")
+	}
 	if claimsEquippedOffhand(reply) && !windowHasOffhand(snap) {
 		out = append(out, "你說配了法器、盾牌、副手或焦點，視窗副手是空欄位。")
 	}
@@ -1054,11 +1062,15 @@ func stripFalseTreeAndGearClaims(reply string, snap Snapshot) string {
 	if n, ok := claimedAllocatedNodes(s); ok && !treeCountFits(n, allocatedTreeCount(snap)) {
 		s = dropSentencesWithWrongTreeCount(s)
 	}
+	if claimsFullTree(s) && !fullTreeFits(snap) {
+		s = dropSentencesWithFullTreeClaim(s)
+	}
 	if claimsEquippedOffhand(s) && !windowHasOffhand(snap) {
 		s = dropOffhandClaims(s)
 	}
 	s = correctClassClaims(s, snap)
 	s = dropActivesFromSupportLists(s, snap)
+	s = dropMainActivesAsOtherSet(s, snap)
 	s = dropEmptyEquippedSlotClaims(s, snap)
 	s = stripPlayerChoiceAsk(s)
 	s = tidyBrokenReplyPunct(s)
@@ -1277,6 +1289,144 @@ func stripPlayerChoiceAsk(s string) string {
 		p = strings.TrimSpace(p)
 		if p == "" || asksPlayerToChoose(p) {
 			continue
+		}
+		keep = append(keep, p)
+	}
+	if len(keep) == 0 {
+		return ""
+	}
+	return strings.Join(keep, "。") + "。"
+}
+
+func claimsFullTree(reply string) bool {
+	reply = tradify(strings.TrimSpace(reply))
+	if reply == "" {
+		return false
+	}
+	for _, p := range []string{"全部點完", "已全部點完", "點滿天賦", "天賦點滿", "點滿了"} {
+		if strings.Contains(reply, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func fullTreeFits(snap Snapshot) bool {
+	return allocatedTreeCount(snap) >= 40
+}
+
+func dropSentencesWithFullTreeClaim(s string) string {
+	parts := regexp.MustCompile(`[。！？\n]`).Split(s, -1)
+	var keep []string
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" || claimsFullTree(p) {
+			continue
+		}
+		keep = append(keep, p)
+	}
+	if len(keep) == 0 {
+		return ""
+	}
+	return strings.Join(keep, "。") + "。"
+}
+
+func mainGroupExtraActivesTW(snap Snapshot) []string {
+	idx := mainSkillGroupIndex(snap)
+	if idx < 0 || idx >= len(snap.Skills) {
+		return nil
+	}
+	mainID := mainSkillID(snap)
+	var names []string
+	seen := map[string]bool{}
+	for _, g := range snap.Skills[idx].Gems {
+		if isSupportGem(g) {
+			continue
+		}
+		if mainID != "" && (g.SkillID == mainID || gemIDsEqual(g.SkillID, mainID)) {
+			continue
+		}
+		n := gemNameTW(g)
+		if n == "" || seen[n] {
+			continue
+		}
+		seen[n] = true
+		names = append(names, n)
+	}
+	return names
+}
+
+func otherSkillSetPhrases() []string {
+	return []string{
+		"其他技能組", "其他技能组",
+		"第二技能組", "第二技能组",
+		"另一個技能組", "另一个技能组",
+		"另一組", "另一组",
+		"第二組", "第二组",
+		"第二輸出", "第二输出",
+		"副技能組", "副技能组",
+	}
+}
+
+func sentenceClaimsOtherSkillSet(p string) bool {
+	p = tradify(p)
+	for _, phrase := range otherSkillSetPhrases() {
+		if strings.Contains(p, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+func mainGroupActivesClaimedAsOtherSet(reply string, snap Snapshot) []string {
+	reply = tradify(strings.TrimSpace(reply))
+	if reply == "" {
+		return nil
+	}
+	names := mainGroupExtraActivesTW(snap)
+	if len(names) == 0 {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	parts := regexp.MustCompile(`[。！？?\n]`).Split(reply, -1)
+	for _, p := range parts {
+		if !sentenceClaimsOtherSkillSet(p) {
+			continue
+		}
+		for _, n := range names {
+			if strings.Contains(p, n) && !seen[n] {
+				seen[n] = true
+				out = append(out, n)
+			}
+		}
+	}
+	return out
+}
+
+func dropMainActivesAsOtherSet(s string, snap Snapshot) string {
+	flagged := mainGroupActivesClaimedAsOtherSet(s, snap)
+	if len(flagged) == 0 {
+		return s
+	}
+	parts := regexp.MustCompile(`[。！？\n]`).Split(s, -1)
+	var keep []string
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		if sentenceClaimsOtherSkillSet(p) {
+			hit := false
+			for _, n := range flagged {
+				if strings.Contains(tradify(p), n) {
+					hit = true
+					break
+				}
+			}
+			if hit {
+				continue
+			}
 		}
 		keep = append(keep, p)
 	}

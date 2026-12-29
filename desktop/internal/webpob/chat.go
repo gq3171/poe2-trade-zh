@@ -293,6 +293,18 @@ func chatDetailTW(goal Goal) string {
 	return "已依你的聊天用 MCP 工具做好配裝：" + goal.ClassTW + "／" + goal.AscendTW + "／" + goal.SkillTW + "。已寫入本機配裝視窗。"
 }
 
+func (h *Hub) pushAndWaitApply(snap Snapshot, goal Goal, reply string) (ApplyReport, Command, bool) {
+	c := chatFinishedCommand(snap, goal, reply)
+	c.XML = RenderXML(snap)
+	c.DetailTW = ""
+	nextGen, waiter, sim, timeout := h.prepareWindowWait(c.Seq)
+	if push := h.beginRun("mcp", ChatNote, []Command{c}); push != nil {
+		push()
+	}
+	report := h.waitWindowApply(c, nextGen, waiter, sim, timeout)
+	return report, c, report.OK
+}
+
 func chatFinishedCommand(snap Snapshot, goal Goal, reply string) Command {
 	c := cmd(1, "配裝已完成", chatDetailTW(goal), "overview", snap)
 	c.Source = "mcp"
@@ -333,7 +345,7 @@ func (h *Hub) alignReplyToSnap(ctx context.Context, model ai.ChatModel, settings
 	if asksPlayerToChoose(reply) {
 		fact += " 不要問玩家選哪邊、哪個方向或要不要繼續；不要叫玩家下次再說，不要提工具額度；你自己給判斷和要做的下一步。"
 	}
-	fact += " 遊戲內技能與輔助名稱必須用官方繁中。保留你自己的判斷、原因和你改了什麼，只把名稱改成視窗裡的官方繁中，只改跟視窗不符的部分。不可說視窗沒有的職業（例如把女術者說成女巫）。不可說視窗沒有的天賦點數或沒裝備的副手／法器／盾牌／焦點／護符／戒指／頭身手套鞋。主技能組裡的主動技能不要說成輔助。不可說視窗還是起始配裝、原本那一套或沒有套用。不要用「本機配裝視窗目前是」開頭。"
+	fact += " 遊戲內技能與輔助名稱必須用官方繁中。保留你自己的判斷、原因和你改了什麼，只把名稱改成視窗裡的官方繁中，只改跟視窗不符的部分。不可說視窗沒有的職業（例如把女術者說成女巫）。不可說視窗沒有的天賦點數或沒裝備的副手／法器／盾牌／焦點／護符／戒指／頭身手套鞋。主技能組裡的主動技能不要說成輔助，也不要說成其他技能組或第二輸出。不可說視窗還是起始配裝、原本那一套或沒有套用。不要用「本機配裝視窗目前是」開頭。"
 	out := officializeGemNames(h.rewriteReplyToWindowFact(ctx, model, settings, reply, fact, snap))
 	if isCannedWindowHeld(out) && !isCannedWindowHeld(original) && !isNoJudgmentFallback(original) &&
 		len(replyNamesAbsentFromWindow(reply, snap)) == 0 && len(replyFactMismatches(reply, snap)) == 0 {
@@ -449,15 +461,9 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 	}
 	if applied {
 		reply = h.alignReplyToSnap(ctx, model, settings, reply, snap)
-		c := chatFinishedCommand(snap, goal, reply)
-		c.XML = xml
-		c.DetailTW = ""
-		nextGen, waiter, sim, timeout := h.prepareWindowWait(c.Seq)
-		if push := h.beginRun("mcp", ChatNote, []Command{c}); push != nil {
-			push()
-		}
-		report := h.waitWindowApply(c, nextGen, waiter, sim, timeout)
-		if !report.OK {
+		written := cloneSnap(snap)
+		report, cmd, applyOK := h.pushAndWaitApply(written, goal, reply)
+		if !applyOK {
 			applied = false
 			err := strings.TrimSpace(report.Error)
 			if err == "" {
@@ -475,17 +481,37 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 				fact := "本機配裝視窗沒有更新，仍是起始配裝。" + windowHeldTW(windowSnap) + "不能當成已改好。"
 				reply = h.speakWindowTruth(ctx, model, settings, reply, fact)
 			} else {
-				applied = true
+				for cycle := 0; cycle < 2 && wantsNewBuild(message) && treeMostlyDropped(written, windowSnap); cycle++ {
+					sess.setSnap(windowSnap)
+					extra := sess.continueDroppedTree(ctx, model, settings, prev, message)
+					play.calls = extra.calls
+					if strings.TrimSpace(extra.reply) != "" {
+						reply = extra.reply
+					}
+					if extra.kind != "" {
+						kind = extra.kind
+					}
+					written = cloneSnap(sess.live())
+					xml = RenderXML(written)
+					if lost := xmlReadBackLost(written, xml); len(lost) > 0 {
+						break
+					}
+					report, cmd, applyOK = h.pushAndWaitApply(written, goal, reply)
+					if !applyOK || isPlaceholderStart(report.Snap) {
+						break
+					}
+					windowSnap = report.Snap
+				}
 				goal = fillDisplayNames(goal, windowSnap)
 				aligned := h.alignReplyToSnap(ctx, model, settings, reply, windowSnap)
-				if isCannedWindowHeld(aligned) && !isCannedWindowHeld(reply) {
+				if isCannedWindowHeld(aligned) && !isCannedWindowHeld(reply) && !replyNeedsWindowRewrite(reply, windowSnap) {
 					aligned = reply
 				}
 				if aligned != reply {
 					reply = aligned
 				}
 				reply = tidyBrokenReplyPunct(scrubForbidden(reply))
-				h.updateCommandDetail(c.Seq, finishedDetailTW(windowSnap, goal, reply, kind, followUp))
+				h.updateCommandDetail(cmd.Seq, finishedDetailTW(windowSnap, goal, reply, kind, followUp))
 			}
 		}
 	} else {

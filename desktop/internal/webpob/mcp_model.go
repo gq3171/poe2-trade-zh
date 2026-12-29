@@ -44,6 +44,7 @@ const modelSystemPrompt = `你是專業的《流亡黯道 2》BD 研究大師，
 技能／裝備方案沒有 rename（WebPoB store 沒有這個動作）；天賦方案 rename 用 webpob_edit_tree_spec。符文、塗油寫在物品文本，用 webpob_edit_equipment。護符槽用 webpob_toggle_flask。盟友／幽魂用 webpob_add_granted_skill 與 webpob_edit_gem 的 minion。征服名望用 webpob_edit_node_override。
 你可以多輪呼叫工具、看結果、再試，直到做出一套符合請求的配裝。不要讓玩家一件一件配裝備、比較方案或填目標。
 新 BD 必須在這次對話裡把天賦和昇華點完。讀敘述不是完成。不要把未完成的天賦丟回給玩家，不要提工具額度或輪次，不要叫玩家下次再說。
+天賦點數以本機視窗套用後實際保留的為準，不要報 XML 寫入但視窗丟掉的點。主技能組裡的第二個主動（例如電弧）不是其他技能組，也不是輔助。
 對玩家說話用繁體中文。遊戲內名稱用官方繁中。
 完成時不要再調工具，直接用你自己的判斷回覆：你選了什麼、為什麼、改了什麼。回覆必須對應本機視窗裡現在這一套。自己給判斷和要做的下一步，不要問玩家選哪邊、哪個方向或要不要繼續。主技能組裡的主動技能（例如電弧）不是輔助。不要說視窗空欄位裡有護符、戒指、頭身手套鞋或副手。
 禁止使用：藏身处战神、藏身處戰神、Hideout Warrior。`
@@ -273,6 +274,132 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 	}
 }
 
+func droppedTreeNudge(snap Snapshot) string {
+	n := allocatedTreeCount(snap)
+	return fmt.Sprintf("本機視窗套用後只保留了 %d 個天賦點，其餘寫入的點沒有連上或無效。不能對玩家說 XML 裡的點數。請用 webpob_edit_passives 自己選能從職業起點連上的 nodes 或 add。不要套固定食譜。主技能組裡的第二個主動技能（例如電弧）不要說成其他技能組或輔助。", n)
+}
+
+func treeMostlyDropped(written, kept Snapshot) bool {
+	w := allocatedTreeCount(written)
+	k := allocatedTreeCount(kept)
+	if w <= 1 || w <= k {
+		return false
+	}
+	if w-k < 8 {
+		return false
+	}
+	return k*2 < w
+}
+
+// continueDroppedTree lets the model allocate connected passives after the
+// window dropped most of the written tree. It does not insert a canned tree.
+func (s *MCPSession) continueDroppedTree(ctx context.Context, model ai.ChatModel, settings ai.Settings, history []ChatMessage, message string) mcpPlayResult {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	msgs := []ai.TurnMessage{{Role: "system", Content: modelSystemPrompt}}
+	if ctxJSON := currentBuildContext(s.live()); ctxJSON != "" {
+		msgs = append(msgs, ai.TurnMessage{
+			Role:    "system",
+			Content: "目前本機視窗實際保留的配裝：" + ctxJSON,
+		})
+	}
+	for _, m := range history {
+		role := "assistant"
+		if m.Role == "user" {
+			role = "user"
+		}
+		msgs = append(msgs, ai.TurnMessage{Role: role, Content: m.Text})
+	}
+	msgs = append(msgs, ai.TurnMessage{Role: "user", Content: message})
+	msgs = append(msgs, ai.TurnMessage{Role: "user", Content: droppedTreeNudge(s.live())})
+	tools := mcpToolDefs()
+	var reply string
+	wrotePassives := false
+	limit := extraNewBuildTreeRounds + 2
+	for round := 0; round < limit; round++ {
+		turnTools := tools
+		if round == limit-1 {
+			turnTools = nil
+			msgs = append(msgs, ai.TurnMessage{Role: "user", Content: lastRoundSpeakNudge})
+		}
+		turn, err := model.ChatTurn(ctx, settings, msgs, turnTools)
+		if err != nil {
+			break
+		}
+		if len(turn.ToolCalls) == 0 {
+			if !wrotePassives && round < limit-1 {
+				if strings.TrimSpace(turn.Content) != "" {
+					msgs = append(msgs, ai.TurnMessage{
+						Role:             "assistant",
+						Content:          turn.Content,
+						ReasoningContent: turn.ReasoningContent,
+					})
+				}
+				msgs = append(msgs, ai.TurnMessage{Role: "user", Content: droppedTreeNudge(s.live())})
+				continue
+			}
+			reply = strings.TrimSpace(turn.Content)
+			break
+		}
+		msgs = append(msgs, ai.TurnMessage{
+			Role:             "assistant",
+			Content:          turn.Content,
+			ToolCalls:        turn.ToolCalls,
+			ReasoningContent: turn.ReasoningContent,
+		})
+		for i, tc := range turn.ToolCalls {
+			if strings.TrimSpace(tc.ID) == "" {
+				tc.ID = "call_" + strings.ReplaceAll(tc.Name, "webpob_", "") + "_" + strconv.Itoa(i+1)
+				turn.ToolCalls[i] = tc
+			}
+			if tc.Name == ToolEditPassives {
+				wrotePassives = true
+			}
+			out, callErr := s.Call(tc.Name, tc.Arguments)
+			text := ""
+			if callErr != nil {
+				text = callErr.Error()
+			} else {
+				raw, _ := json.Marshal(slimToolOut(out))
+				text = string(raw)
+			}
+			msgs = append(msgs, ai.TurnMessage{
+				Role:       "tool",
+				ToolCallID: tc.ID,
+				Content:    text,
+			})
+		}
+	}
+	if reply == "" && callsWroteBuild(s.Calls()) {
+		fact := currentBuildContext(s.live())
+		nudge := "不要再呼叫工具。根據本機目前這一套說出你的判斷、原因和你改了什麼。天賦點數用視窗保留的個數。不要用「本機配裝視窗目前是」開頭。"
+		turn, err := model.ChatTurn(ctx, settings, append(msgs, ai.TurnMessage{Role: "user", Content: nudge + fact}), nil)
+		if err == nil {
+			out := strings.TrimSpace(turn.Content)
+			if out != "" && !isCannedWindowHeld(out) {
+				reply = out
+			}
+		}
+	}
+	if reply == "" {
+		if c := lastAssistantJudgment(msgs); c != "" {
+			reply = c
+		}
+	}
+	reply = stripPlayerChoiceAsk(scrubForbidden(reply))
+	kind, part := kindFromCalls(s.Calls())
+	return mcpPlayResult{
+		kind:   kind,
+		part:   part,
+		titles: s.Titles(),
+		calls:  s.Calls(),
+		reply:  reply,
+		model:  true,
+	}
+}
+
+
 func mcpToolDefs() []ai.ToolDef {
 	out := make([]ai.ToolDef, 0)
 	for _, t := range MCPTools() {
@@ -403,7 +530,7 @@ func (h *Hub) rewriteReplyToWindowFact(ctx context.Context, model ai.ChatModel, 
 func (h *Hub) askRewriteFromWindow(ctx context.Context, model ai.ChatModel, settings ai.Settings, original, fact string) string {
 	turn, err := model.ChatTurn(ctx, settings, []ai.TurnMessage{
 		{Role: "system", Content: modelSystemPrompt},
-		{Role: "user", Content: "本機配裝視窗實際持有的內容：" + fact + "\n你剛才對玩家說：「" + original + "」。用你自己的判斷、原因和你改了什麼改寫給玩家，技能與輔助名稱改成視窗裡的官方繁中，視窗裡有的輔助都要說到，只拿掉或改掉跟視窗不符的部分。視窗職業是女術者就不要說女巫。不可說視窗沒有的天賦點數，也不可說配了視窗沒有的副手、法器、盾牌、焦點、護符、戒指或頭身手套鞋。主技能組裡的主動技能不要說成輔助。不要問玩家選哪邊、哪個方向或要不要繼續；不要叫玩家下次再說，不要提工具額度；你自己給判斷和要做的下一步。不要改成固定短句，不要用「本機配裝視窗目前是」開頭，不要重開話題。"},
+		{Role: "user", Content: "本機配裝視窗實際持有的內容：" + fact + "\n你剛才對玩家說：「" + original + "」。用你自己的判斷、原因和你改了什麼改寫給玩家，技能與輔助名稱改成視窗裡的官方繁中，視窗裡有的輔助都要說到，只拿掉或改掉跟視窗不符的部分。視窗職業是女術者就不要說女巫。不可說視窗沒有的天賦點數，也不可說配了視窗沒有的副手、法器、盾牌、焦點、護符、戒指或頭身手套鞋。主技能組裡的主動技能不要說成輔助，也不要說成其他技能組或第二輸出。不要問玩家選哪邊、哪個方向或要不要繼續；不要叫玩家下次再說，不要提工具額度；你自己給判斷和要做的下一步。不要改成固定短句，不要用「本機配裝視窗目前是」開頭，不要重開話題。"},
 	}, nil)
 	if err != nil || strings.TrimSpace(turn.Content) == "" {
 		return ""
