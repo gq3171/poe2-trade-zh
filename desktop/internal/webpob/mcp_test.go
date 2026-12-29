@@ -20,8 +20,14 @@ func TestMCPToolsCoverLocalWebPoB(t *testing.T) {
 	}
 	for _, want := range []string{
 		ToolRefreshBuild, ToolReadBuild, ToolNewBuild, ToolEditPassives, ToolEditSkill,
-		ToolEditSupport, ToolEditEquipment, ToolEditClass, ToolReadDesc,
-		ToolJudgePair, ToolCalc,
+		ToolEditActive, ToolEditSupport, ToolEditEquipment, ToolEditGem, ToolEditLevel,
+		ToolReadNotes, ToolEditNotes, ToolImportBuild, ToolExportBuild,
+		ToolEditClass, ToolReadDesc, ToolJudgePair, ToolCalc, ToolApply,
+		ToolUndo, ToolRedo, ToolEditMeta, ToolResetPassives, ToolEditAttribute,
+		ToolEditMastery, ToolEditNodeOverride, ToolSocketJewel, ToolEditTreeSpec,
+		ToolEditWeaponSetNodes, ToolSetMainSkillGroup, ToolToggleSkillGroup,
+		ToolUpdateSkillGroup, ToolAddGrantedSkill, ToolEditSkillSet, ToolToggleFlask,
+		ToolEditItemSet, ToolEditConfig, ToolEditPlanner,
 	} {
 		if !names[want] {
 			t.Errorf("missing tool %s", want)

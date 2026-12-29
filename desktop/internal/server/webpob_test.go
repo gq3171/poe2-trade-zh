@@ -840,7 +840,7 @@ func TestOverlayMentionsLocalWebPoBWindow(t *testing.T) {
 			t.Errorf("app.js missing %q", want)
 		}
 	}
-	for _, bad := range []string{"webpob_new_build", "webpob_edit_passives", "/api/webpob/mcp", "tool_choice"} {
+	for _, bad := range []string{"webpob_new_build", "webpob_edit_passives", "webpob_edit_active", "webpob_import_build", "webpob_socket_jewel", "webpob_edit_config", "webpob_undo", "/api/webpob/mcp", "tool_choice"} {
 		if strings.Contains(src, bad) {
 			t.Errorf("player chat UI must not dump MCP internals %q", bad)
 		}

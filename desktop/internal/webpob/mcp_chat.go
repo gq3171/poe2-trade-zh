@@ -106,7 +106,7 @@ func (s *MCPSession) completeNewBuild() {
 	goal := s.goal
 	s.mu.Unlock()
 	if len(goal.ExtraTree) > 0 && missingAnyNode(s.live(), goal.ExtraTree) {
-		_, _ = s.Call(ToolEditPassives, map[string]any{"nodes": goal.ExtraTree})
+		_, _ = s.Call(ToolEditPassives, map[string]any{"add": goal.ExtraTree})
 	}
 	if goal.Weapon.Slot != "" && !hasGoalWeapon(s.live(), goal) {
 		_, _ = s.Call(ToolEditEquipment, map[string]any{
@@ -114,6 +114,20 @@ func (s *MCPSession) completeNewBuild() {
 			"lines": goal.Weapon.Lines,
 		})
 	}
+}
+
+func playPassiveArgs(s *MCPSession) map[string]any {
+	s.mu.Lock()
+	extra := append([]int(nil), s.goal.ExtraTree...)
+	tree := append([]int(nil), s.goal.Tree...)
+	s.mu.Unlock()
+	if len(extra) > 0 {
+		return map[string]any{"add": extra}
+	}
+	if len(tree) > 0 {
+		return map[string]any{"nodes": tree}
+	}
+	return map[string]any{}
 }
 
 func (s *MCPSession) editPointed(part pointedPart, message string) {
@@ -124,13 +138,7 @@ func (s *MCPSession) editPointed(part pointedPart, message string) {
 		if mainID != "" {
 			_, _ = s.Call(ToolReadDesc, map[string]any{"query": mainID, "kind": "skill"})
 		}
-		s.mu.Lock()
-		nodes := append([]int(nil), s.goal.ExtraTree...)
-		if len(nodes) == 0 {
-			nodes = append([]int(nil), s.goal.Tree...)
-		}
-		s.mu.Unlock()
-		_, _ = s.Call(ToolEditPassives, map[string]any{"nodes": nodes})
+		_, _ = s.Call(ToolEditPassives, playPassiveArgs(s))
 	case partSkill:
 		s.mu.Lock()
 		skill := s.goal.SkillID
@@ -141,7 +149,7 @@ func (s *MCPSession) editPointed(part pointedPart, message string) {
 		s.mu.Lock()
 		sup := s.goal.SupportID
 		s.mu.Unlock()
-		_, _ = s.Call(ToolEditSupport, map[string]any{"support": sup})
+		_, _ = s.Call(ToolEditSupport, map[string]any{"support": sup, "skill": mainID})
 		s.readAndJudgeMain()
 	case partItem:
 		s.mu.Lock()
@@ -149,13 +157,7 @@ func (s *MCPSession) editPointed(part pointedPart, message string) {
 		s.mu.Unlock()
 		_, _ = s.Call(ToolEditEquipment, map[string]any{"slot": w.Slot, "lines": w.Lines})
 	default:
-		s.mu.Lock()
-		nodes := append([]int(nil), s.goal.ExtraTree...)
-		if len(nodes) == 0 {
-			nodes = append([]int(nil), s.goal.Tree...)
-		}
-		s.mu.Unlock()
-		_, _ = s.Call(ToolEditPassives, map[string]any{"nodes": nodes})
+		_, _ = s.Call(ToolEditPassives, playPassiveArgs(s))
 	}
 }
 

@@ -1,0 +1,430 @@
+package webpob
+
+import (
+	"strings"
+	"testing"
+)
+
+func sparkLiveSnap() Snapshot {
+	return Snapshot{
+		Name:       "流亡估價師配裝",
+		Level:      90,
+		ClassName:  "Sorceress",
+		Ascendancy: "Stormweaver",
+		Nodes:      append([]int(nil), esManaPath...),
+		Skills: []SkillGroup{{
+			Gems: []Gem{
+				{NameSpec: "Spark", SkillID: "SparkPlayer", Level: 20, Quality: 20},
+				{NameSpec: "Considered Casting", SkillID: "SupportConsideredCastingPlayer", Level: 20, Quality: 0},
+			},
+		}},
+		Items: []Item{siphoningWand()},
+		Notes: "舊筆記",
+	}
+}
+
+func TestEditPassivesRemovesWrongNode(t *testing.T) {
+	const wrong = 99901
+	h := NewHub()
+	sess := h.ensureMCP()
+	seed := sparkLiveSnap()
+	seed.Nodes = append(append([]int(nil), esManaPath...), wrong)
+	sess.setSnap(seed)
+	before := sess.live()
+	out, err := sess.Call(ToolEditPassives, map[string]any{"remove": []any{wrong}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("remove must succeed: %v", out)
+	}
+	after := sess.live()
+	if hasNode(after, wrong) {
+		t.Fatal("wrong node must be removed")
+	}
+	if !sameExceptTree(before, after) {
+		t.Fatal("removing a passive must not change skills, equipment, or class")
+	}
+}
+
+func TestEditActiveAddsAndRemovesNonMainSkill(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(sparkLiveSnap())
+	before := sess.live()
+	out, err := sess.Call(ToolEditActive, map[string]any{"skill": "HeraldOfAshPlayer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("add extra skill must succeed: %v", out)
+	}
+	added := sess.live()
+	if !hasSkill(added, "HeraldOfAshPlayer") {
+		t.Fatal("extra skill group must be added")
+	}
+	if mainSkillID(added) != "SparkPlayer" {
+		t.Fatal("main skill must stay")
+	}
+	if !sameNodeSet(before.Nodes, added.Nodes) || itemSignature(before) != itemSignature(added) {
+		t.Fatal("extra skill must not wipe tree or equipment")
+	}
+	if added.ClassName != before.ClassName {
+		t.Fatal("class must stay")
+	}
+	if !groupHasGem(added.Skills[0], "SupportConsideredCastingPlayer") {
+		t.Fatal("main group supports must stay")
+	}
+
+	out, err = sess.Call(ToolEditActive, map[string]any{"skill": "HeraldOfAshPlayer", "remove": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("remove extra skill must succeed: %v", out)
+	}
+	removed := sess.live()
+	if hasSkill(removed, "HeraldOfAshPlayer") {
+		t.Fatal("extra skill group must be removed")
+	}
+	if mainSkillID(removed) != "SparkPlayer" || !hasSkill(removed, "SupportConsideredCastingPlayer") {
+		t.Fatal("removing extra skill must leave main group")
+	}
+	if !sameNodeSet(before.Nodes, removed.Nodes) || itemSignature(before) != itemSignature(removed) {
+		t.Fatal("removing extra skill must not wipe tree or equipment")
+	}
+}
+
+func TestEditActiveReplacesNonMainSkill(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	seed := sparkLiveSnap()
+	seed.Skills = append(seed.Skills, SkillGroup{Gems: []Gem{{NameSpec: "Herald of Ash", SkillID: "HeraldOfAshPlayer", Level: 20}}})
+	sess.setSnap(seed)
+	out, err := sess.Call(ToolEditActive, map[string]any{"skill": "HeraldOfThunderPlayer", "replace": "HeraldOfAshPlayer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("replace extra skill: %v", out)
+	}
+	after := sess.live()
+	if hasSkill(after, "HeraldOfAshPlayer") {
+		t.Fatal("old extra skill must be gone")
+	}
+	if !hasSkill(after, "HeraldOfThunderPlayer") {
+		t.Fatal("new extra skill must be present")
+	}
+	if mainSkillID(after) != "SparkPlayer" {
+		t.Fatal("main skill must stay")
+	}
+}
+
+func TestEditActiveWithoutSkillErrors(t *testing.T) {
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(sparkLiveSnap())
+	out, err := sess.Call(ToolEditActive, map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("omitted skill must error: %v", out)
+	}
+	if hasSkill(sess.live(), "HeraldOfAshPlayer") {
+		t.Fatal("must not add a recipe extra skill")
+	}
+}
+
+func TestEditSupportOnSpecifiedGroup(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	seed := sparkLiveSnap()
+	seed.Skills = append(seed.Skills, SkillGroup{Gems: []Gem{{NameSpec: "Herald of Ash", SkillID: "HeraldOfAshPlayer", Level: 20}}})
+	sess.setSnap(seed)
+	before := sess.live()
+	out, err := sess.Call(ToolEditSupport, map[string]any{
+		"skill":   "HeraldOfAshPlayer",
+		"support": "SupportHourglassPlayer",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("add support on named group: %v", out)
+	}
+	added := sess.live()
+	heraldIdx := skillGroupIndexByActive(added, "HeraldOfAshPlayer")
+	if heraldIdx < 0 || !groupHasGem(added.Skills[heraldIdx], "SupportHourglassPlayer") {
+		t.Fatal("support must attach to the named extra group")
+	}
+	mainIdx := mainSkillGroupIndex(added)
+	if groupHasGem(added.Skills[mainIdx], "SupportHourglassPlayer") {
+		t.Fatal("support must not be appended to Skills[0] when another group was named")
+	}
+	if !groupHasGem(added.Skills[mainIdx], "SupportConsideredCastingPlayer") {
+		t.Fatal("main group supports must stay")
+	}
+	if mainSkillID(added) != "SparkPlayer" || !sameNodeSet(before.Nodes, added.Nodes) {
+		t.Fatal("named-group support must not wipe the rest of the BD")
+	}
+
+	out, err = sess.Call(ToolEditSupport, map[string]any{
+		"skill":   "HeraldOfAshPlayer",
+		"support": "SupportHourglassPlayer",
+		"remove":  true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("remove support on named group: %v", out)
+	}
+	removed := sess.live()
+	heraldIdx = skillGroupIndexByActive(removed, "HeraldOfAshPlayer")
+	if heraldIdx < 0 || groupHasGem(removed.Skills[heraldIdx], "SupportHourglassPlayer") {
+		t.Fatal("support must be removed from the named group")
+	}
+	if !groupHasGem(removed.Skills[mainSkillGroupIndex(removed)], "SupportConsideredCastingPlayer") {
+		t.Fatal("removing a support on an extra group must leave the main group's support")
+	}
+}
+
+func TestEditSupportWithoutGroupErrors(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(sparkLiveSnap())
+	before := sess.live()
+	out, err := sess.Call(ToolEditSupport, map[string]any{"support": "SupportHourglassPlayer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("omitted group must error, not write Skills[0]: %v", out)
+	}
+	if hasSkill(sess.live(), "SupportHourglassPlayer") {
+		t.Fatal("must not silently append to the main group")
+	}
+	if skillSignature(before) != skillSignature(sess.live()) {
+		t.Fatal("omitted group must not change skills")
+	}
+}
+
+func TestEditGemLevelAndQuality(t *testing.T) {
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(sparkLiveSnap())
+	out, err := sess.Call(ToolEditGem, map[string]any{"skill": "SparkPlayer", "level": 18, "quality": 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("edit gem: %v", out)
+	}
+	after := sess.live()
+	g := after.Skills[0].Gems[0]
+	if g.SkillID != "SparkPlayer" || g.Level != 18 || g.Quality != 10 {
+		t.Fatalf("main gem not updated: %+v", g)
+	}
+	if after.Skills[0].Gems[1].SkillID != "SupportConsideredCastingPlayer" || after.Skills[0].Gems[1].Level != 20 {
+		t.Fatal("other gems must stay")
+	}
+	out, err = sess.Call(ToolEditGem, map[string]any{"skill": "SparkPlayer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatal("omitted level/quality must error")
+	}
+}
+
+func TestEditCharacterLevel(t *testing.T) {
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(sparkLiveSnap())
+	before := sess.live()
+	out, err := sess.Call(ToolEditLevel, map[string]any{"level": 72})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("edit level: %v", out)
+	}
+	after := sess.live()
+	if after.Level != 72 {
+		t.Fatalf("level=%d", after.Level)
+	}
+	if skillSignature(before) != skillSignature(after) || !sameNodeSet(before.Nodes, after.Nodes) || itemSignature(before) != itemSignature(after) {
+		t.Fatal("level change must not wipe the BD")
+	}
+	out, err = sess.Call(ToolEditLevel, map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatal("omitted level must error")
+	}
+}
+
+func TestUnequipSlotLeavesOtherItems(t *testing.T) {
+	h := NewHub()
+	sess := h.ensureMCP()
+	seed := sparkLiveSnap()
+	seed = upsertItem(seed, rareRing())
+	sess.setSnap(seed)
+	before := sess.live()
+	if len(before.Items) < 2 {
+		t.Fatal("need weapon and ring")
+	}
+	out, err := sess.Call(ToolEditEquipment, map[string]any{"slot": "Weapon 1", "remove": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("unequip: %v", out)
+	}
+	after := sess.live()
+	for _, it := range after.Items {
+		if it.Slot == "Weapon 1" {
+			t.Fatal("weapon must be removed")
+		}
+	}
+	if itemSignature(after) == "" || !strings.Contains(itemSignature(after), "Ring") {
+		t.Fatal("other slots must stay")
+	}
+	if skillSignature(before) != skillSignature(after) || !sameNodeSet(before.Nodes, after.Nodes) {
+		t.Fatal("unequip must not wipe skills or tree")
+	}
+}
+
+func TestImportExportBuild(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	src := sparkLiveSnap()
+	src.Notes = "匯入筆記"
+	xml := RenderXML(src)
+	code, err := EncodePobCode(xml)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(BlankStart())
+	out, err := sess.Call(ToolImportBuild, map[string]any{"code": code})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("import: %v", out)
+	}
+	got := sess.live()
+	if got.ClassName != "Sorceress" || mainSkillID(got) != "SparkPlayer" {
+		t.Fatalf("imported snap %+v", got)
+	}
+	if got.Notes != "匯入筆記" {
+		t.Fatalf("notes=%q", got.Notes)
+	}
+	if got.Level != 90 {
+		t.Fatalf("imported level=%d", got.Level)
+	}
+
+	exp, err := sess.Call(ToolExportBuild, map[string]any{"format": "both"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(exp["ok"]) {
+		t.Fatalf("export: %v", exp)
+	}
+	buildXML, _ := exp["buildXml"].(string)
+	pob, _ := exp["pobCode"].(string)
+	if !strings.Contains(buildXML, `className="Sorceress"`) || !strings.Contains(buildXML, `skillId="SparkPlayer"`) {
+		t.Fatalf("export xml: %s", buildXML)
+	}
+	if pob == "" {
+		t.Fatal("export must include PoB code")
+	}
+	round, err := DecodePobCode(pob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(round, `className="Sorceress"`) {
+		t.Fatal("exported PoB code must round-trip")
+	}
+
+	bad, err := sess.Call(ToolImportBuild, map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(bad["ok"]) {
+		t.Fatal("omitted import payload must error")
+	}
+}
+
+func TestReadWriteNotes(t *testing.T) {
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(sparkLiveSnap())
+	read, err := sess.Call(ToolReadNotes, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asString(read["notes"]) != "舊筆記" {
+		t.Fatalf("read notes=%v", read["notes"])
+	}
+	before := sess.live()
+	out, err := sess.Call(ToolEditNotes, map[string]any{"notes": "研究筆記：電球清圖"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("write notes: %v", out)
+	}
+	after := sess.live()
+	if after.Notes != "研究筆記：電球清圖" {
+		t.Fatalf("notes=%q", after.Notes)
+	}
+	if skillSignature(before) != skillSignature(after) || !sameNodeSet(before.Nodes, after.Nodes) || itemSignature(before) != itemSignature(after) {
+		t.Fatal("notes must not wipe the BD")
+	}
+	out, err = sess.Call(ToolEditNotes, map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatal("omitted notes must error")
+	}
+}
+
+func TestParseSnapshotKeepsGemLevelAndNotes(t *testing.T) {
+	src := sparkLiveSnap()
+	src.Skills[0].Gems[0].Level = 17
+	src.Skills[0].Gems[0].Quality = 12
+	src.Notes = "筆記 & 符號"
+	got := ParseSnapshot(RenderXML(src))
+	if got.Level != 90 {
+		t.Fatalf("level=%d", got.Level)
+	}
+	if len(got.Skills) == 0 || len(got.Skills[0].Gems) == 0 {
+		t.Fatal("skills missing")
+	}
+	g := got.Skills[0].Gems[0]
+	if g.Level != 17 || g.Quality != 12 {
+		t.Fatalf("gem %+v", g)
+	}
+	if got.Notes != "筆記 & 符號" {
+		t.Fatalf("notes=%q", got.Notes)
+	}
+}

@@ -17,10 +17,24 @@ func (s *MCPSession) dispatchTool(name string, args map[string]any) (map[string]
 		return s.toolEditPassives(args), nil
 	case ToolEditSkill:
 		return s.toolEditSkill(args), nil
+	case ToolEditActive:
+		return s.toolEditActive(args), nil
 	case ToolEditSupport:
 		return s.toolEditSupport(args), nil
 	case ToolEditEquipment:
 		return s.toolEditEquipment(args), nil
+	case ToolEditGem:
+		return s.toolEditGem(args), nil
+	case ToolEditLevel:
+		return s.toolEditLevel(args), nil
+	case ToolReadNotes:
+		return s.toolReadNotes(), nil
+	case ToolEditNotes:
+		return s.toolEditNotes(args), nil
+	case ToolImportBuild:
+		return s.toolImportBuild(args), nil
+	case ToolExportBuild:
+		return s.toolExportBuild(args), nil
 	case ToolEditClass:
 		return s.toolEditClass(args), nil
 	case ToolReadDesc:
@@ -31,6 +45,44 @@ func (s *MCPSession) dispatchTool(name string, args map[string]any) (map[string]
 		return s.toolCalc(), nil
 	case ToolApply:
 		return s.toolApply(), nil
+	case ToolUndo:
+		return s.toolUndo(), nil
+	case ToolRedo:
+		return s.toolRedo(), nil
+	case ToolEditMeta:
+		return s.toolEditMeta(args), nil
+	case ToolResetPassives:
+		return s.toolResetPassives(), nil
+	case ToolEditAttribute:
+		return s.toolEditAttribute(args), nil
+	case ToolEditMastery:
+		return s.toolEditMastery(args), nil
+	case ToolEditNodeOverride:
+		return s.toolEditNodeOverride(args), nil
+	case ToolSocketJewel:
+		return s.toolSocketJewel(args), nil
+	case ToolEditTreeSpec:
+		return s.toolEditTreeSpec(args), nil
+	case ToolEditWeaponSetNodes:
+		return s.toolEditWeaponSetNodes(args), nil
+	case ToolSetMainSkillGroup:
+		return s.toolSetMainSkillGroup(args), nil
+	case ToolToggleSkillGroup:
+		return s.toolToggleSkillGroup(args), nil
+	case ToolUpdateSkillGroup:
+		return s.toolUpdateSkillGroup(args), nil
+	case ToolAddGrantedSkill:
+		return s.toolAddGrantedSkill(args), nil
+	case ToolEditSkillSet:
+		return s.toolEditSkillSet(args), nil
+	case ToolToggleFlask:
+		return s.toolToggleFlask(args), nil
+	case ToolEditItemSet:
+		return s.toolEditItemSet(args), nil
+	case ToolEditConfig:
+		return s.toolEditConfig(args), nil
+	case ToolEditPlanner:
+		return s.toolEditPlanner(args), nil
 	default:
 		return nil, fmt.Errorf("unknown tool %s", name)
 	}
@@ -38,7 +90,17 @@ func (s *MCPSession) dispatchTool(name string, args map[string]any) (map[string]
 
 func (s *MCPSession) setSnap(next Snapshot) {
 	s.mu.Lock()
-	s.snap = next
+	prev := cloneSnap(s.snap)
+	skip := s.skipHistory
+	s.skipHistory = false
+	if !skip && RenderXML(prev) != RenderXML(next) {
+		s.past = append(s.past, prev)
+		if len(s.past) > 40 {
+			s.past = s.past[1:]
+		}
+		s.future = nil
+	}
+	s.snap = cloneSnap(next)
 	s.mu.Unlock()
 	if s.hub != nil {
 		s.hub.mu.Lock()
@@ -215,11 +277,13 @@ func assembleBuild(goal Goal) Snapshot {
 
 func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 	live := s.live()
-	nodes := asInts(firstPresent(args, "nodes", "passives"))
-	if len(nodes) == 0 {
-		return toolFail("webpob_edit_passives requires nodes you chose. Omitting nodes is not a recipe tree.")
+	setNodes := asInts(firstPresent(args, "nodes", "passives"))
+	addNodes := asInts(firstPresent(args, "add", "allocate"))
+	removeNodes := asInts(firstPresent(args, "remove", "unallocate", "drop"))
+	if len(setNodes) == 0 && len(addNodes) == 0 && len(removeNodes) == 0 {
+		return toolFail("webpob_edit_passives requires the nodes you chose (nodes, add, and/or remove). Omitting the change is not a recipe tree.")
 	}
-	next := withNodes(live, nodes)
+	next := applyChosenPassives(live, setNodes, addNodes, removeNodes)
 	s.setSnap(next)
 	s.noteTitle("再點天賦")
 	out := compactBuild(next)
@@ -229,6 +293,30 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 	out["part"] = string(partTree)
 	out["changed"] = !sameNodeSet(live.Nodes, next.Nodes)
 	return out
+}
+
+// applyChosenPassives changes only the tree. nodes (when non-empty) is the
+// allocation the model chose; add/remove are 指哪打哪 deltas. Class start
+// stays unless the model listed it in remove. Skills, items, and class are
+// left on the cloned snapshot.
+func applyChosenPassives(live Snapshot, set, add, remove []int) Snapshot {
+	out := cloneSnap(live)
+	if len(set) > 0 {
+		out.Nodes = append([]int(nil), set...)
+	}
+	out = withoutNodes(out, remove)
+	drop := make(map[int]bool, len(remove))
+	for _, id := range remove {
+		drop[id] = true
+	}
+	keepStart := make([]int, 0, 1)
+	for _, id := range classStart(live.ClassName) {
+		if !drop[id] {
+			keepStart = append(keepStart, id)
+		}
+	}
+	out = withNodes(out, keepStart)
+	return withNodes(out, add)
 }
 
 func (s *MCPSession) toolEditSkill(args map[string]any) map[string]any {
@@ -267,25 +355,87 @@ func (s *MCPSession) toolEditSkill(args map[string]any) map[string]any {
 	return out
 }
 
+func (s *MCPSession) toolEditActive(args map[string]any) map[string]any {
+	live := s.live()
+	query := firstArg(args, "skill", "skillId")
+	if query == "" {
+		return toolFail("webpob_edit_active requires skill you chose (id or official name).")
+	}
+	remove := asBool(args["remove"])
+	replaceFrom := firstArg(args, "replace", "from")
+	mainIdx := mainSkillGroupIndex(live)
+	if remove {
+		idx := skillGroupIndexByActive(live, query)
+		if idx < 0 {
+			return toolFail("webpob_edit_active: no extra skill group matching " + query)
+		}
+		if idx == mainIdx {
+			return toolFail("webpob_edit_active cannot remove the main skill; use webpob_edit_skill.")
+		}
+		next := removeSkillGroupAt(live, idx)
+		s.setSnap(next)
+		s.noteTitle("去掉技能")
+		return activeEditOut(next, query)
+	}
+	gem, info := chosenActiveGem(query)
+	if info == nil || gem.SkillID == "" {
+		return toolFail("webpob_edit_active requires skill you chose (id or official name).")
+	}
+	if isSupportGem(gem) {
+		return toolFail("webpob_edit_active is for active skills, not supports. Use webpob_edit_support.")
+	}
+	if replaceFrom != "" {
+		idx := skillGroupIndexByActive(live, replaceFrom)
+		if idx < 0 {
+			return toolFail("webpob_edit_active: no skill group matching " + replaceFrom)
+		}
+		if idx == mainIdx {
+			return toolFail("webpob_edit_active cannot replace the main skill; use webpob_edit_skill.")
+		}
+		next := replaceActiveInGroup(live, idx, gem)
+		s.setSnap(next)
+		s.noteTitle("技能：" + displayNameTW(info))
+		return activeEditOut(next, displayNameTW(info))
+	}
+	if mainSkillID(live) == gem.SkillID {
+		return toolFail("that skill is already the main skill; use webpob_edit_skill.")
+	}
+	next := addExtraSkillGroup(live, gem)
+	s.setSnap(next)
+	s.noteTitle("技能：" + displayNameTW(info))
+	return activeEditOut(next, displayNameTW(info))
+}
+
+func activeEditOut(next Snapshot, skillTw string) map[string]any {
+	out := compactBuild(next)
+	out["ok"] = true
+	out["operation"] = OpLocal
+	out["kind"] = string(ChangeLocal)
+	out["part"] = string(partSkill)
+	out["skillTw"] = skillTw
+	return out
+}
+
 func (s *MCPSession) toolEditSupport(args map[string]any) map[string]any {
 	live := s.live()
 	query := firstArg(args, "support", "supportId")
-	remove := asBool(args["remove"])
+	groupQ := firstArg(args, "skill", "group", "on")
 	if query == "" {
 		return toolFail("webpob_edit_support requires support you chose.")
 	}
+	if groupQ == "" {
+		return toolFail("webpob_edit_support requires the skill group you chose (skill). Supports attach to that group, not a default recipe.")
+	}
+	idx := skillGroupIndexByActive(live, groupQ)
+	if idx < 0 {
+		return toolFail("webpob_edit_support: no skill group matching " + groupQ)
+	}
+	remove := asBool(args["remove"])
+	replaceFrom := firstArg(args, "replace", "from")
 	next := live
 	title := "輔助"
 	if remove {
-		info := resolveGem(query)
-		id := query
-		if info != nil {
-			id = playerSkillID(info)
-			if id == "" {
-				id = info.ID
-			}
-		}
-		next = dropSupport(live, id)
+		next = dropSupportAt(live, idx, gemIDFromQuery(query))
 		title = "去掉輔助"
 	} else {
 		info := resolveGem(query)
@@ -293,10 +443,16 @@ func (s *MCPSession) toolEditSupport(args map[string]any) map[string]any {
 			return toolFail("unknown support: " + query)
 		}
 		g := gemFromInfo(info)
-		if g.SkillID != "" && !hasSkill(next, g.SkillID) {
-			next = appendSupport(next, g)
-			title = displayNameTW(info)
+		if g.SkillID == "" || !isSupportGem(g) {
+			return toolFail("webpob_edit_support requires a support gem you chose.")
 		}
+		if replaceFrom != "" {
+			next = dropSupportAt(next, idx, gemIDFromQuery(replaceFrom))
+		}
+		if !groupHasGem(next.Skills[idx], g.SkillID) {
+			next = appendSupportAt(next, idx, g)
+		}
+		title = displayNameTW(info)
 	}
 	s.setSnap(next)
 	s.noteTitle(title)
@@ -308,18 +464,106 @@ func (s *MCPSession) toolEditSupport(args map[string]any) map[string]any {
 	return out
 }
 
-func dropSupport(s Snapshot, skillID string) Snapshot {
-	if skillID == "" {
-		return s
+func chosenActiveGem(query string) (Gem, *GemInfo) {
+	info := resolveGem(query)
+	if info == nil {
+		return Gem{}, nil
 	}
+	gem := Gem{
+		NameSpec: info.En,
+		SkillID:  playerSkillID(info),
+		Level:    20,
+		Quality:  20,
+	}
+	if gem.SkillID == "" {
+		gem.SkillID = info.ID
+	}
+	if strings.TrimSpace(gem.NameSpec) == "" {
+		gem.NameSpec = info.ID
+	}
+	return gem, info
+}
+
+func gemIDFromQuery(query string) string {
+	info := resolveGem(query)
+	if info == nil {
+		return strings.TrimSpace(query)
+	}
+	g := gemFromInfo(info)
+	if g.SkillID != "" {
+		return g.SkillID
+	}
+	id := playerSkillID(info)
+	if id == "" {
+		id = info.ID
+	}
+	return id
+}
+
+func skillGroupIndexByActive(s Snapshot, query string) int {
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return -1
+	}
+	if strings.EqualFold(q, "main") {
+		return mainSkillGroupIndex(s)
+	}
+	want := gemIDFromQuery(q)
+	for i, grp := range s.Skills {
+		if groupActiveID(grp) == want {
+			return i
+		}
+		for _, g := range grp.Gems {
+			if g.SkillID == want || strings.EqualFold(g.NameSpec, q) {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func groupActiveID(grp SkillGroup) string {
+	for _, g := range grp.Gems {
+		if !isSupportGem(g) {
+			return g.SkillID
+		}
+	}
+	return ""
+}
+
+func groupHasGem(grp SkillGroup, skillID string) bool {
+	if skillID == "" {
+		return false
+	}
+	for _, g := range grp.Gems {
+		if gemIDsEqual(g.SkillID, skillID) {
+			return true
+		}
+	}
+	return false
+}
+
+func appendSupportAt(s Snapshot, idx int, g Gem) Snapshot {
 	out := cloneSnap(s)
-	idx := mainSkillGroupIndex(out)
-	if idx < 0 {
+	if idx < 0 || idx >= len(out.Skills) {
+		out.Skills = append(out.Skills, SkillGroup{Gems: []Gem{g}})
 		return out
 	}
+	if groupHasGem(out.Skills[idx], g.SkillID) {
+		return out
+	}
+	out.Skills[idx].Gems = append(out.Skills[idx].Gems, g)
+	return out
+}
+
+func dropSupportAt(s Snapshot, idx int, skillID string) Snapshot {
+	if skillID == "" || idx < 0 || idx >= len(s.Skills) {
+		return cloneSnap(s)
+	}
+	out := cloneSnap(s)
 	kept := make([]Gem, 0, len(out.Skills[idx].Gems))
 	for _, g := range out.Skills[idx].Gems {
-		if g.SkillID == skillID {
+		if gemIDsEqual(g.SkillID, skillID) {
 			continue
 		}
 		kept = append(kept, g)
@@ -328,8 +572,56 @@ func dropSupport(s Snapshot, skillID string) Snapshot {
 	return out
 }
 
+func addExtraSkillGroup(s Snapshot, g Gem) Snapshot {
+	out := cloneSnap(s)
+	if g.SkillID != "" && hasSkill(out, g.SkillID) {
+		return out
+	}
+	out.Skills = append(out.Skills, SkillGroup{Gems: []Gem{g}})
+	return out
+}
+
+func removeSkillGroupAt(s Snapshot, idx int) Snapshot {
+	if idx < 0 || idx >= len(s.Skills) {
+		return cloneSnap(s)
+	}
+	out := cloneSnap(s)
+	out.Skills = append(append([]SkillGroup(nil), out.Skills[:idx]...), out.Skills[idx+1:]...)
+	return out
+}
+
+func replaceActiveInGroup(s Snapshot, idx int, main Gem) Snapshot {
+	out := cloneSnap(s)
+	if idx < 0 || idx >= len(out.Skills) {
+		return out
+	}
+	gems := []Gem{main}
+	for _, g := range out.Skills[idx].Gems {
+		if isSupportGem(g) {
+			gems = append(gems, g)
+		}
+	}
+	out.Skills[idx].Gems = gems
+	return out
+}
+
 func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 	live := s.live()
+	if asBool(args["remove"]) {
+		slot := firstArg(args, "slot")
+		if slot == "" {
+			return toolFail("webpob_edit_equipment remove requires slot you chose.")
+		}
+		next := removeItemSlot(live, slot)
+		s.setSnap(next)
+		s.noteTitle("卸下：" + slot)
+		out := compactBuild(next)
+		out["ok"] = true
+		out["operation"] = OpLocal
+		out["kind"] = string(ChangeLocal)
+		out["part"] = string(partItem)
+		return out
+	}
 	it := itemFromModel(args)
 	if len(it.Lines) == 0 {
 		items := itemsFromModel(firstPresent(args, "item", "equipment"))
@@ -352,6 +644,236 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 	out["operation"] = OpLocal
 	out["kind"] = string(ChangeLocal)
 	out["part"] = string(partItem)
+	return out
+}
+
+func removeItemSlot(s Snapshot, slot string) Snapshot {
+	slot = strings.TrimSpace(slot)
+	out := cloneSnap(s)
+	if slot == "" {
+		return out
+	}
+	kept := make([]Item, 0, len(out.Items))
+	for _, it := range out.Items {
+		if strings.EqualFold(it.Slot, slot) {
+			continue
+		}
+		kept = append(kept, it)
+	}
+	out.Items = kept
+	return out
+}
+
+func (s *MCPSession) toolEditGem(args map[string]any) map[string]any {
+	live := s.live()
+	query := firstArg(args, "skill", "gem", "support")
+	if query == "" {
+		return toolFail("webpob_edit_gem requires the gem you chose (skill).")
+	}
+	_, hasLevel := args["level"]
+	_, hasQuality := args["quality"]
+	_, hasEnabled := args["enabled"]
+	_, hasCount := args["count"]
+	_, hasStage := args["stage"]
+	_, hasPart := args["skillPart"]
+	_, hasStat := args["statSet"]
+	hasMinion := firstArg(args, "minion", "skillMinion") != "" || args["minion"] != nil
+	_, hasMinionSkill := args["minionSkill"]
+	_, hasMinionSet := args["minionItemSet"]
+	_, hasName := args["nameSpec"]
+	if !hasLevel && !hasQuality && !hasEnabled && !hasCount && !hasStage && !hasPart && !hasStat && !hasMinion && !hasMinionSkill && !hasMinionSet && !hasName {
+		return toolFail("webpob_edit_gem requires a gem field you chose (level, quality, enabled, count, stage, skillPart, statSet, minion).")
+	}
+	grpIdx, gemIdx := findGemIndex(live, firstArg(args, "group", "on"), query)
+	if grpIdx == -2 {
+		return toolFail("webpob_edit_gem: gem is on more than one group; pass group.")
+	}
+	if grpIdx < 0 || gemIdx < 0 {
+		return toolFail("webpob_edit_gem: no gem matching " + query)
+	}
+	next := cloneSnap(live)
+	if hasLevel {
+		n := asInt(args["level"])
+		if n < 1 {
+			n = 1
+		}
+		next.Skills[grpIdx].Gems[gemIdx].Level = n
+	}
+	if hasQuality {
+		q := asInt(args["quality"])
+		if q < 0 {
+			q = 0
+		}
+		next.Skills[grpIdx].Gems[gemIdx].Quality = q
+	}
+	if hasEnabled {
+		next.Skills[grpIdx].Gems[gemIdx].Disabled = !asBool(args["enabled"])
+	}
+	if hasCount {
+		next.Skills[grpIdx].Gems[gemIdx].Count = asInt(args["count"])
+	}
+	if hasStage {
+		next.Skills[grpIdx].Gems[gemIdx].StageCount = asInt(args["stage"])
+	}
+	if hasPart {
+		next.Skills[grpIdx].Gems[gemIdx].SkillPart = asInt(args["skillPart"])
+	}
+	if hasStat {
+		next.Skills[grpIdx].Gems[gemIdx].StatSet = asInt(args["statSet"])
+	}
+	if hasMinion {
+		next.Skills[grpIdx].Gems[gemIdx].SkillMinion = firstArg(args, "minion", "skillMinion")
+	}
+	if hasMinionSkill {
+		next.Skills[grpIdx].Gems[gemIdx].SkillMinionSkill = asInt(args["minionSkill"])
+	}
+	if hasMinionSet {
+		next.Skills[grpIdx].Gems[gemIdx].SkillMinionItemSet = firstArg(args, "minionItemSet")
+	}
+	if hasName {
+		next.Skills[grpIdx].Gems[gemIdx].NameSpec = firstArg(args, "nameSpec")
+	}
+	s.setSnap(next)
+	s.noteTitle("寶石等級")
+	out := compactBuild(next)
+	out["ok"] = true
+	out["operation"] = OpLocal
+	out["kind"] = string(ChangeLocal)
+	out["part"] = string(partSkill)
+	out["level"] = next.Skills[grpIdx].Gems[gemIdx].Level
+	out["quality"] = next.Skills[grpIdx].Gems[gemIdx].Quality
+	return out
+}
+
+func findGemIndex(s Snapshot, groupQ, gemQ string) (grpIdx, gemIdx int) {
+	want := gemIDFromQuery(gemQ)
+	if want == "" {
+		return -1, -1
+	}
+	if groupQ != "" {
+		idx := skillGroupIndexByActive(s, groupQ)
+		if idx < 0 {
+			return -1, -1
+		}
+		for j, g := range s.Skills[idx].Gems {
+			if gemIDsEqual(g.SkillID, want) {
+				return idx, j
+			}
+		}
+		return idx, -1
+	}
+	found, gi := -1, -1
+	for i, grp := range s.Skills {
+		for j, g := range grp.Gems {
+			if !gemIDsEqual(g.SkillID, want) {
+				continue
+			}
+			if found >= 0 {
+				return -2, -1
+			}
+			found, gi = i, j
+		}
+	}
+	return found, gi
+}
+
+func (s *MCPSession) toolEditLevel(args map[string]any) map[string]any {
+	live := s.live()
+	if _, ok := args["level"]; !ok {
+		return toolFail("webpob_edit_level requires level you chose.")
+	}
+	n := asInt(args["level"])
+	if n <= 0 {
+		return toolFail("webpob_edit_level requires a positive level you chose.")
+	}
+	if n > 100 {
+		n = 100
+	}
+	next := cloneSnap(live)
+	next.Level = n
+	s.setSnap(next)
+	s.noteTitle("等級")
+	out := compactBuild(next)
+	out["ok"] = true
+	out["operation"] = OpLocal
+	out["kind"] = string(ChangeLocal)
+	return out
+}
+
+func (s *MCPSession) toolReadNotes() map[string]any {
+	live := s.live()
+	return map[string]any{
+		"ok":        true,
+		"operation": OpInspect,
+		"notes":     live.Notes,
+	}
+}
+
+func (s *MCPSession) toolEditNotes(args map[string]any) map[string]any {
+	notes := strings.TrimSpace(asString(firstPresent(args, "notes", "note", "text")))
+	if notes == "" {
+		return toolFail("webpob_edit_notes requires notes you chose.")
+	}
+	live := s.live()
+	next := cloneSnap(live)
+	if asBool(args["append"]) {
+		next = appendNote(next, notes)
+	} else {
+		next.Notes = notes
+	}
+	s.setSnap(next)
+	s.noteTitle("筆記")
+	out := compactBuild(next)
+	out["ok"] = true
+	out["operation"] = OpLocal
+	out["kind"] = string(ChangeLocal)
+	out["notes"] = next.Notes
+	return out
+}
+
+func (s *MCPSession) toolImportBuild(args map[string]any) map[string]any {
+	raw := firstArg(args, "xml", "code", "pob", "build")
+	if raw == "" {
+		return toolFail("webpob_import_build requires xml or PoB code you chose.")
+	}
+	xml := strings.TrimSpace(raw)
+	if !strings.Contains(xml, "<PathOfBuilding") {
+		decoded, err := DecodePobCode(xml)
+		if err != nil || !strings.Contains(decoded, "<PathOfBuilding") {
+			return toolFail("webpob_import_build could not parse xml or PoB code.")
+		}
+		xml = decoded
+	}
+	next := ParseSnapshot(xml)
+	if strings.TrimSpace(next.ClassName) == "" {
+		return toolFail("webpob_import_build could not parse xml or PoB code.")
+	}
+	s.setSnap(next)
+	s.noteTitle("匯入配裝")
+	out := compactBuild(next)
+	out["ok"] = true
+	out["operation"] = OpNewPage
+	out["kind"] = string(ChangeNewAttempt)
+	return out
+}
+
+func (s *MCPSession) toolExportBuild(args map[string]any) map[string]any {
+	live := s.live()
+	xml := RenderXML(live)
+	format := strings.ToLower(firstArg(args, "format"))
+	out := map[string]any{
+		"ok":        true,
+		"operation": OpInspect,
+		"class":     live.ClassName,
+	}
+	if format != "pob" && format != "code" {
+		out["buildXml"] = xml
+	}
+	if format != "xml" {
+		if code, err := EncodePobCode(xml); err == nil {
+			out["pobCode"] = code
+		}
+	}
 	return out
 }
 
@@ -459,14 +981,26 @@ func (s *MCPSession) toolApply() map[string]any {
 	if s.hub == nil {
 		return map[string]any{"ok": false, "error": "no hub"}
 	}
+	xml := RenderXML(live)
+	if lost := xmlReadBackLost(live, xml); len(lost) > 0 {
+		return toolFail("webpob_apply refused: window XML would drop " + strings.Join(lost, ", ") + ". Not written.")
+	}
 	goal = fillDisplayNames(goal, live)
 	reply := ChatReply(goal, live, s.Titles(), false, ChangeNewAttempt, partNone, "", s.Calls())
 	c := chatFinishedCommand(live, goal, reply)
 	c.Source = "mcp"
+	c.XML = xml
 	if push := s.hub.beginRun("mcp", ChatNote, []Command{c}); push != nil {
 		push()
 	}
-	return map[string]any{"ok": true, "operation": OpLocal, "applied": true, "titleTw": c.TitleTW}
+	back := ParseSnapshot(xml)
+	return map[string]any{
+		"ok":        true,
+		"operation": OpLocal,
+		"applied":   true,
+		"titleTw":   c.TitleTW,
+		"readBack":  slimToolOut(compactBuild(back)),
+	}
 }
 
 func (s *MCPSession) Titles() []string {

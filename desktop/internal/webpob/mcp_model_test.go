@@ -126,7 +126,7 @@ func exploreBySpeech(messages []ai.TurnMessage, _ []ai.ToolDef) (ai.TurnResult, 
 			return callTool(ToolReadDesc, map[string]any{"query": "SparkPlayer", "kind": "skill"}), nil
 		}
 		if !alreadyCalled(messages, ToolEditPassives) {
-			return callTool(ToolEditPassives, map[string]any{"nodes": intsAsAny(append(append([]int(nil), esManaPath...), sorceressExtraSpell...))}), nil
+			return callTool(ToolEditPassives, map[string]any{"add": intsAsAny(sorceressExtraSpell)}), nil
 		}
 		return ai.TurnResult{Content: "你說天賦加點不對。我認為只該改被動樹（指哪打哪）。我讀了技能敘述後只改了天賦，技能和裝備留下。"}, nil
 	}
@@ -371,6 +371,136 @@ func TestModelChoosesBuildNotKeywordRecipe(t *testing.T) {
 	}
 	if !strings.Contains(res.Reply, "我認為該做僧侶霜星連擊") {
 		t.Fatalf("reply must be the model's words: %s", res.Reply)
+	}
+}
+
+func TestModelEditPassivesRemovesAndAddsNodes(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	const wrong = 99901
+	added := sorceressExtraSpell[0]
+	seed := Snapshot{
+		Name:       "流亡估價師配裝",
+		Level:      90,
+		ClassName:  "Sorceress",
+		Ascendancy: "Stormweaver",
+		Nodes:      append(append([]int(nil), esManaPath...), wrong),
+		Skills: []SkillGroup{{
+			Gems: []Gem{
+				{NameSpec: "Spark", SkillID: "SparkPlayer", Level: 20, Quality: 20},
+				{NameSpec: "Considered Casting", SkillID: "SupportConsideredCastingPlayer", Level: 20},
+			},
+		}},
+		Items: []Item{siphoningWand()},
+	}
+	h := NewHub()
+	h.lastSnap = cloneSnap(seed)
+	h.chat = []ChatMessage{
+		{Role: "user", Text: "帮我做个能打图的电球"},
+		{Role: "agent", Text: "我留下女術者電球。"},
+	}
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if !alreadyCalled(messages, ToolEditPassives) {
+			return callTool(ToolEditPassives, map[string]any{
+				"remove": []any{wrong},
+				"add":    []any{added},
+			}), nil
+		}
+		return ai.TurnResult{Content: "你說天賦加點不對。我認為那個錯點該拿掉，改點正確的天賦。只改被動樹。"}, nil
+	}})
+	before := cloneSnap(seed)
+	res := h.StartChat("天赋加点有点不对", "")
+	if !res.Model || res.NeedsAI {
+		t.Fatalf("must use the model: %+v", res)
+	}
+	joined := strings.Join(res.Tools, ",")
+	if !strings.Contains(joined, ToolEditPassives) {
+		t.Fatalf("model must call edit_passives, tools=%v", res.Tools)
+	}
+	if strings.Contains(joined, ToolNewBuild) || strings.Contains(joined, ToolEditSkill) ||
+		strings.Contains(joined, ToolEditSupport) || strings.Contains(joined, ToolEditEquipment) ||
+		strings.Contains(joined, ToolEditClass) {
+		t.Fatalf("passive complaint must only change the tree, tools=%v", res.Tools)
+	}
+	after := h.lastSnap
+	if hasNode(after, wrong) {
+		t.Fatalf("wrong node %d must be removed, nodes=%v", wrong, after.Nodes)
+	}
+	if !hasNode(after, added) {
+		t.Fatalf("chosen node %d must be allocated, nodes=%v", added, after.Nodes)
+	}
+	if !hasNode(after, esManaPath[0]) {
+		t.Fatal("other allocated nodes must stay")
+	}
+	if !sameExceptTree(before, after) {
+		t.Fatal("skills, supports, equipment, and class must stay unchanged")
+	}
+	if skillSignature(before) != skillSignature(after) {
+		t.Fatal("skills must stay")
+	}
+	if itemSignature(before) != itemSignature(after) {
+		t.Fatal("equipment must stay")
+	}
+	if after.ClassName != before.ClassName || after.Ascendancy != before.Ascendancy {
+		t.Fatal("class must stay")
+	}
+	if !strings.Contains(res.Reply, "我認為那個錯點該拿掉") {
+		t.Fatalf("reply must be the model's words: %s", res.Reply)
+	}
+}
+
+func TestEditPassivesSetReplacesWrongNode(t *testing.T) {
+	const wrong, keep, added = 99901, 44871, 4739
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(Snapshot{
+		Name:       "流亡估價師配裝",
+		Level:      90,
+		ClassName:  "Sorceress",
+		Ascendancy: "Stormweaver",
+		Nodes:      []int{54447, keep, wrong},
+		Skills:     []SkillGroup{{Gems: []Gem{{NameSpec: "Spark", SkillID: "SparkPlayer", Level: 20}}}},
+		Items:      []Item{siphoningWand()},
+	})
+	before := sess.live()
+	out, err := sess.Call(ToolEditPassives, map[string]any{"nodes": []any{keep, added}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("set allocation must succeed: %v", out)
+	}
+	after := sess.live()
+	if hasNode(after, wrong) {
+		t.Fatal("set allocation must drop nodes the model did not choose")
+	}
+	if !hasNode(after, added) || !hasNode(after, keep) || !hasNode(after, 54447) {
+		t.Fatalf("set allocation missing chosen nodes: %v", after.Nodes)
+	}
+	if !sameExceptTree(before, after) {
+		t.Fatal("set allocation must change only the tree")
+	}
+}
+
+func TestEditPassivesWithoutChangeErrors(t *testing.T) {
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(Snapshot{
+		ClassName: "Sorceress",
+		Nodes:     append([]int(nil), esManaPath...),
+		Skills:    []SkillGroup{{Gems: []Gem{{SkillID: "SparkPlayer"}}}},
+	})
+	before := sess.live()
+	out, err := sess.Call(ToolEditPassives, map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("omitted change must error, not apply a recipe: %v", out)
+	}
+	if !sameNodeSet(before.Nodes, sess.live().Nodes) {
+		t.Fatal("omitted change must not rewrite the tree")
 	}
 }
 

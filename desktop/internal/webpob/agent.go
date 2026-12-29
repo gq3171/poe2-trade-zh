@@ -1,7 +1,6 @@
 package webpob
 
 import (
-	"regexp"
 	"strconv"
 	"strings"
 )
@@ -336,6 +335,19 @@ func skillSignature(s Snapshot) string {
 		b.WriteByte('|')
 		for _, g := range grp.Gems {
 			b.WriteString(g.SkillID)
+			b.WriteByte('@')
+			b.WriteString(strings.TrimSpace(g.NameSpec))
+			b.WriteByte('/')
+			b.WriteString(strconv.Itoa(g.Level))
+			b.WriteByte('/')
+			b.WriteString(strconv.Itoa(g.Quality))
+			if g.Disabled {
+				b.WriteByte('x')
+			}
+			if g.SkillMinion != "" {
+				b.WriteByte(':')
+				b.WriteString(g.SkillMinion)
+			}
 			b.WriteByte(',')
 		}
 		b.WriteByte(';')
@@ -402,6 +414,16 @@ func isSupportGem(g Gem) bool {
 	}
 	info := LookupGem(g.SkillID)
 	return info != nil && strings.EqualFold(info.Cat, "support")
+}
+
+func gemIDsEqual(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	if a == b {
+		return true
+	}
+	return gemIDFromQuery(a) == gemIDFromQuery(b)
 }
 
 func mainSkillGroupIndex(s Snapshot) int {
@@ -559,11 +581,63 @@ func hasNode(s Snapshot, id int) bool {
 func cloneSnap(s Snapshot) Snapshot {
 	out := s
 	out.Nodes = append([]int(nil), s.Nodes...)
+	out.WeaponSet1 = append([]int(nil), s.WeaponSet1...)
+	out.WeaponSet2 = append([]int(nil), s.WeaponSet2...)
+	out.WeaponSet3 = append([]int(nil), s.WeaponSet3...)
+	out.AttrStr = append([]int(nil), s.AttrStr...)
+	out.AttrDex = append([]int(nil), s.AttrDex...)
+	out.AttrInt = append([]int(nil), s.AttrInt...)
+	out.Mastery = cloneIntStringMap(s.Mastery)
+	out.Jewels = cloneIntIntMap(s.Jewels)
+	out.NodeOverrides = append([]NodeOverride(nil), s.NodeOverrides...)
+	for i := range out.NodeOverrides {
+		out.NodeOverrides[i].Stats = append([]string(nil), s.NodeOverrides[i].Stats...)
+	}
+	out.TreeSpecs = append([]TreeSpecData(nil), s.TreeSpecs...)
+	for i := range out.TreeSpecs {
+		out.TreeSpecs[i] = cloneTreeSpec(s.TreeSpecs[i])
+	}
 	out.Skills = append([]SkillGroup(nil), s.Skills...)
 	for i := range out.Skills {
-		out.Skills[i].Gems = append([]Gem(nil), out.Skills[i].Gems...)
+		out.Skills[i].Gems = append([]Gem(nil), s.Skills[i].Gems...)
+		out.Skills[i].WeaponSets = append([]int(nil), s.Skills[i].WeaponSets...)
 	}
 	out.Items = append([]Item(nil), s.Items...)
+	for i := range out.Items {
+		out.Items[i].Lines = append([]string(nil), s.Items[i].Lines...)
+	}
+	out.Config = append([]ConfigInput(nil), s.Config...)
+	out.PlannerSlotNotes = append([]PlannerNote(nil), s.PlannerSlotNotes...)
+	out.SkillSets = append([]SkillSetData(nil), s.SkillSets...)
+	for i := range out.SkillSets {
+		out.SkillSets[i].Skills = append([]SkillGroup(nil), s.SkillSets[i].Skills...)
+		for j := range out.SkillSets[i].Skills {
+			out.SkillSets[i].Skills[j].Gems = append([]Gem(nil), s.SkillSets[i].Skills[j].Gems...)
+			out.SkillSets[i].Skills[j].WeaponSets = append([]int(nil), s.SkillSets[i].Skills[j].WeaponSets...)
+		}
+	}
+	out.ItemSets = append([]ItemSetData(nil), s.ItemSets...)
+	for i := range out.ItemSets {
+		out.ItemSets[i].Slots = append([]Item(nil), s.ItemSets[i].Slots...)
+	}
+	return out
+}
+
+func cloneTreeSpec(t TreeSpecData) TreeSpecData {
+	out := t
+	out.Nodes = append([]int(nil), t.Nodes...)
+	out.WeaponSet1 = append([]int(nil), t.WeaponSet1...)
+	out.WeaponSet2 = append([]int(nil), t.WeaponSet2...)
+	out.WeaponSet3 = append([]int(nil), t.WeaponSet3...)
+	out.Mastery = cloneIntStringMap(t.Mastery)
+	out.Jewels = cloneIntIntMap(t.Jewels)
+	out.AttrStr = append([]int(nil), t.AttrStr...)
+	out.AttrDex = append([]int(nil), t.AttrDex...)
+	out.AttrInt = append([]int(nil), t.AttrInt...)
+	out.NodeOverrides = append([]NodeOverride(nil), t.NodeOverrides...)
+	for i := range out.NodeOverrides {
+		out.NodeOverrides[i].Stats = append([]string(nil), t.NodeOverrides[i].Stats...)
+	}
 	return out
 }
 
@@ -590,6 +664,25 @@ func withNodes(s Snapshot, ids []int) Snapshot {
 			out.Nodes = append(out.Nodes, id)
 		}
 	}
+	return out
+}
+
+func withoutNodes(s Snapshot, ids []int) Snapshot {
+	if len(ids) == 0 {
+		return cloneSnap(s)
+	}
+	drop := make(map[int]bool, len(ids))
+	for _, id := range ids {
+		drop[id] = true
+	}
+	out := cloneSnap(s)
+	kept := make([]int, 0, len(out.Nodes))
+	for _, id := range out.Nodes {
+		if !drop[id] {
+			kept = append(kept, id)
+		}
+	}
+	out.Nodes = kept
 	return out
 }
 
@@ -643,11 +736,12 @@ func upsertItem(s Snapshot, it Item) Snapshot {
 
 func appendSupport(s Snapshot, g Gem) Snapshot {
 	out := cloneSnap(s)
-	if len(out.Skills) == 0 {
+	idx := mainSkillGroupIndex(out)
+	if idx < 0 {
 		out.Skills = []SkillGroup{{Gems: []Gem{g}}}
 		return out
 	}
-	out.Skills[0].Gems = append(out.Skills[0].Gems, g)
+	out.Skills[idx].Gems = append(out.Skills[idx].Gems, g)
 	return out
 }
 
@@ -802,18 +896,6 @@ func ContinueImported(live Snapshot) (next Snapshot, title, detail, tab string, 
 	return live, "", "", "", false
 }
 
-var (
-	reClassName  = regexp.MustCompile(`className="([^"]*)"`)
-	reAscendName = regexp.MustCompile(`ascendClassName="([^"]*)"`)
-	reNodes      = regexp.MustCompile(`\snodes="([^"]*)"`)
-	reSkillID    = regexp.MustCompile(`skillId="([^"]*)"`)
-	reNameSpec   = regexp.MustCompile(`nameSpec="([^"]*)"`)
-	reSkillBlock = regexp.MustCompile(`(?is)<Skill\b([^>]*)>(.*?)</Skill>`)
-	reSkillSlot  = regexp.MustCompile(`\bslot="([^"]*)"`)
-	reSlotName   = regexp.MustCompile(`<Slot name="([^"]*)"`)
-	reItemBlock  = regexp.MustCompile(`(?s)<Item id="[^"]*">\s*(.*?)\s*</Item>`)
-)
-
 // ParseImported accepts PoE2 XML or a PoB share code.
 func ParseImported(raw string) Snapshot {
 	xml := strings.TrimSpace(raw)
@@ -826,103 +908,6 @@ func ParseImported(raw string) Snapshot {
 		}
 	}
 	return ParseSnapshot(xml)
-}
-
-// ParseSnapshot reads the fields the Agent needs from a PoE2 XML document.
-func ParseSnapshot(xml string) Snapshot {
-	s := Snapshot{Name: "流亡估價師配裝", Level: 1}
-	if m := reClassName.FindStringSubmatch(xml); len(m) == 2 && m[1] != "" {
-		s.ClassName = m[1]
-	}
-	if m := reAscendName.FindStringSubmatch(xml); len(m) == 2 && m[1] != "" && m[1] != "None" {
-		s.Ascendancy = m[1]
-	}
-	if m := reNodes.FindStringSubmatch(xml); len(m) == 2 {
-		s.Nodes = nil
-		for _, p := range strings.Split(m[1], ",") {
-			p = strings.TrimSpace(p)
-			if p == "" {
-				continue
-			}
-			n, err := strconv.Atoi(p)
-			if err == nil {
-				s.Nodes = append(s.Nodes, n)
-			}
-		}
-	}
-	if groups := parseSkillGroups(xml); len(groups) > 0 {
-		s.Skills = groups
-	}
-	slots := reSlotName.FindAllStringSubmatch(xml, -1)
-	blocks := reItemBlock.FindAllStringSubmatch(xml, -1)
-	for i, sl := range slots {
-		it := Item{ID: i + 1, Slot: sl[1]}
-		if i < len(blocks) {
-			it.Lines = strings.Split(strings.TrimSpace(blocks[i][1]), "\n")
-		} else {
-			it.Lines = []string{"Rarity: RARE", "Imported", "--------"}
-		}
-		s.Items = append(s.Items, it)
-	}
-	if s.ClassName == "" {
-		s.ClassName = "Witch"
-	}
-	if len(s.Nodes) == 0 {
-		s.Nodes = classStart(s.ClassName)
-	}
-	if len(s.Skills) == 0 {
-		s.Skills = placeholderSkills()
-	}
-	if s.Level <= 1 && s.ClassName != "Witch" && s.Ascendancy != "" {
-		s.Level = 90
-	}
-	return s
-}
-
-func parseSkillGroups(xml string) []SkillGroup {
-	blocks := reSkillBlock.FindAllStringSubmatch(xml, -1)
-	if len(blocks) == 0 {
-		ids := reSkillID.FindAllStringSubmatch(xml, -1)
-		names := reNameSpec.FindAllStringSubmatch(xml, -1)
-		if len(ids) == 0 {
-			return nil
-		}
-		gems := make([]Gem, 0, len(ids))
-		for i, id := range ids {
-			g := Gem{SkillID: id[1], Level: 1}
-			if i < len(names) {
-				g.NameSpec = names[i][1]
-			}
-			gems = append(gems, g)
-		}
-		return []SkillGroup{{Gems: gems}}
-	}
-	out := make([]SkillGroup, 0, len(blocks))
-	for _, block := range blocks {
-		grp := SkillGroup{}
-		if len(block) > 1 {
-			if m := reSkillSlot.FindStringSubmatch(block[1]); len(m) == 2 {
-				grp.Slot = m[1]
-			}
-		}
-		inner := ""
-		if len(block) > 2 {
-			inner = block[2]
-		}
-		ids := reSkillID.FindAllStringSubmatch(inner, -1)
-		names := reNameSpec.FindAllStringSubmatch(inner, -1)
-		for i, id := range ids {
-			g := Gem{SkillID: id[1], Level: 1}
-			if i < len(names) {
-				g.NameSpec = names[i][1]
-			}
-			grp.Gems = append(grp.Gems, g)
-		}
-		if len(grp.Gems) > 0 {
-			out = append(out, grp)
-		}
-	}
-	return out
 }
 
 func chooseDescriptionStep(cur Snapshot, goal Goal, st *walkState) (next Snapshot, title, detail, tab string, ok bool) {

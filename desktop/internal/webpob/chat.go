@@ -381,18 +381,27 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 	reply = scrubForbidden(reply)
 	msgs := append(prev, ChatMessage{Role: "user", Text: message}, ChatMessage{Role: "agent", Text: reply})
 
+	applied := !isPlaceholderStart(snap)
+	xml := ""
+	if applied {
+		xml = RenderXML(snap)
+		if lost := xmlReadBackLost(snap, xml); len(lost) > 0 {
+			applied = false
+			reply = "本機配裝視窗沒有更新：XML 讀回會丟失 " + strings.Join(lost, "、") + "。這次沒有寫入，不能當成已改好。"
+			msgs[len(msgs)-1].Text = reply
+		}
+	}
 	h.mu.Lock()
 	h.agentGoal = goal
 	h.chat = msgs
 	h.reply = reply
-	if !isPlaceholderStart(snap) {
+	if applied {
 		h.lastSnap = cloneSnap(snap)
 	}
 	h.mu.Unlock()
-
-	applied := !isPlaceholderStart(snap)
 	if applied {
 		c := chatFinishedCommand(snap, goal, reply)
+		c.XML = xml
 		if kind == ChangeLocal {
 			c.DetailTW = markLocal(c.DetailTW)
 		} else if kind == ChangeNewAttempt && followUp {

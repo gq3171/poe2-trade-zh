@@ -1,0 +1,348 @@
+package webpob
+
+import (
+	"strings"
+	"testing"
+)
+
+func richPoE2Snap() Snapshot {
+	return Snapshot{
+		Name:            "讀回核對配裝",
+		Level:           84,
+		ClassName:       "Sorceress",
+		Ascendancy:      "Stormweaver",
+		ActiveWeaponSet: 2,
+		Nodes:           []int{54447, 2254, 36774},
+		WeaponSet1:      []int{1500},
+		WeaponSet2:      []int{1501, 1502},
+		WeaponSet3:      []int{1503},
+		Mastery:         map[int]string{9001: "10% increased Energy Shield"},
+		Jewels:          map[int]int{61259: 3},
+		AttrStr:         []int{2048},
+		AttrDex:         []int{2049},
+		AttrInt:         []int{2050},
+		NodeOverrides: []NodeOverride{{
+			NodeID:      777,
+			Name:        "Conquered Notable",
+			ConqueredBy: "Baran",
+			Stats:       []string{"+10% to Fire Resistance"},
+		}},
+		Skills: []SkillGroup{{
+			Label:      "Main",
+			FullDPS:    true,
+			WeaponSets: []int{1, 2},
+			Gems: []Gem{
+				{NameSpec: "Spark", SkillID: "SparkPlayer", Level: 17, Quality: 12, Count: 1, SkillPart: 1, StatSet: 2},
+				{NameSpec: "Considered Casting", SkillID: "SupportConsideredCastingPlayer", Level: 18, Quality: 5},
+			},
+		}, {
+			Label:    "Spectre",
+			Source:   "Item:1",
+			Disabled: false,
+			Gems: []Gem{{
+				NameSpec:         "Bind Spectre",
+				SkillID:          "BindSpectrePlayer",
+				Level:            16,
+				Quality:          0,
+				FromItem:         true,
+				SkillMinion:      "Metadata/Monsters/League/Demon",
+				SkillMinionSkill: 2,
+			}},
+		}},
+		MainSkillGroup: 0,
+		Items: []Item{
+			{ID: 1, Slot: "Weapon 1", Lines: []string{"Rarity: RARE", "Siphoning Wand", "--------"}},
+			{ID: 2, Slot: "Flask 1", Active: true, Lines: []string{"Rarity: MAGIC", "Life Flask", "--------"}},
+			{ID: 3, Lines: []string{"Rarity: RARE", "Time-Lost Ruby", "--------", "Jewel"}},
+		},
+		Notes: "筆記 & 符號",
+		Config: []ConfigInput{
+			{Name: "enemyIsBoss", Kind: "string", Text: "Pinnacle"},
+			{Name: "usePowerCharges", Kind: "boolean", Bool: true},
+			{Name: "enemyFireResist", Kind: "number", Number: 40},
+		},
+		PlannerName:   "讀回核對",
+		PlannerAuthor: "估價師",
+		PlannerDesc:   "完整欄位",
+		PlannerSlotNotes: []PlannerNote{{
+			Slot: "Weapon 1",
+			Mode: "prepend",
+			Text: "用這把杖",
+		}},
+	}
+}
+
+func TestXMLReadBackKeepsStoredPoE2Fields(t *testing.T) {
+	src := richPoE2Snap()
+	xml := RenderXML(src)
+	if lost := xmlReadBackLost(src, xml); len(lost) > 0 {
+		t.Fatalf("first write dropped %v\n%s", lost, xml)
+	}
+	got := ParseSnapshot(xml)
+	if got.ClassName != "Sorceress" || got.Ascendancy != "Stormweaver" {
+		t.Fatalf("class %+v", got)
+	}
+	if got.Level != 84 {
+		t.Fatalf("level=%d", got.Level)
+	}
+	if got.Notes != "筆記 & 符號" {
+		t.Fatalf("notes=%q", got.Notes)
+	}
+	if got.ActiveWeaponSet != 2 {
+		t.Fatalf("weaponSet=%d", got.ActiveWeaponSet)
+	}
+	if !sameNodeSet(got.WeaponSet1, src.WeaponSet1) || !sameNodeSet(got.WeaponSet2, src.WeaponSet2) || !sameNodeSet(got.WeaponSet3, src.WeaponSet3) {
+		t.Fatalf("weapon-set nodes got %v %v %v", got.WeaponSet1, got.WeaponSet2, got.WeaponSet3)
+	}
+	if got.Jewels[61259] != 3 {
+		t.Fatalf("jewels=%v", got.Jewels)
+	}
+	if got.Mastery[9001] != "10% increased Energy Shield" {
+		t.Fatalf("mastery=%v", got.Mastery)
+	}
+	if !sameNodeSet(got.AttrStr, src.AttrStr) || !sameNodeSet(got.AttrDex, src.AttrDex) || !sameNodeSet(got.AttrInt, src.AttrInt) {
+		t.Fatalf("attr overrides %v %v %v", got.AttrStr, got.AttrDex, got.AttrInt)
+	}
+	if len(got.NodeOverrides) != 1 || got.NodeOverrides[0].ConqueredBy != "Baran" {
+		t.Fatalf("overrides %+v", got.NodeOverrides)
+	}
+	if len(got.Skills) < 2 {
+		t.Fatalf("skills=%d", len(got.Skills))
+	}
+	g := got.Skills[0].Gems[0]
+	if g.Level != 17 || g.Quality != 12 || g.SkillPart != 1 || g.StatSet != 2 {
+		t.Fatalf("main gem %+v", g)
+	}
+	minion := got.Skills[1].Gems[0]
+	if minion.SkillMinion == "" || !minion.FromItem || minion.SkillMinionSkill != 2 {
+		t.Fatalf("spectre gem %+v", minion)
+	}
+	if len(got.Config) != 3 {
+		t.Fatalf("config %+v", got.Config)
+	}
+	if got.PlannerName != "讀回核對" || len(got.PlannerSlotNotes) != 1 {
+		t.Fatalf("planner name=%q notes=%+v", got.PlannerName, got.PlannerSlotNotes)
+	}
+	flaskOn := false
+	for _, it := range got.Items {
+		if it.Slot == "Flask 1" && it.Active {
+			flaskOn = true
+		}
+	}
+	if !flaskOn {
+		t.Fatalf("flask active not read back: %+v", got.Items)
+	}
+	xml2 := RenderXML(got)
+	if lost := xmlReadBackLost(got, xml2); len(lost) > 0 {
+		t.Fatalf("second write dropped %v", lost)
+	}
+}
+
+func TestMCPStoreOpsSurviveWindowXML(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	seed := sparkLiveSnap()
+	seed.Items = append(seed.Items, Item{
+		ID: 2, Slot: "Flask 1", Active: false,
+		Lines: []string{"Rarity: MAGIC", "Life Flask", "--------"},
+	})
+	sess.setSnap(seed)
+
+	mustOK := func(name string, args map[string]any) Snapshot {
+		t.Helper()
+		out, err := sess.Call(name, args)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !asBool(out["ok"]) {
+			t.Fatalf("%s failed: %v", name, out)
+		}
+		live := sess.live()
+		xml := RenderXML(live)
+		if lost := xmlReadBackLost(live, xml); len(lost) > 0 {
+			t.Fatalf("%s window XML dropped %v\n%s", name, lost, xml)
+		}
+		back := ParseSnapshot(xml)
+		if back.ClassName != live.ClassName || skillSignature(back) == "" {
+			t.Fatalf("%s read-back empty: %+v", name, back)
+		}
+		return live
+	}
+
+	before := sess.live()
+	got := mustOK(ToolEditMeta, map[string]any{"name": "核對BD", "weaponSet": 2})
+	if got.Name != "核對BD" || got.ActiveWeaponSet != 2 {
+		t.Fatalf("meta %+v", got)
+	}
+	if skillSignature(got) != skillSignature(before) {
+		t.Fatal("meta must not wipe skills")
+	}
+
+	got = mustOK(ToolEditWeaponSetNodes, map[string]any{"weaponSet": 1, "nodes": []any{1500, 1501}})
+	if !sameNodeSet(got.WeaponSet1, []int{1500, 1501}) {
+		t.Fatalf("ws1=%v", got.WeaponSet1)
+	}
+	if skillSignature(got) != skillSignature(before) {
+		t.Fatal("weapon-set nodes must not wipe skills")
+	}
+
+	got = mustOK(ToolEditAttribute, map[string]any{"nodeId": 2048, "attr": "str"})
+	if !hasInt(got.AttrStr, 2048) {
+		t.Fatalf("attr %v", got.AttrStr)
+	}
+
+	got = mustOK(ToolEditMastery, map[string]any{"nodeId": 9001, "effect": "10% increased Energy Shield"})
+	if got.Mastery[9001] == "" {
+		t.Fatal("mastery missing")
+	}
+
+	got = mustOK(ToolEditNodeOverride, map[string]any{
+		"nodeId": 777, "conqueredBy": "Baran", "name": "Conquered Notable",
+		"stats": []any{"+10% to Fire Resistance"},
+	})
+	if len(got.NodeOverrides) != 1 {
+		t.Fatalf("override %+v", got.NodeOverrides)
+	}
+
+	got = mustOK(ToolSocketJewel, map[string]any{
+		"nodeId": 61259,
+		"name":   "Time-Lost Ruby",
+		"lines":  []any{"Rarity: RARE", "Time-Lost Ruby", "--------", "Jewel"},
+	})
+	if got.Jewels[61259] == 0 {
+		t.Fatalf("jewel map %v", got.Jewels)
+	}
+
+	got = mustOK(ToolEditConfig, map[string]any{
+		"name": "enemyIsBoss", "string": "Pinnacle",
+	})
+	if len(got.Config) == 0 || got.Config[0].Text != "Pinnacle" {
+		t.Fatalf("config %+v", got.Config)
+	}
+	beforeSkills := skillSignature(got)
+
+	got = mustOK(ToolEditGem, map[string]any{
+		"skill": "SparkPlayer", "minion": "", "stage": 4, "count": 3, "enabled": true,
+	})
+	if got.Skills[0].Gems[0].StageCount != 4 || got.Skills[0].Gems[0].Count != 3 {
+		t.Fatalf("gem extra %+v", got.Skills[0].Gems[0])
+	}
+
+	got = mustOK(ToolAddGrantedSkill, map[string]any{
+		"skill": "HeraldOfAshPlayer", "source": "Item:1", "minion": "",
+	})
+	if !hasSkill(got, "HeraldOfAshPlayer") {
+		t.Fatal("granted skill missing")
+	}
+
+	got = mustOK(ToolSetMainSkillGroup, map[string]any{"skill": "SparkPlayer"})
+	if got.MainSkillGroup != 0 {
+		t.Fatalf("main=%d", got.MainSkillGroup)
+	}
+
+	got = mustOK(ToolToggleSkillGroup, map[string]any{"skill": "HeraldOfAshPlayer", "enabled": false})
+	idx := skillGroupIndexByActive(got, "HeraldOfAshPlayer")
+	if idx < 0 || !got.Skills[idx].Disabled {
+		t.Fatalf("toggle %+v", got.Skills)
+	}
+
+	got = mustOK(ToolUpdateSkillGroup, map[string]any{"skill": "SparkPlayer", "label": "清圖", "fullDps": true, "weaponSets": []any{1, 2}})
+	if got.Skills[0].Label != "清圖" || !got.Skills[0].FullDPS {
+		t.Fatalf("update group %+v", got.Skills[0])
+	}
+
+	got = mustOK(ToolToggleFlask, map[string]any{"slot": "Flask 1", "active": true})
+	on := false
+	for _, it := range got.Items {
+		if it.Slot == "Flask 1" && it.Active {
+			on = true
+		}
+	}
+	if !on {
+		t.Fatal("flask not active")
+	}
+
+	got = mustOK(ToolEditPlanner, map[string]any{"name": "規劃", "slot": "Weapon 1", "note": "主手法杖"})
+	if got.PlannerName != "規劃" || len(got.PlannerSlotNotes) == 0 {
+		t.Fatalf("planner %+v", got)
+	}
+
+	got = mustOK(ToolEditTreeSpec, map[string]any{"action": "add", "title": "備用樹", "clone": true})
+	if len(got.TreeSpecs) < 2 {
+		t.Fatalf("tree specs %d", len(got.TreeSpecs))
+	}
+
+	got = mustOK(ToolEditSkillSet, map[string]any{"action": "add", "title": "第二套", "clone": true})
+	if len(got.SkillSets) < 2 {
+		t.Fatalf("skill sets %d", len(got.SkillSets))
+	}
+
+	got = mustOK(ToolEditItemSet, map[string]any{"action": "add", "title": "第二套裝備", "clone": true})
+	if len(got.ItemSets) < 2 {
+		t.Fatalf("item sets %d", len(got.ItemSets))
+	}
+
+	if strings.Contains(beforeSkills, "HeraldOfAshPlayer") {
+		t.Fatal("pre-grant signature already had granted skill")
+	}
+
+	undone, err := sess.Call(ToolUndo, nil)
+	if err != nil || !asBool(undone["ok"]) {
+		t.Fatalf("undo %v %v", err, undone)
+	}
+	redone, err := sess.Call(ToolRedo, nil)
+	if err != nil || !asBool(redone["ok"]) {
+		t.Fatalf("redo %v %v", err, redone)
+	}
+
+	omitted, err := sess.Call(ToolEditConfig, map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(omitted["ok"]) {
+		t.Fatal("omitted config must error")
+	}
+}
+
+func TestResetPassivesLeavesSkillsAndItems(t *testing.T) {
+	h := NewHub()
+	sess := h.ensureMCP()
+	seed := sparkLiveSnap()
+	seed.Nodes = append(append([]int(nil), esManaPath...), 99901)
+	sess.setSnap(seed)
+	before := sess.live()
+	out, err := sess.Call(ToolResetPassives, nil)
+	if err != nil || !asBool(out["ok"]) {
+		t.Fatalf("reset %v %v", err, out)
+	}
+	after := sess.live()
+	if skillSignature(before) != skillSignature(after) || itemSignature(before) != itemSignature(after) {
+		t.Fatal("reset tree must not wipe skills or items")
+	}
+	if after.ClassName != before.ClassName {
+		t.Fatal("class must stay")
+	}
+	xml := RenderXML(after)
+	if lost := xmlReadBackLost(after, xml); len(lost) > 0 {
+		t.Fatalf("reset xml dropped %v", lost)
+	}
+}
+
+func TestFailedConfigDoesNotReportSuccess(t *testing.T) {
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(sparkLiveSnap())
+	out, err := sess.Call(ToolSocketJewel, map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatal("missing nodeId must not succeed")
+	}
+	if asString(out["error"]) == "" {
+		t.Fatal("failure must say so")
+	}
+}

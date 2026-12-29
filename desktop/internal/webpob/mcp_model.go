@@ -15,10 +15,30 @@ const modelSystemPrompt = `你是專業的《流亡黯道 2》BD 研究大師，
 工具是分開的瀏覽器操作：
 - webpob_refresh_build / webpob_read_build：刷新或重讀當前配裝，不替換、不新建。
 - webpob_new_build：新建頁面，做一套新的 BD。玩家說「我想做一套炸裂的bd」就用這個。你必須自己指定 class、skill，以及你選的 ascendancy、supports、nodes、equipment。不要只丟玩家原話，不要靠關鍵字食譜。缺欄位會回錯誤，那時補上再呼叫。全局重做是新開，不是局部修改。
-- webpob_edit_passives：指哪打哪，只改天賦。玩家說「天賦加點有點不對」只用這個，必須傳 nodes。不要重做技能、裝備和職業。
-- webpob_edit_skill / webpob_edit_support / webpob_edit_equipment：各自的局部操作，必須傳你選的 skill、support 或物品。缺了就回錯誤，讓你再選。
-- webpob_edit_class：職業／昇華身分變化，等於新開一套。必須傳 class。
+- webpob_edit_passives：指哪打哪，只改天賦。玩家說「天賦加點有點不對」只用這個。傳 nodes 設成你選的配置，或用 add／remove 加點與取消錯誤點。必須傳其中一種；缺了就回錯誤，不要套食譜。不要重做技能、裝備和職業。
+- webpob_edit_skill：只設主技能，必須傳 skill。其他技能組留下。
+- webpob_edit_active：加、換或拿掉非主技能組（光環、位移、詛咒等）。必須傳 skill；remove 拿掉該組；replace 指定要換掉的那一組。不要動主技能、天賦、裝備和其他組。
+- webpob_edit_support：在你指定的技能組上加、換或拿掉輔助。必須傳 support 和 skill（掛在哪一組）。缺了就回錯誤，不要預設掛到第一組。
+- webpob_edit_equipment：局部換裝備，必須傳你選的物品；remove=true 並傳 slot 可卸下該格。
+- webpob_edit_gem：改寶石欄位（level、quality、enabled、count、stage、skillPart、statSet、minion／幽魂盟友）。必須傳 skill 與至少一個欄位。
+- webpob_edit_level：設定角色等級，必須傳 level。
+- webpob_edit_meta：改名稱、武器組、次要昇華等，不抹掉技能與裝備。
+- webpob_reset_passives：天賦重置到職業起點。
+- webpob_edit_attribute / webpob_edit_mastery / webpob_edit_node_override / webpob_socket_jewel / webpob_edit_weapon_set_nodes：屬性覆蓋、精通、征服名望、珠寶孔、武器組專屬點。
+- webpob_edit_tree_spec：天賦方案 switch/add/delete/rename/reorder。
+- webpob_set_main_skill_group / webpob_toggle_skill_group / webpob_update_skill_group / webpob_add_granted_skill：主技能組、開關、標籤／武器組、物品授予技能（幽魂／盟友）。
+- webpob_edit_skill_set / webpob_edit_item_set：技能或裝備 loadout。
+- webpob_toggle_flask：藥劑／護符計算開關。
+- webpob_edit_config：PoB 計算設定。未提到的 input 留下。
+- webpob_edit_planner：PoE2 規劃名稱／作者／槽位註記。
+- webpob_undo / webpob_redo：還原或重做上一次改動。
+- webpob_read_notes / webpob_edit_notes：讀或寫配裝筆記。寫入必須傳 notes。
+- webpob_import_build：用 XML 或 PoB 碼把一套既有配裝載入工作階段。必須傳 xml 或 code。匯入不可默默丟掉 config、珠寶、武器組點、寶石等級／品質、方案、筆記。
+- webpob_export_build：匯出目前配裝的 XML／PoB 碼，不改配裝。
+- webpob_edit_class：職業／昇華身分變化，等於新開一套。必須傳 class。只改名稱或武器組請用 edit_meta。
 - webpob_read_description / webpob_judge_pair / webpob_calc：讀敘述或本機計算，不改配裝。
+合成模擬與市集搜尋不是配裝狀態操作；比較頁是檢視，不要叫玩家比較方案。你可以讀 calc。
+工具若失敗會回 error，不可對玩家說已經改好。寫入視窗前會用 XML 讀回核對；對不上就失敗，不要假裝成功。
 你可以多輪呼叫工具、看結果、再試，直到做出一套符合請求的配裝。不要讓玩家一件一件配裝備、比較方案或填目標。
 對玩家說話用繁體中文。遊戲內名稱用官方繁中。
 完成時不要再調工具，直接用你自己的判斷回覆：你選了什麼、為什麼、改了什麼。回覆必須對應本機視窗裡現在這一套。
@@ -155,20 +175,26 @@ func slimToolOut(out map[string]any) map[string]any {
 func kindFromCalls(calls []string) (ChangeKind, pointedPart) {
 	joined := strings.Join(calls, ",")
 	has := func(name string) bool { return strings.Contains(joined, name) }
-	if has(ToolNewBuild) || has(ToolEditClass) {
+	if has(ToolNewBuild) || has(ToolEditClass) || has(ToolImportBuild) {
 		return ChangeNewAttempt, partNone
 	}
 	if has(ToolEditPassives) {
 		return ChangeLocal, partTree
 	}
-	if has(ToolEditSkill) {
+	if has(ToolEditSkill) || has(ToolEditActive) {
 		return ChangeLocal, partSkill
 	}
 	if has(ToolEditSupport) {
 		return ChangeLocal, partSupport
 	}
-	if has(ToolEditEquipment) {
+	if has(ToolEditEquipment) || has(ToolToggleFlask) || has(ToolEditItemSet) || has(ToolSocketJewel) {
 		return ChangeLocal, partItem
+	}
+	if has(ToolResetPassives) || has(ToolEditAttribute) || has(ToolEditMastery) || has(ToolEditNodeOverride) || has(ToolEditTreeSpec) || has(ToolEditWeaponSetNodes) {
+		return ChangeLocal, partTree
+	}
+	if has(ToolSetMainSkillGroup) || has(ToolToggleSkillGroup) || has(ToolUpdateSkillGroup) || has(ToolAddGrantedSkill) || has(ToolEditSkillSet) || has(ToolEditGem) {
+		return ChangeLocal, partSkill
 	}
 	return ChangeLocal, partNone
 }

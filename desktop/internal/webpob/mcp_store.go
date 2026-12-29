@@ -1,0 +1,920 @@
+package webpob
+
+import (
+	"strings"
+)
+
+func (s *MCPSession) localResult(next Snapshot, title, part string) map[string]any {
+	xml := RenderXML(next)
+	if lost := xmlReadBackLost(next, xml); len(lost) > 0 {
+		return toolFail("refused: window XML would drop " + strings.Join(lost, ", "))
+	}
+	s.setSnap(next)
+	s.noteTitle(title)
+	out := compactBuild(next)
+	out["ok"] = true
+	out["operation"] = OpLocal
+	out["kind"] = string(ChangeLocal)
+	if part != "" {
+		out["part"] = part
+	}
+	out["readBack"] = slimToolOut(compactBuild(ParseSnapshot(xml)))
+	return out
+}
+
+func (s *MCPSession) toolUndo() map[string]any {
+	s.mu.Lock()
+	if len(s.past) == 0 {
+		s.mu.Unlock()
+		return toolFail("webpob_undo: nothing to undo.")
+	}
+	cur := cloneSnap(s.snap)
+	prev := s.past[len(s.past)-1]
+	s.past = s.past[:len(s.past)-1]
+	s.future = append(s.future, cur)
+	s.skipHistory = true
+	s.mu.Unlock()
+	return s.localResult(prev, "復原", "")
+}
+
+func (s *MCPSession) toolRedo() map[string]any {
+	s.mu.Lock()
+	if len(s.future) == 0 {
+		s.mu.Unlock()
+		return toolFail("webpob_redo: nothing to redo.")
+	}
+	cur := cloneSnap(s.snap)
+	next := s.future[len(s.future)-1]
+	s.future = s.future[:len(s.future)-1]
+	s.past = append(s.past, cur)
+	s.skipHistory = true
+	s.mu.Unlock()
+	return s.localResult(next, "重做", "")
+}
+
+func (s *MCPSession) toolEditMeta(args map[string]any) map[string]any {
+	live := s.live()
+	name := firstArg(args, "name", "title")
+	_, hasLevel := args["level"]
+	classQ := firstArg(args, "class", "className")
+	ascQ := firstArg(args, "ascendancy", "ascend")
+	sec := firstArg(args, "secondaryAscendancy", "secondary")
+	_, hasWS := args["weaponSet"]
+	notes := firstArg(args, "notes", "note")
+	if name == "" && !hasLevel && classQ == "" && ascQ == "" && sec == "" && !hasWS && notes == "" {
+		return toolFail("webpob_edit_meta requires at least one of name, level, class, ascendancy, secondaryAscendancy, weaponSet, notes.")
+	}
+	next := cloneSnap(live)
+	if name != "" {
+		next.Name = name
+	}
+	if hasLevel {
+		n := asInt(args["level"])
+		if n <= 0 {
+			return toolFail("webpob_edit_meta requires a positive level you chose.")
+		}
+		if n > 100 {
+			n = 100
+		}
+		next.Level = n
+	}
+	if classQ != "" {
+		class, _ := resolveClassName(classQ)
+		if class == "" {
+			return toolFail("webpob_edit_meta: unknown class " + classQ)
+		}
+		if class != next.ClassName {
+			next.ClassName = class
+			next.Nodes = classStart(class)
+			next.WeaponSet1, next.WeaponSet2, next.WeaponSet3 = nil, nil, nil
+			if ascQ == "" {
+				next.Ascendancy = ""
+			}
+		}
+	}
+	if ascQ != "" {
+		asc, _ := resolveAscendancy(ascQ)
+		next.Ascendancy = asc
+	}
+	if _, ok := args["secondaryAscendancy"]; ok {
+		next.SecondaryAscendancy = sec
+	} else if _, ok := args["secondary"]; ok {
+		next.SecondaryAscendancy = sec
+	}
+	if hasWS {
+		ws := asInt(args["weaponSet"])
+		if ws < 1 || ws > 3 {
+			return toolFail("webpob_edit_meta weaponSet must be 1, 2, or 3.")
+		}
+		next.ActiveWeaponSet = ws
+	}
+	if notes != "" {
+		next.Notes = notes
+	}
+	syncActiveTreeSpec(&next)
+	return s.localResult(next, "角色資料", string(partNone))
+}
+
+func (s *MCPSession) toolResetPassives() map[string]any {
+	live := s.live()
+	next := cloneSnap(live)
+	next.Nodes = classStart(live.ClassName)
+	next.WeaponSet1, next.WeaponSet2, next.WeaponSet3 = nil, nil, nil
+	next.Mastery, next.Jewels, next.NodeOverrides = nil, nil, nil
+	next.AttrStr, next.AttrDex, next.AttrInt = nil, nil, nil
+	syncActiveTreeSpec(&next)
+	return s.localResult(next, "重置天賦", string(partTree))
+}
+
+func (s *MCPSession) toolEditAttribute(args map[string]any) map[string]any {
+	if _, ok := args["nodeId"]; !ok && args["node"] == nil {
+		return toolFail("webpob_edit_attribute requires nodeId you chose.")
+	}
+	if _, ok := args["attr"]; !ok {
+		return toolFail("webpob_edit_attribute requires attr you chose (str, dex, int, or empty to clear).")
+	}
+	nodeID := asInt(firstPresent(args, "nodeId", "node"))
+	if nodeID <= 0 {
+		return toolFail("webpob_edit_attribute requires a positive nodeId.")
+	}
+	attr := strings.ToLower(strings.TrimSpace(asString(args["attr"])))
+	next := cloneSnap(s.live())
+	next.AttrStr = dropInt(next.AttrStr, nodeID)
+	next.AttrDex = dropInt(next.AttrDex, nodeID)
+	next.AttrInt = dropInt(next.AttrInt, nodeID)
+	switch attr {
+	case "str", "strength":
+		next.AttrStr = append(next.AttrStr, nodeID)
+	case "dex", "dexterity":
+		next.AttrDex = append(next.AttrDex, nodeID)
+	case "int", "intelligence":
+		next.AttrInt = append(next.AttrInt, nodeID)
+	case "", "null", "none", "clear":
+		// cleared
+	default:
+		return toolFail("webpob_edit_attribute attr must be str, dex, int, or empty to clear.")
+	}
+	syncActiveTreeSpec(&next)
+	return s.localResult(next, "屬性覆蓋", string(partTree))
+}
+
+func (s *MCPSession) toolEditMastery(args map[string]any) map[string]any {
+	nodeID := asInt(firstPresent(args, "nodeId", "node"))
+	if nodeID <= 0 {
+		return toolFail("webpob_edit_mastery requires nodeId you chose.")
+	}
+	effect := firstArg(args, "effect", "text")
+	clear := asBool(args["clear"])
+	if effect == "" && !clear {
+		return toolFail("webpob_edit_mastery requires effect or clear=true.")
+	}
+	next := cloneSnap(s.live())
+	if next.Mastery == nil {
+		next.Mastery = map[int]string{}
+	}
+	if clear {
+		delete(next.Mastery, nodeID)
+	} else {
+		next.Mastery[nodeID] = effect
+	}
+	syncActiveTreeSpec(&next)
+	return s.localResult(next, "精通", string(partTree))
+}
+
+func (s *MCPSession) toolEditNodeOverride(args map[string]any) map[string]any {
+	nodeID := asInt(firstPresent(args, "nodeId", "node"))
+	if nodeID <= 0 {
+		return toolFail("webpob_edit_node_override requires nodeId you chose.")
+	}
+	next := cloneSnap(s.live())
+	kept := make([]NodeOverride, 0, len(next.NodeOverrides))
+	for _, ov := range next.NodeOverrides {
+		if ov.NodeID != nodeID {
+			kept = append(kept, ov)
+		}
+	}
+	if asBool(args["clear"]) {
+		next.NodeOverrides = kept
+		syncActiveTreeSpec(&next)
+		return s.localResult(next, "節點覆蓋", string(partTree))
+	}
+	ov := NodeOverride{
+		NodeID:      nodeID,
+		Name:        firstArg(args, "name", "dn"),
+		ConqueredBy: firstArg(args, "conqueredBy", "conqueror"),
+		Stats:       asStrings(firstPresent(args, "stats", "stat")),
+	}
+	if ov.Name == "" && ov.ConqueredBy == "" && len(ov.Stats) == 0 {
+		return toolFail("webpob_edit_node_override requires name, conqueredBy, stats, or clear=true.")
+	}
+	next.NodeOverrides = append(kept, ov)
+	syncActiveTreeSpec(&next)
+	return s.localResult(next, "征服名望", string(partTree))
+}
+
+func (s *MCPSession) toolSocketJewel(args map[string]any) map[string]any {
+	nodeID := asInt(firstPresent(args, "nodeId", "node"))
+	if nodeID <= 0 {
+		return toolFail("webpob_socket_jewel requires nodeId you chose.")
+	}
+	next := cloneSnap(s.live())
+	if next.Jewels == nil {
+		next.Jewels = map[int]int{}
+	}
+	if asBool(args["remove"]) {
+		delete(next.Jewels, nodeID)
+		syncActiveTreeSpec(&next)
+		return s.localResult(next, "卸下珠寶", string(partTree))
+	}
+	it := itemFromModel(args)
+	if len(it.Lines) == 0 {
+		items := itemsFromModel(firstPresent(args, "item", "jewel"))
+		if len(items) > 0 {
+			it = items[0]
+		}
+	}
+	if len(it.Lines) == 0 && firstArg(args, "name", "base") != "" {
+		name := firstArg(args, "name", "base")
+		it.Lines = []string{"Rarity: RARE", name, "--------", "Jewel"}
+	}
+	if len(it.Lines) == 0 {
+		return toolFail("webpob_socket_jewel requires the jewel you chose (name/lines) or remove=true.")
+	}
+	it.Slot = ""
+	if it.ID <= 0 {
+		it.ID = nextItemID(next)
+	}
+	replaced := false
+	for i := range next.Items {
+		if next.Items[i].ID == it.ID {
+			next.Items[i] = it
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		next.Items = append(next.Items, it)
+	}
+	next.Jewels[nodeID] = it.ID
+	syncActiveTreeSpec(&next)
+	return s.localResult(next, "鑲嵌珠寶", string(partTree))
+}
+
+func (s *MCPSession) toolEditTreeSpec(args map[string]any) map[string]any {
+	action := strings.ToLower(firstArg(args, "action"))
+	if action == "" {
+		return toolFail("webpob_edit_tree_spec requires action you chose (switch, add, delete, rename, reorder).")
+	}
+	next := cloneSnap(s.live())
+	ensureTreeSpecs(&next)
+	switch action {
+	case "switch":
+		idx := asInt(args["index"])
+		if idx < 0 || idx >= len(next.TreeSpecs) {
+			return toolFail("webpob_edit_tree_spec switch requires a valid index.")
+		}
+		syncActiveTreeSpec(&next)
+		next.ActiveTreeSpec = idx
+		applyTree(&next, next.TreeSpecs[idx])
+	case "add":
+		title := firstArg(args, "title", "name")
+		if title == "" {
+			title = "Tree " + itoa(len(next.TreeSpecs)+1)
+		}
+		spec := snapshotTree(next)
+		if !asBool(args["clone"]) {
+			spec.Nodes = classStart(next.ClassName)
+			spec.WeaponSet1, spec.WeaponSet2, spec.WeaponSet3 = nil, nil, nil
+			spec.Mastery, spec.Jewels, spec.NodeOverrides = nil, nil, nil
+			spec.AttrStr, spec.AttrDex, spec.AttrInt = nil, nil, nil
+		}
+		spec.Title = title
+		syncActiveTreeSpec(&next)
+		next.TreeSpecs = append(next.TreeSpecs, spec)
+		next.ActiveTreeSpec = len(next.TreeSpecs) - 1
+		applyTree(&next, spec)
+	case "delete":
+		idx := asInt(args["index"])
+		if len(next.TreeSpecs) <= 1 {
+			return toolFail("webpob_edit_tree_spec cannot delete the last spec.")
+		}
+		if idx < 0 || idx >= len(next.TreeSpecs) {
+			return toolFail("webpob_edit_tree_spec delete requires a valid index.")
+		}
+		next.TreeSpecs = append(next.TreeSpecs[:idx], next.TreeSpecs[idx+1:]...)
+		if next.ActiveTreeSpec >= len(next.TreeSpecs) {
+			next.ActiveTreeSpec = len(next.TreeSpecs) - 1
+		}
+		applyTree(&next, next.TreeSpecs[next.ActiveTreeSpec])
+	case "rename":
+		idx := asInt(args["index"])
+		title := firstArg(args, "title", "name")
+		if title == "" {
+			return toolFail("webpob_edit_tree_spec rename requires title.")
+		}
+		if idx < 0 || idx >= len(next.TreeSpecs) {
+			idx = next.ActiveTreeSpec
+		}
+		next.TreeSpecs[idx].Title = title
+		if idx == next.ActiveTreeSpec {
+			next.Name = title
+		}
+	case "reorder":
+		from, to := asInt(args["from"]), asInt(args["to"])
+		if from < 0 || from >= len(next.TreeSpecs) || to < 0 || to >= len(next.TreeSpecs) {
+			return toolFail("webpob_edit_tree_spec reorder requires from and to indexes.")
+		}
+		spec := next.TreeSpecs[from]
+		rest := append([]TreeSpecData(nil), next.TreeSpecs[:from]...)
+		rest = append(rest, next.TreeSpecs[from+1:]...)
+		if to > from {
+			to--
+		}
+		next.TreeSpecs = append(rest[:to], append([]TreeSpecData{spec}, rest[to:]...)...)
+		if next.ActiveTreeSpec == from {
+			next.ActiveTreeSpec = to
+		} else if from < next.ActiveTreeSpec && to >= next.ActiveTreeSpec {
+			next.ActiveTreeSpec--
+		} else if from > next.ActiveTreeSpec && to <= next.ActiveTreeSpec {
+			next.ActiveTreeSpec++
+		}
+	default:
+		return toolFail("webpob_edit_tree_spec action must be switch, add, delete, rename, or reorder.")
+	}
+	return s.localResult(next, "天賦方案", string(partTree))
+}
+
+func (s *MCPSession) toolEditWeaponSetNodes(args map[string]any) map[string]any {
+	ws := asInt(firstPresent(args, "weaponSet", "set"))
+	if ws < 1 || ws > 3 {
+		return toolFail("webpob_edit_weapon_set_nodes requires weaponSet 1, 2, or 3.")
+	}
+	setNodes := asInts(firstPresent(args, "nodes", "passives"))
+	addNodes := asInts(firstPresent(args, "add"))
+	removeNodes := asInts(firstPresent(args, "remove"))
+	if len(setNodes) == 0 && len(addNodes) == 0 && len(removeNodes) == 0 {
+		return toolFail("webpob_edit_weapon_set_nodes requires nodes, add, and/or remove.")
+	}
+	next := cloneSnap(s.live())
+	cur := weaponSetNodes(next, ws)
+	if len(setNodes) > 0 {
+		cur = append([]int(nil), setNodes...)
+	}
+	cur = withoutList(cur, removeNodes)
+	for _, id := range addNodes {
+		if !hasInt(cur, id) {
+			cur = append(cur, id)
+		}
+	}
+	setWeaponSetNodes(&next, ws, cur)
+	syncActiveTreeSpec(&next)
+	return s.localResult(next, "武器組天賦", string(partTree))
+}
+
+func (s *MCPSession) toolSetMainSkillGroup(args map[string]any) map[string]any {
+	live := s.live()
+	idx := groupIndexFromArgs(live, args)
+	if idx < 0 {
+		return toolFail("webpob_set_main_skill_group requires skill or index you chose.")
+	}
+	next := cloneSnap(live)
+	next.MainSkillGroup = idx
+	return s.localResult(next, "主技能組", string(partSkill))
+}
+
+func (s *MCPSession) toolToggleSkillGroup(args map[string]any) map[string]any {
+	live := s.live()
+	idx := groupIndexFromArgs(live, args)
+	if idx < 0 {
+		return toolFail("webpob_toggle_skill_group requires skill or index you chose.")
+	}
+	next := cloneSnap(live)
+	if _, ok := args["enabled"]; ok {
+		next.Skills[idx].Disabled = !asBool(args["enabled"])
+	} else {
+		next.Skills[idx].Disabled = !next.Skills[idx].Disabled
+	}
+	return s.localResult(next, "技能組開關", string(partSkill))
+}
+
+func (s *MCPSession) toolUpdateSkillGroup(args map[string]any) map[string]any {
+	live := s.live()
+	idx := groupIndexFromArgs(live, args)
+	if idx < 0 {
+		return toolFail("webpob_update_skill_group requires skill or index you chose.")
+	}
+	_, hasLabel := args["label"]
+	_, hasSlot := args["slot"]
+	_, hasWS := args["weaponSets"]
+	_, hasMain := args["mainActive"]
+	_, hasDPS := args["fullDps"]
+	if !hasLabel && !hasSlot && !hasWS && !hasMain && !hasDPS {
+		return toolFail("webpob_update_skill_group requires label, slot, weaponSets, mainActive, or fullDps.")
+	}
+	next := cloneSnap(live)
+	if hasLabel {
+		next.Skills[idx].Label = asString(args["label"])
+	}
+	if hasSlot {
+		next.Skills[idx].Slot = asString(args["slot"])
+	}
+	if hasWS {
+		next.Skills[idx].WeaponSets = asInts(args["weaponSets"])
+	}
+	if hasMain {
+		next.Skills[idx].MainActive = asInt(args["mainActive"])
+	}
+	if hasDPS {
+		next.Skills[idx].FullDPS = asBool(args["fullDps"])
+	}
+	return s.localResult(next, "技能組", string(partSkill))
+}
+
+func (s *MCPSession) toolAddGrantedSkill(args map[string]any) map[string]any {
+	query := firstArg(args, "skill", "gem")
+	if query == "" {
+		return toolFail("webpob_add_granted_skill requires skill you chose.")
+	}
+	g, info := chosenActiveGem(query)
+	if info == nil && g.SkillID == "" {
+		g = Gem{NameSpec: query, SkillID: query, Level: 20, FromItem: true}
+	}
+	if n := asInt(args["level"]); n > 0 {
+		g.Level = n
+	}
+	g.FromItem = true
+	g.SkillMinion = firstArg(args, "minion", "skillMinion")
+	live := s.live()
+	if hasSkill(live, g.SkillID) {
+		return toolFail("webpob_add_granted_skill: that skill group already exists.")
+	}
+	next := cloneSnap(live)
+	grp := SkillGroup{
+		Label:  firstArg(args, "label"),
+		Source: firstArg(args, "source"),
+		Slot:   firstArg(args, "slot"),
+		Gems:   []Gem{g},
+	}
+	if grp.Source == "" {
+		grp.Source = "Item"
+	}
+	next.Skills = append(next.Skills, grp)
+	return s.localResult(next, "物品授予技能", string(partSkill))
+}
+
+func (s *MCPSession) toolEditSkillSet(args map[string]any) map[string]any {
+	action := strings.ToLower(firstArg(args, "action"))
+	if action == "" {
+		return toolFail("webpob_edit_skill_set requires action you chose (switch, add, delete).")
+	}
+	next := cloneSnap(s.live())
+	ensureSkillSets(&next)
+	switch action {
+	case "switch":
+		idx := asInt(args["index"])
+		if idx < 0 || idx >= len(next.SkillSets) {
+			return toolFail("webpob_edit_skill_set switch requires a valid index.")
+		}
+		syncActiveSkillSet(&next)
+		next.ActiveSkillSet = idx
+		next.Skills = append([]SkillGroup(nil), next.SkillSets[idx].Skills...)
+		next.MainSkillGroup = next.SkillSets[idx].MainSkillGroup
+	case "add":
+		title := firstArg(args, "title", "name")
+		if title == "" {
+			title = "Skill Set " + itoa(len(next.SkillSets)+1)
+		}
+		syncActiveSkillSet(&next)
+		set := SkillSetData{ID: itoa(len(next.SkillSets) + 1), Title: title, Skills: placeholderSkills()}
+		if asBool(args["clone"]) {
+			set.Skills = append([]SkillGroup(nil), next.Skills...)
+			set.MainSkillGroup = next.MainSkillGroup
+		}
+		next.SkillSets = append(next.SkillSets, set)
+		next.ActiveSkillSet = len(next.SkillSets) - 1
+		next.Skills = append([]SkillGroup(nil), set.Skills...)
+		next.MainSkillGroup = set.MainSkillGroup
+	case "delete":
+		idx := asInt(args["index"])
+		if len(next.SkillSets) <= 1 {
+			return toolFail("webpob_edit_skill_set cannot delete the last set.")
+		}
+		if idx < 0 || idx >= len(next.SkillSets) {
+			return toolFail("webpob_edit_skill_set delete requires a valid index.")
+		}
+		next.SkillSets = append(next.SkillSets[:idx], next.SkillSets[idx+1:]...)
+		if next.ActiveSkillSet >= len(next.SkillSets) {
+			next.ActiveSkillSet = len(next.SkillSets) - 1
+		}
+		next.Skills = append([]SkillGroup(nil), next.SkillSets[next.ActiveSkillSet].Skills...)
+		next.MainSkillGroup = next.SkillSets[next.ActiveSkillSet].MainSkillGroup
+	default:
+		return toolFail("webpob_edit_skill_set action must be switch, add, or delete.")
+	}
+	return s.localResult(next, "技能方案", string(partSkill))
+}
+
+func (s *MCPSession) toolToggleFlask(args map[string]any) map[string]any {
+	slot := firstArg(args, "slot")
+	if slot == "" {
+		return toolFail("webpob_toggle_flask requires slot you chose (Flask 1 or Charm 1).")
+	}
+	next := cloneSnap(s.live())
+	found := false
+	for i := range next.Items {
+		if !strings.EqualFold(next.Items[i].Slot, slot) {
+			continue
+		}
+		found = true
+		if _, ok := args["active"]; ok {
+			next.Items[i].Active = asBool(args["active"])
+		} else {
+			next.Items[i].Active = !next.Items[i].Active
+		}
+	}
+	if !found {
+		return toolFail("webpob_toggle_flask: no item in slot " + slot)
+	}
+	return s.localResult(next, "藥劑開關", string(partItem))
+}
+
+func (s *MCPSession) toolEditItemSet(args map[string]any) map[string]any {
+	action := strings.ToLower(firstArg(args, "action"))
+	if action == "" {
+		return toolFail("webpob_edit_item_set requires action you chose (switch, add, delete).")
+	}
+	next := cloneSnap(s.live())
+	ensureItemSets(&next)
+	switch action {
+	case "switch":
+		idx := asInt(args["index"])
+		if idx < 0 || idx >= len(next.ItemSets) {
+			return toolFail("webpob_edit_item_set switch requires a valid index.")
+		}
+		syncActiveItemSet(&next)
+		next.ActiveItemSet = idx
+		applyItemSetSlots(&next, next.ItemSets[idx])
+		if next.ItemSets[idx].WeaponSet > 0 {
+			next.ActiveWeaponSet = next.ItemSets[idx].WeaponSet
+		}
+	case "add":
+		title := firstArg(args, "title", "name")
+		if title == "" {
+			title = "Item Set " + itoa(len(next.ItemSets)+1)
+		}
+		syncActiveItemSet(&next)
+		set := ItemSetData{ID: itoa(len(next.ItemSets) + 1), Title: title, WeaponSet: next.ActiveWeaponSet}
+		if asBool(args["clone"]) {
+			set.Slots = equippedSlots(next)
+		}
+		next.ItemSets = append(next.ItemSets, set)
+		next.ActiveItemSet = len(next.ItemSets) - 1
+		applyItemSetSlots(&next, set)
+	case "delete":
+		idx := asInt(args["index"])
+		if len(next.ItemSets) <= 1 {
+			return toolFail("webpob_edit_item_set cannot delete the last set.")
+		}
+		if idx < 0 || idx >= len(next.ItemSets) {
+			return toolFail("webpob_edit_item_set delete requires a valid index.")
+		}
+		next.ItemSets = append(next.ItemSets[:idx], next.ItemSets[idx+1:]...)
+		if next.ActiveItemSet >= len(next.ItemSets) {
+			next.ActiveItemSet = len(next.ItemSets) - 1
+		}
+		applyItemSetSlots(&next, next.ItemSets[next.ActiveItemSet])
+	default:
+		return toolFail("webpob_edit_item_set action must be switch, add, or delete.")
+	}
+	return s.localResult(next, "裝備方案", string(partItem))
+}
+
+func (s *MCPSession) toolEditConfig(args map[string]any) map[string]any {
+	inputs := configInputsFromArgs(args)
+	if len(inputs) == 0 {
+		return toolFail("webpob_edit_config requires at least one input {name, boolean|number|string}.")
+	}
+	next := cloneSnap(s.live())
+	byName := map[string]int{}
+	for i, in := range next.Config {
+		byName[in.Name] = i
+	}
+	for _, in := range inputs {
+		if i, ok := byName[in.Name]; ok {
+			next.Config[i] = in
+			continue
+		}
+		byName[in.Name] = len(next.Config)
+		next.Config = append(next.Config, in)
+	}
+	return s.localResult(next, "計算設定", "")
+}
+
+func (s *MCPSession) toolEditPlanner(args map[string]any) map[string]any {
+	name := firstArg(args, "name")
+	author := firstArg(args, "author")
+	desc := firstArg(args, "description", "desc")
+	slot := firstArg(args, "slot")
+	note := firstArg(args, "note", "text")
+	clearSlot := asBool(args["clearSlot"])
+	if name == "" && author == "" && desc == "" && slot == "" {
+		return toolFail("webpob_edit_planner requires name, author, description, or a slot note.")
+	}
+	if slot != "" && note == "" && !clearSlot {
+		return toolFail("webpob_edit_planner slot note requires note or clearSlot=true.")
+	}
+	next := cloneSnap(s.live())
+	if name != "" {
+		next.PlannerName = name
+	}
+	if author != "" {
+		next.PlannerAuthor = author
+	}
+	if desc != "" {
+		next.PlannerDesc = desc
+	}
+	if slot != "" {
+		kept := make([]PlannerNote, 0, len(next.PlannerSlotNotes))
+		for _, n := range next.PlannerSlotNotes {
+			if !strings.EqualFold(n.Slot, slot) {
+				kept = append(kept, n)
+			}
+		}
+		if !clearSlot {
+			mode := firstArg(args, "mode")
+			if mode == "" {
+				mode = "prepend"
+			}
+			kept = append(kept, PlannerNote{Slot: slot, Mode: mode, Text: note})
+		}
+		next.PlannerSlotNotes = kept
+	}
+	return s.localResult(next, "規劃註記", "")
+}
+
+func ensureTreeSpecs(s *Snapshot) {
+	if len(s.TreeSpecs) > 0 {
+		return
+	}
+	s.TreeSpecs = []TreeSpecData{snapshotTree(*s)}
+	s.ActiveTreeSpec = 0
+}
+
+func syncActiveTreeSpec(s *Snapshot) {
+	ensureTreeSpecs(s)
+	idx := s.ActiveTreeSpec
+	if idx < 0 || idx >= len(s.TreeSpecs) {
+		idx = 0
+		s.ActiveTreeSpec = 0
+	}
+	s.TreeSpecs[idx] = snapshotTree(*s)
+}
+
+func ensureSkillSets(s *Snapshot) {
+	if len(s.SkillSets) > 0 {
+		return
+	}
+	s.SkillSets = []SkillSetData{{ID: "1", Title: "Default", Skills: append([]SkillGroup(nil), s.Skills...), MainSkillGroup: s.MainSkillGroup}}
+	s.ActiveSkillSet = 0
+}
+
+func syncActiveSkillSet(s *Snapshot) {
+	ensureSkillSets(s)
+	idx := s.ActiveSkillSet
+	if idx < 0 || idx >= len(s.SkillSets) {
+		idx = 0
+		s.ActiveSkillSet = 0
+	}
+	s.SkillSets[idx].Skills = append([]SkillGroup(nil), s.Skills...)
+	s.SkillSets[idx].MainSkillGroup = s.MainSkillGroup
+}
+
+func ensureItemSets(s *Snapshot) {
+	if len(s.ItemSets) > 0 {
+		return
+	}
+	s.ItemSets = []ItemSetData{{ID: "1", Title: "Default", WeaponSet: s.ActiveWeaponSet, Slots: equippedSlots(*s)}}
+	s.ActiveItemSet = 0
+}
+
+func syncActiveItemSet(s *Snapshot) {
+	ensureItemSets(s)
+	idx := s.ActiveItemSet
+	if idx < 0 || idx >= len(s.ItemSets) {
+		idx = 0
+		s.ActiveItemSet = 0
+	}
+	s.ItemSets[idx].Slots = equippedSlots(*s)
+	s.ItemSets[idx].WeaponSet = s.ActiveWeaponSet
+}
+
+func equippedSlots(s Snapshot) []Item {
+	out := make([]Item, 0, len(s.Items))
+	for _, it := range s.Items {
+		if it.Slot == "" {
+			continue
+		}
+		out = append(out, Item{ID: it.ID, Slot: it.Slot, Active: it.Active})
+	}
+	return out
+}
+
+func groupIndexFromArgs(s Snapshot, args map[string]any) int {
+	if _, ok := args["index"]; ok {
+		idx := asInt(args["index"])
+		if idx >= 0 && idx < len(s.Skills) {
+			return idx
+		}
+		return -1
+	}
+	q := firstArg(args, "skill", "group")
+	if q == "" {
+		return -1
+	}
+	return skillGroupIndexByActive(s, q)
+}
+
+func weaponSetNodes(s Snapshot, ws int) []int {
+	switch ws {
+	case 2:
+		return append([]int(nil), s.WeaponSet2...)
+	case 3:
+		return append([]int(nil), s.WeaponSet3...)
+	default:
+		return append([]int(nil), s.WeaponSet1...)
+	}
+}
+
+func setWeaponSetNodes(s *Snapshot, ws int, nodes []int) {
+	switch ws {
+	case 2:
+		s.WeaponSet2 = nodes
+	case 3:
+		s.WeaponSet3 = nodes
+	default:
+		s.WeaponSet1 = nodes
+	}
+}
+
+func dropInt(ids []int, drop int) []int {
+	out := make([]int, 0, len(ids))
+	for _, id := range ids {
+		if id != drop {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func withoutList(ids, drop []int) []int {
+	if len(drop) == 0 {
+		return ids
+	}
+	skip := map[int]bool{}
+	for _, id := range drop {
+		skip[id] = true
+	}
+	out := make([]int, 0, len(ids))
+	for _, id := range ids {
+		if !skip[id] {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func hasInt(ids []int, want int) bool {
+	for _, id := range ids {
+		if id == want {
+			return true
+		}
+	}
+	return false
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	neg := n < 0
+	if neg {
+		n = -n
+	}
+	var b [16]byte
+	i := len(b)
+	for n > 0 {
+		i--
+		b[i] = byte('0' + n%10)
+		n /= 10
+	}
+	if neg {
+		i--
+		b[i] = '-'
+	}
+	return string(b[i:])
+}
+
+func configInputsFromArgs(args map[string]any) []ConfigInput {
+	var out []ConfigInput
+	raw := firstPresent(args, "inputs", "config")
+	switch t := raw.(type) {
+	case []any:
+		for _, x := range t {
+			m, _ := x.(map[string]any)
+			if in, ok := configInputFromMap(m); ok {
+				out = append(out, in)
+			}
+		}
+	case []map[string]any:
+		for _, m := range t {
+			if in, ok := configInputFromMap(m); ok {
+				out = append(out, in)
+			}
+		}
+	}
+	if in, ok := configInputFromMap(args); ok {
+		out = append(out, in)
+	}
+	return out
+}
+
+func configInputFromMap(m map[string]any) (ConfigInput, bool) {
+	if m == nil {
+		return ConfigInput{}, false
+	}
+	name := strings.TrimSpace(asString(m["name"]))
+	if name == "" || name == asString(m["action"]) {
+		return ConfigInput{}, false
+	}
+	in := ConfigInput{Name: name}
+	if _, ok := m["boolean"]; ok {
+		in.Kind = "boolean"
+		in.Bool = asBool(m["boolean"])
+		return in, true
+	}
+	if _, ok := m["number"]; ok {
+		in.Kind = "number"
+		in.Number = asFloat(m["number"])
+		return in, true
+	}
+	if _, ok := m["string"]; ok {
+		in.Kind = "string"
+		in.Text = asString(m["string"])
+		return in, true
+	}
+	return ConfigInput{}, false
+}
+
+func asFloat(v any) float64 {
+	switch t := v.(type) {
+	case float64:
+		return t
+	case int:
+		return float64(t)
+	case int64:
+		return float64(t)
+	case string:
+		n := 0.0
+		_, _ = fmtSscanf(t, &n)
+		return n
+	default:
+		return float64(asInt(v))
+	}
+}
+
+func fmtSscanf(s string, n *float64) (int, error) {
+	var ip, frac int
+	neg := false
+	i := 0
+	if strings.HasPrefix(s, "-") {
+		neg = true
+		i++
+	}
+	dot := false
+	div := 1
+	for ; i < len(s); i++ {
+		c := s[i]
+		if c == '.' && !dot {
+			dot = true
+			continue
+		}
+		if c < '0' || c > '9' {
+			break
+		}
+		if !dot {
+			ip = ip*10 + int(c-'0')
+		} else {
+			frac = frac*10 + int(c-'0')
+			div *= 10
+		}
+	}
+	v := float64(ip)
+	if div > 1 {
+		v += float64(frac) / float64(div)
+	}
+	if neg {
+		v = -v
+	}
+	*n = v
+	return 1, nil
+}
