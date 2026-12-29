@@ -64,7 +64,7 @@
     settingsOpen: false,
     arbWatchMinutes: 10,
     reqSeq: 0,
-    appVersion: '3.3.0',
+    appVersion: '3.3.1',
     fbVerdict: '',
     fbActualPrice: '',
     fbSaving: false,
