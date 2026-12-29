@@ -77,6 +77,48 @@ func TestBasesDecideEndpointRulesOnly(t *testing.T) {
 	}
 }
 
+func TestBasesDecideRecordsWhisperQuote(t *testing.T) {
+	t.Setenv("POE2_CONFIG_DIR", t.TempDir())
+	srv, err := Start(trade.NewClient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	body := map[string]any{
+		"league": "Conquerors of Wraeclast",
+		"item": map[string]any{
+			"baseType": "重革腰帶", "enBaseType": "Heavy Belt", "rarity": "Normal",
+			"itemClass": "腰帶", "tradeCategory": "accessory.belt", "ilvl": 82,
+		},
+		"listings": []map[string]any{
+			{"amount": 8, "currency": "exalted", "rarity": "Normal", "ilvl": 82},
+			{"amount": 10, "currency": "exalted", "rarity": "Normal", "ilvl": 82},
+			{"amount": 12, "currency": "exalted", "rarity": "Normal", "ilvl": 82},
+		},
+	}
+	raw, _ := json.Marshal(body)
+	resp, err := http.Post(srv.URL()+"/api/bases/decide", "application/json", bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out bases.DecideResponse
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Decision.ListAmount <= 0 || out.Decision.ListPrice == "" {
+		t.Fatalf("expected a listed price: %+v", out.Decision)
+	}
+	q := srv.whisperSvc().Quote()
+	if q.ListAmount <= 0 || q.ListPrice == "" {
+		t.Fatalf("base decision must record quote for whispers: %+v", q)
+	}
+	if q.ItemNameEN != "Heavy Belt" && q.BaseTypeEN != "Heavy Belt" {
+		t.Fatalf("must store English base, got %+v", q)
+	}
+}
+
 func TestBasesJSShowsOneDecision(t *testing.T) {
 	js, err := os.ReadFile(filepath.Join("..", "..", "web", "assets", "bases.js"))
 	if err != nil {
@@ -166,7 +208,7 @@ func TestArbitrageJSSwitchesToBases(t *testing.T) {
 	src := string(js)
 	for _, need := range []string{
 		"mode-tab-bases",
-		"switchMode('bases')",
+		"bases:",
 		"__POE2_CURRENT_MODE__",
 		"__POE2_RENDER_BASES__",
 	} {

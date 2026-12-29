@@ -78,6 +78,89 @@ func TestAffixKeysMatchEnglishAndTW(t *testing.T) {
 	}
 }
 
+func TestLookupStatTraditionalQuantitySpacesAndRaise(t *testing.T) {
+	id, _, _ := LookupStat("增加 30% 地圖內找到的物品數量")
+	if id == "" {
+		t.Fatal("spaced Traditional quantity mod must resolve")
+	}
+	id2, _, _ := LookupStat("提高 30% 地圖內找到的物品數量")
+	if id2 == "" {
+		t.Fatal("提高 quantity wording must resolve")
+	}
+	if id != id2 {
+		t.Fatalf("ids %s vs %s", id, id2)
+	}
+}
+
+func TestLookupStatSimplifiedTrailingRaiseQuantity(t *testing.T) {
+	id, _, _ := LookupStat("地圖內的物品數量提高 30%")
+	if id == "" {
+		t.Fatal("地圖內的物品數量提高 30% must resolve")
+	}
+	id2, _, _ := LookupStat("地圖內找到的物品數量提高 30%")
+	if id2 == "" {
+		t.Fatal("地圖內找到的物品數量提高 30% must resolve")
+	}
+	if id != id2 {
+		t.Fatalf("ids %s vs %s", id, id2)
+	}
+	want, _, _ := LookupStat("增加 30% 地圖內找到的物品數量")
+	if id != want {
+		t.Fatalf("trailing raise %s want %s", id, want)
+	}
+}
+
+func TestLookupStatSimplifiedPackSizeWording(t *testing.T) {
+	pack, _, _ := LookupStat("增加 15% 地圖內的怪物群大小")
+	if pack == "" {
+		t.Fatal("official pack size template must resolve")
+	}
+	for _, line := range []string{
+		"地圖內怪物群規模提高 15%",
+		"地圖內怪物群規模降低 15%",
+		"增加15%地圖內怪物群大小",
+		"地图内怪物群规模提高 15%",
+		"地图内怪物群规模降低 15%",
+	} {
+		id, _, _ := LookupStat(line)
+		if id != pack {
+			t.Fatalf("%q → %q, want pack-size %q", line, id, pack)
+		}
+	}
+	breach, _, _ := LookupStat("增加 12% 地圖內裂痕的怪物群大小")
+	if breach == "" {
+		t.Fatal("official breach pack size template must resolve")
+	}
+	for _, line := range []string{
+		"地圖 裂隙 中的怪物群落規模提高 12%",
+		"地圖 裂隙 中的怪物群落規模降低 12%",
+		"地圖裂隙中的怪物群落規模提高 12%",
+		"地图 裂隙 中的怪物群落规模降低 12%",
+	} {
+		id, _, _ := LookupStat(line)
+		if id != breach {
+			t.Fatalf("%q → %q, want breach pack-size %q", line, id, breach)
+		}
+	}
+}
+
+func TestLookupStatDecreaseDoesNotSilentlyBecomeIncrease(t *testing.T) {
+	m := LookupStatMatch("減少 15% 地圖內裂痕的怪物群大小")
+	if m.ID == "" {
+		t.Fatal("decrease pack size must still resolve the bidirectional stat")
+	}
+	if !m.Flipped {
+		t.Fatal("decrease matched as increase must be marked flipped")
+	}
+	inc := LookupStatMatch("增加 15% 地圖內裂痕的怪物群大小")
+	if inc.Flipped {
+		t.Fatal("increase must not be flipped")
+	}
+	if m.ID != inc.ID {
+		t.Fatalf("same stat %s vs %s", m.ID, inc.ID)
+	}
+}
+
 func TestModLineTWDoesNotPresentUnknownEnglishAsTW(t *testing.T) {
 	got := ModLineTW("Regenerate 5.2 Life per second")
 	if HasCJK(got) {

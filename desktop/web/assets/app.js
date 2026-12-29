@@ -64,7 +64,7 @@
     settingsOpen: false,
     arbWatchMinutes: 10,
     reqSeq: 0,
-    appVersion: '3.2.0',
+    appVersion: '3.3.1',
     fbVerdict: '',
     fbActualPrice: '',
     fbSaving: false,
@@ -313,6 +313,10 @@
         if (typeof data.aiAutoSelectMods === 'boolean') state.aiAutoSelectMods = data.aiAutoSelectMods;
         if (typeof data.aiAutoSelectMods === 'boolean') state.aiAutoSelectMods = data.aiAutoSelectMods;
         if (typeof data.arbWatchMinutes === 'number') pushArbWatchMinutes(data.arbWatchMinutes);
+        if (typeof data.poeLogPath === 'string') {
+          const logInp = document.getElementById('setting-poe-log');
+          if (logInp && !logInp.value) logInp.value = data.poeLogPath;
+        }
         if (data.version) applyAppVersion(data.version);
         syncSettingsForm();
         updateStatusDot();
@@ -1853,6 +1857,20 @@
   // Host hooks exposed to Go WebView2 Eval()
   window.__poe2DesktopSwitchToAppraisal = () => switchToAppraisalFromHost();
   window.__poe2DesktopLoadItem = (text) => {
+    let parsed = null;
+    try { parsed = P.parsePoe2ItemText(text); } catch (_) { parsed = null; }
+    const isTablet = parsed && parsed.ok && typeof window.__POE2_IS_TABLET__ === 'function' && window.__POE2_IS_TABLET__(parsed);
+    const isWaystone = parsed && parsed.ok && typeof window.__POE2_IS_WAYSTONE__ === 'function' && window.__POE2_IS_WAYSTONE__(parsed);
+    if (isTablet && typeof window.__POE2_TABLET_LOAD_ITEM__ === 'function') {
+      if (typeof window.__POE2_SWITCH_MODE__ === 'function') window.__POE2_SWITCH_MODE__('tablet');
+      window.__POE2_TABLET_LOAD_ITEM__(text);
+      return;
+    }
+    if (isWaystone && typeof window.__POE2_WAYSTONE_LOAD_ITEM__ === 'function') {
+      if (typeof window.__POE2_SWITCH_MODE__ === 'function') window.__POE2_SWITCH_MODE__('waystone');
+      window.__POE2_WAYSTONE_LOAD_ITEM__(text);
+      return;
+    }
     const mode = typeof window.__POE2_CURRENT_MODE__ === 'function' ? window.__POE2_CURRENT_MODE__() : 'price';
     if (mode === 'bases' && typeof window.__POE2_BASES_LOAD_ITEM__ === 'function') {
       window.__POE2_BASES_LOAD_ITEM__(text);
@@ -2246,6 +2264,7 @@
           aiModel: modInp ? modInp.value.trim() : '',
           aiAutoSelectMods: document.getElementById('setting-ai-autoselect') ? document.getElementById('setting-ai-autoselect').checked : true,
           arbWatchMinutes: clampArbWatchMinutes(document.getElementById('setting-arb-watch') ? document.getElementById('setting-arb-watch').value : state.arbWatchMinutes),
+          poeLogPath: document.getElementById('setting-poe-log') ? document.getElementById('setting-poe-log').value.trim() : '',
         };
         const resp = await fetch('/api/config', {
           method: 'POST',

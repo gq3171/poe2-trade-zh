@@ -129,12 +129,3 @@ func sanitizeDecision(d Decision) Decision {
 	}
 	return d
 }
-
-func forbiddenName(s string) bool {
-	for _, bad := range []string{"藏身处战神", "藏身處戰神", "Hideout Warrior"} {
-		if strings.Contains(s, bad) {
-			return true
-		}
-	}
-	return false
-}

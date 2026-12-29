@@ -8,6 +8,7 @@ import (
 
 	"poe2-price-checker/internal/bases"
 	"poe2-price-checker/internal/config"
+	"poe2-price-checker/internal/whisper"
 )
 
 func (s *Server) basesSvc() *bases.Service {
@@ -69,5 +70,17 @@ func (s *Server) handleBasesDecide(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	out := s.basesSvc().Decide(ctx, searcher, req)
+	d := out.Decision
+	if d.ListAmount > 0 && strings.TrimSpace(d.ListPrice) != "" {
+		s.whisperSvc().Remember(whisper.Quote{
+			ItemName:   d.BaseNameTW,
+			ItemNameEN: d.BaseNameEN,
+			BaseType:   d.BaseNameTW,
+			BaseTypeEN: d.BaseNameEN,
+			ListAmount: d.ListAmount,
+			Currency:   d.Currency,
+			ListPrice:  d.ListPrice,
+		})
+	}
 	_ = json.NewEncoder(w).Encode(out)
 }
