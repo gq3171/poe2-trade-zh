@@ -12,7 +12,7 @@ type ChatMessage struct {
 
 // ChatNote is the session note after a chat-built BD. Overlay chrome is Simplified;
 // game names in the reply stay official Traditional Chinese.
-const ChatNote = "聊天是玩家说话。模型用 MCP 工具像操作浏览器一样操作本机 WebPoB：新建页面就是做一套新的 BD；刷新是重读当前配装，不是替换；点到哪一块就只改那一块（指哪打哪）。不用自己一件一件配装备，也不用比较方案。"
+const ChatNote = "配装是在和 Agent 的聊天里完成的。你说一句，Agent 回一句判断、原因和它改了什么。做一套新的就新开；点到哪一块就只改那一块（指哪打哪）。Agent 用 MCP 工具操作本机 WebPoB。不用自己一件一件配装备。"
 
 var tradifier = strings.NewReplacer(
 	"女术者", "女術者",
@@ -270,7 +270,8 @@ func supportTitleTW(goal Goal, snap Snapshot) string {
 }
 
 // ChatReply is overlay audience text (Simplified) with official Traditional game names.
-func ChatReply(goal Goal, snap Snapshot, titles []string, followUp bool, kind ChangeKind, part pointedPart) string {
+// It is a conversation turn: what the Agent thinks, why, and what it did to the build.
+func ChatReply(goal Goal, snap Snapshot, titles []string, followUp bool, kind ChangeKind, part pointedPart, message string, tools []string) string {
 	verb := "已经做好"
 	if followUp {
 		if kind == ChangeNewAttempt {
@@ -306,18 +307,63 @@ func ChatReply(goal Goal, snap Snapshot, titles []string, followUp bool, kind Ch
 	if w := weaponTitleTW(goal, snap); w != "" {
 		parts = append(parts, "主手 "+w)
 	}
-	why := "技能、装备、天赋和参数的互动已按官方叙述核对。"
+	why := "原因是技能、装备、天赋和参数的互动已按官方叙述核对。"
 	for _, t := range titles {
 		if strings.HasPrefix(t, "互動：") {
-			why = "技能、装备、天赋和参数的互动已按官方叙述核对，并写进配装。"
+			why = "原因是技能、装备、天赋和参数的互动已按官方叙述核对，并写进配装。"
 			break
 		}
 	}
-	out := verb + "。"
+	out := chatThought(message, followUp, kind, part) + chatDid(kind, part, tools) + verb + "。"
 	if len(parts) > 0 {
 		out += strings.Join(parts, "，") + "。"
 	}
-	return out + why + "模型已通过 MCP 工具多轮摸索本机配装，不符合的尝试已丢掉。配装已完成，不用再一件一件配装备。"
+	return out + why + "配装已写进本机窗口。不用再一件一件配装备。"
+}
+
+func chatThought(message string, followUp bool, kind ChangeKind, part pointedPart) string {
+	if wantsNewBuild(message) {
+		return "你要一套新的 BD。我认为该新开，不是改现在这一套。"
+	}
+	if !followUp {
+		return "我听懂了你想玩的配装。我认为这一套能撑起来。"
+	}
+	if kind == ChangeNewAttempt {
+		return "你要换一套。我认为这是新尝试，不是局部修改。"
+	}
+	switch part {
+	case partTree:
+		return "你说天赋加点不对。我认为只该改被动树，技能和装备留下（指哪打哪）。"
+	case partSkill:
+		return "你要点技能。我认为只该换主技能，其余留下。"
+	case partSupport:
+		return "你点到了辅助。我认为只该改辅助，其余留下。"
+	case partItem:
+		return "你点到了装备。我认为只该改装备，其余留下。"
+	default:
+		return "我听懂了。我认为按你点到的那一块改。"
+	}
+}
+
+func chatDid(kind ChangeKind, part pointedPart, tools []string) string {
+	joined := strings.Join(tools, ",")
+	used := func(name string) bool { return strings.Contains(joined, name) }
+	if used(ToolNewBuild) || kind == ChangeNewAttempt {
+		return "我用 MCP 工具在本机 WebPoB 上新开了一套，多轮摸索后留下这一套。"
+	}
+	if used(ToolEditPassives) && part == partTree {
+		return "我先刷新了当前配装，再只改了天赋加点。"
+	}
+	if used(ToolEditSkill) {
+		return "我先刷新了当前配装，再只换了主技能。"
+	}
+	if used(ToolEditSupport) {
+		return "我先刷新了当前配装，再只改了辅助。"
+	}
+	if used(ToolEditEquipment) {
+		return "我先刷新了当前配装，再只改了装备。"
+	}
+	return "我用 MCP 工具改了当前这一套，多轮摸索后留下这一套。"
 }
 
 func chatDetailTW(goal Goal) string {
@@ -406,7 +452,7 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 	if kind == "" {
 		kind = classifyChange(prevSnap, snap)
 	}
-	reply := ChatReply(goal, snap, play.titles, followUp, kind, part)
+	reply := ChatReply(goal, snap, play.titles, followUp, kind, part, message, play.calls)
 	msgs := append(prev, ChatMessage{Role: "user", Text: message}, ChatMessage{Role: "agent", Text: reply})
 
 	h.mu.Lock()

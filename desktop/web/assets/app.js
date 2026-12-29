@@ -243,13 +243,13 @@
     const messages = (state.webpob && state.webpob.messages) || [];
     if (!messages.length) {
       host.replaceChildren(
-        h('div', { class: 'webpob-chat-empty' }, '直接说你想玩的 BD。模型会用 MCP 工具做好职业、升华、技能、辅助、天赋和装备。'),
+        h('div', { class: 'webpob-chat-empty' }, '直接跟 Agent 说你想玩的 BD。它会告诉你判断、原因和改了什么。'),
       );
       return;
     }
     host.replaceChildren(
       ...messages.map((m) => h('div', { class: 'webpob-msg ' + (m.role === 'user' ? 'user' : 'agent') },
-        h('div', { class: 'webpob-msg-role' }, m.role === 'user' ? '你' : '模型'),
+        h('div', { class: 'webpob-msg-role' }, m.role === 'user' ? '你' : 'Agent'),
         h('div', { class: 'webpob-msg-text' }, m.text || ''),
       )),
     );
@@ -264,7 +264,7 @@
     }
     const steps = wp.steps || [];
     host.replaceChildren(
-      h('div', { class: 'webpob-kicker' }, wp.source === 'demo' ? '本机配装窗口 · 固定示范脚本（不是 Agent）' : wp.source === 'mcp' ? '本机配装窗口 · 模型已用 MCP 做好这一套' : wp.source === 'agent' ? '本机配装窗口 · Agent 已做好这一套' : '本机配装窗口'),
+      h('div', { class: 'webpob-kicker' }, wp.source === 'demo' ? '本机配装窗口 · 固定示范脚本（不是 Agent）' : wp.source === 'mcp' ? '本机配装窗口 · Agent 已在聊天里做好这一套' : wp.source === 'agent' ? '本机配装窗口 · Agent 已做好这一套' : '本机配装窗口'),
       wp.currentTw ? h('div', { class: 'webpob-current' }, '目前：' + wp.currentTw) : null,
       wp.source === 'demo' ? h('ol', { class: 'webpob-steps' },
         ...steps.map((s) => h('li', { class: s.applied ? 'done' : (s.seq === (wp.appliedSeq || 0) + 1 ? 'now' : '') }, s.titleTw || ('步骤 ' + s.seq))),
@@ -585,7 +585,7 @@
         h('div', { class: 'welcome-title' }, '📖 本机配装'),
         h('ul', { class: 'welcome-list' },
           h('li', {}, '在本机打开配装画面（不是 ', h('b', {}, 'webpob.pages.dev'), '）。配装画面由 Apache-2.0 开源项目 WebPoB 在本机运行，本程序不是 WebPoB 官方产品。'),
-          h('li', {}, '聊天是你说话。模型用 MCP 工具（', '/api/webpob/mcp', '）像操作浏览器一样操作本机 WebPoB：刷新是重读当前配装，不是替换；新建页面就是做一套新的 BD。说「我想做一套炸裂的bd」就是一套新的 BD（新尝试，不是局部修改）。说「天赋加点有点不对」就是指哪打哪，只改天赋，不重做技能、装备和职业。技能、辅助、装备、职业／升华是分开的局部操作，不是一套捆绑流程。模型可读叙述并核对互动，有本机计算就用。可多轮摸索直到做出一套。窗口每次仍写入完整 XML，那是传输方式，不代表改了整套。你等结果即可，不用自己填目标、配装备或比较方案。游戏内名称用官方繁中。'),
+          h('li', {}, '配装是在和 Agent 的聊天里完成的，不是填一个目标、也不是沉默提交。你说一句，Agent 回一句它的判断、原因和它对配装做了什么。它用 MCP 工具（', '/api/webpob/mcp', '）像操作浏览器一样操作本机 WebPoB：刷新是重读当前配装，不是替换；新建页面就是做一套新的 BD。说「我想做一套炸裂的bd」就是一套新的 BD（新尝试，不是局部修改）。说「天赋加点有点不对」就是指哪打哪，只改天赋，不重做技能、装备和职业。Agent 可多轮摸索，再告诉你结果。窗口每次仍写入完整 XML，那是传输方式，不代表改了整套。你等这一句和窗口里的配装即可，不用自己填目标、配装备或比较方案。游戏内名称用官方繁中。'),
           h('li', {}, '接着聊就能改 BD。可选贴上现有 PoB XML／分享码，模型从那份开始做。'),
           h('li', {}, '「固定示范脚本」只用来验证窗口会更新，不是 Agent。'),
         ),

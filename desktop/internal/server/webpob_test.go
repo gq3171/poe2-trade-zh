@@ -474,8 +474,14 @@ func TestWebPoBChatBuildsFromConversation(t *testing.T) {
 	if !strings.Contains(got, `"agent":true`) || strings.Contains(got, `"demo":true`) {
 		t.Fatalf("chat must be the Agent: %s", got)
 	}
+	if !strings.Contains(got, `"mcp":true`) {
+		t.Fatalf("chat must use MCP tools: %s", got)
+	}
 	if !strings.Contains(got, "已经做好") || !strings.Contains(got, "女術者") || !strings.Contains(got, "電球") {
 		t.Fatalf("chat reply missing finished build: %s", got)
+	}
+	if !strings.Contains(got, "我认为") || !strings.Contains(got, "原因") {
+		t.Fatalf("chat reply must be a conversation (judgment + why): %s", got)
 	}
 	if strings.Contains(got, "请选择") || strings.Contains(got, "方案一") {
 		t.Fatal("chat must not ask the user to compare options")
@@ -752,7 +758,7 @@ func TestOverlayMentionsLocalWebPoBWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(js)
-	for _, want := range []string{"/api/webpob/open", "/api/webpob/demo", "/api/webpob/chat", "/api/webpob/mcp", "开启本机配装窗口", "固定示范脚本", "不是 Agent", "webpob-chat-input", "webpob-import", "发送", "多轮摸索", "局部修改", "新尝试", "指哪打哪", "炸裂的bd", "MCP", "新建页面", "浏览器"} {
+	for _, want := range []string{"/api/webpob/open", "/api/webpob/demo", "/api/webpob/chat", "/api/webpob/mcp", "开启本机配装窗口", "固定示范脚本", "不是 Agent", "webpob-chat-input", "webpob-import", "发送", "多轮摸索", "局部修改", "新尝试", "指哪打哪", "炸裂的bd", "MCP", "新建页面", "浏览器", "判断"} {
 		if !strings.Contains(src, want) {
 			t.Errorf("app.js missing %q", want)
 		}

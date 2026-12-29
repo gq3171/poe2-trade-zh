@@ -439,7 +439,7 @@ func (s *MCPSession) toolApply() map[string]any {
 	if goal.ClassName == "" {
 		goal = DefaultGoal()
 	}
-	reply := ChatReply(goal, live, s.Titles(), false, ChangeNewAttempt, partNone)
+	reply := ChatReply(goal, live, s.Titles(), false, ChangeNewAttempt, partNone, "", s.Calls())
 	c := chatFinishedCommand(live, goal, reply)
 	c.Source = "mcp"
 	if push := s.hub.beginRun("mcp", ChatNote, []Command{c}); push != nil {

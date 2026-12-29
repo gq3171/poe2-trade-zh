@@ -137,6 +137,37 @@ func TestStartChatAppliesOneFinishedBuild(t *testing.T) {
 	}
 }
 
+func TestChatReplyIsAConversation(t *testing.T) {
+	h := NewHub()
+	res := h.StartChat("帮我做个能打图的电球", "")
+	if !strings.Contains(res.Reply, "我认为") {
+		t.Fatalf("agent must tell its judgment: %s", res.Reply)
+	}
+	if !strings.Contains(res.Reply, "原因") {
+		t.Fatalf("agent must tell why: %s", res.Reply)
+	}
+	if !strings.Contains(res.Reply, "我用 MCP") && !strings.Contains(res.Reply, "我先刷新") && !strings.Contains(res.Reply, "我用 MCP 工具") {
+		t.Fatalf("agent must say what it did: %s", res.Reply)
+	}
+	if len(res.Messages) != 2 || res.Messages[0].Role != "user" || res.Messages[1].Role != "agent" {
+		t.Fatalf("must be a user/agent conversation, got %#v", res.Messages)
+	}
+	if res.Messages[1].Text != res.Reply {
+		t.Fatal("agent chat line must be the spoken reply")
+	}
+
+	tree := h.StartChat("天赋加点有点不对", "")
+	if !strings.Contains(tree.Reply, "我认为") || !strings.Contains(tree.Reply, "天赋") {
+		t.Fatalf("follow-up must still be a judgment: %s", tree.Reply)
+	}
+	if !strings.Contains(tree.Reply, "只改") && !strings.Contains(tree.Reply, "只该改") {
+		t.Fatalf("tree follow-up must say what it changed: %s", tree.Reply)
+	}
+	if len(tree.Messages) < 4 {
+		t.Fatalf("conversation must continue, got %d", len(tree.Messages))
+	}
+}
+
 func TestParseGoalSimplifiedChinese(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load gems: %v", err)
