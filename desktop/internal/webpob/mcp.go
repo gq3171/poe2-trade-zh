@@ -1,0 +1,371 @@
+package webpob
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"sync"
+
+	"poe2-price-checker/internal/version"
+)
+
+// MCPProtocol is the JSON-RPC protocol version this WebPoB scaffold speaks.
+const MCPProtocol = "2024-11-05"
+
+// MCP tool names. Chat is player speech; a model calls these to operate the
+// local embedded WebPoB build. A modification is one local change. A global
+// redo is webpob_new_build, not a modification.
+const (
+	ToolReadBuild     = "webpob_read_build"
+	ToolNewBuild      = "webpob_new_build"
+	ToolEditPassives  = "webpob_edit_passives"
+	ToolEditSkill     = "webpob_edit_skill"
+	ToolEditSupport   = "webpob_edit_support"
+	ToolEditEquipment = "webpob_edit_equipment"
+	ToolEditClass     = "webpob_edit_class"
+	ToolReadDesc      = "webpob_read_description"
+	ToolJudgePair     = "webpob_judge_pair"
+	ToolCalc          = "webpob_calc"
+	ToolApply         = "webpob_apply"
+)
+
+type jsonRPCRequest struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params"`
+}
+
+type jsonRPCError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+type jsonRPCResponse struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Result  any             `json:"result,omitempty"`
+	Error   *jsonRPCError   `json:"error,omitempty"`
+}
+
+type mcpToolCall struct {
+	Name      string         `json:"name"`
+	Arguments map[string]any `json:"arguments"`
+}
+
+// MCPSession is one model's working copy of the local WebPoB build.
+type MCPSession struct {
+	mu     sync.Mutex
+	hub    *Hub
+	snap   Snapshot
+	goal   Goal
+	users  []string
+	calls  []string
+	titles []string
+}
+
+func (h *Hub) ensureMCP() *MCPSession {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.mcp == nil {
+		h.mcp = &MCPSession{hub: h, snap: BlankStart()}
+		if h.lastSnap.ClassName != "" {
+			h.mcp.snap = cloneSnap(h.lastSnap)
+		}
+	}
+	return h.mcp
+}
+
+func (h *Hub) resetMCP() {
+	h.mcp = nil
+}
+
+// HandleMCP answers one MCP JSON-RPC body. Notifications (no id) yield nil.
+func (h *Hub) HandleMCP(raw []byte) []byte {
+	return h.ensureMCP().handleRPC(raw)
+}
+
+// MCPTools is the catalog a model can call against local WebPoB.
+func MCPTools() []map[string]any {
+	obj := func(name, desc string, props map[string]any) map[string]any {
+		if props == nil {
+			props = map[string]any{}
+		}
+		return map[string]any{
+			"name":        name,
+			"description": desc,
+			"inputSchema": map[string]any{
+				"type":       "object",
+				"properties": props,
+			},
+		}
+	}
+	return []map[string]any{
+		obj(ToolReadBuild, "Read the current local WebPoB build (class, skills, supports, tree, equipment).", nil),
+		obj(ToolNewBuild, "Create a new complete BD from player speech. Use for 「我想做一套炸裂的bd」. This is a new build, not a local modification.", map[string]any{
+			"request": map[string]any{"type": "string", "description": "Player speech asking for a new BD."},
+		}),
+		obj(ToolEditPassives, "Change only the passive tree. Use for 「天赋加点有点不对」. Skills, supports, equipment, and class stay.", map[string]any{
+			"nodes":   map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
+			"request": map[string]any{"type": "string"},
+		}),
+		obj(ToolEditSkill, "Change only the main skill. Other skill groups, tree, and equipment stay.", map[string]any{
+			"skill": map[string]any{"type": "string", "description": "Skill id or official name."},
+		}),
+		obj(ToolEditSupport, "Change only supports on the main skill group.", map[string]any{
+			"support": map[string]any{"type": "string"},
+			"remove":  map[string]any{"type": "boolean"},
+		}),
+		obj(ToolEditEquipment, "Change only equipment (one slot). Do not ask the player to fill slots piece by piece.", map[string]any{
+			"slot": map[string]any{"type": "string"},
+		}),
+		obj(ToolEditClass, "Change class or ascendancy. Resets the tree. A class identity change is a new BD, not a local tree edit.", map[string]any{
+			"class":      map[string]any{"type": "string"},
+			"ascendancy": map[string]any{"type": "string"},
+		}),
+		obj(ToolReadDesc, "Read a skill, support, item, passive, ascendancy, or rune description so interactions can be judged.", map[string]any{
+			"query": map[string]any{"type": "string"},
+			"kind":  map[string]any{"type": "string"},
+		}),
+		obj(ToolJudgePair, "Judge whether two described pieces interact, from official wording (not a combo list).", map[string]any{
+			"left":  map[string]any{"type": "string"},
+			"right": map[string]any{"type": "string"},
+		}),
+		obj(ToolCalc, "Read the last local WebPoB calculation when the window has reported one.", nil),
+		obj(ToolApply, "Show the current session build in the local WebPoB window as one finished XML snapshot.", nil),
+	}
+}
+
+func (s *MCPSession) handleRPC(raw []byte) []byte {
+	raw = bytesTrimSpace(raw)
+	if len(raw) == 0 {
+		return marshalRPC(jsonRPCResponse{
+			JSONRPC: "2.0",
+			Error:   &jsonRPCError{Code: -32700, Message: "parse error"},
+		})
+	}
+	var req jsonRPCRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return marshalRPC(jsonRPCResponse{
+			JSONRPC: "2.0",
+			Error:   &jsonRPCError{Code: -32700, Message: "parse error"},
+		})
+	}
+	if strings.TrimSpace(req.JSONRPC) == "" {
+		req.JSONRPC = "2.0"
+	}
+	notify := len(bytesTrimSpace(req.ID)) == 0 || string(req.ID) == "null"
+	result, rpcErr := s.dispatchMethod(req.Method, req.Params)
+	if notify {
+		return nil
+	}
+	resp := jsonRPCResponse{JSONRPC: "2.0", ID: req.ID}
+	if rpcErr != nil {
+		resp.Error = rpcErr
+	} else {
+		resp.Result = result
+	}
+	return marshalRPC(resp)
+}
+
+func (s *MCPSession) dispatchMethod(method string, params json.RawMessage) (any, *jsonRPCError) {
+	switch strings.TrimSpace(method) {
+	case "initialize":
+		return map[string]any{
+			"protocolVersion": MCPProtocol,
+			"capabilities":    map[string]any{"tools": map[string]any{}},
+			"serverInfo": map[string]any{
+				"name":    "exile-valuer-webpob",
+				"version": version.AppVersion,
+			},
+		}, nil
+	case "notifications/initialized", "ping":
+		return map[string]any{}, nil
+	case "tools/list":
+		return map[string]any{"tools": MCPTools()}, nil
+	case "tools/call":
+		var call mcpToolCall
+		if len(bytesTrimSpace(params)) > 0 {
+			if err := json.Unmarshal(params, &call); err != nil {
+				return nil, &jsonRPCError{Code: -32602, Message: "invalid params"}
+			}
+		}
+		out, err := s.Call(call.Name, call.Arguments)
+		if err != nil {
+			return map[string]any{
+				"content": []map[string]any{{"type": "text", "text": err.Error()}},
+				"isError": true,
+			}, nil
+		}
+		text, _ := json.Marshal(out)
+		return map[string]any{
+			"content":           []map[string]any{{"type": "text", "text": string(text)}},
+			"structuredContent": out,
+			"isError":           false,
+		}, nil
+	default:
+		return nil, &jsonRPCError{Code: -32601, Message: "method not found: " + method}
+	}
+}
+
+// Call runs one MCP tool and records the name for the chat transcript.
+func (s *MCPSession) Call(name string, args map[string]any) (map[string]any, error) {
+	if s == nil {
+		return nil, fmt.Errorf("no MCP session")
+	}
+	if args == nil {
+		args = map[string]any{}
+	}
+	s.mu.Lock()
+	s.calls = append(s.calls, name)
+	s.mu.Unlock()
+	out, err := s.dispatchTool(name, args)
+	if err != nil {
+		return nil, err
+	}
+	if out == nil {
+		out = map[string]any{}
+	}
+	out["tool"] = name
+	return out, nil
+}
+
+func (s *MCPSession) Calls() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.calls...)
+}
+
+func marshalRPC(resp jsonRPCResponse) []byte {
+	b, err := json.Marshal(resp)
+	if err != nil {
+		return []byte(`{"jsonrpc":"2.0","error":{"code":-32603,"message":"internal error"}}`)
+	}
+	return b
+}
+
+func bytesTrimSpace(b []byte) []byte {
+	return []byte(strings.TrimSpace(string(b)))
+}
+
+func asString(v any) string {
+	switch t := v.(type) {
+	case nil:
+		return ""
+	case string:
+		return t
+	case json.Number:
+		return t.String()
+	case fmt.Stringer:
+		return t.String()
+	default:
+		return strings.TrimSpace(fmt.Sprint(t))
+	}
+}
+
+func asBool(v any) bool {
+	switch t := v.(type) {
+	case bool:
+		return t
+	case string:
+		return t == "true" || t == "1"
+	default:
+		return false
+	}
+}
+
+func asInt(v any) int {
+	switch t := v.(type) {
+	case int:
+		return t
+	case int64:
+		return int(t)
+	case float64:
+		return int(t)
+	case json.Number:
+		n, _ := t.Int64()
+		return int(n)
+	case string:
+		n := 0
+		for _, c := range t {
+			if c < '0' || c > '9' {
+				return 0
+			}
+			n = n*10 + int(c-'0')
+		}
+		return n
+	default:
+		return 0
+	}
+}
+
+func asInts(v any) []int {
+	switch t := v.(type) {
+	case []int:
+		return append([]int(nil), t...)
+	case []any:
+		out := make([]int, 0, len(t))
+		for _, x := range t {
+			if n := asInt(x); n != 0 || fmt.Sprint(x) == "0" {
+				out = append(out, n)
+			}
+		}
+		return out
+	case []float64:
+		out := make([]int, 0, len(t))
+		for _, x := range t {
+			out = append(out, int(x))
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func compactBuild(s Snapshot) map[string]any {
+	skills := make([]string, 0)
+	supports := make([]string, 0)
+	for _, grp := range s.Skills {
+		for _, g := range grp.Gems {
+			if isSupportGem(g) {
+				supports = append(supports, g.SkillID)
+			} else {
+				skills = append(skills, g.SkillID)
+			}
+		}
+	}
+	items := make([]string, 0, len(s.Items))
+	for _, it := range s.Items {
+		label := it.Slot
+		if len(it.Lines) >= 2 && strings.TrimSpace(it.Lines[1]) != "" {
+			label = it.Slot + ":" + it.Lines[1]
+		} else if len(it.Lines) >= 3 {
+			label = it.Slot + ":" + it.Lines[2]
+		}
+		items = append(items, label)
+	}
+	return map[string]any{
+		"class":      s.ClassName,
+		"ascendancy": s.Ascendancy,
+		"level":      s.Level,
+		"skills":     skills,
+		"supports":   supports,
+		"nodes":      append([]int(nil), s.Nodes...),
+		"items":      items,
+		"xml":        RenderXML(s),
+	}
+}
+
+func forbiddenName(s string) bool {
+	return strings.Contains(s, "藏身处战神") || strings.Contains(s, "藏身處戰神") || strings.Contains(s, "Hideout Warrior")
+}
+
+func scrubForbidden(s string) string {
+	if !forbiddenName(s) {
+		return s
+	}
+	s = strings.ReplaceAll(s, "藏身处战神", "")
+	s = strings.ReplaceAll(s, "藏身處戰神", "")
+	s = strings.ReplaceAll(s, "Hideout Warrior", "")
+	return s
+}

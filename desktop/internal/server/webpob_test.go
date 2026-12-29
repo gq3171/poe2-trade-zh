@@ -552,6 +552,48 @@ func TestWebPoBChatBuildsFromConversation(t *testing.T) {
 	}
 }
 
+func TestWebPoBMCPJSONRPC(t *testing.T) {
+	t.Setenv("POE2_CONFIG_DIR", t.TempDir())
+	srv, err := Start(trade.NewClient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	listed, err := http.Get(srv.URL() + "/api/webpob/mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lb, _ := io.ReadAll(listed.Body)
+	listed.Body.Close()
+	if listed.StatusCode != http.StatusOK || !strings.Contains(string(lb), "webpob_new_build") || !strings.Contains(string(lb), "webpob_edit_passives") {
+		t.Fatalf("GET mcp %d %s", listed.StatusCode, lb)
+	}
+
+	resp, err := http.Post(srv.URL()+"/api/webpob/mcp", "application/json", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"protocolVersion":"2024-11-05"`) {
+		t.Fatalf("initialize %d %s", resp.StatusCode, body)
+	}
+
+	call, err := http.Post(srv.URL()+"/api/webpob/mcp", "application/json", strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"webpob_read_build","arguments":{}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cb, _ := io.ReadAll(call.Body)
+	call.Body.Close()
+	if call.StatusCode != http.StatusOK || !strings.Contains(string(cb), `"jsonrpc":"2.0"`) {
+		t.Fatalf("tools/call %d %s", call.StatusCode, cb)
+	}
+	if strings.Contains(string(cb), "webpob.pages.dev") {
+		t.Fatal("MCP must stay on local WebPoB")
+	}
+}
+
 func TestWebPoBOpenWindowAction(t *testing.T) {
 	t.Setenv("POE2_CONFIG_DIR", t.TempDir())
 	srv, err := Start(trade.NewClient())
@@ -710,7 +752,7 @@ func TestOverlayMentionsLocalWebPoBWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(js)
-	for _, want := range []string{"/api/webpob/open", "/api/webpob/demo", "/api/webpob/chat", "开启本机配装窗口", "固定示范脚本", "不是 Agent", "webpob-chat-input", "webpob-import", "发送", "多轮摸索", "局部修改", "新尝试", "指哪打哪", "炸裂的bd"} {
+	for _, want := range []string{"/api/webpob/open", "/api/webpob/demo", "/api/webpob/chat", "/api/webpob/mcp", "开启本机配装窗口", "固定示范脚本", "不是 Agent", "webpob-chat-input", "webpob-import", "发送", "多轮摸索", "局部修改", "新尝试", "指哪打哪", "炸裂的bd", "MCP"} {
 		if !strings.Contains(src, want) {
 			t.Errorf("app.js missing %q", want)
 		}

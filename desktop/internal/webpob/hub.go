@@ -27,6 +27,7 @@ type Hub struct {
 	chat         []ChatMessage
 	reply        string
 	lastSnap     Snapshot
+	mcp          *MCPSession
 }
 
 func NewHub() *Hub {
@@ -275,6 +276,7 @@ func (h *Hub) StartDemo(delay time.Duration) {
 	h.chat = nil
 	h.reply = ""
 	h.lastSnap = Snapshot{}
+	h.resetMCP()
 	h.mu.Unlock()
 	seq := DemoSequence()
 	for i := range seq {
@@ -289,6 +291,7 @@ func (h *Hub) StartAgent(goal Goal, importedXML string, delay time.Duration) {
 	h.chat = nil
 	h.reply = ""
 	h.lastSnap = Snapshot{}
+	h.resetMCP()
 	h.mu.Unlock()
 	live := BlankStart()
 	if strings.TrimSpace(importedXML) != "" {

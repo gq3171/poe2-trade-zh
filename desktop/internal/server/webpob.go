@@ -135,6 +135,32 @@ func (s *Server) handleWebPoBAPI(w http.ResponseWriter, r *http.Request) {
 			"skill":   goal.SkillID,
 			"noteTw":  webpob.AgentNoteTW,
 		})
+	case rest == "mcp":
+		if r.Method == http.MethodGet {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok":       true,
+				"mcp":      true,
+				"protocol": webpob.MCPProtocol,
+				"tools":    webpob.MCPTools(),
+			})
+			return
+		}
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		defer r.Body.Close()
+		raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		if err != nil {
+			writeJSONErr(w, http.StatusBadRequest, "無效的 MCP 請求", false)
+			return
+		}
+		out := s.WebPoB.HandleMCP(raw)
+		if len(out) == 0 {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		_, _ = w.Write(out)
 	case r.Method == http.MethodPost && rest == "chat":
 		defer r.Body.Close()
 		var payload struct {

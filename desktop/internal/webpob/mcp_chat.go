@@ -1,0 +1,153 @@
+package webpob
+
+import (
+	"strings"
+)
+
+const maxMCPToolRounds = 12
+
+type mcpPlayResult struct {
+	kind   ChangeKind
+	part   pointedPart
+	titles []string
+	calls  []string
+}
+
+// Play is how chat uses the MCP scaffold: the player spoke, a model takes
+// many tool rounds against local WebPoB until one BD meets the request.
+func (s *MCPSession) Play(message string, followUp bool) mcpPlayResult {
+	s.mu.Lock()
+	s.calls = nil
+	s.titles = nil
+	s.mu.Unlock()
+
+	part := pointedPartOf(message)
+	newBD := !followUp || wantsNewBuild(message)
+	live := s.live()
+	hasLive := !isPlaceholderStart(live) && live.ClassName != ""
+	s.mu.Lock()
+	goal := s.goal
+	s.mu.Unlock()
+
+	_, _ = s.Call(ToolReadBuild, nil)
+
+	kind := ChangeLocal
+	switch {
+	case newBD:
+		_, _ = s.Call(ToolNewBuild, map[string]any{"request": message})
+		kind = ChangeNewAttempt
+		s.completeNewBuild()
+	case followUp && hasLive && part != partNone:
+		s.editPointed(part, message)
+		kind = ChangeLocal
+	case followUp && hasLive && goal.ClassName != "" && goal.ClassName != live.ClassName:
+		_, _ = s.Call(ToolNewBuild, map[string]any{"request": message})
+		kind = ChangeNewAttempt
+		s.completeNewBuild()
+	case followUp && hasLive && goal.SkillID != "" && mainSkillID(live) != goal.SkillID:
+		_, _ = s.Call(ToolEditSkill, map[string]any{"skill": goal.SkillID})
+		part = partSkill
+		kind = ChangeLocal
+		s.readAndJudgeMain()
+	default:
+		if followUp && hasLive {
+			s.editPointed(partTree, message)
+			part = partTree
+			kind = ChangeLocal
+		} else {
+			_, _ = s.Call(ToolNewBuild, map[string]any{"request": message})
+			kind = ChangeNewAttempt
+			s.completeNewBuild()
+		}
+	}
+	_, _ = s.Call(ToolCalc, nil)
+	return mcpPlayResult{
+		kind:   kind,
+		part:   part,
+		titles: s.Titles(),
+		calls:  s.Calls(),
+	}
+}
+
+func (s *MCPSession) completeNewBuild() {
+	if len(s.Calls()) >= maxMCPToolRounds {
+		return
+	}
+	live := s.live()
+	mainID := mainSkillID(live)
+	if mainID != "" {
+		_, _ = s.Call(ToolReadDesc, map[string]any{"query": mainID, "kind": "skill"})
+	}
+	supportID := ""
+	for _, grp := range live.Skills {
+		for _, g := range grp.Gems {
+			if isSupportGem(g) {
+				supportID = g.SkillID
+				break
+			}
+		}
+		if supportID != "" {
+			break
+		}
+	}
+	if supportID != "" {
+		_, _ = s.Call(ToolReadDesc, map[string]any{"query": supportID, "kind": "support"})
+		if mainID != "" {
+			out, _ := s.Call(ToolJudgePair, map[string]any{"left": supportID, "right": mainID})
+			if title, _ := out["titleTw"].(string); strings.HasPrefix(title, "互動：") {
+				s.noteTitle(title)
+			}
+		}
+	}
+	s.mu.Lock()
+	goal := s.goal
+	s.mu.Unlock()
+	if len(goal.ExtraTree) > 0 && missingAnyNode(s.live(), goal.ExtraTree) {
+		_, _ = s.Call(ToolEditPassives, map[string]any{"nodes": goal.ExtraTree})
+	}
+	if goal.Weapon.Slot != "" && !hasGoalWeapon(s.live(), goal) {
+		_, _ = s.Call(ToolEditEquipment, map[string]any{"slot": "Weapon 1"})
+	}
+}
+
+func (s *MCPSession) editPointed(part pointedPart, message string) {
+	live := s.live()
+	mainID := mainSkillID(live)
+	switch part {
+	case partTree:
+		if mainID != "" {
+			_, _ = s.Call(ToolReadDesc, map[string]any{"query": mainID, "kind": "skill"})
+		}
+		_, _ = s.Call(ToolEditPassives, map[string]any{"request": message})
+	case partSkill:
+		s.mu.Lock()
+		skill := s.goal.SkillID
+		s.mu.Unlock()
+		_, _ = s.Call(ToolEditSkill, map[string]any{"skill": skill})
+		s.readAndJudgeMain()
+	case partSupport:
+		_, _ = s.Call(ToolEditSupport, map[string]any{"request": message})
+		s.readAndJudgeMain()
+	case partItem:
+		_, _ = s.Call(ToolEditEquipment, map[string]any{"request": message})
+	default:
+		_, _ = s.Call(ToolEditPassives, map[string]any{"request": message})
+	}
+}
+
+func (s *MCPSession) readAndJudgeMain() {
+	live := s.live()
+	mainID := mainSkillID(live)
+	if mainID == "" {
+		return
+	}
+	_, _ = s.Call(ToolReadDesc, map[string]any{"query": mainID, "kind": "skill"})
+	for _, grp := range live.Skills {
+		for _, g := range grp.Gems {
+			if isSupportGem(g) {
+				_, _ = s.Call(ToolJudgePair, map[string]any{"left": g.SkillID, "right": mainID})
+				return
+			}
+		}
+	}
+}

@@ -12,7 +12,7 @@ type ChatMessage struct {
 
 // ChatNote is the session note after a chat-built BD. Overlay chrome is Simplified;
 // game names in the reply stay official Traditional Chinese.
-const ChatNote = "Agent 已根据聊天自行多轮摸索。说要一套新的 BD 就新做；点到哪一块就只改那一块（指哪打哪）。不用自己一件一件配装备，也不用比较方案。"
+const ChatNote = "聊天是玩家说话。模型用 MCP 工具操作本机 WebPoB：说要一套新的 BD 就新做；点到哪一块就只改那一块（指哪打哪）。不用自己一件一件配装备，也不用比较方案。"
 
 var tradifier = strings.NewReplacer(
 	"女术者", "女術者",
@@ -317,16 +317,16 @@ func ChatReply(goal Goal, snap Snapshot, titles []string, followUp bool, kind Ch
 	if len(parts) > 0 {
 		out += strings.Join(parts, "，") + "。"
 	}
-	return out + why + "Agent 已自行多轮摸索，不符合的尝试已丢掉。配装已完成，不用再一件一件配装备。"
+	return out + why + "模型已通过 MCP 工具多轮摸索本机配装，不符合的尝试已丢掉。配装已完成，不用再一件一件配装备。"
 }
 
 func chatDetailTW(goal Goal) string {
-	return "Agent 已依你的聊天做好配裝：" + goal.ClassTW + "／" + goal.AscendTW + "／" + goal.SkillTW + "。已寫入本機配裝視窗。"
+	return "已依你的聊天用 MCP 工具做好配裝：" + goal.ClassTW + "／" + goal.AscendTW + "／" + goal.SkillTW + "。已寫入本機配裝視窗。"
 }
 
 func chatFinishedCommand(snap Snapshot, goal Goal, reply string) Command {
 	c := cmd(1, "配裝已完成", chatDetailTW(goal), "overview", snap)
-	c.Source = "agent"
+	c.Source = "mcp"
 	c.DetailTW = chatDetailTW(goal) + " 視窗寫入完整 XML 是傳輸方式，不代表這次是全局重做。" + reply
 	return c
 }
@@ -336,6 +336,7 @@ type ChatResult struct {
 	OK        bool          `json:"ok"`
 	Action    string        `json:"action"`
 	Agent     bool          `json:"agent"`
+	MCP       bool          `json:"mcp"`
 	Demo      bool          `json:"demo"`
 	Done      bool          `json:"done"`
 	Chat      bool          `json:"chat"`
@@ -348,6 +349,7 @@ type ChatResult struct {
 	SkillTW   string        `json:"skillTw"`
 	SupportTW string        `json:"supportTw"`
 	WeaponTW  string        `json:"weaponTw"`
+	Tools     []string      `json:"tools,omitempty"`
 	Messages  []ChatMessage `json:"messages"`
 	NoteTw    string        `json:"noteTw"`
 }
@@ -377,50 +379,34 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 	}
 
 	part := pointedPartOf(message)
-	newBD := !followUp || wantsNewBuild(message)
-	hasLive := !isPlaceholderStart(prevSnap) && prevSnap.ClassName != ""
-
-	live := BlankStart()
+	sess := h.ensureMCP()
+	sess.mu.Lock()
+	sess.users = append([]string(nil), users...)
+	sess.goal = goal
+	sess.mu.Unlock()
 	if strings.TrimSpace(importedXML) != "" {
-		live = ParseImported(importedXML)
+		sess.setSnap(ParseImported(importedXML))
+	} else if followUp && !isPlaceholderStart(prevSnap) && prevSnap.ClassName != "" && !wantsNewBuild(message) {
+		sess.setSnap(cloneSnap(prevSnap))
+	} else if !followUp || wantsNewBuild(message) {
+		sess.setSnap(BlankStart())
+	} else {
+		sess.setSnap(cloneSnap(prevSnap))
 	}
 
-	var snap Snapshot
-	var titles []string
-	var rep ExploreReport
-	var kind ChangeKind
-
-	switch {
-	case newBD:
-		if followUp && strings.TrimSpace(importedXML) == "" {
-			live = BlankStart()
-		}
-		snap, titles, rep = ExploreBuild(live, goal, message)
-		kind = ChangeNewAttempt
-	case followUp && hasLive && part != partNone:
-		snap, titles, rep = ExplorePointed(prevSnap, part, goal, message)
-		kind = ChangeLocal
-	case followUp && hasLive && goal.ClassName != "" && goal.ClassName != prevSnap.ClassName:
-		snap, titles, rep = ExploreBuild(BlankStart(), goal, message)
-		kind = ChangeNewAttempt
-	case followUp && hasLive && (goal.SkillID != "" && mainSkillID(prevSnap) != goal.SkillID):
-		snap, titles, rep = ExplorePointed(prevSnap, partSkill, goal, message)
-		part = partSkill
-		kind = ChangeLocal
-	default:
-		if followUp && hasLive && strings.TrimSpace(importedXML) == "" {
-			live = prevSnap
-		}
-		snap, titles, rep = ExploreBuild(live, goal, message)
-		kind = rep.KeptKind
-		if kind == "" {
-			kind = classifyChange(live, snap)
-		}
+	play := sess.Play(message, followUp)
+	if play.part != partNone {
+		part = play.part
 	}
+	kind := play.kind
+	snap := sess.live()
+	sess.mu.Lock()
+	goal = sess.goal
+	sess.mu.Unlock()
 	if kind == "" {
-		kind = classifyChange(live, snap)
+		kind = classifyChange(prevSnap, snap)
 	}
-	reply := ChatReply(goal, snap, titles, followUp, kind, part)
+	reply := ChatReply(goal, snap, play.titles, followUp, kind, part)
 	msgs := append(prev, ChatMessage{Role: "user", Text: message}, ChatMessage{Role: "agent", Text: reply})
 
 	h.mu.Lock()
@@ -431,7 +417,12 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 	h.mu.Unlock()
 
 	c := chatFinishedCommand(snap, goal, reply)
-	if push := h.beginRun("agent", ChatNote, []Command{c}); push != nil {
+	if kind == ChangeLocal {
+		c.DetailTW = markLocal(c.DetailTW)
+	} else if kind == ChangeNewAttempt && followUp {
+		c.DetailTW = markNewAttempt(c.DetailTW)
+	}
+	if push := h.beginRun("mcp", ChatNote, []Command{c}); push != nil {
 		push()
 	}
 
@@ -439,6 +430,7 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 		OK:        true,
 		Action:    "open-webpob",
 		Agent:     true,
+		MCP:       true,
 		Demo:      false,
 		Done:      true,
 		Chat:      true,
@@ -451,6 +443,7 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 		SkillTW:   goal.SkillTW,
 		SupportTW: supportTitleTW(goal, snap),
 		WeaponTW:  weaponTitleTW(goal, snap),
+		Tools:     play.calls,
 		Messages:  msgs,
 		NoteTw:    ChatNote,
 	}
