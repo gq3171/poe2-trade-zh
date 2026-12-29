@@ -895,6 +895,34 @@ html, body {
   gap: 6px;
 }
 
+.webpob-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0 6px;
+}
+
+.webpob-fields label {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.webpob-fields input,
+.webpob-fields textarea {
+  width: 100%;
+  padding: 7px;
+  background: #12100e;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--text);
+  font-size: 12px;
+}
+
+.webpob-fields textarea {
+  min-height: 56px;
+  resize: vertical;
+}
+
 .webpob-card .webpob-progress {
   margin-top: 4px;
 }

@@ -228,7 +228,7 @@ func (h *Hub) StartDemo(delay time.Duration) {
 func (h *Hub) StartAgent(goal Goal, importedXML string, delay time.Duration) {
 	live := BlankStart()
 	if strings.TrimSpace(importedXML) != "" {
-		live = ParseSnapshot(importedXML)
+		live = ParseImported(importedXML)
 	}
 	seq := AgentSequence(live, goal)
 	for i := range seq {
@@ -248,11 +248,19 @@ func AgentSequence(live Snapshot, goal Goal) []Command {
 	}
 	out := []Command{cmd(1, "讀取目前配裝", "Agent 從目前配裝開始，只走這一條結果。", "overview", cur)}
 	out[0].Source = "agent"
+	imported := live.Ascendancy != "" || len(live.Items) > 0 || (goal.SkillID != "" && hasSkill(live, goal.SkillID))
 	seq := 2
-	for seq <= 12 {
+	for seq <= 16 {
 		next, title, detail, tab, done := ChooseNext(cur, goal)
 		if done {
-			break
+			if !imported {
+				break
+			}
+			var ok bool
+			next, title, detail, tab, ok = ContinueImported(cur)
+			if !ok {
+				break
+			}
 		}
 		c := cmd(seq, title, detail, tab, next)
 		c.Source = "agent"

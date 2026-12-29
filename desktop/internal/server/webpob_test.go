@@ -287,6 +287,121 @@ func TestWebPoBAgentChoosesFromGoal(t *testing.T) {
 	}
 }
 
+func TestBareWebPoBVisitBootstrapsPoE2(t *testing.T) {
+	t.Setenv("POE2_CONFIG_DIR", t.TempDir())
+	srv, err := Start(trade.NewClient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	resp, err := http.Get(srv.URL() + "/webpob/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /webpob/ %d", resp.StatusCode)
+	}
+	pending, err := http.Get(srv.URL() + "/api/webpob/pending?after=0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(pending.Body)
+	pending.Body.Close()
+	got := string(raw)
+	if !strings.Contains(got, "PathOfBuilding2") || !strings.Contains(got, "treeVersion") || !strings.Contains(got, "FlameWallPlayer") {
+		t.Fatalf("bare /webpob/ visit must bootstrap a PoE2 build, got %s", got)
+	}
+}
+
+func TestWebPoBAgentHonorsDistinctGoals(t *testing.T) {
+	t.Setenv("POE2_CONFIG_DIR", t.TempDir())
+	srv, err := Start(trade.NewClient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	type cmd struct {
+		Seq     int    `json:"seq"`
+		TitleTW string `json:"titleTw"`
+		XML     string `json:"xml"`
+	}
+	waitAll := func() []cmd {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		var pending struct {
+			Commands []cmd `json:"commands"`
+		}
+		for {
+			pr, err := http.Get(srv.URL() + "/api/webpob/pending?after=0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = json.NewDecoder(pr.Body).Decode(&pending)
+			pr.Body.Close()
+			if len(pending.Commands) >= 6 {
+				return pending.Commands
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("commands=%d", len(pending.Commands))
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	post := func(goal string) []cmd {
+		t.Helper()
+		resp, err := http.Post(srv.URL()+"/api/webpob/agent", "application/json", strings.NewReader(`{"delayMs":5,"goalTw":`+jsonQuote(goal)+`}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("agent %s: %d %s", goal, resp.StatusCode, body)
+		}
+		return waitAll()
+	}
+
+	empty := post("")
+	lastEmpty := empty[len(empty)-1]
+	if !strings.Contains(lastEmpty.XML, `className="Sorceress"`) || !strings.Contains(lastEmpty.XML, `skillId="SparkPlayer"`) {
+		t.Fatalf("empty goal last %s xml %s", lastEmpty.TitleTW, lastEmpty.XML)
+	}
+
+	monk := post("僧侶")
+	last := monk[len(monk)-1]
+	if !strings.Contains(last.XML, `className="Monk"`) || !strings.Contains(last.XML, `ascendClassName="Invoker"`) || !strings.Contains(last.XML, `skillId="IceStrikePlayer"`) {
+		t.Fatalf("僧侶 last %+v xml %s", last.TitleTW, last.XML)
+	}
+	if strings.Contains(last.XML, `className="Sorceress"`) || strings.Contains(last.XML, "SparkPlayer") {
+		t.Fatal("僧侶 must not end as 女術者／電球")
+	}
+
+	merc := post("傭兵")
+	last = merc[len(merc)-1]
+	if !strings.Contains(last.XML, `className="Mercenary"`) || !strings.Contains(last.XML, `ascendClassName="Witchhunter"`) || !strings.Contains(last.XML, `skillId="ExplosiveShotPlayer"`) {
+		t.Fatalf("傭兵 last %s xml %s", last.TitleTW, last.XML)
+	}
+	if strings.Contains(last.XML, `className="Sorceress"`) || strings.Contains(last.XML, "SparkPlayer") {
+		t.Fatal("傭兵 must not end as 女術者／電球")
+	}
+
+	witch := post("女巫")
+	last = witch[len(witch)-1]
+	if !strings.Contains(last.XML, `className="Witch"`) || !strings.Contains(last.XML, `ascendClassName="Infernalist"`) || !strings.Contains(last.XML, `skillId="EssenceDrainPlayer"`) {
+		t.Fatalf("女巫 last %s xml %s", last.TitleTW, last.XML)
+	}
+	if strings.Contains(last.XML, `className="Sorceress"`) || strings.Contains(last.XML, "Stormweaver") {
+		t.Fatal("女巫 must stay 女巫, not 女術者／風暴編織者")
+	}
+}
+
+func jsonQuote(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
 func TestWebPoBOpenWindowAction(t *testing.T) {
 	t.Setenv("POE2_CONFIG_DIR", t.TempDir())
 	srv, err := Start(trade.NewClient())
@@ -339,7 +454,7 @@ func TestWebPoBLicenseFilesAndHostPatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(host)
-	for _, want := range []string{"/api/webpob/pending", "replaceBuild", "importBuildInWorker", "流亡估價師", "zh-TW", "exileValuerGeneration", "generation="} {
+	for _, want := range []string{"/api/webpob/pending", "replaceBuild", "importBuildInWorker", "流亡估價師", "zh-TW", "exileValuerGeneration", "generation=", "switchGame"} {
 		if !strings.Contains(src, want) {
 			t.Errorf("host patch missing %q", want)
 		}
@@ -356,7 +471,7 @@ func TestWebPoBLicenseFilesAndHostPatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	js := string(bundle)
-	for _, want := range []string{"/api/webpob/pending", "__exileValuerWebPoB", "replaceBuild", "流亡估價師", "exileValuerGeneration", "generation="} {
+	for _, want := range []string{"/api/webpob/pending", "__exileValuerWebPoB", "replaceBuild", "流亡估價師", "exileValuerGeneration", "generation=", "switchGame(\"poe2\")"} {
 		if !strings.Contains(js, want) {
 			t.Errorf("embedded WebPoB bundle missing host bridge %q", want)
 		}
@@ -386,13 +501,16 @@ func TestOverlayMentionsLocalWebPoBWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(js)
-	for _, want := range []string{"/api/webpob/open", "/api/webpob/demo", "/api/webpob/agent", "開啟本機配裝視窗", "讓 Agent 配裝", "固定示範腳本", "不是 Agent"} {
+	for _, want := range []string{"/api/webpob/open", "/api/webpob/demo", "/api/webpob/agent", "開啟本機配裝視窗", "讓 Agent 配裝", "固定示範腳本", "不是 Agent", "webpob-goal", "webpob-import"} {
 		if !strings.Contains(src, want) {
 			t.Errorf("app.js missing %q", want)
 		}
 	}
 	if strings.Contains(src, "讓 Agent 逐步配裝") {
 		t.Error("demo must not be labeled as the Agent")
+	}
+	if strings.Contains(src, "goalTw: '女術者 風暴編織者 電球'") {
+		t.Error("overlay must not hardcode the 女術者 goal; the user types it")
 	}
 	win, err := os.ReadFile(filepath.Join("..", "..", "cmd", "poe2-price-checker", "app_windows.go"))
 	if err != nil {

@@ -170,10 +170,14 @@
   }
 
   function startWebPoBAgent() {
+    const goalEl = document.getElementById('webpob-goal');
+    const importEl = document.getElementById('webpob-import');
+    const goalTw = goalEl && 'value' in goalEl ? String(goalEl.value || '').trim() : '';
+    const xml = importEl && 'value' in importEl ? String(importEl.value || '').trim() : '';
     fetch('/api/webpob/agent', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ delayMs: 1400, goalTw: '女術者 風暴編織者 電球' }),
+      body: JSON.stringify({ delayMs: 1400, goalTw, xml }),
     }).then((resp) => {
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
       return resp.json();
@@ -534,8 +538,24 @@
         h('div', { class: 'welcome-title' }, '📖 本機配裝視窗'),
         h('ul', { class: 'welcome-list' },
           h('li', {}, '在本機開啟 WebPoB 配裝畫面（不是 ', h('b', {}, 'webpob.pages.dev'), '）。'),
-          h('li', {}, 'Agent 依配裝目標選擇下一步（職業、昇華、天賦、技能、輔助、裝備），只顯示這一條結果。'),
+          h('li', {}, '在目標欄寫你要的配裝（例如 僧侶、傭兵、女巫、女術者 風暴編織者 電球）。Agent 依目標選擇下一步，只顯示這一條結果。'),
+          h('li', {}, '可貼上現有 PoB XML／分享碼，Agent 從那份配裝繼續改，不會停在「讀取目前配裝」。'),
           h('li', {}, '「固定示範腳本」只用來驗證視窗會逐步更新，不是 Agent。完整市集搜裝尚未接入。'),
+        ),
+        h('div', { class: 'webpob-fields' },
+          h('label', { for: 'webpob-goal' }, '配裝目標'),
+          h('input', {
+            id: 'webpob-goal',
+            type: 'text',
+            placeholder: '例：僧侶、傭兵、女巫、女術者 風暴編織者 電球',
+            autocomplete: 'off',
+          }),
+          h('label', { for: 'webpob-import' }, '既有配裝（選填，XML 或分享碼）'),
+          h('textarea', {
+            id: 'webpob-import',
+            rows: '3',
+            placeholder: '空白則從本機空白 PoE2 配裝開始',
+          }),
         ),
         h('div', { class: 'quick-actions' },
           h('button', { class: 'btn primary', type: 'button', onclick: openWebPoBWindow }, '📖 開啟本機配裝視窗'),

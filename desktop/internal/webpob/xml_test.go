@@ -22,6 +22,7 @@ func TestRenderXMLMarksPoE2AndEscapes(t *testing.T) {
 		`treeVersion="1_0"`,
 		`className="Sorceress"`,
 		`ascendClassName="Stormweaver"`,
+		`classId="7"`,
 		`classInternalId="7"`,
 		"54447,2254",
 		`skillId="SparkPlayer"`,
@@ -39,6 +40,18 @@ func TestRenderXMLMarksPoE2AndEscapes(t *testing.T) {
 		if strings.Contains(xml, bad) {
 			t.Errorf("XML contains forbidden %q", bad)
 		}
+	}
+}
+
+func TestRenderXMLWitchKeepsWitchIds(t *testing.T) {
+	xml := RenderXML(Snapshot{ClassName: "Witch", Ascendancy: "Infernalist", Nodes: []int{54447}})
+	for _, want := range []string{`className="Witch"`, `ascendClassName="Infernalist"`, `classId="6"`, `classInternalId="1"`, `ascendClassInternalId="Witch1"`} {
+		if !strings.Contains(xml, want) {
+			t.Errorf("witch XML missing %q\n%s", want, xml)
+		}
+	}
+	if strings.Contains(xml, `ascendClassName="Stormweaver"`) || strings.Contains(xml, "Sorceress") {
+		t.Fatal("witch XML must not switch to 女術者")
 	}
 }
 

@@ -61,12 +61,47 @@ func joinNodes(ids []int) string {
 	return strings.Join(parts, ",")
 }
 
+func treeClassID(className string) string {
+	switch className {
+	case "Ranger":
+		return "1"
+	case "Huntress":
+		return "2"
+	case "Warrior":
+		return "3"
+	case "Mercenary":
+		return "4"
+	case "Druid":
+		return "5"
+	case "Witch":
+		return "6"
+	case "Sorceress":
+		return "7"
+	case "Monk":
+		return "8"
+	default:
+		return "7"
+	}
+}
+
 func classInternalID(className string) string {
 	switch className {
 	case "Witch":
 		return "1"
+	case "Ranger":
+		return "2"
+	case "Warrior":
+		return "6"
 	case "Sorceress":
 		return "7"
+	case "Huntress":
+		return "8"
+	case "Mercenary":
+		return "9"
+	case "Monk":
+		return "10"
+	case "Druid":
+		return "11"
 	default:
 		return "7"
 	}
@@ -74,8 +109,28 @@ func classInternalID(className string) string {
 
 func ascendInternalID(ascendancy string) (ascendClassID, internalID string) {
 	switch ascendancy {
+	case "Infernalist":
+		return "1", "Witch1"
+	case "Blood Mage":
+		return "2", "Witch2"
+	case "Lich":
+		return "3", "Witch3"
 	case "Stormweaver":
 		return "1", "Sorceress1"
+	case "Chronomancer":
+		return "2", "Sorceress2"
+	case "Martial Artist":
+		return "1", "Monk1"
+	case "Invoker":
+		return "2", "Monk2"
+	case "Acolyte of Chayula":
+		return "3", "Monk3"
+	case "Tactician":
+		return "1", "Mercenary1"
+	case "Witchhunter":
+		return "2", "Mercenary2"
+	case "Gemling Legionnaire":
+		return "3", "Mercenary3"
 	default:
 		return "0", ""
 	}
@@ -170,7 +225,7 @@ func RenderXML(s Snapshot) string {
 		xmlEscape(ascend),
 		level,
 		xmlEscape(name),
-		classInternalID(className),
+		treeClassID(className),
 		classInternalID(className),
 		ascendClassID,
 		ascendInternalAttr,

@@ -114,6 +114,10 @@ func (s *Server) handleWebPoBAPI(w http.ResponseWriter, r *http.Request) {
 			"demo":    false,
 			"agent":   true,
 			"delayMs": int(delay / time.Millisecond),
+			"goalTw":  payload.GoalTw,
+			"class":   goal.ClassName,
+			"ascend":  goal.Ascendancy,
+			"skill":   goal.SkillID,
 			"noteTw":  "Agent 依目標選擇下一步，只顯示這一條結果，不會請你比較方案。",
 		})
 	default:
@@ -185,6 +189,12 @@ func (s *Server) serveWebPoB(w http.ResponseWriter, r *http.Request) {
 	if rel == "." || strings.HasPrefix(rel, "..") {
 		http.NotFound(w, r)
 		return
+	}
+	if rel == "index.html" {
+		if s.WebPoB == nil {
+			s.WebPoB = webpob.NewHub()
+		}
+		s.WebPoB.EnsureBootstrap()
 	}
 	s.writeWebPoBFile(w, r, rel)
 }

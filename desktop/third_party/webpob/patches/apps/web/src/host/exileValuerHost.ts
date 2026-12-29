@@ -231,6 +231,12 @@ export function installExileValuerHost(): void {
     } catch {
       /* locale overlay may still be loading */
     }
+    try {
+      const st = useWebPobStore.getState() as { switchGame?: (game: string) => void };
+      st.switchGame?.('poe2');
+    } catch {
+      /* PoE2 XML import still switches the game */
+    }
   };
   if (document.body) boot();
   else document.addEventListener('DOMContentLoaded', boot, { once: true });
