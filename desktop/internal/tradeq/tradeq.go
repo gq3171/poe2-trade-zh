@@ -198,15 +198,15 @@ func CurrencyTW(id string) string {
 	switch strings.ToLower(strings.TrimSpace(id)) {
 	case "exalted", "exalted orb", "崇高石":
 		return "崇高石"
-	case "divine", "divine orb", "神聖石":
+	case "divine", "divine orb", "神聖石", "神圣石":
 		return "神聖石"
 	case "chaos", "chaos orb", "混沌石":
 		return "混沌石"
 	case "regal", "regal orb", "富豪石":
 		return "富豪石"
-	case "alch", "alchemy", "orb of alchemy", "點金石":
+	case "alch", "alchemy", "orb of alchemy", "點金石", "点金石":
 		return "點金石"
-	case "transmutation", "orb of transmutation", "蛻變石":
+	case "transmutation", "orb of transmutation", "蛻變石", "蜕变石":
 		return "蛻變石"
 	default:
 		s := strings.TrimSpace(id)
@@ -215,6 +215,43 @@ func CurrencyTW(id string) string {
 		}
 		return s
 	}
+}
+
+// TradeCurrencyID is the Trade2 price filter option, or empty if unknown.
+func TradeCurrencyID(id string) string {
+	if strings.TrimSpace(id) == "" {
+		return ""
+	}
+	switch CurrencyTW(id) {
+	case "神聖石":
+		return "divine"
+	case "混沌石":
+		return "chaos"
+	case "崇高石":
+		if strings.TrimSpace(id) == "" {
+			return ""
+		}
+		return "exalted"
+	default:
+		return ""
+	}
+}
+
+// KnownCurrency reports whether s names an orb, without defaulting blank input to 崇高石.
+func KnownCurrency(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return false
+	}
+	switch strings.ToLower(s) {
+	case "exalted", "exalted orb", "崇高石",
+		"divine", "divine orb", "神聖石", "神圣石",
+		"chaos", "chaos orb", "混沌石",
+		"regal", "regal orb", "富豪石",
+		"alch", "alchemy", "orb of alchemy", "點金石", "点金石":
+		return true
+	}
+	return false
 }
 
 // FormatPrice renders amount + official TW currency. Never invents an amount.
@@ -349,15 +386,6 @@ func SanitizeLines(lines []string, max int) []string {
 		}
 	}
 	return out
-}
-
-func ForbiddenName(s string) bool {
-	for _, bad := range []string{"藏身处战神", "藏身處戰神", "Hideout Warrior"} {
-		if strings.Contains(s, bad) {
-			return true
-		}
-	}
-	return false
 }
 
 func HasHan(s string) bool {

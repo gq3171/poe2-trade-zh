@@ -138,6 +138,7 @@
           h('div', { className: 'arb-title' }, '🪨 碑牌決策'),
           h('div', { className: 'arb-subtitle' }, '複製碑牌 → 掛、加工或自己用。不在物品欄畫價，也不代你上架。'),
         ),
+        h('button', { className: 'arb-btn', type: 'button', onclick: () => addTabletBatch() }, '加入批次'),
         h('button', { className: 'arb-btn', type: 'button', onclick: () => clearTabletBatch() }, '清空批次'),
       ),
     ];
@@ -201,14 +202,19 @@
     ta.value = buyState.text;
     ta.addEventListener('input', () => { buyState.text = ta.value; });
     if (buyState.error) nodes.push(h('div', { className: 'err-box' }, buyState.error));
-    const card = renderDecisionCard(buyState.pick || (buyState.lastWatch && buyState.lastWatch.decision));
+    const watchDecision = (buyState.lastWatch && buyState.lastWatch.decision)
+      || (buyState.watches || []).map((w) => w.lastDecision).find((d) => d && d.action === 'buy')
+      || (buyState.watches || []).map((w) => w.lastDecision).find(Boolean);
+    const card = renderDecisionCard(watchDecision || buyState.pick);
     if (card) nodes.push(card);
     if (buyState.watches && buyState.watches.length) {
       nodes.push(h('div', { className: 'arb-decision-label' }, '進行中的盯價（間隔與套利刷新相同）'));
       buyState.watches.forEach((w) => {
+        const actionTw = w.lastActionTw || (w.lastAction === 'buy' ? '現在買' : '繼續等');
+        const priceTw = w.lastPriceTw || (w.lastLowest ? (String(w.lastLowest) + (w.lastCurrency ? (' ' + w.lastCurrency) : '')) : '');
         nodes.push(h('div', { className: 'bases-pickup-row' },
           h('div', { className: 'bases-pickup-name' }, w.text || ''),
-          h('div', { className: 'bases-pickup-reason' }, (w.lastAction || '等待') + (w.lastLowest ? (' · 上次最低 ' + w.lastLowest) : '')),
+          h('div', { className: 'bases-pickup-reason' }, [actionTw, priceTw ? ('上次最低 ' + priceTw) : '', w.lastTitleTw].filter(Boolean).join(' · ')),
           h('button', { className: 'btn tiny-btn', type: 'button', onclick: () => tickWatch(w.id) }, '立刻查一輪'),
           h('button', { className: 'btn tiny-btn', type: 'button', onclick: () => removeWatch(w.id) }, '停止'),
         ));
@@ -263,6 +269,16 @@
       tabletState.loading = false;
       renderTablet();
     }
+  }
+
+  async function addTabletBatch() {
+    try {
+      const resp = await fetch('/api/tablet/batch', { method: 'POST' });
+      tabletState.batch = await resp.json();
+    } catch (err) {
+      tabletState.error = err.message || '無法加入批次';
+    }
+    renderTablet();
   }
 
   async function clearTabletBatch() {
@@ -327,6 +343,7 @@
       });
       const data = await resp.json();
       buyState.pick = data;
+      buyState.lastWatch = null;
       if (!data.ok && data.error) throw new Error(data.error);
     } catch (err) {
       buyState.error = err.message || '求購失敗';

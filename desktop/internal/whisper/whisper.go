@@ -21,20 +21,33 @@ const (
 	ActionReject  = "reject"
 	ActionWait    = "wait"
 	ActionIgnore  = "ignore"
+
+	MaxAge = 2 * time.Hour
 )
 
 var (
 	fromRe = regexp.MustCompile(`(?i)@(?:from|來自|来自)\s+([^:：]+)[:：]\s*(.+)$`)
 	toRe   = regexp.MustCompile(`(?i)@(?:to|對|对)\s+`)
-	enBuy  = regexp.MustCompile(`(?i)(?:hi,\s*)?i would like to buy your\s+(.+?)\s+listed for\s+([0-9]+(?:\.[0-9]+)?)\s+([a-zA-Z][a-zA-Z ]*?)(?:\s+in\s+|$)`)
-	twBuy  = regexp.MustCompile(`我想購[買买]你(?:在\s*.+?\s*)?以\s*([0-9]+(?:\.[0-9]+)?)\s*([^\s\d]+)\s*標價的\s*(.+?)(?:\s*[（(]|$)`)
-	enAlt  = regexp.MustCompile(`(?i)wtb\s+(.+?)\s+(?:for\s+)?([0-9]+(?:\.[0-9]+)?)\s+([a-zA-Z]+)`)
+	tsRe   = regexp.MustCompile(`^(\d{4}[/-]\d{2}[/-]\d{2}[ T]\d{2}:\d{2}:\d{2})`)
+
+	// Official English (playertradewhisperformats.json) plus stash suffix.
+	enBuy = regexp.MustCompile(`(?i)(?:hi,\s*)?i would like to buy your\s+(.+?)\s+listed for\s+([0-9]+(?:\.[0-9]+)?)\s+([a-zA-Z][a-zA-Z ]*?)(?:\s+in\s+|$)`)
+
+	// Official Traditional: 你好，我想購買 {{ITEM}} 標價 {{PRICE}} 在 {{LEAGUE}}
+	twOfficial = regexp.MustCompile(`你好[，,、]?\s*我想(?:購買|购买)\s+(.+?)\s+標[價价]\s+([0-9]+(?:\.[0-9]+)?)\s*([^\s（(]+)\s+在\s+`)
+
+	// Official Simplified: 你好，我想购买 {{ITEM}} 标价 {{PRICE}} 在 {{LEAGUE}}
+	scOfficial = regexp.MustCompile(`你好[，,、]?\s*我想购买\s+(.+?)\s+标价\s+([0-9]+(?:\.[0-9]+)?)\s*([^\s（(]+)\s+在\s+`)
+
+	enAlt = regexp.MustCompile(`(?i)wtb\s+(.+?)\s+(?:for\s+)?([0-9]+(?:\.[0-9]+)?)\s+([a-zA-Z]+)`)
 )
 
 // Quote is the user's latest appraisal or listed price.
 type Quote struct {
 	ItemName   string    `json:"itemName"`
+	ItemNameEN string    `json:"itemNameEn,omitempty"`
 	BaseType   string    `json:"baseType,omitempty"`
+	BaseTypeEN string    `json:"baseTypeEn,omitempty"`
 	ListAmount float64   `json:"listAmount"`
 	Currency   string    `json:"currency"`
 	ListPrice  string    `json:"listPrice"`
@@ -43,15 +56,16 @@ type Quote struct {
 
 // Incoming is one parsed incoming trade whisper.
 type Incoming struct {
-	Raw       string  `json:"raw"`
-	From      string  `json:"from"`
-	Message   string  `json:"message"`
-	ItemName  string  `json:"itemName,omitempty"`
-	Amount    float64 `json:"amount,omitempty"`
-	Currency  string  `json:"currency,omitempty"`
-	OfferTW   string  `json:"offerTw,omitempty"`
-	LogLine   string  `json:"logLine,omitempty"`
-	TradeLike bool    `json:"tradeLike"`
+	Raw       string    `json:"raw"`
+	From      string    `json:"from"`
+	Message   string    `json:"message"`
+	ItemName  string    `json:"itemName,omitempty"`
+	Amount    float64   `json:"amount,omitempty"`
+	Currency  string    `json:"currency,omitempty"`
+	OfferTW   string    `json:"offerTw,omitempty"`
+	LogLine   string    `json:"logLine,omitempty"`
+	At        time.Time `json:"at,omitempty"`
+	TradeLike bool      `json:"tradeLike"`
 }
 
 // Decision is accept / counter / reject plus a copyable reply.
@@ -70,6 +84,7 @@ type Decision struct {
 	From       string   `json:"from,omitempty"`
 	ItemName   string   `json:"itemName,omitempty"`
 	Matched    bool     `json:"matched"`
+	Stale      bool     `json:"stale,omitempty"`
 	SourceTW   string   `json:"sourceTw"`
 }
 
@@ -92,10 +107,18 @@ type Service struct {
 	lastIn   Incoming
 	lastDec  Decision
 	logPath  string
+	now      func() time.Time
 }
 
 func NewService() *Service {
-	return &Service{}
+	return &Service{now: time.Now}
+}
+
+func (s *Service) nowTime() time.Time {
+	if s != nil && s.now != nil {
+		return s.now()
+	}
+	return time.Now()
 }
 
 func (s *Service) Remember(q Quote) {
@@ -107,7 +130,7 @@ func (s *Service) Remember(q Quote) {
 		q.ListPrice = tradeq.FormatPrice(q.ListAmount, q.Currency)
 	}
 	if q.At.IsZero() {
-		q.At = time.Now()
+		q.At = s.nowTime()
 	}
 	s.mu.Lock()
 	s.quote = q
@@ -138,6 +161,20 @@ func actionTW(a string) string {
 	}
 }
 
+func ParseLogTime(line string) time.Time {
+	m := tsRe.FindStringSubmatch(strings.TrimSpace(line))
+	if m == nil {
+		return time.Time{}
+	}
+	raw := strings.ReplaceAll(m[1], "-", "/")
+	raw = strings.ReplaceAll(raw, "T", " ")
+	t, err := time.ParseInLocation("2006/01/02 15:04:05", raw, time.Local)
+	if err != nil {
+		return time.Time{}
+	}
+	return t
+}
+
 func ParseLine(line string) (Incoming, bool) {
 	line = strings.TrimSpace(line)
 	if line == "" {
@@ -159,6 +196,7 @@ func ParseLine(line string) (Incoming, bool) {
 		From:    strings.TrimSpace(m[1]),
 		Message: strings.TrimSpace(m[2]),
 		LogLine: line,
+		At:      ParseLogTime(line),
 	}
 	if parseOffer(&in) {
 		in.TradeLike = true
@@ -170,20 +208,26 @@ func ParseLine(line string) (Incoming, bool) {
 
 func parseOffer(in *Incoming) bool {
 	msg := in.Message
-	if m := enBuy.FindStringSubmatch(msg); len(m) == 4 {
-		in.ItemName = strings.TrimSpace(m[1])
+	if m := twOfficial.FindStringSubmatch(msg); len(m) == 4 {
+		in.ItemName = strings.TrimSpace(stripStashSuffix(m[1]))
 		in.Amount, _ = strconv.ParseFloat(m[2], 64)
 		in.Currency = tradeq.CurrencyTW(m[3])
 		return in.Amount > 0 && in.ItemName != ""
 	}
-	if m := twBuy.FindStringSubmatch(msg); len(m) == 4 {
-		in.Amount, _ = strconv.ParseFloat(m[1], 64)
-		in.Currency = tradeq.CurrencyTW(m[2])
-		in.ItemName = strings.TrimSpace(m[3])
+	if m := scOfficial.FindStringSubmatch(msg); len(m) == 4 {
+		in.ItemName = strings.TrimSpace(stripStashSuffix(m[1]))
+		in.Amount, _ = strconv.ParseFloat(m[2], 64)
+		in.Currency = tradeq.CurrencyTW(m[3])
+		return in.Amount > 0 && in.ItemName != ""
+	}
+	if m := enBuy.FindStringSubmatch(msg); len(m) == 4 {
+		in.ItemName = strings.TrimSpace(stripStashSuffix(m[1]))
+		in.Amount, _ = strconv.ParseFloat(m[2], 64)
+		in.Currency = tradeq.CurrencyTW(m[3])
 		return in.Amount > 0 && in.ItemName != ""
 	}
 	if m := enAlt.FindStringSubmatch(msg); len(m) == 4 {
-		in.ItemName = strings.TrimSpace(m[1])
+		in.ItemName = strings.TrimSpace(stripStashSuffix(m[1]))
 		in.Amount, _ = strconv.ParseFloat(m[2], 64)
 		in.Currency = tradeq.CurrencyTW(m[3])
 		return in.Amount > 0 && in.ItemName != ""
@@ -191,15 +235,14 @@ func parseOffer(in *Incoming) bool {
 	return false
 }
 
-func namesMatch(a, b string) bool {
-	na, nb := foldName(a), foldName(b)
-	if na == "" || nb == "" {
-		return false
+func stripStashSuffix(s string) string {
+	s = strings.TrimSpace(s)
+	for _, cut := range []string{"（倉庫頁", "（仓库页", "(stash tab", "（stash", "("} {
+		if i := strings.Index(strings.ToLower(s), strings.ToLower(cut)); i > 0 {
+			s = strings.TrimSpace(s[:i])
+		}
 	}
-	if na == nb {
-		return true
-	}
-	return strings.Contains(na, nb) || strings.Contains(nb, na)
+	return s
 }
 
 func foldName(s string) string {
@@ -209,12 +252,61 @@ func foldName(s string) string {
 	return s
 }
 
+func namesMatch(whisperName string, q Quote) bool {
+	w := foldName(whisperName)
+	if w == "" {
+		return false
+	}
+	exact := []string{
+		q.ItemName, q.ItemNameEN, q.BaseType, q.BaseTypeEN,
+		strings.TrimSpace(q.ItemName + q.BaseType),
+		strings.TrimSpace(q.ItemName + " " + q.BaseType),
+		strings.TrimSpace(q.ItemNameEN + " " + q.BaseTypeEN),
+		strings.TrimSpace(q.ItemNameEN + q.BaseTypeEN),
+	}
+	for _, c := range exact {
+		if foldName(c) == w {
+			return true
+		}
+	}
+	return false
+}
+
 func sameCurrency(a, b string) bool {
 	return tradeq.CurrencyTW(a) == tradeq.CurrencyTW(b)
 }
 
+func isStale(in Incoming, now time.Time) bool {
+	if in.At.IsZero() {
+		return false
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	return now.Sub(in.At) > MaxAge
+}
+
+func missingLogDecision(reason string) Decision {
+	d := Decision{
+		OK:         true,
+		Action:     ActionWait,
+		Confidence: "低",
+		SourceTW:   "來信規則決策",
+		TitleTW:    "找不到遊戲日誌",
+		SummaryTW:  "沒有 Client.txt 就讀不到交易來信。到設定填《流亡黯道 2》的 logs\\Client.txt 路徑。現在不要回覆成交。",
+		Reasons:    []string{reason},
+		Steps:      []string{"到設定填 Client.txt 路徑。", "本程式只讀文字日誌，不會送出密語。"},
+		ReplyTW:    "",
+	}
+	return finish(d)
+}
+
 // DecideIncoming chooses accept, counter, or reject. It never sends a message.
 func DecideIncoming(in Incoming, q Quote) Decision {
+	return DecideIncomingAt(in, q, time.Now())
+}
+
+func DecideIncomingAt(in Incoming, q Quote, now time.Time) Decision {
 	d := Decision{
 		OK:         true,
 		SourceTW:   "來信規則決策",
@@ -233,11 +325,19 @@ func DecideIncoming(in Incoming, q Quote) Decision {
 		d.Steps = []string{"忽略這則密語。"}
 		return finish(d)
 	}
-	hasQuote := q.ListAmount > 0 && strings.TrimSpace(q.ListPrice) != ""
-	matched := hasQuote && (namesMatch(in.ItemName, q.ItemName) || namesMatch(in.ItemName, q.BaseType) || q.ItemName == "")
-	if hasQuote && q.ItemName != "" && !namesMatch(in.ItemName, q.ItemName) && !namesMatch(in.ItemName, q.BaseType) {
-		matched = false
+	if isStale(in, now) {
+		d.Action = ActionWait
+		d.Stale = true
+		d.Confidence = "高"
+		d.TitleTW = "這則來信太舊，不要回"
+		d.SummaryTW = fmt.Sprintf("%s 的出價已過時，不要當成現在還想買。", in.From)
+		d.Reasons = []string{"日誌時間早於兩小時，不當成當前交易來信。"}
+		d.ReplyTW = ""
+		d.Steps = []string{"忽略這則舊密語。", "等新的來信再決定。"}
+		return finish(d)
 	}
+	hasQuote := q.ListAmount > 0 && strings.TrimSpace(q.ListPrice) != ""
+	matched := hasQuote && namesMatch(in.ItemName, q)
 	d.Matched = matched
 
 	if !hasQuote {
@@ -253,7 +353,8 @@ func DecideIncoming(in Incoming, q Quote) Decision {
 	if !matched {
 		d.Action = ActionWait
 		d.TitleTW = "來信物品對不上你剛估的那件"
-		d.SummaryTW = fmt.Sprintf("%s 要買「%s」，你最近估的是「%s」掛 %s。先不要用那次估價答應這則密語。", in.From, in.ItemName, q.ItemName, q.ListPrice)
+		shown := firstNonEmpty(q.ItemName, q.ItemNameEN, q.BaseType, q.BaseTypeEN)
+		d.SummaryTW = fmt.Sprintf("%s 要買「%s」，你最近估的是「%s」掛 %s。先不要用那次估價答應這則密語。", in.From, in.ItemName, shown, q.ListPrice)
 		d.Reasons = []string{"來信物品名稱與最近估價不一致。"}
 		d.ReplyTW = "這件我再確認一下。"
 		d.Steps = []string{"先複製回覆。", "核對他要的是不是你剛估的那件，再決定。"}
@@ -296,6 +397,15 @@ func DecideIncoming(in Incoming, q Quote) Decision {
 		d.Steps = []string{"複製回覆貼到遊戲密語，或直接忽略。", "本程式不會自動送出聊天。"}
 	}
 	return finish(d)
+}
+
+func firstNonEmpty(ss ...string) string {
+	for _, s := range ss {
+		if strings.TrimSpace(s) != "" {
+			return s
+		}
+	}
+	return ""
 }
 
 func finish(d Decision) Decision {
@@ -342,15 +452,18 @@ func (s *Service) Poll(configuredPath string) PollResponse {
 	}
 	path := ResolveLogPath(configuredPath)
 	resp.LogPath = path
+	now := s.nowTime()
+	q := s.Quote()
+	resp.HasQuote = q.ListAmount > 0
 	if path == "" {
 		resp.ErrorTW = "找不到 Client.txt。到設定填《流亡黯道 2》的 logs\\Client.txt 路徑。"
-		resp.Decision = DecideIncoming(Incoming{}, s.Quote())
+		resp.Decision = missingLogDecision("遊戲日誌不存在或尚未設定路徑。")
 		return resp
 	}
 	f, err := os.Open(path)
 	if err != nil {
 		resp.ErrorTW = "打不開 Client.txt。確認遊戲有產生 logs\\Client.txt，或到設定填路徑。"
-		resp.Decision = DecideIncoming(Incoming{}, s.Quote())
+		resp.Decision = missingLogDecision("打不開 Client.txt。")
 		return resp
 	}
 	defer f.Close()
@@ -367,6 +480,7 @@ func (s *Service) Poll(configuredPath string) PollResponse {
 	st, err := f.Stat()
 	if err != nil {
 		resp.ErrorTW = "讀不到 Client.txt 大小。"
+		resp.Decision = missingLogDecision("讀不到 Client.txt 大小。")
 		return resp
 	}
 	size := st.Size()
@@ -378,6 +492,7 @@ func (s *Service) Poll(configuredPath string) PollResponse {
 	}
 	if _, err := f.Seek(offset, io.SeekStart); err != nil {
 		resp.ErrorTW = "無法從上次位置繼續讀 Client.txt。"
+		resp.Decision = missingLogDecision("無法從上次位置繼續讀 Client.txt。")
 		return resp
 	}
 	sc := bufio.NewScanner(f)
@@ -387,13 +502,15 @@ func (s *Service) Poll(configuredPath string) PollResponse {
 	for sc.Scan() {
 		line := sc.Text()
 		if in, ok := ParseLine(line); ok {
+			if isStale(in, now) {
+				continue
+			}
 			last = in
 			found = true
 		}
 	}
 	s.mu.Lock()
 	s.offset = size
-	q := s.quote
 	if found {
 		s.lastIn = last
 		s.lastLine = last.LogLine
@@ -402,7 +519,7 @@ func (s *Service) Poll(configuredPath string) PollResponse {
 	s.mu.Unlock()
 	if !found {
 		last = prev
-		found = last.TradeLike
+		found = last.TradeLike && !isStale(last, now)
 	}
 	if !found {
 		d := Decision{
@@ -410,20 +527,18 @@ func (s *Service) Poll(configuredPath string) PollResponse {
 			SourceTW: "來信規則決策", Confidence: "低",
 			TitleTW:   "目前沒有新的交易來信",
 			SummaryTW: "會繼續讀 Client.txt。有人密你買東西時，我會告訴你接受、還價或拒絕，並給一句可複製的回覆。",
-			Reasons:   []string{"日誌裡還沒有新的買入密語。"},
+			Reasons:   []string{"日誌裡還沒有兩小時內的買入密語。"},
 			Steps:     []string{"等來信。不要自己猜對方出的價。"},
 			ReplyTW:   "",
 		}
 		resp.Decision = d
-		resp.HasQuote = q.ListAmount > 0
 		return resp
 	}
-	d := DecideIncoming(last, q)
+	d := DecideIncomingAt(last, q, now)
 	s.mu.Lock()
 	s.lastDec = d
 	s.mu.Unlock()
 	resp.Incoming = last
 	resp.Decision = d
-	resp.HasQuote = q.ListAmount > 0
 	return resp
 }

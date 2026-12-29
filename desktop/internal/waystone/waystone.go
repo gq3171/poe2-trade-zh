@@ -76,6 +76,7 @@ type Evidence struct {
 	Cloudflare   bool
 	QueryFailed  bool
 	Insufficient bool
+	Searched     bool
 	TradeCalls   int
 }
 
@@ -112,7 +113,20 @@ func IsWaystone(it Item) bool {
 		return true
 	}
 	s := strings.ToLower(it.ItemClass + " " + it.TradeCategory + " " + it.BaseType + " " + it.Name)
-	return strings.Contains(s, "waystone") || strings.Contains(it.ItemClass, "換界石") || strings.Contains(it.TradeCategory, "map.waystone")
+	return strings.Contains(s, "waystone") || strings.Contains(it.ItemClass, "換界石") || strings.Contains(it.ItemClass, "换界石") || strings.Contains(it.TradeCategory, "map.waystone")
+}
+
+func rarityKey(r string) string {
+	switch strings.ToLower(strings.TrimSpace(r)) {
+	case "magic":
+		return "magic"
+	case "rare":
+		return "rare"
+	case "unique":
+		return "unique"
+	default:
+		return "normal"
+	}
 }
 
 func nameTW(it Item) string {
@@ -254,11 +268,32 @@ func DecideFromEvidence(it Item, st tradeq.Stats, ev Evidence) Decision {
 		d.Reasons = append(d.Reasons, fmt.Sprintf("同階級可比掛單 %d 筆，中位 %s。", st.Count, d.ListPrice))
 	} else if st.Count > 0 {
 		d.Reasons = append(d.Reasons, "同階級掛單不足兩筆，不報賣價。")
-	} else {
+	} else if ev.Searched || ev.UsedCache {
 		d.Reasons = append(d.Reasons, "沒有可比的換界石掛單，不會發明賣價。")
+	} else {
+		d.Reasons = append(d.Reasons, "這次沒有查市集，不能說市集上沒有可比掛單。")
 	}
 
-	if ev.Cloudflare {
+	reroll := shouldReroll(d.BrickMods, it.Corrupted)
+	if reroll {
+		d.Action = ActionReroll
+		d.TitleTW = "重骰這張換界石"
+		d.SummaryTW = fmt.Sprintf("毒詞「%s」會讓這張圖很難跑。用富豪石或點金石重骰，不要拿去跑，也不要掛市集。", strings.Join(d.BrickMods, "、"))
+		if ev.RateLimited {
+			d.Reasons = append(d.Reasons, "市集限流，重骰不需要價格。")
+		}
+		if ev.Cloudflare {
+			d.Reasons = append(d.Reasons, "市集需要驗證，重骰不需要價格。")
+		}
+		d.Steps = []string{"對這張換界石重骰，直到高危毒詞消失。", "重骰後再按熱鍵，我會告訴你跑還是賣。"}
+		d.ListPrice, d.ListAmount = "", 0
+		if ev.UsedCache {
+			d.Reasons = append(d.Reasons, "這次沿用 20 分鐘內查過的掛單，沒有再打 Trade2。")
+		}
+		return finish(d)
+	}
+
+	if ev.Cloudflare && st.Count == 0 {
 		d.Action = ActionWait
 		d.TitleTW = "先驗證市集，再估這張換界石"
 		d.SummaryTW = "國際服市集需要 Cloudflare 驗證。先按驗證，通過後再複製。"
@@ -275,17 +310,10 @@ func DecideFromEvidence(it Item, st tradeq.Stats, ev Evidence) Decision {
 		return finish(d)
 	}
 
-	reroll := shouldReroll(d.BrickMods, it.Corrupted)
 	cheap := enough && st.Currency == "崇高石" && st.Median <= 2
 	juiced := it.WaystoneDeliriumPct != nil && *it.WaystoneDeliriumPct >= 40 && d.BrickCount == 0
 
 	switch {
-	case reroll:
-		d.Action = ActionReroll
-		d.TitleTW = "重骰這張換界石"
-		d.SummaryTW = fmt.Sprintf("毒詞「%s」會讓這張圖很難跑。用富豪石或點金石重骰，不要拿去跑，也不要掛市集。", strings.Join(d.BrickMods, "、"))
-		d.Steps = []string{"對這張換界石重骰，直到高危毒詞消失。", "重骰後再按熱鍵，我會告訴你跑還是賣。"}
-		d.ListPrice, d.ListAmount = "", 0
 	case enough && !cheap && d.BrickCount == 0:
 		d.Action = ActionSell
 		d.TitleTW = "賣掉，掛 " + d.ListPrice
@@ -301,14 +329,24 @@ func DecideFromEvidence(it Item, st tradeq.Stats, ev Evidence) Decision {
 		d.Action = ActionRun
 		d.TitleTW = "拿去跑"
 		if it.Corrupted && d.BrickCount > 0 {
-			d.SummaryTW = fmt.Sprintf("這張已汙染，毒詞「%s」無法重骰。沒有足夠賣價樣本，不會發明價格。拿去跑掉。", strings.Join(d.BrickMods, "、"))
+			if enough {
+				d.SummaryTW = fmt.Sprintf("這張已汙染，毒詞「%s」無法重骰。市集中位 %s，但汙染毒詞不好賣。拿去跑掉。", strings.Join(d.BrickMods, "、"), d.ListPrice)
+			} else {
+				d.SummaryTW = fmt.Sprintf("這張已汙染，毒詞「%s」無法重骰。拿去跑掉。", strings.Join(d.BrickMods, "、"))
+			}
 		} else if enough && cheap {
 			d.SummaryTW = fmt.Sprintf("市集只要 %s，掛單不划算。這張沒有高危毒詞，拿去跑。", d.ListPrice)
+		} else if enough && d.BrickCount > 0 {
+			d.SummaryTW = fmt.Sprintf("毒詞「%s」還能跑。市集中位 %s，但有毒詞不好掛。拿去跑。", strings.Join(d.BrickMods, "、"), d.ListPrice)
+		} else if enough {
+			d.SummaryTW = fmt.Sprintf("這張「%s」市集中位 %s。拿去跑。", name, d.ListPrice)
 		} else {
 			d.SummaryTW = fmt.Sprintf("這張「%s」沒有足夠可比賣價，不會發明價格。拿去跑。", name)
 		}
 		d.Steps = []string{"把這張換界石放進地圖裝置跑。", "現在不要掛市集。"}
-		d.ListPrice, d.ListAmount = "", 0
+		if !enough {
+			d.ListPrice, d.ListAmount = "", 0
+		}
 	}
 	if ev.UsedCache {
 		d.Reasons = append(d.Reasons, "這次沿用 20 分鐘內查過的掛單，沒有再打 Trade2。")
@@ -337,20 +375,21 @@ func (s *Service) Decide(ctx context.Context, searcher Searcher, req DecideReque
 	supplied := len(listings) > 0
 	ev := Evidence{}
 	if !supplied && IsWaystone(it) && searcher != nil && (IsASCIIBase(it.EnBaseType) || tierOf(it) > 0) {
-		key := fmt.Sprintf("%s|t%d", league, tierOf(it))
+		key := fmt.Sprintf("%s|t%d|%s", league, tierOf(it), rarityKey(it.Rarity))
 		if !req.Refresh && s != nil {
 			s.mu.Lock()
 			row, ok := s.cache[key]
 			s.mu.Unlock()
 			if ok && s.now().Sub(row.At) < CacheTTL {
 				st := tradeq.Summarize(row.Listings)
-				d := DecideFromEvidence(it, st, Evidence{UsedCache: true})
+				d := DecideFromEvidence(it, st, Evidence{UsedCache: true, Searched: true})
 				return DecideResponse{OK: true, Decision: d, Trade2Calls: 0}
 			}
 		}
 		body, err := BuildSearchQuery(it)
 		if err == nil {
 			res := tradeq.Search(ctx, searcher, league, body, tradeq.MaxFetchIDs)
+			ev.Searched = true
 			ev.TradeCalls = res.Calls
 			if res.Err != nil {
 				if errors.Is(res.Err, tradeq.ErrRateLimited) {
@@ -378,8 +417,11 @@ func (s *Service) Decide(ctx context.Context, searcher Searcher, req DecideReque
 		}
 	}
 	st := tradeq.Summarize(listings)
-	if supplied && st.Count < tradeq.MinComparable {
-		ev.Insufficient = true
+	if supplied {
+		ev.Searched = true
+		if st.Count < tradeq.MinComparable {
+			ev.Insufficient = true
+		}
 	}
 	d := DecideFromEvidence(it, st, ev)
 	return DecideResponse{OK: true, Decision: d, Trade2Calls: ev.TradeCalls}
@@ -412,6 +454,9 @@ func BuildSearchQuery(it Item) ([]byte, error) {
 	}
 	typeFilters := map[string]any{
 		"category": map[string]any{"option": "map.waystone"},
+	}
+	if rk := rarityKey(it.Rarity); rk != "" {
+		typeFilters["rarity"] = map[string]any{"option": rk}
 	}
 	mapFilters := map[string]any{}
 	if t := tierOf(it); t > 0 {

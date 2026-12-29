@@ -36,7 +36,11 @@ type Watch struct {
 	LastCheck    time.Time `json:"lastCheck,omitempty"`
 	LastLowest   float64   `json:"lastLowest,omitempty"`
 	LastCurrency string    `json:"lastCurrency,omitempty"`
+	LastPriceTW  string    `json:"lastPriceTw,omitempty"`
 	LastAction   string    `json:"lastAction,omitempty"`
+	LastActionTW string    `json:"lastActionTw,omitempty"`
+	LastTitleTW  string    `json:"lastTitleTw,omitempty"`
+	LastDecision *Decision `json:"lastDecision,omitempty"`
 	Active       bool      `json:"active"`
 }
 
@@ -292,9 +296,16 @@ func (s *Service) TickOne(ctx context.Context, searcher Searcher, w Watch) TickR
 	d := DecideFromPick(w, pick, yielded)
 	w.LastCheck = time.Now()
 	w.LastAction = d.Action
+	w.LastActionTW = d.ActionTW
+	w.LastTitleTW = d.TitleTW
+	cp := d
+	w.LastDecision = &cp
 	if pick.Amount > 0 {
 		w.LastLowest = pick.Amount
 		w.LastCurrency = pick.Currency
+		w.LastPriceTW = tradeq.FormatPrice(pick.Amount, pick.Currency)
+	} else if d.PriceTW != "" {
+		w.LastPriceTW = d.PriceTW
 	}
 	s.mu.Lock()
 	for i := range s.watches {

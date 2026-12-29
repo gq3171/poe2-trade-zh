@@ -463,7 +463,7 @@
     '精魂寶石': 'gem.metagem', 'spirit gems': 'gem.metagem', 'meta gems': 'gem.metagem',
     '寶石': 'gem', 'gems': 'gem',
     '珠寶': 'jewel', 'jewels': 'jewel',
-    '換界石': 'map.waystone', 'waystones': 'map.waystone',
+    '換界石': 'map.waystone', '换界石': 'map.waystone', 'waystones': 'map.waystone',
     '碑牌': 'map.tablet', '先驅者碑牌': 'map.tablet', 'tablets': 'map.tablet', 'precursor tablets': 'map.tablet',
     '護符': 'flask.charm', 'charms': 'flask.charm',
     '生命藥劑': 'flask.life', 'life flasks': 'flask.life',
@@ -489,7 +489,7 @@
     const cls = String(it.itemClass || '');
     const cat = String(tradeCategoryFor(cls) || it.tradeCategory || '').toLowerCase();
     if (it.waystoneTier != null) return true;
-    return cat === 'map.waystone' || /換界石|waystone/i.test(cls);
+    return cat === 'map.waystone' || /換界石|换界石|waystone/i.test(cls);
   }
 
   function tradeCategoryFor(itemClass) {
@@ -918,7 +918,7 @@
     let nameLines = [];
     let seenRarity = false;
     for (const l of head) {
-      let m = /^(?:物品種類|Item Class)\s*[:：]\s*(.*)$/i.exec(l);
+      let m = /^(?:物品種類|物品类别|Item Class)\s*[:：]\s*(.*)$/i.exec(l) || /^(?:物品種類|Item Class)\s*[:：]\s*(.*)$/i.exec(s2t(l));
       if (m) { res.itemClass = m[1].trim(); continue; }
       m = /^(?:稀有度|Rarity)\s*[:：]\s*(.*)$/i.exec(l);
       if (m) { const r = m[1].trim(); res.rarity = RARITY[r.toLowerCase()] || RARITY[s2t(r)] || r; seenRarity = true; continue; }
@@ -974,7 +974,7 @@
       if (m) res.mapBonus = parseInt(m[1], 10);
       const delM = /(\d+)%\s*(?:譫妄|Delirious)/i.exec(l) || /譫妄.*?(\d+)%/i.exec(l);
       if (delM) res.waystoneDeliriumPct = parseInt(delM[1], 10);
-      m = /^(?:剩餘(?:使用)?次數|Uses Remaining)\s*[:：]\s*(\d+)/i.exec(l) || /^(\d+)\s*次(?:剩餘)?使用(?:次數)?$/i.exec(l);
+      m = /^(?:剩餘(?:使用)?次數|剩余次数|剩余使用次数|Uses Remaining)\s*[:：]\s*(\d+)/i.exec(l) || /^(\d+)\s*次(?:剩餘|剩余)?使用(?:次數|次数)?$/i.exec(l);
       if (m) res.tabletUses = parseInt(m[1], 10);
       m = /^(?:護符欄位|Charm Slots?)\s*[:：]\s*(\d+)/i.exec(l);
       if (m) res.charmSlots = parseInt(m[1], 10);

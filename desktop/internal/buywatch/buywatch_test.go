@@ -46,6 +46,21 @@ func TestMaxPriceBuyNow(t *testing.T) {
 	}
 }
 
+func TestBuyNowDecisionIsTraditional(t *testing.T) {
+	w := Watch{ID: "1", MaxAmount: 18, MaxCurrency: "崇高石", LastLowest: 25, LastCurrency: "崇高石"}
+	p := buypick.Pick{
+		OK: true, Action: buypick.ActionBuy, Amount: 16, Currency: "崇高石", PriceTW: "16 崇高石",
+		Account: "S", ItemNameTW: "胸甲",
+	}
+	d := DecideFromPick(w, p, false)
+	if d.ActionTW != "現在買" {
+		t.Fatalf("actionTw %s", d.ActionTW)
+	}
+	if d.TitleTW == "" || d.SummaryTW == "" || len(d.Steps) == 0 {
+		t.Fatalf("incomplete decision %+v", d)
+	}
+}
+
 func TestYieldWaits(t *testing.T) {
 	w := Watch{ID: "1"}
 	d := DecideFromPick(w, buypick.Pick{}, true)

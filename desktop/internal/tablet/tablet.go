@@ -7,10 +7,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"poe2-price-checker/internal/gamedict"
 	"poe2-price-checker/internal/tradeq"
@@ -71,6 +72,8 @@ type Decision struct {
 	CraftNote    string   `json:"craftNote,omitempty"`
 	SampleCount  int      `json:"sampleCount,omitempty"`
 	NameTW       string   `json:"nameTw,omitempty"`
+	NameEN       string   `json:"nameEn,omitempty"`
+	BaseEN       string   `json:"baseEn,omitempty"`
 	Uses         int      `json:"uses,omitempty"`
 	Source       string   `json:"source"`
 	SourceTW     string   `json:"sourceTw"`
@@ -78,6 +81,7 @@ type Decision struct {
 	RateLimited  bool     `json:"rateLimited,omitempty"`
 	Cloudflare   bool     `json:"cloudflare,omitempty"`
 	QueryFailed  bool     `json:"queryFailed,omitempty"`
+	QuerySkipped bool     `json:"querySkipped,omitempty"`
 	Trade2Calls  int      `json:"trade2Calls"`
 	Insufficient bool     `json:"insufficient,omitempty"`
 }
@@ -87,7 +91,9 @@ type Evidence struct {
 	RateLimited  bool
 	Cloudflare   bool
 	QueryFailed  bool
+	QuerySkipped bool
 	Insufficient bool
+	Searched     bool
 	TradeCalls   int
 }
 
@@ -115,10 +121,11 @@ type BatchSummary struct {
 }
 
 type DecideRequest struct {
-	League   string           `json:"league"`
-	Refresh  bool             `json:"refresh,omitempty"`
-	Item     Item             `json:"item"`
-	Listings []tradeq.Listing `json:"listings,omitempty"`
+	League     string           `json:"league"`
+	Refresh    bool             `json:"refresh,omitempty"`
+	AddToBatch bool             `json:"addToBatch,omitempty"`
+	Item       Item             `json:"item"`
+	Listings   []tradeq.Listing `json:"listings,omitempty"`
 }
 
 type DecideResponse struct {
@@ -133,6 +140,7 @@ type Service struct {
 	dir   string
 	cache map[string]cacheRow
 	batch []BatchEntry
+	last  Decision
 	now   func() time.Time
 }
 
@@ -150,6 +158,9 @@ func NewService(dir string) *Service {
 func IsTablet(it Item) bool {
 	cls := strings.ToLower(it.ItemClass + " " + it.TradeCategory + " " + it.BaseType + " " + it.Name)
 	if strings.Contains(cls, "tablet") || strings.Contains(it.ItemClass, "碑牌") || strings.Contains(it.TradeCategory, "map.tablet") {
+		return true
+	}
+	if strings.Contains(it.BaseType, "碑牌") || strings.Contains(it.Name, "碑牌") {
 		return true
 	}
 	return it.TabletUses != nil
@@ -206,37 +217,23 @@ func actionTW(a string) string {
 	}
 }
 
-func IsASCIIBase(s string) bool {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return false
-	}
-	hasLetter := false
-	for _, r := range s {
-		if unicode.In(r, unicode.Han) {
-			return false
-		}
-		if unicode.IsLetter(r) {
-			hasLetter = true
-		}
-	}
-	return hasLetter
-}
-
 func DecideFromEvidence(it Item, st tradeq.Stats, ev Evidence) Decision {
 	d := Decision{
-		OK:          true,
-		Source:      SourceRules,
-		SourceTW:    "碑牌規則決策",
-		NameTW:      nameTW(it),
-		Uses:        usesOf(it),
-		Trade2Calls: ev.TradeCalls,
-		UsedCache:   ev.UsedCache,
-		RateLimited: ev.RateLimited,
-		Cloudflare:  ev.Cloudflare,
-		QueryFailed: ev.QueryFailed,
-		SampleCount: st.Count,
-		Confidence:  tradeq.ConfidenceFor(st.Count),
+		OK:           true,
+		Source:       SourceRules,
+		SourceTW:     "碑牌規則決策",
+		NameTW:       nameTW(it),
+		NameEN:       strings.TrimSpace(it.EnName),
+		BaseEN:       strings.TrimSpace(it.EnBaseType),
+		Uses:         usesOf(it),
+		Trade2Calls:  ev.TradeCalls,
+		UsedCache:    ev.UsedCache,
+		RateLimited:  ev.RateLimited,
+		Cloudflare:   ev.Cloudflare,
+		QueryFailed:  ev.QueryFailed,
+		QuerySkipped: ev.QuerySkipped,
+		SampleCount:  st.Count,
+		Confidence:   tradeq.ConfidenceFor(st.Count),
 	}
 	if ev.UsedCache {
 		d.Source = SourceCache
@@ -262,8 +259,12 @@ func DecideFromEvidence(it Item, st tradeq.Stats, ev Evidence) Decision {
 	} else if st.Count > 0 {
 		d.Insufficient = true
 		d.Reasons = append(d.Reasons, "同款碑牌掛單不足兩筆，不報價，也不會發明價格。")
+	} else if ev.Searched || ev.UsedCache {
+		d.Reasons = append(d.Reasons, "市集搜尋沒有回傳可比掛單，不會發明價格。")
+	} else if ev.QuerySkipped {
+		d.Reasons = append(d.Reasons, "這次沒有查市集，不能說市集上沒有可比掛單。")
 	} else {
-		d.Reasons = append(d.Reasons, "沒有可比的碑牌掛單，不會發明價格。")
+		d.Reasons = append(d.Reasons, "這次沒有查市集，不能說市集上沒有可比掛單。")
 	}
 
 	if d.Uses > 0 {
@@ -279,7 +280,31 @@ func DecideFromEvidence(it Item, st tradeq.Stats, ev Evidence) Decision {
 		d.Reasons = append(d.Reasons, "這張是稀有碑牌。")
 	}
 
-	if ev.Cloudflare {
+	craft := craftAdvice(it)
+	if craft != "" && !it.Corrupted {
+		d.Action = ActionCraft
+		d.CraftPath = craft
+		d.CraftNote = craftNote(craft)
+		d.TitleTW = "用" + craft + "繼續加工"
+		d.SummaryTW = fmt.Sprintf("這張「%s」還能加工。立刻用%s，不要現在掛市集。", d.NameTW, craft)
+		if ev.RateLimited {
+			d.Reasons = append(d.Reasons, "市集限流，加工不需要價格。")
+		}
+		if ev.Cloudflare {
+			d.Reasons = append(d.Reasons, "市集需要驗證，加工不需要價格。")
+		}
+		if d.ListPrice != "" {
+			d.SummaryTW += "加工完成後再估；現在的 " + d.ListPrice + " 是現況樣本，不是加工後售價。"
+			d.ListPrice, d.ListAmount = "", 0
+		}
+		d.Steps = []string{"對這張碑牌使用" + craft + "。", "加工後再按熱鍵，我會告訴你掛還是留給自己用。"}
+		if ev.UsedCache {
+			d.Reasons = append(d.Reasons, "這次沿用 20 分鐘內查過的掛單，沒有再打 Trade2。")
+		}
+		return finish(d)
+	}
+
+	if ev.Cloudflare && st.Count == 0 {
 		d.Action = ActionWait
 		d.TitleTW = "先驗證市集，再估這張碑牌"
 		d.SummaryTW = "國際服市集需要 Cloudflare 驗證。先按驗證，通過後再複製這張碑牌。"
@@ -305,19 +330,7 @@ func DecideFromEvidence(it Item, st tradeq.Stats, ev Evidence) Decision {
 		return finish(d)
 	}
 
-	craft := craftAdvice(it)
 	switch {
-	case craft != "" && !it.Corrupted:
-		d.Action = ActionCraft
-		d.CraftPath = craft
-		d.CraftNote = craftNote(craft)
-		d.TitleTW = "用" + craft + "繼續加工"
-		d.SummaryTW = fmt.Sprintf("這張「%s」還能加工。立刻用%s，不要現在掛市集。", d.NameTW, craft)
-		if d.ListPrice != "" {
-			d.SummaryTW += "加工完成後再估；現在的 " + d.ListPrice + " 是現況樣本，不是加工後售價。"
-			d.ListPrice, d.ListAmount = "", 0
-		}
-		d.Steps = []string{"對這張碑牌使用" + craft + "。", "加工後再按熱鍵，我會告訴你掛還是留給自己用。"}
 	case enough && d.ListPrice != "":
 		d.Action = ActionList
 		d.TitleTW = "掛 " + d.ListPrice
@@ -326,7 +339,11 @@ func DecideFromEvidence(it Item, st tradeq.Stats, ev Evidence) Decision {
 	default:
 		d.Action = ActionKeep
 		d.TitleTW = "留給自己用，不要掛市集"
-		d.SummaryTW = fmt.Sprintf("這張「%s」沒有足夠可比掛單，不會發明價格。拿去刷圖自己用。", d.NameTW)
+		if ev.Searched || ev.UsedCache {
+			d.SummaryTW = fmt.Sprintf("這張「%s」沒有足夠可比掛單，不會發明價格。拿去刷圖自己用。", d.NameTW)
+		} else {
+			d.SummaryTW = fmt.Sprintf("這張「%s」這次沒有查到市集樣本，不會發明價格。先留給自己用。", d.NameTW)
+		}
 		d.Steps = []string{"把這張碑牌留在地圖裝置自己用。", "現在不要掛市集。"}
 		d.ListPrice, d.ListAmount = "", 0
 	}
@@ -345,19 +362,6 @@ func craftAdvice(it Item) string {
 		return "點金石"
 	}
 	if rk == "magic" {
-		open := 0
-		if it.OpenPrefixes != nil {
-			open += *it.OpenPrefixes
-		}
-		if it.OpenSuffixes != nil {
-			open += *it.OpenSuffixes
-		}
-		if it.HasAffixInfo && open > 0 {
-			return "富豪石"
-		}
-		if it.PrefixCount+it.SuffixCount <= 1 {
-			return "富豪石"
-		}
 		return "富豪石"
 	}
 	return ""
@@ -383,14 +387,12 @@ func finish(d Decision) Decision {
 	if d.Confidence == "" {
 		d.Confidence = "中"
 	}
-	if tradeq.ForbiddenName(d.TitleTW + d.SummaryTW) {
-		d.TitleTW = "碑牌決策"
-	}
 	return d
 }
 
 func cacheKey(league string, it Item) string {
-	return strings.ToLower(strings.TrimSpace(league) + "|" + strings.TrimSpace(it.EnBaseType) + "|" + rarityKey(it.Rarity) + "|" + fmt.Sprintf("%d", usesOf(it)))
+	mods := strings.Join(it.Mods, ";")
+	return strings.ToLower(strings.TrimSpace(league) + "|" + strings.TrimSpace(it.EnBaseType) + "|" + rarityKey(it.Rarity) + "|" + fmt.Sprintf("%d", usesOf(it)) + "|" + mods)
 }
 
 func (s *Service) Decide(ctx context.Context, searcher Searcher, req DecideRequest) DecideResponse {
@@ -399,13 +401,16 @@ func (s *Service) Decide(ctx context.Context, searcher Searcher, req DecideReque
 		league = DefaultLeague
 	}
 	it := req.Item
+	if en := ResolveEnglishBase(it); en != "" {
+		it.EnBaseType = en
+	}
 	if tw := gamedict.BaseTW(it.EnBaseType); tw != "" && !tradeq.HasHan(it.BaseType) {
 		it.BaseType = tw
 	}
 	listings := req.Listings
 	supplied := len(listings) > 0
 	ev := Evidence{}
-	if !supplied && IsTablet(it) && IsASCIIBase(it.EnBaseType) && searcher != nil {
+	if !supplied && IsTablet(it) && searcher != nil {
 		key := cacheKey(league, it)
 		if !req.Refresh && s != nil {
 			s.mu.Lock()
@@ -413,12 +418,13 @@ func (s *Service) Decide(ctx context.Context, searcher Searcher, req DecideReque
 			s.mu.Unlock()
 			if ok && s.now().Sub(row.At) < CacheTTL {
 				st := tradeq.Summarize(row.Listings)
-				d := DecideFromEvidence(it, st, Evidence{UsedCache: true})
-				return s.wrap(d, 0)
+				d := DecideFromEvidence(it, st, Evidence{UsedCache: true, Searched: true})
+				return s.wrap(d, 0, req.AddToBatch)
 			}
 		}
 		body, err := BuildSearchQuery(it)
 		if err == nil {
+			ev.Searched = true
 			res := tradeq.Search(ctx, searcher, league, body, tradeq.MaxFetchIDs)
 			ev.TradeCalls = res.Calls
 			if res.Err != nil {
@@ -443,30 +449,52 @@ func (s *Service) Decide(ctx context.Context, searcher Searcher, req DecideReque
 				s.mu.Unlock()
 			}
 		} else {
+			ev.QuerySkipped = true
 			ev.QueryFailed = true
 		}
+	} else if !supplied && IsTablet(it) && searcher == nil {
+		ev.QuerySkipped = true
 	}
 	st := tradeq.Summarize(listings)
 	if supplied && st.Count < tradeq.MinComparable {
 		ev.Insufficient = true
 	}
+	if supplied {
+		ev.Searched = true
+	}
 	d := DecideFromEvidence(it, st, ev)
-	return s.wrap(d, ev.TradeCalls)
+	return s.wrap(d, ev.TradeCalls, req.AddToBatch)
 }
 
-func (s *Service) wrap(d Decision, calls int) DecideResponse {
+func (s *Service) wrap(d Decision, calls int, add bool) DecideResponse {
 	if s != nil {
-		s.addBatch(d)
+		s.mu.Lock()
+		s.last = d
+		s.mu.Unlock()
+		if add {
+			s.addBatch(d)
+		}
 	}
 	return DecideResponse{OK: true, Decision: d, Batch: s.Batch(), Trade2Calls: calls}
 }
 
+func (s *Service) AddLastToBatch() BatchSummary {
+	if s == nil {
+		return BatchSummary{OK: true, Disclaimer: batchDisclaimer()}
+	}
+	s.mu.Lock()
+	d := s.last
+	s.mu.Unlock()
+	s.addBatch(d)
+	return s.Batch()
+}
+
 func (s *Service) addBatch(d Decision) {
-	if s == nil || d.Action == ActionNone {
+	if s == nil || d.Action == ActionNone || d.NameTW == "" {
 		return
 	}
 	ent := BatchEntry{
-		Key:        d.NameTW + "|" + fmt.Sprintf("%d", d.Uses) + "|" + d.Action,
+		Key:        batchKey(d),
 		NameTW:     d.NameTW,
 		Uses:       d.Uses,
 		Action:     d.Action,
@@ -479,11 +507,22 @@ func (s *Service) addBatch(d Decision) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for i, old := range s.batch {
+		if old.Key == ent.Key {
+			s.batch[i] = ent
+			s.saveBatchLocked()
+			return
+		}
+	}
 	s.batch = append([]BatchEntry{ent}, s.batch...)
 	if len(s.batch) > MaxBatch {
 		s.batch = s.batch[:MaxBatch]
 	}
 	s.saveBatchLocked()
+}
+
+func batchKey(d Decision) string {
+	return strings.ToLower(d.NameTW) + "|" + fmt.Sprintf("%d", d.Uses) + "|" + d.Action + "|" + d.ListPrice
 }
 
 func (s *Service) Batch() BatchSummary {
@@ -530,7 +569,7 @@ func summarizeBatch(entries []BatchEntry) BatchSummary {
 }
 
 func batchDisclaimer() string {
-	return "批次合計只加有真實掛單價格的碑牌。沒有樣本的不會發明數字。不會在物品欄上畫價格，也不會代你點通貨或上架。"
+	return "批次合計只加有真實掛單價格的碑牌。沒有樣本的不會發明數字。不會在物品欄上畫價格，也不會代你點通貨或上架。按「加入批次」才會列入。"
 }
 
 func (s *Service) batchPath() string {
@@ -564,15 +603,19 @@ func (s *Service) saveBatchLocked() {
 	_ = os.WriteFile(s.batchPath(), append(b, '\n'), 0o600)
 }
 
+var numInMod = regexp.MustCompile(`-?\d+(?:\.\d+)?`)
+
 func BuildSearchQuery(it Item) ([]byte, error) {
 	base := strings.TrimSpace(it.EnBaseType)
 	if !IsASCIIBase(base) {
-		return nil, errors.New("missing english base")
+		base = ResolveEnglishBase(it)
 	}
 	q := map[string]any{
 		"status": map[string]any{"option": "securable"},
-		"type":   base,
 		"stats":  []any{map[string]any{"type": "and", "filters": []any{}}},
+	}
+	if IsASCIIBase(base) {
+		q["type"] = base
 	}
 	filters := []any{}
 	if uses := usesOf(it); uses > 0 {
@@ -580,6 +623,21 @@ func BuildSearchQuery(it Item) ([]byte, error) {
 			"id": usesStatID, "disabled": false,
 			"value": map[string]any{"min": uses, "max": uses},
 		})
+	}
+	seenStat := map[string]bool{}
+	for _, mod := range it.Mods {
+		id, _, _ := gamedict.LookupStat(mod)
+		if id == "" || seenStat[id] {
+			continue
+		}
+		seenStat[id] = true
+		f := map[string]any{"id": id, "disabled": false}
+		if n, ok := firstPositive(mod); ok {
+			f["value"] = map[string]any{"min": n}
+		} else {
+			f["value"] = map[string]any{"min": 1}
+		}
+		filters = append(filters, f)
 	}
 	q["stats"] = []any{map[string]any{"type": "and", "filters": filters}}
 	typeFilters := map[string]any{
@@ -593,4 +651,16 @@ func BuildSearchQuery(it Item) ([]byte, error) {
 		"trade_filters": map[string]any{"filters": map[string]any{"collapse": map[string]any{"option": "true"}}},
 	}
 	return json.Marshal(map[string]any{"query": q, "sort": map[string]any{"price": "asc"}})
+}
+
+func firstPositive(mod string) (float64, bool) {
+	m := numInMod.FindString(mod)
+	if m == "" {
+		return 0, false
+	}
+	n, err := strconv.ParseFloat(m, 64)
+	if err != nil || n <= 0 {
+		return 0, false
+	}
+	return n, true
 }

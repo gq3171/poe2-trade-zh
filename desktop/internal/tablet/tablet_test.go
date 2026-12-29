@@ -1,6 +1,7 @@
 package tablet
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -111,4 +112,116 @@ func TestBuildSearchQueryUsesRemaining(t *testing.T) {
 	if !strings.Contains(s, "map.tablet") || !strings.Contains(s, "pseudo_number_of_uses_remaining") {
 		t.Fatalf("query %s", s)
 	}
+}
+
+func TestResolveRitualTabletEnglish(t *testing.T) {
+	en := ResolveEnglishBase(Item{BaseType: "儀式先驅者碑牌", EnBaseType: ""})
+	if en != "Ritual Precursor Tablet" {
+		t.Fatalf("en = %q", en)
+	}
+}
+
+func TestIsTabletSimplifiedClassAndUses(t *testing.T) {
+	uses := 8
+	if !IsTablet(Item{ItemClass: "碑牌", TabletUses: &uses}) {
+		t.Fatal("SC tablet class")
+	}
+	if !IsTablet(Item{BaseType: "仪式先驱者碑牌", TabletUses: &uses}) {
+		t.Fatal("SC tablet name")
+	}
+}
+
+func TestNoSearchDoesNotClaimNoComparables(t *testing.T) {
+	it := Item{BaseType: "儀式先驅者碑牌", ItemClass: "碑牌", Rarity: "Rare", TabletUses: intPtr(10)}
+	d := DecideFromEvidence(it, tradeq.Stats{}, Evidence{})
+	joined := d.SummaryTW + strings.Join(d.Reasons, "")
+	if strings.Contains(joined, "沒有可比的碑牌掛單") {
+		t.Fatalf("claimed no comparables without search: %s", joined)
+	}
+}
+
+func TestNormalRateLimitedStillCrafts(t *testing.T) {
+	it := Item{BaseType: "先驅者碑牌", ItemClass: "碑牌", Rarity: "Normal", TabletUses: intPtr(8)}
+	d := DecideFromEvidence(it, tradeq.Stats{}, Evidence{RateLimited: true})
+	if d.Action != ActionCraft || d.CraftPath != "點金石" {
+		t.Fatalf("action=%s craft=%s", d.Action, d.CraftPath)
+	}
+	d2 := DecideFromEvidence(it, tradeq.Stats{}, Evidence{Cloudflare: true})
+	if d2.Action != ActionCraft {
+		t.Fatalf("cloudflare action %s", d2.Action)
+	}
+}
+
+func TestMagicCloudflareStillCrafts(t *testing.T) {
+	it := Item{BaseType: "先驅者碑牌", ItemClass: "碑牌", Rarity: "Magic", TabletUses: intPtr(6)}
+	d := DecideFromEvidence(it, tradeq.Stats{}, Evidence{Cloudflare: true})
+	if d.Action != ActionCraft || d.CraftPath != "富豪石" {
+		t.Fatalf("action=%s craft=%s", d.Action, d.CraftPath)
+	}
+}
+
+func TestChineseTabletSearches(t *testing.T) {
+	calls := 0
+	searcher := tradeDoFunc(func(ctx context.Context, method, path string, body []byte) (int, []byte, error) {
+		calls++
+		if method == "POST" {
+			s := string(body)
+			if !strings.Contains(s, "Ritual Precursor Tablet") && !strings.Contains(s, "map.tablet") {
+				t.Fatalf("query missing tablet type/category: %s", s)
+			}
+			if !strings.Contains(s, "map.tablet") {
+				t.Fatalf("missing category: %s", s)
+			}
+			return 200, []byte(`{"id":"q","total":0,"result":[]}`), nil
+		}
+		return 200, []byte(`{"result":[]}`), nil
+	})
+	s := NewService(t.TempDir())
+	out := s.Decide(context.Background(), searcher, DecideRequest{
+		Item: Item{BaseType: "儀式先驅者碑牌", ItemClass: "碑牌", Rarity: "Rare", TabletUses: intPtr(10)},
+	})
+	if calls == 0 {
+		t.Fatal("Traditional Chinese tablet must search")
+	}
+	if out.Decision.Action == ActionKeep && strings.Contains(strings.Join(out.Decision.Reasons, ""), "沒有可比的碑牌掛單") && calls == 0 {
+		t.Fatal("claimed no listings without searching")
+	}
+}
+
+func TestBuildSearchQueryIncludesMods(t *testing.T) {
+	it := Item{
+		EnBaseType: "Precursor Tablet", Rarity: "Rare", TabletUses: intPtr(10),
+		Mods: []string{"+40 to Spirit", "+80 to maximum Life"},
+	}
+	b, err := BuildSearchQuery(it)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	if !strings.Contains(s, `"id"`) {
+		t.Fatalf("expected stat id in query %s", s)
+	}
+}
+
+func TestDecideDoesNotAutoBatch(t *testing.T) {
+	s := NewService(t.TempDir())
+	it := Item{BaseType: "先驅者碑牌", EnBaseType: "Precursor Tablet", ItemClass: "碑牌", Rarity: "Rare", TabletUses: intPtr(4)}
+	s.Decide(context.Background(), nil, DecideRequest{Item: it})
+	if s.Batch().Count != 0 {
+		t.Fatalf("auto batch %d", s.Batch().Count)
+	}
+	s.AddLastToBatch()
+	if s.Batch().Count != 1 {
+		t.Fatalf("opt-in batch %d", s.Batch().Count)
+	}
+	s.AddLastToBatch()
+	if s.Batch().Count != 1 {
+		t.Fatalf("dedupe failed %d", s.Batch().Count)
+	}
+}
+
+type tradeDoFunc func(ctx context.Context, method, path string, body []byte) (int, []byte, error)
+
+func (f tradeDoFunc) TradeDo(ctx context.Context, method, path string, body []byte) (int, []byte, error) {
+	return f(ctx, method, path, body)
 }

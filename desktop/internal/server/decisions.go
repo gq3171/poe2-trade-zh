@@ -63,17 +63,11 @@ func (s *Server) buyWatchSvc() *buywatch.Service {
 	return s.BuyWatch
 }
 
-func (s *Server) rememberQuote(name, base, price string, amount float64, currency string) {
-	if amount <= 0 || strings.TrimSpace(price) == "" {
+func (s *Server) rememberQuote(q whisper.Quote) {
+	if q.ListAmount <= 0 || strings.TrimSpace(q.ListPrice) == "" {
 		return
 	}
-	s.whisperSvc().Remember(whisper.Quote{
-		ItemName:   strings.TrimSpace(name),
-		BaseType:   strings.TrimSpace(base),
-		ListAmount: amount,
-		Currency:   currency,
-		ListPrice:  price,
-	})
+	s.whisperSvc().Remember(q)
 }
 
 func (s *Server) rememberAIDecision(req ai.EvaluateRequest, d ai.PriceDecision) {
@@ -81,7 +75,15 @@ func (s *Server) rememberAIDecision(req ai.EvaluateRequest, d ai.PriceDecision) 
 	if name == "" {
 		name = strings.TrimSpace(req.Item.BaseType)
 	}
-	s.rememberQuote(name, req.Item.BaseType, d.ListPrice, d.ListAmount, d.Currency)
+	s.rememberQuote(whisper.Quote{
+		ItemName:   name,
+		ItemNameEN: strings.TrimSpace(req.Item.EnName),
+		BaseType:   strings.TrimSpace(req.Item.BaseType),
+		BaseTypeEN: strings.TrimSpace(req.Item.EnBaseType),
+		ListAmount: d.ListAmount,
+		Currency:   d.Currency,
+		ListPrice:  d.ListPrice,
+	})
 }
 
 func (s *Server) handleTabletDecide(w http.ResponseWriter, r *http.Request) {
@@ -107,8 +109,25 @@ func (s *Server) handleTabletDecide(w http.ResponseWriter, r *http.Request) {
 		searcher = s
 	}
 	out := s.tabletSvc().Decide(r.Context(), searcher, req)
-	s.rememberQuote(out.Decision.NameTW, req.Item.BaseType, out.Decision.ListPrice, out.Decision.ListAmount, out.Decision.Currency)
+	s.rememberQuote(whisper.Quote{
+		ItemName:   out.Decision.NameTW,
+		ItemNameEN: out.Decision.NameEN,
+		BaseType:   strings.TrimSpace(req.Item.BaseType),
+		BaseTypeEN: strings.TrimSpace(firstNonEmpty(out.Decision.BaseEN, req.Item.EnBaseType)),
+		ListAmount: out.Decision.ListAmount,
+		Currency:   out.Decision.Currency,
+		ListPrice:  out.Decision.ListPrice,
+	})
 	_ = json.NewEncoder(w).Encode(out)
+}
+
+func firstNonEmpty(ss ...string) string {
+	for _, s := range ss {
+		if strings.TrimSpace(s) != "" {
+			return s
+		}
+	}
+	return ""
 }
 
 func (s *Server) handleTabletBatch(w http.ResponseWriter, r *http.Request) {
@@ -117,6 +136,8 @@ func (s *Server) handleTabletBatch(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		_ = json.NewEncoder(w).Encode(s.tabletSvc().Batch())
+	case http.MethodPost:
+		_ = json.NewEncoder(w).Encode(s.tabletSvc().AddLastToBatch())
 	case http.MethodDelete:
 		_ = json.NewEncoder(w).Encode(s.tabletSvc().ClearBatch())
 	default:
@@ -147,7 +168,15 @@ func (s *Server) handleWaystoneDecide(w http.ResponseWriter, r *http.Request) {
 		searcher = s
 	}
 	out := s.waystoneSvc().Decide(r.Context(), searcher, req)
-	s.rememberQuote(req.Item.BaseType, req.Item.BaseType, out.Decision.ListPrice, out.Decision.ListAmount, out.Decision.Currency)
+	s.rememberQuote(whisper.Quote{
+		ItemName:   strings.TrimSpace(req.Item.Name),
+		ItemNameEN: "",
+		BaseType:   strings.TrimSpace(req.Item.BaseType),
+		BaseTypeEN: strings.TrimSpace(req.Item.EnBaseType),
+		ListAmount: out.Decision.ListAmount,
+		Currency:   out.Decision.Currency,
+		ListPrice:  out.Decision.ListPrice,
+	})
 	_ = json.NewEncoder(w).Encode(out)
 }
 

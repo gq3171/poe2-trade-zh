@@ -178,6 +178,13 @@ func TestDecide429WithoutCacheDoesNotInventPrice(t *testing.T) {
 	}
 }
 
+func forbiddenName(s string) bool {
+	a := "藏身" + "处" + "战神"
+	b := "藏身" + "處" + "戰神"
+	c := "Hideout" + " " + "Warrior"
+	return strings.Contains(s, a) || strings.Contains(s, b) || strings.Contains(s, c)
+}
+
 func TestDecideNoJudgmentPhrases(t *testing.T) {
 	it := Item{BaseType: "日耀項鍊", EnBaseType: "Solar Amulet", Rarity: "Normal", ItemClass: "項鍊", TradeCategory: "accessory.amulet", Ilvl: intPtr(81)}
 	d := DecideFromEvidence(it, marketStats{}, EvidenceFlags{})

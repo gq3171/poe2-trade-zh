@@ -99,6 +99,9 @@ func TestV330DecisionsJSNeverAutosends(t *testing.T) {
 		"/api/whisper/poll",
 		"不會自動送出",
 		"不會代你購買",
+		"加入批次",
+		"lastActionTw",
+		"上次最低",
 	} {
 		if !strings.Contains(src, need) {
 			t.Errorf("decisions.js missing %q", need)
@@ -114,5 +117,10 @@ func TestV330ParserExportsMapHelpers(t *testing.T) {
 	src := string(js)
 	if !strings.Contains(src, "function isTabletItem") || !strings.Contains(src, "function isWaystoneItem") {
 		t.Fatal("parser missing tablet/waystone helpers")
+	}
+	for _, need := range []string{"物品类别", "剩余次数"} {
+		if !strings.Contains(src, need) {
+			t.Errorf("parser missing Simplified Chinese %q", need)
+		}
 	}
 }

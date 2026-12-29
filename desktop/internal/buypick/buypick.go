@@ -71,6 +71,7 @@ type Pick struct {
 	Cloudflare  bool       `json:"cloudflare,omitempty"`
 	QueryFailed bool       `json:"queryFailed,omitempty"`
 	Yielded     bool       `json:"yielded,omitempty"`
+	DroppedMods []string   `json:"droppedMods,omitempty"`
 }
 
 type Request struct {
@@ -81,7 +82,7 @@ type Request struct {
 }
 
 var (
-	priceRe   = regexp.MustCompile(`(?i)(?:最高|不要超過|不超过|最多|budget|max)\s*([0-9]+(?:\.[0-9]+)?)\s*(崇高石|神聖石|混沌石|ex|exalt|divine|chaos)?`)
+	priceRe   = regexp.MustCompile(`(?i)(?:最高|不要超過|不超过|最多|budget|max)\s*([0-9]+(?:\.[0-9]+)?)\s*(崇高石|神聖石|神圣石|混沌石|exalted(?:\s*orb)?|exalts?|ex|divine(?:\s*orb)?|chaos(?:\s*orb)?)?`)
 	numStatRe = regexp.MustCompile(`([0-9]+(?:\.[0-9]+)?)\s*(%?)`)
 )
 
@@ -120,17 +121,17 @@ func ParseNeed(text string) ParsedNeed {
 		p.NoteTW = "使用你貼上的市集搜尋。"
 		return p
 	}
-	low := p.Raw
-	if m := priceRe.FindStringSubmatch(low); len(m) >= 2 {
+	work := p.Raw
+	if m := priceRe.FindStringSubmatch(work); len(m) >= 2 {
 		p.MaxAmount, _ = strconv.ParseFloat(m[1], 64)
-		p.MaxCurrency = tradeq.CurrencyTW(m[2])
-		if p.MaxCurrency == "" || p.MaxCurrency == m[2] && m[2] == "" {
-			p.MaxCurrency = "崇高石"
+		if len(m) >= 3 && strings.TrimSpace(m[2]) != "" {
+			p.MaxCurrency = tradeq.CurrencyTW(m[2])
 		}
+		work = strings.TrimSpace(priceRe.ReplaceAllString(work, " "))
 	}
 	for _, sl := range slots {
 		for _, k := range sl.Keys {
-			if strings.Contains(low, k) {
+			if strings.Contains(work, k) {
 				p.Category = sl.Cat
 				p.CategoryTW = sl.TW
 				break
@@ -140,10 +141,13 @@ func ParseNeed(text string) ParsedNeed {
 			break
 		}
 	}
-	tokens := splitNeed(low)
+	tokens := splitNeed(work)
 	used := map[string]bool{}
 	for _, tok := range tokens {
-		if en := gamedict.CanonicalBaseEN(tok); en != "" && p.BaseEN == "" {
+		if tradeq.KnownCurrency(tok) {
+			continue
+		}
+		if en := gamedict.CanonicalBaseEN(tok); en != "" && p.BaseEN == "" && !looksLikeCurrencyBase(en) {
 			p.BaseEN = en
 			p.BaseTW = gamedict.BaseTW(en)
 			continue
@@ -160,7 +164,7 @@ func ParseNeed(text string) ParsedNeed {
 				used[id] = true
 				st := StatNeed{ID: id, EN: en, TW: tw, Alias: tok}
 				if i == 0 {
-					if min, ok := nearbyMin(low, tok); ok {
+					if min, ok := nearbyMin(work, tok); ok {
 						st.Min = min
 						st.HasMin = true
 					}
@@ -174,7 +178,7 @@ func ParseNeed(text string) ParsedNeed {
 		if id != "" && !used[id] {
 			used[id] = true
 			st := StatNeed{ID: id, EN: tmpl, TW: tw}
-			if min, ok := nearbyMin(low, tok); ok {
+			if min, ok := nearbyMin(work, tok); ok {
 				st.Min = min
 				st.HasMin = true
 			}
@@ -188,6 +192,15 @@ func ParseNeed(text string) ParsedNeed {
 		p.NoteTW = "無法從這句話對到官方部位或詞綴。改寫成例如「要一件有精魂和生命的胸甲」。"
 	}
 	return p
+}
+
+func looksLikeCurrencyBase(en string) bool {
+	low := strings.ToLower(en)
+	return strings.Contains(low, "orb") || strings.Contains(low, "shard") || strings.HasSuffix(low, " stone")
+}
+
+func intelligible(p ParsedNeed) bool {
+	return p.PastedQuery || p.Category != "" || p.BaseEN != "" || len(p.Stats) > 0
 }
 
 func looksLikeQueryJSON(s string) bool {
@@ -249,9 +262,6 @@ func BuildQuery(p ParsedNeed, relax int) ([]byte, error) {
 		return p.QueryJSON, nil
 	}
 	stats := p.Stats
-	if relax >= 2 && len(stats) > 0 {
-		stats = stats[:len(stats)-1]
-	}
 	filters := make([]any, 0, len(stats))
 	for _, st := range stats {
 		if st.ID == "" {
@@ -278,7 +288,11 @@ func BuildQuery(p ParsedNeed, relax int) ([]byte, error) {
 	}
 	trade := map[string]any{"collapse": map[string]any{"option": "true"}}
 	if p.MaxAmount > 0 && relax < 3 {
-		trade["price"] = map[string]any{"max": p.MaxAmount}
+		price := map[string]any{"max": p.MaxAmount}
+		if id := tradeq.TradeCurrencyID(p.MaxCurrency); id != "" {
+			price["option"] = id
+		}
+		trade["price"] = price
 	}
 	q["filters"] = map[string]any{
 		"type_filters":  map[string]any{"filters": typeFilters},
@@ -332,7 +346,15 @@ func PickFromListings(p ParsedNeed, listings []tradeq.Listing, queries int, ev t
 		d.Steps = []string{"稍後再查。"}
 		return finishPick(d)
 	}
-	best := cheapestClean(listings)
+	best, pricedN, mixed := cheapestComparable(listings, p.MaxCurrency)
+	if mixed {
+		d.Action = ActionWait
+		d.TitleTW = "掛單通貨不一致，先不要買"
+		d.SummaryTW = "這次結果混用不同通貨，沒有匯率可換算，不會把 1 神聖石當成比 30 崇高石便宜。"
+		d.Reasons = []string{"有標價的掛單不是同一種通貨，無法比較。"}
+		d.Steps = []string{"現在不要買。", "改用單一通貨上限再查。"}
+		return finishPick(d)
+	}
 	if best == nil {
 		d.Action = ActionWait
 		d.TitleTW = "沒有可買的掛單，繼續等"
@@ -343,11 +365,11 @@ func PickFromListings(p ParsedNeed, listings []tradeq.Listing, queries int, ev t
 	}
 	price := tradeq.FormatPrice(best.Amount, best.Currency)
 	name := listingNameTW(*best)
-	reasonable := st.HasMedian && best.Amount <= st.Median*1.05
-	if st.Count == 1 {
+	reasonable := st.HasMedian && tradeq.CurrencyTW(best.Currency) == st.Currency && best.Amount <= st.Median*1.05
+	if pricedN <= 1 || st.Count == 1 {
 		reasonable = false
 	}
-	why := fmt.Sprintf("在 %d 筆有標價的結果裡，這筆 %s 最低。", st.Count, price)
+	why := fmt.Sprintf("在 %d 筆同一通貨、有標價的結果裡，這筆 %s 最低。", pricedN, price)
 	if st.HasMedian {
 		why += fmt.Sprintf("樣本中位 %s。", tradeq.FormatPrice(st.Median, st.Currency))
 	}
@@ -400,18 +422,39 @@ type tradeqFlags struct {
 	Yielded     bool
 }
 
-func cheapestClean(listings []tradeq.Listing) *tradeq.Listing {
-	var best *tradeq.Listing
+func cheapestComparable(listings []tradeq.Listing, budgetCurrency string) (*tradeq.Listing, int, bool) {
+	want := ""
+	if strings.TrimSpace(budgetCurrency) != "" {
+		want = tradeq.CurrencyTW(budgetCurrency)
+	}
+	var same []int
+	seen := map[string]int{}
 	for i := range listings {
 		l := &listings[i]
 		if l.Amount <= 0 || l.IsBait {
 			continue
 		}
-		if best == nil || l.Amount < best.Amount {
+		cur := tradeq.CurrencyTW(l.Currency)
+		if want != "" && cur != want {
+			continue
+		}
+		seen[cur]++
+		same = append(same, i)
+	}
+	if len(same) == 0 {
+		return nil, 0, false
+	}
+	if want == "" && len(seen) > 1 {
+		return nil, len(same), true
+	}
+	best := &listings[same[0]]
+	for _, i := range same[1:] {
+		l := &listings[i]
+		if l.Amount < best.Amount {
 			best = l
 		}
 	}
-	return best
+	return best, len(same), false
 }
 
 func listingNameTW(l tradeq.Listing) string {
@@ -473,6 +516,9 @@ func Run(ctx context.Context, searcher Searcher, req Request) Pick {
 	}
 	if len(req.Listings) > 0 {
 		return PickFromListings(p, req.Listings, 0, tradeqFlags{})
+	}
+	if !intelligible(p) {
+		return PickFromListings(p, nil, 0, tradeqFlags{})
 	}
 	if searcher == nil {
 		return PickFromListings(p, nil, 0, tradeqFlags{})
