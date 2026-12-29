@@ -105,20 +105,23 @@ function injectChrome(): void {
     '<div style="font-weight:700;color:#ebd08c">流亡估價師 · 本機配裝視窗</div>',
     '<div style="font-size:11px;color:#d4ccbc">配裝畫面由 Apache-2.0 開源專案 WebPoB 在本機執行，不是 WebPoB 官方產品。遊戲美術版權屬 Grinding Gear Games。</div>',
     '<div id="exile-valuer-step" data-testid="exile-valuer-step" style="font-size:12px;color:#7ab3ff;min-height:1.2em"></div>',
+    '<div id="exile-valuer-detail" data-testid="exile-valuer-detail" style="font-size:11px;color:#d4ccbc;white-space:pre-wrap;max-height:4.6em;overflow:hidden"></div>',
   ].join('');
-  document.documentElement.style.scrollPaddingTop = '64px';
+  document.documentElement.style.scrollPaddingTop = '88px';
   const padRoot = (): void => {
     const root = document.getElementById('root');
-    if (root) root.style.paddingTop = '58px';
+    if (root) root.style.paddingTop = '82px';
   };
   padRoot();
   document.body.prepend(bar);
   document.title = '流亡估價師 — 本機配裝視窗';
 }
 
-function setStepBanner(text: string): void {
+function setStepBanner(text: string, detail?: string): void {
   const el = document.getElementById('exile-valuer-step');
   if (el) el.textContent = text;
+  const d = document.getElementById('exile-valuer-detail');
+  if (d) d.textContent = String(detail || '').trim();
 }
 
 async function waitUntilReady(): Promise<void> {
@@ -140,7 +143,7 @@ async function applyCommand(cmd: HostCommand): Promise<void> {
   const title = String(cmd.titleTw || '').trim();
   if (title) {
     const prefix = cmd.source === 'demo' ? '示範：' : cmd.source === 'agent' ? 'Agent：' : '';
-    setStepBanner(prefix + title);
+    setStepBanner(prefix + title, String(cmd.detailTw || ''));
   }
   if (cmd.kind === 'import_xml') {
     const xml = String(cmd.xml || '').trim();

@@ -13,9 +13,10 @@ func TestChooseNextAddsSparkAfterFlameWall(t *testing.T) {
 	}
 	goal := DefaultGoal()
 	cur := live
+	st := &walkState{}
 	sawSpark := false
-	for i := 0; i < 12; i++ {
-		next, title, _, tab, done := ChooseNext(cur, goal)
+	for i := 0; i < 16; i++ {
+		next, title, _, tab, done := ChooseNext(cur, goal, st)
 		if done {
 			break
 		}
@@ -50,15 +51,15 @@ func TestChooseNextSkipsSparkWhenAlreadyPresent(t *testing.T) {
 	live.Ascendancy = "Stormweaver"
 	live.Nodes = append([]int(nil), esManaPath...)
 	live.Skills = []SkillGroup{{Gems: []Gem{sparkGem()}}}
-	next, title, _, _, done := ChooseNext(live, DefaultGoal())
+	next, title, _, _, done := ChooseNext(live, DefaultGoal(), &walkState{})
 	if done {
 		t.Fatal("support and weapon still remaining")
 	}
-	if title == "主技能：電球" || strings.Contains(title, "電球") && !strings.Contains(title, "細思") {
+	if title == "主技能：電球" {
 		t.Fatalf("must not re-add Spark, got %q", title)
 	}
-	if !hasSkill(next, "SupportConsideredCastingPlayer") && title != "輔助：細思施法" {
-		t.Fatalf("expected support step, got %q", title)
+	if !hasSkill(next, "SparkPlayer") {
+		t.Fatal("must keep Spark")
 	}
 }
 

@@ -250,8 +250,9 @@ func AgentSequence(live Snapshot, goal Goal) []Command {
 	out[0].Source = "agent"
 	imported := live.Ascendancy != "" || len(live.Items) > 0 || (goal.SkillID != "" && hasSkill(live, goal.SkillID))
 	seq := 2
-	for seq <= 16 {
-		next, title, detail, tab, done := ChooseNext(cur, goal)
+	st := &walkState{}
+	for seq <= 20 {
+		next, title, detail, tab, done := ChooseNext(cur, goal, st)
 		if done {
 			if !imported {
 				break

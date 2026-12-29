@@ -363,9 +363,18 @@ func appendSupport(s Snapshot, g Gem) Snapshot {
 	return out
 }
 
+type walkState struct {
+	companionDone bool
+	supportDone   bool
+	nonInteract   bool
+}
+
 // ChooseNext picks one change from live toward goal. done is true when the
 // judged build (including continue-from-import extras) is complete.
-func ChooseNext(live Snapshot, goal Goal) (next Snapshot, title, detail, tab string, done bool) {
+func ChooseNext(live Snapshot, goal Goal, st *walkState) (next Snapshot, title, detail, tab string, done bool) {
+	if st == nil {
+		st = &walkState{}
+	}
 	if goal.ClassName == "" {
 		goal = DefaultGoal()
 	}
@@ -412,14 +421,8 @@ func ChooseNext(live Snapshot, goal Goal) (next Snapshot, title, detail, tab str
 		return out, "主技能：" + goal.SkillTW,
 			"Agent 把主技能換成" + goal.SkillTW + "。", "skills", false
 	}
-	if goal.SupportID != "" && hasSkill(cur, goal.SkillID) && !hasSkill(cur, goal.SupportID) {
-		out := appendSupport(cur, Gem{
-			NameSpec: goal.SupportName,
-			SkillID:  goal.SupportID,
-			Level:    20,
-		})
-		return out, "輔助：" + goal.SupportTW,
-			"Agent 為" + goal.SkillTW + "接上" + goal.SupportTW + "。", "skills", false
+	if next, title, detail, tab, ok := chooseDescriptionStep(cur, goal, st); ok {
+		return next, title, detail, tab, false
 	}
 	if goal.Weapon.Slot != "" && !hasGoalWeapon(cur, goal) {
 		out := upsertItem(cur, goal.Weapon)
@@ -434,8 +437,22 @@ func ChooseNext(live Snapshot, goal Goal) (next Snapshot, title, detail, tab str
 		return out, "再點天賦", "目前配裝已有核心技能，Agent 繼續補天賦。", "tree", false
 	}
 	if goal.ExtraSupport.SkillID != "" && !hasSkill(cur, goal.ExtraSupport.SkillID) {
-		out := appendSupport(cur, goal.ExtraSupport)
-		return out, "再接輔助", "目前配裝已有主技能，Agent 繼續接輔助。", "skills", false
+		main := LookupGem(primarySkillID(cur, goal))
+		extra := LookupGem(goal.ExtraSupport.SkillID)
+		j := JudgePair(extra, main)
+		if j.Interacts {
+			out := appendSupport(cur, goal.ExtraSupport)
+			out = appendNote(out, judgmentNote(j))
+			title := j.TitleTW
+			if title == "" {
+				title = "再接輔助"
+			}
+			detail := j.DetailTW
+			if detail == "" {
+				detail = "目前配裝已有主技能，Agent 繼續接輔助。"
+			}
+			return out, title, detail, "skills", false
+		}
 	}
 	if goal.ExtraItem.Slot != "" {
 		found := false
@@ -567,4 +584,49 @@ func ParseSnapshot(xml string) Snapshot {
 		s.Level = 90
 	}
 	return s
+}
+
+func chooseDescriptionStep(cur Snapshot, goal Goal, st *walkState) (next Snapshot, title, detail, tab string, ok bool) {
+	mainID := primarySkillID(cur, goal)
+	if mainID == "" {
+		return cur, "", "", "", false
+	}
+	main := LookupGem(mainID)
+	if main == nil {
+		return cur, "", "", "", false
+	}
+	noted := func(title string) bool {
+		return title != "" && strings.Contains(cur.Notes, title)
+	}
+
+	if !st.companionDone {
+		st.companionDone = true
+		if comp, j := BestCompanionActive(main); comp != nil && j.Interacts && !noted(j.TitleTW) {
+			g := gemFromInfo(comp)
+			if g.SkillID != "" && g.SkillID != mainID && !hasSkill(cur, g.SkillID) {
+				out := appendSkillGroup(cur, g)
+				out = appendNote(out, judgmentNote(j))
+				return out, j.TitleTW, j.DetailTW, "skills", true
+			}
+		}
+	}
+	if !st.supportDone {
+		st.supportDone = true
+		if sup, j := BestSupportFor(main, goal.SupportID); sup != nil && j.Interacts && !noted(j.TitleTW) {
+			g := gemFromInfo(sup)
+			if g.SkillID != "" && !hasSkill(cur, g.SkillID) {
+				out := appendSupport(cur, g)
+				out = appendNote(out, judgmentNote(j))
+				return out, j.TitleTW, j.DetailTW, "skills", true
+			}
+		}
+	}
+	if !st.nonInteract {
+		st.nonInteract = true
+		if other, j := FirstNonInteraction(main); other != nil && !j.Interacts && j.TitleTW != "" && !noted(j.TitleTW) {
+			out := appendNote(cur, judgmentNote(j))
+			return out, j.TitleTW, j.DetailTW, "skills", true
+		}
+	}
+	return cur, "", "", "", false
 }

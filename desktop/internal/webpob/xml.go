@@ -36,6 +36,7 @@ type Snapshot struct {
 	Nodes      []int
 	Skills     []SkillGroup
 	Items      []Item
+	Notes      string
 	Tab        string
 }
 
@@ -206,6 +207,10 @@ func RenderXML(s Snapshot) string {
 	if name == "" {
 		name = "PoE2"
 	}
+	notes := ""
+	if strings.TrimSpace(s.Notes) != "" {
+		notes = "\n<Notes>\n" + xmlEscape(s.Notes) + "\n</Notes>"
+	}
 	return fmt.Sprintf(`<PathOfBuilding2>
 <Build level="%d" targetVersion="1_0" className="%s" ascendClassName="%s" characterLevel="%d" mainSocketGroup="1">
 </Build>
@@ -217,7 +222,7 @@ func RenderXML(s Snapshot) string {
 </Skills>
 <Items activeItemSet="1">
 %s
-</Items>
+</Items>%s
 </PathOfBuilding2>
 `,
 		level,
@@ -232,5 +237,6 @@ func RenderXML(s Snapshot) string {
 		joinNodes(s.Nodes),
 		renderSkills(s.Skills),
 		renderItems(s.Items),
+		notes,
 	)
 }

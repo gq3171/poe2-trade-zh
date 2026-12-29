@@ -454,7 +454,7 @@ func TestWebPoBLicenseFilesAndHostPatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(host)
-	for _, want := range []string{"/api/webpob/pending", "replaceBuild", "importBuildInWorker", "流亡估價師", "zh-TW", "exileValuerGeneration", "generation=", "switchGame"} {
+	for _, want := range []string{"/api/webpob/pending", "replaceBuild", "importBuildInWorker", "流亡估價師", "zh-TW", "exileValuerGeneration", "generation=", "switchGame", "exile-valuer-detail", "detailTw"} {
 		if !strings.Contains(src, want) {
 			t.Errorf("host patch missing %q", want)
 		}
@@ -471,7 +471,7 @@ func TestWebPoBLicenseFilesAndHostPatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	js := string(bundle)
-	for _, want := range []string{"/api/webpob/pending", "__exileValuerWebPoB", "replaceBuild", "流亡估價師", "exileValuerGeneration", "generation=", "switchGame(\"poe2\")"} {
+	for _, want := range []string{"/api/webpob/pending", "__exileValuerWebPoB", "replaceBuild", "流亡估價師", "exileValuerGeneration", "generation=", "switchGame(\"poe2\")", "exile-valuer-detail"} {
 		if !strings.Contains(js, want) {
 			t.Errorf("embedded WebPoB bundle missing host bridge %q", want)
 		}

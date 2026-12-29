@@ -26,6 +26,7 @@ import (
 	"poe2-price-checker/internal/webpob"
 	"poe2-price-checker/internal/whisper"
 	"poe2-price-checker/web"
+	webpobapp "poe2-price-checker/web/webpob"
 )
 
 const leaguesCacheTTL = 30 * time.Minute
@@ -102,6 +103,7 @@ func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
 		ln:              ln,
 		addr:            ln.Addr().String(),
 	}
+	_ = webpob.LoadGemCatalogFS(webpobapp.Assets())
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/status", s.handleStatus)
