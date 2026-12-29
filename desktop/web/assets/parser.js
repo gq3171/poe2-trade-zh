@@ -464,7 +464,7 @@
     '寶石': 'gem', 'gems': 'gem',
     '珠寶': 'jewel', 'jewels': 'jewel',
     '換界石': 'map.waystone', '换界石': 'map.waystone', 'waystones': 'map.waystone',
-    '碑牌': 'map.tablet', '先驅者碑牌': 'map.tablet', 'tablets': 'map.tablet', 'precursor tablets': 'map.tablet',
+    '碑牌': 'map.tablet', '石板': 'map.tablet', '先驅者碑牌': 'map.tablet', 'tablets': 'map.tablet', 'precursor tablets': 'map.tablet',
     '護符': 'flask.charm', 'charms': 'flask.charm',
     '生命藥劑': 'flask.life', 'life flasks': 'flask.life',
     '魔力藥劑': 'flask.mana', 'mana flasks': 'flask.mana',
@@ -482,7 +482,7 @@
     const cls = String(it.itemClass || '');
     const cat = String(tradeCategoryFor(cls) || it.tradeCategory || '').toLowerCase();
     if (it.tabletUses != null) return true;
-    return cat === 'map.tablet' || /碑牌|tablet/i.test(cls);
+    return cat === 'map.tablet' || /碑牌|石板|tablet/i.test(cls);
   }
   function isWaystoneItem(it) {
     if (!it) return false;
@@ -1571,7 +1571,7 @@
     const cat = String(tradeCategoryFor(it.itemClass || '') || '').toLowerCase();
     const rarity = String(it.rarity || '').toLowerCase();
     if (rarity === 'currency' || rarity === 'gem') return true;
-    const kws = ['currency', '通貨', 'gem', '寶石', 'waystone', '換界石', 'tablet', '碑牌', 'relic', '聖物', 'flask', '藥劑', 'charm', '護符', 'omen', '預兆', 'rune', '符文', 'soul core', '靈魂核心', 'catalyst', '催化劑'];
+    const kws = ['currency', '通貨', 'gem', '寶石', 'waystone', '換界石', 'tablet', '碑牌', '石板', 'relic', '聖物', 'flask', '藥劑', 'charm', '護符', 'omen', '預兆', 'rune', '符文', 'soul core', '靈魂核心', 'catalyst', '催化劑'];
     if (kws.some((k) => cls.includes(k) || cat.includes(k))) return true;
     if (it.waystoneTier != null || it.tabletUses != null || it.gemLevel != null) return true;
     return false;

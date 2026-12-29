@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode"
 
+	"poe2-price-checker/internal/gamedict"
 	"poe2-price-checker/internal/tradeq"
 )
 
@@ -277,7 +278,7 @@ func namesMatch(whisperName string, q Quote) bool {
 		}
 	}
 	for _, c := range []string{q.BaseType, q.ItemName} {
-		if cjkContainsBase(w, c) {
+		if tradeq.HasHan(c) && cjkContainsBase(w, c) {
 			return true
 		}
 	}
@@ -294,6 +295,9 @@ func englishContainsBase(whisper, base string) bool {
 	if base == "" || tradeq.HasHan(base) {
 		return false
 	}
+	if longerKnownBase(whisper, base) {
+		return false
+	}
 	if strings.HasSuffix(whisper, base) {
 		if len(whisper) == len(base) {
 			return true
@@ -304,6 +308,31 @@ func englishContainsBase(whisper, base string) bool {
 		}
 	}
 	return containsPhrase(whisper, base)
+}
+
+func longerKnownBase(whisper, base string) bool {
+	want := gamedict.CanonicalBaseEN(base)
+	if want == "" {
+		want = strings.TrimSpace(base)
+	}
+	if w := gamedict.CanonicalBaseEN(whisper); w != "" && !strings.EqualFold(w, want) {
+		return true
+	}
+	words := wordTokens(whisper)
+	wantFold := strings.ToLower(want)
+	for i := 0; i < len(words); i++ {
+		for j := i + 1; j <= len(words); j++ {
+			cand := strings.Join(words[i:j], " ")
+			en := gamedict.CanonicalBaseEN(cand)
+			if en == "" || strings.EqualFold(en, want) {
+				continue
+			}
+			if containsPhrase(strings.ToLower(en), wantFold) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func containsPhrase(haystack, phrase string) bool {

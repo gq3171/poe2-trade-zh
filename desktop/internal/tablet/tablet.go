@@ -157,10 +157,10 @@ func NewService(dir string) *Service {
 
 func IsTablet(it Item) bool {
 	cls := strings.ToLower(it.ItemClass + " " + it.TradeCategory + " " + it.BaseType + " " + it.Name)
-	if strings.Contains(cls, "tablet") || strings.Contains(it.ItemClass, "碑牌") || strings.Contains(it.TradeCategory, "map.tablet") {
+	if strings.Contains(cls, "tablet") || strings.Contains(it.ItemClass, "碑牌") || strings.Contains(it.ItemClass, "石板") || strings.Contains(it.TradeCategory, "map.tablet") {
 		return true
 	}
-	if strings.Contains(it.BaseType, "碑牌") || strings.Contains(it.Name, "碑牌") {
+	if strings.Contains(it.BaseType, "碑牌") || strings.Contains(it.Name, "碑牌") || strings.Contains(it.BaseType, "石板") || strings.Contains(it.Name, "石板") {
 		return true
 	}
 	return it.TabletUses != nil
@@ -224,7 +224,7 @@ func DecideFromEvidence(it Item, st tradeq.Stats, ev Evidence) Decision {
 		SourceTW:     "碑牌規則決策",
 		NameTW:       nameTW(it),
 		NameEN:       strings.TrimSpace(it.EnName),
-		BaseEN:       strings.TrimSpace(it.EnBaseType),
+		BaseEN:       ResolveEnglishBase(it),
 		Uses:         usesOf(it),
 		Trade2Calls:  ev.TradeCalls,
 		UsedCache:    ev.UsedCache,
@@ -255,7 +255,11 @@ func DecideFromEvidence(it Item, st tradeq.Stats, ev Evidence) Decision {
 		d.ListAmount = st.Median
 		d.Currency = st.Currency
 		d.ListPrice = tradeq.FormatPrice(st.Median, st.Currency)
-		d.Reasons = append(d.Reasons, fmt.Sprintf("同基底、剩餘 %d 次的可比掛單 %d 筆，中位 %s。", d.Uses, st.Count, d.ListPrice))
+		if d.BaseEN != "" {
+			d.Reasons = append(d.Reasons, fmt.Sprintf("同基底、剩餘 %d 次的可比掛單 %d 筆，中位 %s。", d.Uses, st.Count, d.ListPrice))
+		} else {
+			d.Reasons = append(d.Reasons, fmt.Sprintf("未限定種類的碑牌掛單 %d 筆，中位 %s。種類無法辨識，不能說是同一種碑牌。", st.Count, d.ListPrice))
+		}
 	} else if st.Count > 0 {
 		d.Insufficient = true
 		d.Reasons = append(d.Reasons, "同款碑牌掛單不足兩筆，不報價，也不會發明價格。")
@@ -269,6 +273,9 @@ func DecideFromEvidence(it Item, st tradeq.Stats, ev Evidence) Decision {
 
 	if d.Uses > 0 {
 		d.Reasons = append(d.Reasons, fmt.Sprintf("剩餘使用次數 %d 次。", d.Uses))
+	}
+	if _, omitted := modSearchFilters(it.Mods); len(omitted) > 0 {
+		d.Reasons = append(d.Reasons, fmt.Sprintf("有 %d 條詞綴未納入可比搜尋。", len(omitted)))
 	}
 	rk := rarityKey(it.Rarity)
 	switch rk {
@@ -621,21 +628,8 @@ func BuildSearchQuery(it Item) ([]byte, error) {
 			"value": map[string]any{"min": uses, "max": uses},
 		})
 	}
-	seenStat := map[string]bool{}
-	for _, mod := range it.Mods {
-		id, _, _ := gamedict.LookupStat(mod)
-		if id == "" || seenStat[id] {
-			continue
-		}
-		seenStat[id] = true
-		f := map[string]any{"id": id, "disabled": false}
-		if n, ok := firstPositive(mod); ok {
-			f["value"] = map[string]any{"min": n}
-		} else {
-			f["value"] = map[string]any{"min": 1}
-		}
-		filters = append(filters, f)
-	}
+	modFilters, _ := modSearchFilters(it.Mods)
+	filters = append(filters, modFilters...)
 	q["stats"] = []any{map[string]any{"type": "and", "filters": filters}}
 	typeFilters := map[string]any{
 		"category": map[string]any{"option": "map.tablet"},
@@ -660,4 +654,36 @@ func firstPositive(mod string) (float64, bool) {
 		return 0, false
 	}
 	return n, true
+}
+
+func modSearchFilters(mods []string) (filters []any, omitted []string) {
+	seenStat := map[string]bool{}
+	for _, mod := range mods {
+		mod = strings.TrimSpace(mod)
+		if mod == "" {
+			continue
+		}
+		hit := gamedict.LookupStatMatch(mod)
+		if hit.ID == "" || seenStat[hit.ID] {
+			if hit.ID == "" {
+				omitted = append(omitted, mod)
+			}
+			continue
+		}
+		seenStat[hit.ID] = true
+		f := map[string]any{"id": hit.ID, "disabled": false}
+		n, ok := firstPositive(mod)
+		if gamedict.DecreaseLine(mod) && hit.Flipped {
+			if !ok {
+				n = 1
+			}
+			f["value"] = map[string]any{"max": -n}
+		} else if ok {
+			f["value"] = map[string]any{"min": n}
+		} else {
+			f["value"] = map[string]any{"min": 1}
+		}
+		filters = append(filters, f)
+	}
+	return filters, omitted
 }

@@ -168,11 +168,28 @@ func loadFromFS(fsys fs.FS) *bundle {
 	return b
 }
 
+// StatMatch is a Trade2 stat resolved from a clipboard or template line.
+type StatMatch struct {
+	ID       string
+	TW       string
+	Template string
+	Matched  string
+	// Flipped is true when the line was matched after swapping
+	// increase/decrease polarity onto a single bidirectional stat.
+	Flipped bool
+}
+
 // LookupStat resolves a mod line or official template to a Trade2 stat id
 // and Traditional Chinese display text. Unknown input returns empty strings.
 func LookupStat(text string) (id, tw, template string) {
-	id, tw, tmpl, _ := lookupStat(text)
-	return id, tw, tmpl
+	m := LookupStatMatch(text)
+	return m.ID, m.TW, m.Template
+}
+
+// LookupStatMatch is LookupStat plus whether polarity was flipped to hit the id.
+func LookupStatMatch(text string) StatMatch {
+	id, tw, tmpl, matched, flipped := lookupStat(text)
+	return StatMatch{ID: id, TW: tw, Template: tmpl, Matched: matched, Flipped: flipped}
 }
 
 // CanonicalBaseEN returns the official English base type, or empty if unknown.
@@ -368,7 +385,7 @@ func pickCand(cands []modCand) modCand {
 
 func lookupVariants(text string) []string {
 	seen := map[string]bool{}
-	out := make([]string, 0, 12)
+	out := make([]string, 0, 16)
 	add := func(s string) {
 		s = strings.TrimSpace(s)
 		if s == "" || seen[s] {
@@ -378,9 +395,11 @@ func lookupVariants(text string) []string {
 		out = append(out, s)
 	}
 	add(text)
-	add(swapPolarity(text))
+	add(rewriteTrailingPolarity(text))
+	add(synonymMods(text))
+	add(synonymMods(rewriteTrailingPolarity(text)))
 	add(stripLocalMarker(text))
-	add(swapPolarity(stripLocalMarker(text)))
+	add(rewriteTrailingPolarity(stripLocalMarker(text)))
 	n := len(out)
 	for i := 0; i < n; i++ {
 		add(englishSingular(out[i]))
@@ -389,8 +408,48 @@ func lookupVariants(text string) []string {
 		add(raiseToIncrease(out[i]))
 		add(compactNumericSpaces(out[i]))
 		add(compactNumericSpaces(raiseToIncrease(out[i])))
+		add(synonymMods(out[i]))
+		add(synonymMods(compactNumericSpaces(raiseToIncrease(out[i]))))
 	}
 	return out
+}
+
+var (
+	reTrailRaise = regexp.MustCompile(`^(.+?)(?:提高|增加)\s*([+-]?\d+(?:\.\d+)?)%\s*$`)
+	reTrailLower = regexp.MustCompile(`^(.+?)(?:降低|減少)\s*([+-]?\d+(?:\.\d+)?)%\s*$`)
+	reLessWord   = regexp.MustCompile(`(?i)\bless\b`)
+)
+
+func rewriteTrailingPolarity(s string) string {
+	s = strings.TrimSpace(s)
+	if m := reTrailLower.FindStringSubmatch(s); m != nil {
+		return "減少" + m[2] + "%" + m[1]
+	}
+	if m := reTrailRaise.FindStringSubmatch(s); m != nil {
+		return "增加" + m[2] + "%" + m[1]
+	}
+	return s
+}
+
+func synonymMods(s string) string {
+	t := s
+	t = strings.ReplaceAll(t, "怪物群規模", "怪物群大小")
+	t = strings.ReplaceAll(t, "怪物群规模", "怪物群大小")
+	t = strings.ReplaceAll(t, "地圖內的物品數量", "地圖內找到的物品數量")
+	t = strings.ReplaceAll(t, "地图内的物品数量", "地圖內找到的物品數量")
+	return t
+}
+
+// DecreaseLine reports a reduced/less clipboard line (not the swapped lookup form).
+func DecreaseLine(s string) bool {
+	low := strings.ToLower(s)
+	if strings.Contains(s, "減少") || strings.Contains(s, "降低") {
+		return true
+	}
+	if strings.Contains(low, "reduced") || reLessWord.MatchString(low) {
+		return true
+	}
+	return false
 }
 
 func raiseToIncrease(s string) string {
@@ -455,10 +514,27 @@ func collapseIncreasedAllAttributes(s string) string {
 	return reAllAttr.ReplaceAllString(s, "$1 attributes")
 }
 
-func lookupStat(text string) (id, tw, tmpl, matched string) {
-	b := get()
-	srcEN := !HasCJK(text)
+func lookupStat(text string) (id, tw, tmpl, matched string, flipped bool) {
+	if hit := lookupStatVariants(text, lookupVariants(text), false); hit.ID != "" {
+		return hit.ID, hit.TW, hit.Template, hit.Matched, false
+	}
+	var swapped []string
 	for _, t := range lookupVariants(text) {
+		sw := swapPolarity(t)
+		if sw != t {
+			swapped = append(swapped, sw)
+		}
+	}
+	if hit := lookupStatVariants(text, swapped, true); hit.ID != "" {
+		return hit.ID, hit.TW, hit.Template, hit.Matched, true
+	}
+	return "", "", "", "", false
+}
+
+func lookupStatVariants(source string, variants []string, flipped bool) StatMatch {
+	b := get()
+	srcEN := !HasCJK(source)
+	for _, t := range variants {
 		var cands []modCand
 		cands = append(cands, b.modIndex[indexKey(t)]...)
 		cands = append(cands, b.modIndex[MatchKey(t)]...)
@@ -467,9 +543,9 @@ func lookupStat(text string) (id, tw, tmpl, matched string) {
 			continue
 		}
 		c := pickCand(cands)
-		return c.id, b.byId[c.id], c.template, t
+		return StatMatch{ID: c.id, TW: b.byId[c.id], Template: c.template, Matched: t, Flipped: flipped}
 	}
-	return "", "", "", ""
+	return StatMatch{}
 }
 
 func filterTemplateMatch(cands []modCand, source string, preferEN bool) []modCand {
@@ -609,7 +685,7 @@ func ModLineTW(line string) string {
 	if HasCJK(s) {
 		return s
 	}
-	id, tw, tmpl, matched := lookupStat(s)
+	id, tw, tmpl, matched, _ := lookupStat(s)
 	if tw == "" {
 		return s
 	}

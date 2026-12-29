@@ -50,6 +50,20 @@ var oldClipboardToCurrent = map[string]string{
 	"abyssal precursor tablet":    "Abyss Tablet",
 	"深淵先驅者碑牌":                     "Abyss Tablet",
 	"深渊先驱者碑牌":                     "Abyss Tablet",
+	// Official Simplified client names (poe2db.tw/cn BaseType), plus Traditional forms.
+	"驱灵仪式石板": "Ritual Tablet",
+	"驅靈儀式石板": "Ritual Tablet",
+	"裂隙石板":   "Breach Tablet",
+	"深渊石板":   "Abyss Tablet",
+	"深淵石板":   "Abyss Tablet",
+	"惊悸迷雾石板": "Delirium Tablet",
+	"驚悸迷霧石板": "Delirium Tablet",
+	"先祖秘藏石板": "Expedition Tablet",
+	"能量辐照石板": "Irradiated Tablet",
+	"能量輻照石板": "Irradiated Tablet",
+	"霸主石板":   "Overseer Tablet",
+	"神庙石板":   "Temple Tablet",
+	"神廟石板":   "Temple Tablet",
 }
 
 func ResolveEnglishBase(it Item) string {
@@ -80,17 +94,17 @@ func tabletTypeEN(s string) string {
 	}
 	if looksLikeTabletName(s) {
 		switch {
-		case containsAny(s, "祭祀", "儀式", "仪式"):
+		case containsAny(s, "祭祀", "儀式", "仪式", "驅靈", "驱灵"):
 			return "Ritual Tablet"
 		case containsAny(s, "裂痕", "裂隙"):
 			return "Breach Tablet"
-		case containsAny(s, "探險", "探险"):
+		case containsAny(s, "探險", "探险", "先祖", "秘藏"):
 			return "Expedition Tablet"
-		case containsAny(s, "譫妄", "谵妄"):
+		case containsAny(s, "譫妄", "谵妄", "驚悸", "惊悸", "迷霧", "迷雾"):
 			return "Delirium Tablet"
 		case containsAny(s, "輻照", "辐照"):
 			return "Irradiated Tablet"
-		case containsAny(s, "總督", "总督"):
+		case containsAny(s, "總督", "总督", "霸主"):
 			return "Overseer Tablet"
 		case containsAny(s, "深淵", "深渊"):
 			return "Abyss Tablet"
@@ -111,7 +125,7 @@ func isCurrentTabletType(s string) bool {
 
 func looksLikeTabletName(s string) bool {
 	low := strings.ToLower(s)
-	return strings.Contains(low, "tablet") || strings.Contains(s, "碑牌")
+	return strings.Contains(low, "tablet") || strings.Contains(s, "碑牌") || strings.Contains(s, "石板")
 }
 
 func containsAny(s string, keys ...string) bool {

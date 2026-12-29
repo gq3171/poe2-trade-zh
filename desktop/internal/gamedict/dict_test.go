@@ -92,6 +92,41 @@ func TestLookupStatTraditionalQuantitySpacesAndRaise(t *testing.T) {
 	}
 }
 
+func TestLookupStatSimplifiedTrailingRaiseQuantity(t *testing.T) {
+	id, _, _ := LookupStat("地圖內的物品數量提高 30%")
+	if id == "" {
+		t.Fatal("地圖內的物品數量提高 30% must resolve")
+	}
+	id2, _, _ := LookupStat("地圖內找到的物品數量提高 30%")
+	if id2 == "" {
+		t.Fatal("地圖內找到的物品數量提高 30% must resolve")
+	}
+	if id != id2 {
+		t.Fatalf("ids %s vs %s", id, id2)
+	}
+	want, _, _ := LookupStat("增加 30% 地圖內找到的物品數量")
+	if id != want {
+		t.Fatalf("trailing raise %s want %s", id, want)
+	}
+}
+
+func TestLookupStatDecreaseDoesNotSilentlyBecomeIncrease(t *testing.T) {
+	m := LookupStatMatch("減少 15% 地圖內裂痕的怪物群大小")
+	if m.ID == "" {
+		t.Fatal("decrease pack size must still resolve the bidirectional stat")
+	}
+	if !m.Flipped {
+		t.Fatal("decrease matched as increase must be marked flipped")
+	}
+	inc := LookupStatMatch("增加 15% 地圖內裂痕的怪物群大小")
+	if inc.Flipped {
+		t.Fatal("increase must not be flipped")
+	}
+	if m.ID != inc.ID {
+		t.Fatalf("same stat %s vs %s", m.ID, inc.ID)
+	}
+}
+
 func TestModLineTWDoesNotPresentUnknownEnglishAsTW(t *testing.T) {
 	got := ModLineTW("Regenerate 5.2 Life per second")
 	if HasCJK(got) {

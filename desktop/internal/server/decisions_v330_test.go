@@ -118,7 +118,7 @@ func TestV330ParserExportsMapHelpers(t *testing.T) {
 	if !strings.Contains(src, "function isTabletItem") || !strings.Contains(src, "function isWaystoneItem") {
 		t.Fatal("parser missing tablet/waystone helpers")
 	}
-	for _, need := range []string{"物品类别", "剩余次数"} {
+	for _, need := range []string{"物品类别", "剩余次数", "石板"} {
 		if !strings.Contains(src, need) {
 			t.Errorf("parser missing Simplified Chinese %q", need)
 		}

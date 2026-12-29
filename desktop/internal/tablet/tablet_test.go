@@ -218,6 +218,107 @@ func TestBuildSearchQueryIncludesMods(t *testing.T) {
 	}
 }
 
+func TestSimplifiedTrailingRaiseQuantityInQuery(t *testing.T) {
+	for _, line := range []string{
+		"地圖內的物品數量提高 30%",
+		"地圖內找到的物品數量提高 30%",
+	} {
+		it := Item{
+			BaseType: "祭祀碑牌", Rarity: "Rare", TabletUses: intPtr(10),
+			Mods: []string{line},
+		}
+		b, err := BuildSearchQuery(it)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := string(b)
+		if !strings.Contains(s, "explicit.stat_2390685262") {
+			t.Fatalf("%q missing quantity stat: %s", line, s)
+		}
+		plain := Item{BaseType: "祭祀碑牌", Rarity: "Rare", TabletUses: intPtr(10)}
+		noMods, _ := BuildSearchQuery(plain)
+		if s == string(noMods) {
+			t.Fatalf("%q query must differ from uses-only", line)
+		}
+	}
+}
+
+func TestDecreaseModsUseNegativeMaxNotPositiveMin(t *testing.T) {
+	cases := []string{
+		"減少 15% 地圖內裂痕的怪物群大小",
+		"減少 15% 地圖內裂痕的怪物群規模",
+		"減少15%地圖內的怪物群大小",
+		"減少 20% 地圖內的祭祀神壇所需的貢禮數量",
+	}
+	for _, line := range cases {
+		it := Item{
+			BaseType: "祭祀碑牌", Rarity: "Rare", TabletUses: intPtr(10),
+			Mods: []string{line},
+		}
+		b, err := BuildSearchQuery(it)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := string(b)
+		if strings.Contains(s, `"min":15`) || strings.Contains(s, `"min": 15`) || strings.Contains(s, `"min":20`) || strings.Contains(s, `"min": 20`) {
+			t.Fatalf("decrease %q must not use positive min: %s", line, s)
+		}
+		if !strings.Contains(s, `"max":-`) && !strings.Contains(s, `"max": -`) {
+			t.Fatalf("decrease %q must use negative max or be omitted: %s", line, s)
+		}
+	}
+}
+
+func TestUnknownDecreaseModOmittedFromQuery(t *testing.T) {
+	it := Item{
+		BaseType: "祭祀碑牌", Rarity: "Rare", TabletUses: intPtr(10),
+		Mods: []string{"減少 99% 不存在的虛構詞綴"},
+	}
+	b, err := BuildSearchQuery(it)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	if strings.Contains(s, `"min":99`) || strings.Contains(s, `"max":-99`) {
+		t.Fatalf("unknown decrease must be omitted: %s", s)
+	}
+	st := tradeq.Stats{Count: 4, Lowest: 3, Median: 5, HasMedian: true, Currency: "崇高石"}
+	d := DecideFromEvidence(it, st, Evidence{Searched: true})
+	joined := strings.Join(d.Reasons, "")
+	if !strings.Contains(joined, "未納入可比搜尋") {
+		t.Fatalf("must say omitted mod: %s", joined)
+	}
+}
+
+func TestSimplifiedShibanMapsToRitualTablet(t *testing.T) {
+	if !IsTablet(Item{ItemClass: "石板", BaseType: "驱灵仪式石板"}) {
+		t.Fatal("石板 class must be a tablet")
+	}
+	if got := ResolveEnglishBase(Item{BaseType: "驱灵仪式石板"}); got != "Ritual Tablet" {
+		t.Fatalf("驱灵仪式石板 = %q", got)
+	}
+	b, err := BuildSearchQuery(Item{BaseType: "驱灵仪式石板", Rarity: "Rare", TabletUses: intPtr(10)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "Ritual Tablet") {
+		t.Fatalf("must search Ritual Tablet: %s", b)
+	}
+}
+
+func TestUnknownTabletKindDoesNotClaimSameBase(t *testing.T) {
+	it := Item{BaseType: "未知石板", ItemClass: "石板", Rarity: "Rare", TabletUses: intPtr(10)}
+	if ResolveEnglishBase(it) != "" {
+		t.Fatal("unknown 石板 must not invent a type")
+	}
+	st := tradeq.Stats{Count: 4, Lowest: 3, Median: 5, HasMedian: true, Currency: "崇高石"}
+	d := DecideFromEvidence(it, st, Evidence{Searched: true})
+	joined := d.SummaryTW + strings.Join(d.Reasons, "")
+	if strings.Contains(joined, "同基底") {
+		t.Fatalf("must not say 同基底 when kind unknown: %s", joined)
+	}
+}
+
 func TestTraditionalRareTabletQueryIncludesSpacedMods(t *testing.T) {
 	withMods := Item{
 		BaseType: "祭祀碑牌", Rarity: "Rare", TabletUses: intPtr(10),

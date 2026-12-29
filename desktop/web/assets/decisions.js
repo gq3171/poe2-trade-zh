@@ -424,7 +424,7 @@
   window.__POE2_IS_TABLET__ = function (parsed) {
     if (P && typeof P.isTabletItem === 'function') return P.isTabletItem(parsed);
     const cls = String((parsed && parsed.itemClass) || '');
-    return parsed && (parsed.tabletUses != null || /碑牌|tablet/i.test(cls));
+    return parsed && (parsed.tabletUses != null || /碑牌|石板|tablet/i.test(cls));
   };
   window.__POE2_IS_WAYSTONE__ = function (parsed) {
     if (P && typeof P.isWaystoneItem === 'function') return P.isWaystoneItem(parsed);

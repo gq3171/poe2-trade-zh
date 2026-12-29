@@ -146,6 +146,27 @@ func TestEnglishMagicWhisperMatchesVaalCuirassBase(t *testing.T) {
 	}
 }
 
+func TestLongerEnglishBaseIsNotTheSameItem(t *testing.T) {
+	cases := []struct {
+		baseEN, whisper string
+	}{
+		{"Adorned Coat", "Runeforged Adorned Coat"},
+		{"Adorned Coat", "Doom Shell Runemastered Adorned Coat"},
+		{"Breach Ring", "Refined Breach Ring"},
+	}
+	for _, c := range cases {
+		q := Quote{ItemName: c.baseEN, BaseTypeEN: c.baseEN, ListAmount: 12, Currency: "崇高石", ListPrice: "12 崇高石"}
+		in := Incoming{From: "A", ItemName: c.whisper, Amount: 12, Currency: "崇高石", OfferTW: "12 崇高石", TradeLike: true, At: time.Now()}
+		d := DecideIncoming(in, q)
+		if d.Action == ActionAccept {
+			t.Fatalf("%q vs %q accepted: %s", c.whisper, c.baseEN, d.SummaryTW)
+		}
+		if d.Matched {
+			t.Fatalf("%q vs %q matched", c.whisper, c.baseEN)
+		}
+	}
+}
+
 func TestSubstringBaseDoesNotMatch(t *testing.T) {
 	q := Quote{ItemName: "戒指", BaseType: "戒指", ListAmount: 10, Currency: "崇高石", ListPrice: "10 崇高石"}
 	in := Incoming{From: "A", ItemName: "雙石戒指", Amount: 10, Currency: "崇高石", OfferTW: "10 崇高石", TradeLike: true, At: time.Now()}
