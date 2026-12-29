@@ -12,7 +12,7 @@ type ChatMessage struct {
 
 // ChatNote is the session note after a chat-built BD. Overlay chrome is Simplified;
 // game names in the reply stay official Traditional Chinese.
-const ChatNote = "Agent 已根据聊天自行多轮摸索，做好一套配装并写入本机配装窗口。局部修改只改当前配装的一部分；整套重做会标成新尝试。不用自己一件一件配装备，也不用比较方案。"
+const ChatNote = "Agent 已根据聊天自行多轮摸索。说要一套新的 BD 就新做；点到哪一块就只改那一块（指哪打哪）。不用自己一件一件配装备，也不用比较方案。"
 
 var tradifier = strings.NewReplacer(
 	"女术者", "女術者",
@@ -40,6 +40,7 @@ var hansRune = map[rune]rune{
 	'狱': '獄', '灵': '靈', '导': '導', '细': '細', '猎': '獵', '华': '華',
 	'风': '風', '图': '圖', '战': '戰', '远': '遠', '冻': '凍', '赋': '賦',
 	'装': '裝', '闪': '閃', '贴': '貼', '续': '續',
+	'点': '點', '个': '個', '帮': '幫',
 }
 
 func tradify(s string) string {
@@ -102,6 +103,69 @@ func GoalFromChat(turns []string) Goal {
 		return DefaultGoal()
 	}
 	return g
+}
+
+type pointedPart string
+
+const (
+	partNone    pointedPart = ""
+	partTree    pointedPart = "tree"
+	partSkill   pointedPart = "skill"
+	partSupport pointedPart = "support"
+	partItem    pointedPart = "item"
+)
+
+// wantsNewBuild is Quinn's 「我想做一套炸裂的bd」: a new complete BD, not a modification.
+func wantsNewBuild(text string) bool {
+	orig := strings.TrimSpace(tradify(text))
+	if orig == "" {
+		return false
+	}
+	raw := strings.ToLower(orig)
+	if pointedPartOf(orig) != partNone && !containsNewSetPhrase(orig, raw) {
+		return false
+	}
+	return containsNewSetPhrase(orig, raw)
+}
+
+func containsNewSetPhrase(orig, raw string) bool {
+	if containsAny(orig,
+		"做一套", "來一套", "弄一套", "想做一套", "幫我做一套", "幫我做個",
+		"新的一套", "新一套", "新的BD", "新BD", "新配裝", "重做一套", "重新做", "重來一套",
+		"幫我把BD做好", "幫我把配裝做好") {
+		return true
+	}
+	if strings.Contains(orig, "一套") && (strings.Contains(raw, "bd") || strings.Contains(orig, "配裝")) {
+		return true
+	}
+	if strings.Contains(orig, "做好") && (strings.Contains(raw, "bd") || strings.Contains(orig, "配裝")) {
+		return true
+	}
+	return false
+}
+
+// pointedPartOf is 指哪打哪: 「天赋加点有点不对」 points at the tree only.
+func pointedPartOf(text string) pointedPart {
+	orig := strings.TrimSpace(tradify(text))
+	raw := strings.ToLower(orig)
+	if orig == "" {
+		return partNone
+	}
+	switch {
+	case containsAny(orig, "天賦", "加點", "被動", "天賦樹") ||
+		strings.Contains(raw, "passive") || strings.Contains(raw, "tree"):
+		return partTree
+	case containsAny(orig, "輔助") || strings.Contains(raw, "support"):
+		return partSupport
+	case containsAny(orig, "裝備", "武器", "主手", "戒指", "項鍊", "項鏈") ||
+		strings.Contains(raw, "gear") || strings.Contains(raw, "weapon"):
+		return partItem
+	case containsAny(orig, "主技能", "技能不對", "技能有點", "技能不太") ||
+		(strings.Contains(orig, "技能") && containsAny(orig, "不對", "有點", "改一下", "重來")):
+		return partSkill
+	default:
+		return partNone
+	}
 }
 
 func applyChatTurn(prev Goal, text string) Goal {
@@ -206,13 +270,24 @@ func supportTitleTW(goal Goal, snap Snapshot) string {
 }
 
 // ChatReply is overlay audience text (Simplified) with official Traditional game names.
-func ChatReply(goal Goal, snap Snapshot, titles []string, followUp bool, kind ChangeKind) string {
+func ChatReply(goal Goal, snap Snapshot, titles []string, followUp bool, kind ChangeKind, part pointedPart) string {
 	verb := "已经做好"
 	if followUp {
 		if kind == ChangeNewAttempt {
 			verb = "已经改好（新尝试，不是局部修改）"
 		} else {
-			verb = "已经改好（局部修改，其余技能组、装备和天赋保留）"
+			switch part {
+			case partTree:
+				verb = "已经改好（局部修改，指哪打哪：只改天赋加点）"
+			case partSkill:
+				verb = "已经改好（局部修改，指哪打哪：只改技能）"
+			case partSupport:
+				verb = "已经改好（局部修改，指哪打哪：只改辅助）"
+			case partItem:
+				verb = "已经改好（局部修改，指哪打哪：只改装备）"
+			default:
+				verb = "已经改好（局部修改，其余技能组、装备和天赋保留）"
+			}
 		}
 	}
 	parts := make([]string, 0, 5)
@@ -301,18 +376,51 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 		}
 	}
 
+	part := pointedPartOf(message)
+	newBD := !followUp || wantsNewBuild(message)
+	hasLive := !isPlaceholderStart(prevSnap) && prevSnap.ClassName != ""
+
 	live := BlankStart()
 	if strings.TrimSpace(importedXML) != "" {
 		live = ParseImported(importedXML)
-	} else if followUp && !isPlaceholderStart(prevSnap) && prevSnap.ClassName != "" {
-		live = prevSnap
 	}
-	snap, titles, rep := ExploreBuild(live, goal, message)
-	kind := rep.KeptKind
+
+	var snap Snapshot
+	var titles []string
+	var rep ExploreReport
+	var kind ChangeKind
+
+	switch {
+	case newBD:
+		if followUp && strings.TrimSpace(importedXML) == "" {
+			live = BlankStart()
+		}
+		snap, titles, rep = ExploreBuild(live, goal, message)
+		kind = ChangeNewAttempt
+	case followUp && hasLive && part != partNone:
+		snap, titles, rep = ExplorePointed(prevSnap, part, goal, message)
+		kind = ChangeLocal
+	case followUp && hasLive && goal.ClassName != "" && goal.ClassName != prevSnap.ClassName:
+		snap, titles, rep = ExploreBuild(BlankStart(), goal, message)
+		kind = ChangeNewAttempt
+	case followUp && hasLive && (goal.SkillID != "" && mainSkillID(prevSnap) != goal.SkillID):
+		snap, titles, rep = ExplorePointed(prevSnap, partSkill, goal, message)
+		part = partSkill
+		kind = ChangeLocal
+	default:
+		if followUp && hasLive && strings.TrimSpace(importedXML) == "" {
+			live = prevSnap
+		}
+		snap, titles, rep = ExploreBuild(live, goal, message)
+		kind = rep.KeptKind
+		if kind == "" {
+			kind = classifyChange(live, snap)
+		}
+	}
 	if kind == "" {
 		kind = classifyChange(live, snap)
 	}
-	reply := ChatReply(goal, snap, titles, followUp, kind)
+	reply := ChatReply(goal, snap, titles, followUp, kind, part)
 	msgs := append(prev, ChatMessage{Role: "user", Text: message}, ChatMessage{Role: "agent", Text: reply})
 
 	h.mu.Lock()

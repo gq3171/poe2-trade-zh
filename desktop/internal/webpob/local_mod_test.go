@@ -186,6 +186,107 @@ func TestStartChatFollowUpSkillIsLocalMod(t *testing.T) {
 	}
 }
 
+func TestQuinnNewBuildVsPointedTree(t *testing.T) {
+	if !wantsNewBuild("我想做一套炸裂的bd") {
+		t.Fatal("一套炸裂的bd must be a new build")
+	}
+	if pointedPartOf("我想做一套炸裂的bd") != partNone {
+		t.Fatal("a new BD request is not pointing at one part")
+	}
+	if wantsNewBuild("天赋加点有点不对") {
+		t.Fatal("tree complaint must not be treated as a new BD")
+	}
+	if pointedPartOf("天赋加点有点不对") != partTree {
+		t.Fatalf("tree complaint part=%q", pointedPartOf("天赋加点有点不对"))
+	}
+}
+
+func TestExplorePointedTreeOnlyChangesPassives(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	_ = LoadDescribedCatalogFromDisk()
+	live := finishedSorceressWithExtraGroups(t)
+	goal := GoalFromChat([]string{"帮我做个电球"})
+	snap, _, rep := ExplorePointed(live, partTree, goal, "天赋加点有点不对")
+	if rep.KeptKind != ChangeLocal {
+		t.Fatalf("tree complaint kind=%q", rep.KeptKind)
+	}
+	if snap.ClassName != live.ClassName || snap.Ascendancy != live.Ascendancy {
+		t.Fatal("must keep class")
+	}
+	if skillSignature(snap) != skillSignature(live) {
+		t.Fatalf("must not rebuild skills: before=%s after=%s", skillSignature(live), skillSignature(snap))
+	}
+	if itemSignature(snap) != itemSignature(live) {
+		t.Fatal("must not rebuild equipment")
+	}
+	if sameNodeSet(live.Nodes, snap.Nodes) {
+		t.Fatal("must change the passive tree")
+	}
+}
+
+func TestStartChatZhaLieIsNewBuild(t *testing.T) {
+	h := NewHub()
+	res := h.StartChat("我想做一套炸裂的bd", "")
+	if !res.OK || !res.Done {
+		t.Fatalf("result %+v", res)
+	}
+	if strings.Contains(res.Reply, "局部修改") {
+		t.Fatalf("new BD must not be labeled a modification: %s", res.Reply)
+	}
+	if !strings.Contains(res.Reply, "已经做好") {
+		t.Fatalf("new BD reply=%q", res.Reply)
+	}
+	pending := h.Pending(0)
+	if len(pending) != 1 {
+		t.Fatalf("got %d", len(pending))
+	}
+	xml := pending[0].XML
+	if !strings.Contains(xml, `className="`) || !strings.Contains(xml, `skillId="`) {
+		t.Fatal("new BD must write a complete build")
+	}
+	if len(h.lastSnap.Items) == 0 || len(h.lastSnap.Nodes) < 2 {
+		t.Fatal("new BD needs tree and gear")
+	}
+}
+
+func TestStartChatTreeComplaintIsPointed(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	first := h.StartChat("帮我做个能打图的电球", "")
+	if first.Skill != "SparkPlayer" {
+		t.Fatalf("first %+v", first)
+	}
+	before := cloneSnap(h.lastSnap)
+	res := h.StartChat("天赋加点有点不对", "")
+	if !strings.Contains(res.Reply, "局部修改") || !strings.Contains(res.Reply, "天赋") {
+		t.Fatalf("tree complaint must be a pointed local change: %s", res.Reply)
+	}
+	if strings.Contains(res.Reply, "新尝试") {
+		t.Fatalf("must not present a tree fix as a new BD: %s", res.Reply)
+	}
+	after := h.lastSnap
+	if skillSignature(after) != skillSignature(before) {
+		t.Fatal("指哪打哪 must not rebuild skills")
+	}
+	if itemSignature(after) != itemSignature(before) {
+		t.Fatal("指哪打哪 must not rebuild equipment")
+	}
+	if after.ClassName != before.ClassName {
+		t.Fatal("must keep class")
+	}
+	if sameNodeSet(before.Nodes, after.Nodes) {
+		t.Fatal("must change only the tree")
+	}
+	xml := h.Pending(0)[0].XML
+	if !strings.Contains(xml, `skillId="SparkPlayer"`) || !strings.Contains(xml, `className="Sorceress"`) {
+		t.Fatal("window XML must keep the current skill and class")
+	}
+}
+
 func TestFullXMLTransportIsNotAGlobalRedo(t *testing.T) {
 	live := finishedSorceressWithExtraGroups(t)
 	next := replaceMainSkill(live, Gem{NameSpec: "Lightning Conduit", SkillID: "LightningConduitPlayer", Level: 20, Quality: 20})

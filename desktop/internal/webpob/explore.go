@@ -331,6 +331,222 @@ func ExploreBuild(live Snapshot, goal Goal, request string) (Snapshot, []string,
 		}
 	}
 	rep.KeptKind = classifyChange(live, kept.snap)
-	rep.ReasonTW = "Agent 已自行多輪摸索，核對技能、裝備、天賦與參數互動後留下這一套。局部修改只改當前配裝被點到的那一部分；整套重做會標成新嘗試。"
+	rep.ReasonTW = "Agent 已自行多輪摸索，核對技能、裝備、天賦與參數互動後留下這一套。說要一套新的 BD 就新做；點到哪一塊就只改那一塊。"
+	return kept.snap, kept.titles, rep
+}
+
+func treeVariants(live Snapshot, goal Goal) [][]int {
+	var out [][]int
+	add := func(ids []int) {
+		if len(ids) == 0 {
+			return
+		}
+		missing := false
+		for _, id := range ids {
+			if !hasNode(live, id) {
+				missing = true
+				break
+			}
+		}
+		if !missing {
+			return
+		}
+		out = append(out, append([]int(nil), ids...))
+	}
+	add(goal.ExtraTree)
+	add(continueNodes)
+	main := LookupGem(primarySkillID(live, goal))
+	if p, j := BestPassiveFor(main); p != nil && j.Interacts && p.NodeID != 0 {
+		add([]int{p.NodeID})
+	}
+	if a, j := BestAscendancyFor(main, goal.Ascendancy); a != nil && j.Interacts && a.NodeID != 0 {
+		add([]int{a.NodeID})
+	}
+	if main != nil {
+		for _, g := range allPassives() {
+			if len(out) >= maxExploreRounds {
+				break
+			}
+			if g == nil || g.NodeID == 0 || hasNode(live, g.NodeID) {
+				continue
+			}
+			if !JudgePair(g, main).Interacts {
+				continue
+			}
+			add([]int{g.NodeID})
+		}
+	}
+	if len(out) == 0 && len(goal.ExtraTree) > 0 {
+		out = append(out, append([]int(nil), continueNodes...))
+	}
+	if len(out) > maxExploreRounds {
+		out = out[:maxExploreRounds]
+	}
+	return out
+}
+
+func reviseTreeBySwap(live Snapshot, goal Goal) Snapshot {
+	out := cloneSnap(live)
+	if len(goal.ExtraTree) == 0 {
+		return withNodes(out, continueNodes)
+	}
+	drop := make(map[int]bool, len(goal.ExtraTree))
+	for _, id := range goal.ExtraTree {
+		drop[id] = true
+	}
+	kept := make([]int, 0, len(out.Nodes))
+	for _, n := range out.Nodes {
+		if !drop[n] {
+			kept = append(kept, n)
+		}
+	}
+	out.Nodes = kept
+	return withNodes(out, continueNodes)
+}
+
+func pointedOK(live, next Snapshot, part pointedPart) bool {
+	switch part {
+	case partTree:
+		return sameExceptTree(live, next) && !sameNodeSet(live.Nodes, next.Nodes)
+	case partSkill, partSupport:
+		return sameExceptSkills(live, next) && skillSignature(live) != skillSignature(next)
+	case partItem:
+		return sameExceptItems(live, next) && itemSignature(live) != itemSignature(next)
+	default:
+		return false
+	}
+}
+
+func applyPointed(live Snapshot, part pointedPart, goal Goal, variant []int) (Snapshot, string) {
+	out := cloneSnap(live)
+	switch part {
+	case partTree:
+		if len(variant) == 0 {
+			return out, ""
+		}
+		out = withNodes(out, variant)
+		return out, "再點天賦"
+	case partSkill:
+		if goal.SkillID == "" || mainSkillID(out) == goal.SkillID {
+			return out, ""
+		}
+		out = replaceMainSkill(out, Gem{
+			NameSpec: goal.SkillName,
+			SkillID:  goal.SkillID,
+			Level:    20,
+			Quality:  20,
+		})
+		return out, "主技能：" + goal.SkillTW
+	case partSupport:
+		if goal.ExtraSupport.SkillID != "" && !hasSkill(out, goal.ExtraSupport.SkillID) {
+			out = appendSupport(out, goal.ExtraSupport)
+			return out, "再接輔助"
+		}
+		main := LookupGem(primarySkillID(out, goal))
+		if sup, j := BestSupportFor(main, goal.SupportID); sup != nil && j.Interacts {
+			g := gemFromInfo(sup)
+			if g.SkillID != "" && !hasSkill(out, g.SkillID) {
+				out = appendSupport(out, g)
+				return out, j.TitleTW
+			}
+		}
+		return localDropNonInteracting(out, goal), "局部修改：輔助"
+	case partItem:
+		if goal.Weapon.Slot != "" {
+			out = upsertItem(out, goal.Weapon)
+			return out, "裝備主手"
+		}
+		if goal.ExtraItem.Slot != "" {
+			out = upsertItem(out, goal.ExtraItem)
+			return out, "裝備戒指"
+		}
+		return out, ""
+	default:
+		return out, ""
+	}
+}
+
+// ExplorePointed changes only the part the player pointed at (指哪打哪).
+func ExplorePointed(live Snapshot, part pointedPart, goal Goal, request string) (Snapshot, []string, ExploreReport) {
+	if goal.ClassName == "" {
+		goal = DefaultGoal()
+	}
+	rep := ExploreReport{
+		KeptKind: ChangeLocal,
+		ReasonTW: "指哪打哪：只改玩家點到的那一部分，其餘保留。",
+	}
+	if isPlaceholderStart(live) {
+		snap, titles, full := ExploreBuild(BlankStart(), goal, request)
+		full.KeptKind = ChangeNewAttempt
+		return snap, titles, full
+	}
+
+	type att struct {
+		snap   Snapshot
+		titles []string
+		ok     bool
+	}
+	var kept, fallback att
+	try := func(next Snapshot, title string) {
+		if rep.Rounds >= maxExploreRounds {
+			return
+		}
+		rep.Rounds++
+		rep.LocalMods++
+		titles := []string{}
+		if title != "" {
+			titles = []string{title}
+		}
+		ok := pointedOK(live, next, part)
+		a := att{snap: next, titles: titles, ok: ok}
+		if !ok {
+			rep.Rejected++
+			if fallback.snap.ClassName == "" {
+				fallback = a
+			}
+			return
+		}
+		if kept.snap.ClassName == "" {
+			kept = a
+		}
+	}
+
+	switch part {
+	case partTree:
+		for _, ids := range treeVariants(live, goal) {
+			next, title := applyPointed(live, partTree, goal, ids)
+			try(next, title)
+		}
+		if kept.snap.ClassName == "" {
+			next := reviseTreeBySwap(live, goal)
+			try(next, "再點天賦")
+		}
+	case partSkill:
+		next, title := applyPointed(live, partSkill, goal, nil)
+		try(next, title)
+		if mainSkillID(live) == goal.SkillID || goal.SkillID == "" {
+			if sk := LookupGem("LightningConduitPlayer"); sk != nil && live.ClassName == "Sorceress" && mainSkillID(live) != playerSkillID(sk) {
+				g := goal
+				g.SkillName = sk.En
+				g.SkillTW = displayNameTW(sk)
+				g.SkillID = playerSkillID(sk)
+				next, title = applyPointed(live, partSkill, g, nil)
+				try(next, title)
+			}
+		}
+	default:
+		next, title := applyPointed(live, part, goal, nil)
+		try(next, title)
+	}
+	if kept.snap.ClassName == "" {
+		kept = fallback
+	}
+	if kept.snap.ClassName == "" {
+		kept = att{snap: cloneSnap(live)}
+	}
+	if rep.Rounds == 0 {
+		rep.Rounds = 1
+		rep.LocalMods = 1
+	}
 	return kept.snap, kept.titles, rep
 }

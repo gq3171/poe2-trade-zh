@@ -710,7 +710,7 @@ func TestOverlayMentionsLocalWebPoBWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(js)
-	for _, want := range []string{"/api/webpob/open", "/api/webpob/demo", "/api/webpob/chat", "开启本机配装窗口", "固定示范脚本", "不是 Agent", "webpob-chat-input", "webpob-import", "发送", "多轮摸索", "局部修改", "新尝试"} {
+	for _, want := range []string{"/api/webpob/open", "/api/webpob/demo", "/api/webpob/chat", "开启本机配装窗口", "固定示范脚本", "不是 Agent", "webpob-chat-input", "webpob-import", "发送", "多轮摸索", "局部修改", "新尝试", "指哪打哪", "炸裂的bd"} {
 		if !strings.Contains(src, want) {
 			t.Errorf("app.js missing %q", want)
 		}

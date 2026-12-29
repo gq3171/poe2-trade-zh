@@ -329,6 +329,63 @@ func isPlaceholderStart(s Snapshot) bool {
 		hasSkill(s, "FlameWallPlayer") && len(s.Skills) <= 1
 }
 
+func skillSignature(s Snapshot) string {
+	var b strings.Builder
+	for _, grp := range s.Skills {
+		b.WriteString(grp.Slot)
+		b.WriteByte('|')
+		for _, g := range grp.Gems {
+			b.WriteString(g.SkillID)
+			b.WriteByte(',')
+		}
+		b.WriteByte(';')
+	}
+	return b.String()
+}
+
+func itemSignature(s Snapshot) string {
+	var b strings.Builder
+	for _, it := range s.Items {
+		b.WriteString(it.Slot)
+		b.WriteByte('|')
+		b.WriteString(itemText(it))
+		b.WriteByte(';')
+	}
+	return b.String()
+}
+
+func sameExceptTree(a, b Snapshot) bool {
+	return a.ClassName == b.ClassName && a.Ascendancy == b.Ascendancy &&
+		skillSignature(a) == skillSignature(b) && itemSignature(a) == itemSignature(b)
+}
+
+func sameExceptSkills(a, b Snapshot) bool {
+	return a.ClassName == b.ClassName && a.Ascendancy == b.Ascendancy &&
+		itemSignature(a) == itemSignature(b) && sameNodeSet(a.Nodes, b.Nodes)
+}
+
+func sameExceptItems(a, b Snapshot) bool {
+	return a.ClassName == b.ClassName && a.Ascendancy == b.Ascendancy &&
+		skillSignature(a) == skillSignature(b) && sameNodeSet(a.Nodes, b.Nodes)
+}
+
+func sameNodeSet(a, b []int) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	counts := make(map[int]int, len(a))
+	for _, n := range a {
+		counts[n]++
+	}
+	for _, n := range b {
+		counts[n]--
+		if counts[n] < 0 {
+			return false
+		}
+	}
+	return true
+}
+
 func classifyChange(from, to Snapshot) ChangeKind {
 	if isPlaceholderStart(from) || from.ClassName == "" {
 		return ChangeNewAttempt
