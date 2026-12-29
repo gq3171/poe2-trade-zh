@@ -61,6 +61,38 @@ func TestWebPoBStaticIsLocalAndNotPublicSite(t *testing.T) {
 	}
 }
 
+func TestWebPoBDataRequestedAtSlashData(t *testing.T) {
+	t.Setenv("POE2_CONFIG_DIR", t.TempDir())
+	srv, err := Start(trade.NewClient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	for _, path := range []string{"/data/manifest.json", "/data/poe2-tree-1_0.json", "/webpob/data/manifest.json"} {
+		resp, err := http.Get(srv.URL() + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s status %d body %s", path, resp.StatusCode, body[:min(len(body), 200)])
+		}
+		if strings.Contains(string(body), "webpob.pages.dev") {
+			t.Errorf("%s must not depend on the public site", path)
+		}
+	}
+	mod, err := http.Get(srv.URL() + "/webpob/MODIFICATIONS.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(mod.Body)
+	mod.Body.Close()
+	if mod.StatusCode != http.StatusOK || !strings.Contains(string(raw), "Apache-2.0") {
+		t.Fatalf("GET /webpob/MODIFICATIONS.md status %d", mod.StatusCode)
+	}
+}
+
 func TestWebPoBDemoPushesSequentialAgentSteps(t *testing.T) {
 	t.Setenv("POE2_CONFIG_DIR", t.TempDir())
 	srv, err := Start(trade.NewClient())
@@ -86,8 +118,11 @@ func TestWebPoBDemoPushesSequentialAgentSteps(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("demo status %d body %s", resp.StatusCode, body)
 	}
-	if !strings.Contains(string(body), `"demo":true`) || !strings.Contains(string(body), "完整自動配裝產生器") {
-		t.Fatalf("demo response missing honesty note: %s", body)
+	if !strings.Contains(string(body), `"demo":true`) || strings.Contains(string(body), `"agent":true`) {
+		t.Fatalf("demo must not claim to be the Agent: %s", body)
+	}
+	if !strings.Contains(string(body), "固定示範腳本") || !strings.Contains(string(body), "不是 Agent") {
+		t.Fatalf("demo response missing script label: %s", body)
 	}
 
 	deadline := time.Now().Add(2 * time.Second)
@@ -119,6 +154,16 @@ func TestWebPoBDemoPushesSequentialAgentSteps(t *testing.T) {
 	if pending.Commands[0].Kind != "import_xml" || !strings.Contains(pending.Commands[0].XML, `className="Witch"`) {
 		t.Fatalf("first command %+v", pending.Commands[0])
 	}
+	if !strings.Contains(pending.Commands[0].XML, `skillId="FlameWallPlayer"`) {
+		t.Fatalf("early steps must not rely on default Spark: %s", pending.Commands[0].XML)
+	}
+	if strings.Contains(pending.Commands[0].XML, `skillId="SparkPlayer"`) {
+		t.Fatal("step 1 must not already include Spark")
+	}
+	spark := pending.Commands[4]
+	if spark.Tab != "skills" || !strings.Contains(spark.XML, `skillId="SparkPlayer"`) {
+		t.Fatalf("step 5 must add Spark: %+v", spark)
+	}
 	last := pending.Commands[6]
 	if last.Tab != "items" || !strings.Contains(last.XML, `skillId="SparkPlayer"`) || !strings.Contains(last.XML, `name="Weapon 1"`) {
 		t.Fatalf("last command %+v", last)
@@ -139,11 +184,106 @@ func TestWebPoBDemoPushesSequentialAgentSteps(t *testing.T) {
 		t.Fatalf("session after ack: %s", raw)
 	}
 
+	prMid, err := http.Get(srv.URL() + "/api/webpob/pending?after=3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = json.NewDecoder(prMid.Body).Decode(&pending)
+	prMid.Body.Close()
+	if len(pending.Commands) == 0 || pending.Commands[0].Seq != 4 {
+		t.Fatalf("omitting generation must not reset mid-run, got %+v", pending.Commands)
+	}
+
 	mu.Lock()
-	defer mu.Unlock()
 	joined := strings.Join(actions, ",")
+	mu.Unlock()
 	if !strings.Contains(joined, "open-webpob") {
 		t.Fatalf("demo should open the local window, got %s", joined)
+	}
+
+	// Second run: window still remembers after=7 in sessionStorage.
+	resp, err = http.Post(srv.URL()+"/api/webpob/demo", "application/json", strings.NewReader(`{"delayMs":5}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	pr, err := http.Get(srv.URL() + "/api/webpob/pending?after=7&generation=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = json.NewDecoder(pr.Body).Decode(&pending)
+	pr.Body.Close()
+	if len(pending.Commands) == 0 {
+		t.Fatal("second demo run must replay from step 1 even if after=7")
+	}
+	if pending.Commands[0].Seq != 1 {
+		t.Fatalf("second run first seq=%d", pending.Commands[0].Seq)
+	}
+}
+
+func TestWebPoBAgentChoosesFromGoal(t *testing.T) {
+	t.Setenv("POE2_CONFIG_DIR", t.TempDir())
+	srv, err := Start(trade.NewClient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	resp, err := http.Post(srv.URL()+"/api/webpob/agent", "application/json", strings.NewReader(`{"delayMs":5,"goalTw":"女術者 風暴編織者 電球"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("agent status %d body %s", resp.StatusCode, body)
+	}
+	if !strings.Contains(string(body), `"agent":true`) || strings.Contains(string(body), `"demo":true`) {
+		t.Fatalf("agent response must not be labeled as the demo: %s", body)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	var pending struct {
+		OK       bool `json:"ok"`
+		Commands []struct {
+			Seq     int    `json:"seq"`
+			TitleTW string `json:"titleTw"`
+			XML     string `json:"xml"`
+			Source  string `json:"source"`
+		} `json:"commands"`
+	}
+	for {
+		pr, err := http.Get(srv.URL() + "/api/webpob/pending?after=0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = json.NewDecoder(pr.Body).Decode(&pending)
+		pr.Body.Close()
+		if len(pending.Commands) >= 6 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("agent commands=%d", len(pending.Commands))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if pending.Commands[0].Source != "agent" || pending.Commands[0].TitleTW != "讀取目前配裝" {
+		t.Fatalf("first agent step %+v", pending.Commands[0])
+	}
+	if !strings.Contains(pending.Commands[0].XML, `skillId="FlameWallPlayer"`) {
+		t.Fatal("agent start must not already be Spark")
+	}
+	sawSpark := false
+	for _, c := range pending.Commands {
+		if c.TitleTW == "主技能：電球" {
+			sawSpark = true
+			if !strings.Contains(c.XML, `skillId="SparkPlayer"`) {
+				t.Fatal("agent Spark step missing SparkPlayer")
+			}
+		}
+	}
+	if !sawSpark {
+		t.Fatal("agent path never chose 電球")
 	}
 }
 
@@ -199,7 +339,7 @@ func TestWebPoBLicenseFilesAndHostPatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(host)
-	for _, want := range []string{"/api/webpob/pending", "replaceBuild", "importBuildInWorker", "流亡估價師", "zh-TW"} {
+	for _, want := range []string{"/api/webpob/pending", "replaceBuild", "importBuildInWorker", "流亡估價師", "zh-TW", "exileValuerGeneration", "generation="} {
 		if !strings.Contains(src, want) {
 			t.Errorf("host patch missing %q", want)
 		}
@@ -216,13 +356,27 @@ func TestWebPoBLicenseFilesAndHostPatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	js := string(bundle)
-	for _, want := range []string{"/api/webpob/pending", "__exileValuerWebPoB", "replaceBuild", "流亡估價師"} {
+	for _, want := range []string{"/api/webpob/pending", "__exileValuerWebPoB", "replaceBuild", "流亡估價師", "exileValuerGeneration", "generation="} {
 		if !strings.Contains(js, want) {
 			t.Errorf("embedded WebPoB bundle missing host bridge %q", want)
 		}
 	}
 	if strings.Contains(js, "location.href") && strings.Contains(js, "webpob.pages.dev") {
 		t.Error("embedded bundle must not navigate to the public site")
+	}
+	mod, err := os.ReadFile(filepath.Join("..", "..", "web", "webpob", "app", "MODIFICATIONS.md"))
+	if err != nil {
+		t.Fatalf("embedded MODIFICATIONS.md: %v", err)
+	}
+	if !strings.Contains(string(mod), "Apache-2.0") {
+		t.Fatal("embedded MODIFICATIONS.md must record the WebPoB license")
+	}
+	nsi, err := os.ReadFile(filepath.Join("..", "..", "installer", "exile_appraiser.nsi"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(nsi), `File "..\third_party\webpob\MODIFICATIONS.md"`) {
+		t.Fatal("installer must distribute MODIFICATIONS.md")
 	}
 }
 
@@ -232,10 +386,13 @@ func TestOverlayMentionsLocalWebPoBWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(js)
-	for _, want := range []string{"/api/webpob/open", "/api/webpob/demo", "開啟本機配裝視窗", "讓 Agent 逐步配裝", "完整自動配裝產生器尚未接入"} {
+	for _, want := range []string{"/api/webpob/open", "/api/webpob/demo", "/api/webpob/agent", "開啟本機配裝視窗", "讓 Agent 配裝", "固定示範腳本", "不是 Agent"} {
 		if !strings.Contains(src, want) {
 			t.Errorf("app.js missing %q", want)
 		}
+	}
+	if strings.Contains(src, "讓 Agent 逐步配裝") {
+		t.Error("demo must not be labeled as the Agent")
 	}
 	win, err := os.ReadFile(filepath.Join("..", "..", "cmd", "poe2-price-checker", "app_windows.go"))
 	if err != nil {

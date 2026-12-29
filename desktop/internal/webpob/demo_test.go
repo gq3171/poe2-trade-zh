@@ -49,6 +49,17 @@ func TestDemoSequenceCoversBuildParts(t *testing.T) {
 		if !strings.Contains(step.XML, wantNeedles[i]) {
 			t.Errorf("step %d XML missing %q", i, wantNeedles[i])
 		}
+		if step.Source != "demo" {
+			t.Errorf("step %d source=%q want demo", i, step.Source)
+		}
+		if i < 4 {
+			if !strings.Contains(step.XML, `skillId="FlameWallPlayer"`) {
+				t.Errorf("step %d must keep 烈焰之牆 so 電球 is visible later", i)
+			}
+			if strings.Contains(step.XML, `skillId="SparkPlayer"`) {
+				t.Errorf("step %d must not already include Spark", i)
+			}
+		}
 		for _, bad := range []string{"藏身处战神", "藏身處戰神", "Hideout Warrior"} {
 			if strings.Contains(step.TitleTW+step.DetailTW+step.XML, bad) {
 				t.Errorf("step %d contains forbidden %q", i, bad)
@@ -97,8 +108,11 @@ func TestHubPendingAckAndBootstrap(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if note, _ := h.Status()["noteTw"].(string); !strings.Contains(note, "不是公開網站") {
-		t.Fatalf("status note missing local disclaimer: %v", h.Status()["noteTw"])
+	if note, _ := h.Status()["noteTw"].(string); !strings.Contains(note, "固定示範腳本") || !strings.Contains(note, "不是 Agent") {
+		t.Fatalf("demo status must label the script, not the Agent: %v", h.Status()["noteTw"])
+	}
+	if src, _ := h.Status()["source"].(string); src != "demo" {
+		t.Fatalf("demo source=%v", h.Status()["source"])
 	}
 }
 

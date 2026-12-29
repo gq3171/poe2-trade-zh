@@ -29,11 +29,19 @@ func (s *Server) handleWebPoBAPI(w http.ResponseWriter, r *http.Request) {
 		if n, err := parseNonNegInt(strings.TrimSpace(r.URL.Query().Get("after"))); err == nil {
 			after = n
 		}
-		cmds := s.WebPoB.Pending(after)
+		clientGen := -1
+		if raw := strings.TrimSpace(r.URL.Query().Get("generation")); raw != "" {
+			if n, err := parseNonNegInt(raw); err == nil {
+				clientGen = n
+			}
+		}
+		cmds := s.WebPoB.PendingFor(after, clientGen)
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":       true,
-			"after":    after,
-			"commands": cmds,
+			"ok":         true,
+			"after":      after,
+			"generation": s.WebPoB.Generation(),
+			"reset":      clientGen >= 0 && clientGen != s.WebPoB.Generation() && s.WebPoB.Generation() > 0,
+			"commands":   cmds,
 		})
 	case r.Method == http.MethodPost && rest == "ack":
 		defer r.Body.Close()
@@ -74,9 +82,39 @@ func (s *Server) handleWebPoBAPI(w http.ResponseWriter, r *http.Request) {
 			"ok":      true,
 			"action":  "open-webpob",
 			"demo":    true,
+			"agent":   false,
 			"delayMs": int(delay / time.Millisecond),
 			"total":   len(webpob.DemoSequence()),
-			"noteTw":  "Agent 只走這一條配裝並逐步顯示，不會請你比較方案。這是更新路徑示範，不是完整自動配裝產生器。",
+			"noteTw":  "這是固定示範腳本，不是 Agent。用來驗證本機配裝視窗會逐步顯示變更。",
+		})
+	case r.Method == http.MethodPost && rest == "agent":
+		defer r.Body.Close()
+		delay := webpob.DefaultStepDelay
+		var payload struct {
+			DelayMs int    `json:"delayMs"`
+			GoalTw  string `json:"goalTw"`
+			XML     string `json:"xml"`
+		}
+		if r.Body != nil {
+			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&payload); err == nil {
+				if payload.DelayMs > 0 {
+					if payload.DelayMs > 15_000 {
+						payload.DelayMs = 15_000
+					}
+					delay = time.Duration(payload.DelayMs) * time.Millisecond
+				}
+			}
+		}
+		goal := webpob.ParseGoal(payload.GoalTw)
+		s.WebPoB.StartAgent(goal, payload.XML, delay)
+		s.fireWindow("open-webpob", "")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":      true,
+			"action":  "open-webpob",
+			"demo":    false,
+			"agent":   true,
+			"delayMs": int(delay / time.Millisecond),
+			"noteTw":  "Agent 依目標選擇下一步，只顯示這一條結果，不會請你比較方案。",
 		})
 	default:
 		if r.Method != http.MethodGet && r.Method != http.MethodPost {
@@ -119,6 +157,20 @@ func (badIntError) Error() string { return "invalid int" }
 
 var errBadInt = badIntError{}
 
+func (s *Server) serveWebPoBData(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	rel := strings.TrimPrefix(r.URL.Path, "/data")
+	rel = strings.TrimPrefix(rel, "/")
+	if rel == "" || strings.HasPrefix(rel, "..") {
+		http.NotFound(w, r)
+		return
+	}
+	s.writeWebPoBFile(w, r, path.Join("data", path.Clean(rel)))
+}
+
 func (s *Server) serveWebPoB(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -134,10 +186,14 @@ func (s *Server) serveWebPoB(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	s.writeWebPoBFile(w, r, rel)
+}
+
+func (s *Server) writeWebPoBFile(w http.ResponseWriter, r *http.Request, rel string) {
 	root := webpobapp.Assets()
 	b, err := fs.ReadFile(root, rel)
 	if err != nil {
-		if path.Ext(rel) == "" {
+		if !strings.HasPrefix(rel, "data/") && path.Ext(rel) == "" {
 			b, err = fs.ReadFile(root, "index.html")
 			rel = "index.html"
 		}
@@ -172,6 +228,8 @@ func contentTypeForWebPoB(name string) string {
 		return "image/webp"
 	case ".png":
 		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
 	case ".woff2":
 		return "font/woff2"
 	case ".map":

@@ -43,7 +43,7 @@ func siphoningWand() Item {
 	}
 }
 
-// Command is one Agent step pushed to the local WebPoB window.
+// Command is one step pushed to the local WebPoB window.
 type Command struct {
 	Seq      int    `json:"seq"`
 	Kind     string `json:"kind"`
@@ -51,6 +51,7 @@ type Command struct {
 	DetailTW string `json:"detailTw,omitempty"`
 	Tab      string `json:"tab,omitempty"`
 	XML      string `json:"xml,omitempty"`
+	Source   string `json:"source,omitempty"`
 }
 
 func cmd(seq int, title, detail, tab string, snap Snapshot) Command {
@@ -65,17 +66,16 @@ func cmd(seq int, title, detail, tab string, snap Snapshot) Command {
 	}
 }
 
-// DemoSequence is a concrete Agent-driven PoE2 build path.
-// Each step is a complete XML snapshot so the local WebPoB window can show
-// class, ascendancy, tree, skill, support, and weapon changes in order.
-// This is not a full automatic generator: it demonstrates the update path
-// with one judged result, not a comparison of alternatives.
+// DemoSequence is a fixed script used only to prove the window updates.
+// It is not the Agent. Early steps use 烈焰之牆 so step 5's 電球 is visible
+// (WebPoB fills an empty skill set with Spark 20/20).
 func DemoSequence() []Command {
 	witch := Snapshot{
 		Name:      "流亡估價師示範配裝",
 		Level:     1,
 		ClassName: "Witch",
 		Nodes:     sorceressStart,
+		Skills:    placeholderSkills(),
 	}
 	sorc := witch
 	sorc.ClassName = "Sorceress"
@@ -100,32 +100,38 @@ func DemoSequence() []Command {
 	gear := support
 	gear.Items = []Item{siphoningWand()}
 
-	return []Command{
+	out := []Command{
 		cmd(1, "載入《流亡黯道 2》空白配裝（女巫）",
-			"Agent 選定從女巫起手，先在本機配裝視窗打開一份 PoE2 空配裝。",
+			"固定示範腳本先打開一份 PoE2 空配裝，主技能先放烈焰之牆。",
 			"overview", witch),
 		cmd(2, "職業改為女術者",
-			"Agent 判斷此路線以法術閃電為主，職業改為女術者。",
+			"示範腳本把職業改為女術者。",
 			"overview", sorc),
 		cmd(3, "昇華：風暴編織者",
-			"Agent 選定風暴編織者，不列出其他昇華給你比較。",
+			"示範腳本選定風暴編織者。",
 			"tree", asc),
 		cmd(4, "配置天賦：能量護盾與魔力",
-			"Agent 點出女術者起點到能量護盾／魔力的短路徑。",
+			"示範腳本點出女術者起點到能量護盾／魔力的短路徑。",
 			"tree", tree),
 		cmd(5, "主技能：電球",
-			"Agent 裝上 20 級電球作為主技能。",
+			"示範腳本把烈焰之牆換成 20 級電球。",
 			"skills", skill),
 		cmd(6, "輔助：細思施法",
-			"Agent 為電球接上細思施法輔助。",
+			"示範腳本為電球接上細思施法輔助。",
 			"skills", support),
 		cmd(7, "裝備主手：虹吸法杖",
-			"Agent 為主手裝上一把法術傷害法杖，完成本次示範配裝。",
+			"示範腳本為主手裝上一把法術傷害法杖。",
 			"items", gear),
 	}
+	for i := range out {
+		out[i].Source = "demo"
+	}
+	return out
 }
 
 // BootstrapCommand loads a PoE2 blank Witch build when the window first opens.
 func BootstrapCommand() Command {
-	return DemoSequence()[0]
+	c := DemoSequence()[0]
+	c.Source = "bootstrap"
+	return c
 }

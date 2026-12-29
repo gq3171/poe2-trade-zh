@@ -140,6 +140,7 @@ func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
 	mux.HandleFunc("/api/webpob", s.handleWebPoBAPI)
 	mux.HandleFunc("/webpob/", s.serveWebPoB)
 	mux.HandleFunc("/webpob", s.serveWebPoB)
+	mux.HandleFunc("/data/", s.serveWebPoBData)
 	mux.Handle("/", noStoreStatic(http.FileServer(http.FS(web.Assets()))))
 
 	s.srv = &http.Server{

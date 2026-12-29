@@ -27,9 +27,11 @@ interface HostCommand {
   detailTw?: string;
   tab?: string;
   xml?: string;
+  source?: string;
 }
 
 const AFTER_KEY = 'exileValuerAfterSeq';
+const GEN_KEY = 'exileValuerGeneration';
 const POLL_MS = 400;
 
 function isLocalHostApp(): boolean {
@@ -56,6 +58,23 @@ function readAfterSeq(): number {
 function writeAfterSeq(seq: number): void {
   try {
     sessionStorage.setItem(AFTER_KEY, String(seq));
+  } catch {
+    /* ignore quota */
+  }
+}
+
+function readGeneration(): number {
+  try {
+    const n = Number(sessionStorage.getItem(GEN_KEY) || '0');
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeGeneration(gen: number): void {
+  try {
+    sessionStorage.setItem(GEN_KEY, String(gen));
   } catch {
     /* ignore quota */
   }
@@ -119,7 +138,10 @@ async function waitUntilReady(): Promise<void> {
 
 async function applyCommand(cmd: HostCommand): Promise<void> {
   const title = String(cmd.titleTw || '').trim();
-  if (title) setStepBanner('Agent：' + title);
+  if (title) {
+    const prefix = cmd.source === 'demo' ? '示範：' : cmd.source === 'agent' ? 'Agent：' : '';
+    setStepBanner(prefix + title);
+  }
   if (cmd.kind === 'import_xml') {
     const xml = String(cmd.xml || '').trim();
     if (!xml.startsWith('<')) {
@@ -156,18 +178,36 @@ async function pollOnce(): Promise<void> {
   pollBusy = true;
   try {
     await waitUntilReady();
-    const after = readAfterSeq();
-    const resp = await fetch('/api/webpob/pending?after=' + encodeURIComponent(String(after)), {
-      cache: 'no-store',
-      headers: { Accept: 'application/json' },
-    });
+    let after = readAfterSeq();
+    const gen = readGeneration();
+    const resp = await fetch(
+      '/api/webpob/pending?after=' +
+        encodeURIComponent(String(after)) +
+        '&generation=' +
+        encodeURIComponent(String(gen)),
+      {
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+      },
+    );
     if (!resp.ok) return;
-    const data = (await resp.json()) as { ok?: boolean; commands?: HostCommand[] };
+    const data = (await resp.json()) as {
+      ok?: boolean;
+      generation?: number;
+      reset?: boolean;
+      commands?: HostCommand[];
+    };
+    if (data.reset || (typeof data.generation === 'number' && data.generation !== gen)) {
+      after = 0;
+      writeAfterSeq(0);
+      if (typeof data.generation === 'number') writeGeneration(data.generation);
+    }
     const commands = Array.isArray(data.commands) ? data.commands : [];
     for (const cmd of commands) {
       if (!cmd || typeof cmd.seq !== 'number' || cmd.seq <= after) continue;
       await applyCommand(cmd);
       writeAfterSeq(cmd.seq);
+      after = cmd.seq;
       await ack(cmd.seq);
     }
   } catch (err) {

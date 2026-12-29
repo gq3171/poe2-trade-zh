@@ -1,0 +1,45 @@
+# Modifications to WebPoB
+
+This directory records how 流亡估價師 vendors [WebPoB](https://github.com/zhnpeng/WebPoB)
+(Apache-2.0). The desktop app is not WebPoB and must not be presented as WebPoB.
+
+Pinned upstream commit: `6936e0a4ba5c44c6387a4b074752597247dc3e01` (v0.9.90).
+
+## Source changes applied before the local build
+
+These edits live in `patches/` and were applied on top of the pinned commit:
+
+1. `apps/web/src/host/exileValuerHost.ts` (new)
+   - Polls `/api/webpob/pending?after=&generation=` and imports each PoB XML via
+     `importBuildInWorker` + `replaceBuild({ skipBeforeReplaceBackup: true })`.
+   - When `generation` changes, clears `exileValuerAfterSeq` so a new run
+     replays from step 1 even if the Windows window was only hidden.
+   - Banner prefix is `示範：` for the scripted demo and `Agent：` for Agent
+     steps. The demo is not presented as the Agent.
+   - Draws a 流亡估價師 chrome banner so the window is not branded as WebPoB
+     and does not send the user to the public WebPoB site.
+   - Forces Traditional Chinese locale (`zh-TW`) when hosted locally.
+2. `apps/web/src/main.tsx`
+   - Installs the host bridge.
+   - Skips Service Worker registration when `BASE_URL` contains `/webpob`
+     so the embedded copy does not hijack the desktop overlay origin.
+3. `apps/web/vite.config.ts`
+   - Sets `base` from `WEBPOB_BASE` (build uses `/webpob/`).
+4. `apps/web/index.html`
+   - Window title is `流亡估價師 — 本機配裝視窗`.
+
+## Object-form pruning of the embedded copy
+
+The built files in `desktop/web/webpob/app` omit:
+
+- PoE 1 static datasets (`data/poe1-*`)
+- Timeless jewel binary tables (`data/timeless/`)
+- Per-gem and per-item artwork (`data/gem-icons/`, `data/item-icons/`)
+
+PoE 2 trees, gems, bases, uniques, sprites and zh-TW overlays are kept.
+Gem/item icons fall back to WebPoB's text placeholders. Game artwork remains
+copyright of Grinding Gear Games and is not licensed under Apache-2.0.
+
+## Rebuild
+
+See `README.md` in this directory.

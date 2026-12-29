@@ -10,8 +10,12 @@ Pinned upstream commit: `6936e0a4ba5c44c6387a4b074752597247dc3e01` (v0.9.90).
 These edits live in `patches/` and were applied on top of the pinned commit:
 
 1. `apps/web/src/host/exileValuerHost.ts` (new)
-   - Polls `/api/webpob/pending` and imports each Agent PoB XML via
+   - Polls `/api/webpob/pending?after=&generation=` and imports each PoB XML via
      `importBuildInWorker` + `replaceBuild({ skipBeforeReplaceBackup: true })`.
+   - When `generation` changes, clears `exileValuerAfterSeq` so a new run
+     replays from step 1 even if the Windows window was only hidden.
+   - Banner prefix is `示範：` for the scripted demo and `Agent：` for Agent
+     steps. The demo is not presented as the Agent.
    - Draws a 流亡估價師 chrome banner so the window is not branded as WebPoB
      and does not send the user to the public WebPoB site.
    - Forces Traditional Chinese locale (`zh-TW`) when hosted locally.

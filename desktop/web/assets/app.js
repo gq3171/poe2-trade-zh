@@ -65,7 +65,7 @@
     arbWatchMinutes: 10,
     reqSeq: 0,
     appVersion: '3.4.0',
-    webpob: { running: false, appliedSeq: 0, total: 0, currentTw: '', steps: [], noteTw: '' },
+    webpob: { running: false, appliedSeq: 0, total: 0, currentTw: '', steps: [], noteTw: '', source: '' },
     fbVerdict: '',
     fbActualPrice: '',
     fbSaving: false,
@@ -163,7 +163,22 @@
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
       return resp.json();
     }).then((data) => {
-      showOverlayToast('Agent 開始在本機配裝視窗逐步顯示配裝', false);
+      showOverlayToast('固定示範腳本開始（不是 Agent）', false);
+      pollWebPoBSession();
+      return data;
+    }).catch((err) => showOverlayToast('啟動示範腳本失敗：' + err.message, true));
+  }
+
+  function startWebPoBAgent() {
+    fetch('/api/webpob/agent', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ delayMs: 1400, goalTw: '女術者 風暴編織者 電球' }),
+    }).then((resp) => {
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      return resp.json();
+    }).then((data) => {
+      showOverlayToast('Agent 開始依目標選擇下一步', false);
       pollWebPoBSession();
       return data;
     }).catch((err) => showOverlayToast('啟動 Agent 配裝失敗：' + err.message, true));
@@ -182,6 +197,7 @@
           currentTw: data.currentTw || '',
           steps: Array.isArray(data.steps) ? data.steps : [],
           noteTw: data.noteTw || '',
+          source: data.source || '',
         };
         const card = document.getElementById('webpob-progress');
         if (card) renderWebPoBProgress(card);
@@ -197,7 +213,7 @@
     const wp = state.webpob || {};
     const steps = wp.steps || [];
     host.replaceChildren(
-      h('div', { class: 'webpob-kicker' }, '本機配裝視窗 · Agent 只顯示這一條結果'),
+      h('div', { class: 'webpob-kicker' }, wp.source === 'demo' ? '本機配裝視窗 · 固定示範腳本（不是 Agent）' : wp.source === 'agent' ? '本機配裝視窗 · Agent 只顯示這一條結果' : '本機配裝視窗'),
       wp.currentTw ? h('div', { class: 'webpob-current' }, '目前：' + wp.currentTw) : null,
       h('ol', { class: 'webpob-steps' },
         ...steps.map((s) => h('li', { class: s.applied ? 'done' : (s.seq === (wp.appliedSeq || 0) + 1 ? 'now' : '') }, s.titleTw || ('步驟 ' + s.seq))),
@@ -518,12 +534,13 @@
         h('div', { class: 'welcome-title' }, '📖 本機配裝視窗'),
         h('ul', { class: 'welcome-list' },
           h('li', {}, '在本機開啟 WebPoB 配裝畫面（不是 ', h('b', {}, 'webpob.pages.dev'), '）。'),
-          h('li', {}, 'Agent 會把職業、昇華、天賦、技能、輔助與裝備逐步寫進該視窗；產品只顯示這一條結果，不會請你比較方案。'),
-          h('li', {}, '此版本示範逐步更新路徑。完整自動配裝產生器尚未接入。'),
+          h('li', {}, 'Agent 依配裝目標選擇下一步（職業、昇華、天賦、技能、輔助、裝備），只顯示這一條結果。'),
+          h('li', {}, '「固定示範腳本」只用來驗證視窗會逐步更新，不是 Agent。完整市集搜裝尚未接入。'),
         ),
         h('div', { class: 'quick-actions' },
           h('button', { class: 'btn primary', type: 'button', onclick: openWebPoBWindow }, '📖 開啟本機配裝視窗'),
-          h('button', { class: 'btn', type: 'button', onclick: startWebPoBDemo }, '🤖 讓 Agent 逐步配裝'),
+          h('button', { class: 'btn', type: 'button', onclick: startWebPoBAgent }, '🤖 讓 Agent 配裝'),
+          h('button', { class: 'btn', type: 'button', onclick: startWebPoBDemo }, '固定示範腳本'),
         ),
         h('div', { id: 'webpob-progress', class: 'webpob-progress' }),
       ),
