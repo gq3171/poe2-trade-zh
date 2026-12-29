@@ -11,15 +11,19 @@ const DefaultStepDelay = 1400 * time.Millisecond
 
 // Hub holds the live command queue that the local WebPoB window polls.
 type Hub struct {
-	mu         sync.Mutex
-	steps      []Command
-	applied    int
-	running    bool
-	generation int
-	source     string
-	noteTw     string
-	cancel     context.CancelFunc
-	onPush     func()
+	mu           sync.Mutex
+	steps        []Command
+	applied      int
+	running      bool
+	generation   int
+	plan         int
+	source       string
+	noteTw       string
+	cancel       context.CancelFunc
+	onPush       func()
+	agentGoal    Goal
+	lastDPS      float64
+	lastDPSValid bool
 }
 
 func NewHub() *Hub {
@@ -33,16 +37,16 @@ func (h *Hub) SetPushHandler(fn func()) {
 	h.mu.Unlock()
 }
 
-func (h *Hub) snapshot() (steps []Command, applied int, running bool, generation int, source, note string) {
+func (h *Hub) snapshot() (steps []Command, applied int, running bool, generation int, source, note string, calcLive bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	steps = append([]Command(nil), h.steps...)
-	return steps, h.applied, h.running, h.generation, h.source, h.noteTw
+	return steps, h.applied, h.running, h.generation, h.source, h.noteTw, h.lastDPSValid
 }
 
 // Status is the JSON view for the overlay progress card.
 func (h *Hub) Status() map[string]any {
-	steps, applied, running, generation, source, note := h.snapshot()
+	steps, applied, running, generation, source, note, calcLive := h.snapshot()
 	out := make([]map[string]any, 0, len(steps))
 	for _, s := range steps {
 		out = append(out, map[string]any{
@@ -75,6 +79,7 @@ func (h *Hub) Status() map[string]any {
 		"generation":  generation,
 		"localWebPoB": true,
 		"noteTw":      note,
+		"calcLive":    calcLive,
 	}
 }
 
@@ -86,7 +91,7 @@ func (h *Hub) Pending(after int) []Command {
 // PendingFor resets after when the window is on an older generation so a
 // second run replays from step 1 even if sessionStorage still holds seq 7.
 func (h *Hub) PendingFor(after, clientGen int) []Command {
-	steps, applied, _, gen, _, _ := h.snapshot()
+	steps, applied, _, gen, _, _, _ := h.snapshot()
 	maxSeq := 0
 	for _, s := range steps {
 		if s.Seq > maxSeq {
@@ -146,11 +151,14 @@ func (h *Hub) beginRun(source, note string, steps []Command) (push func()) {
 		h.cancel = nil
 	}
 	h.generation++
+	h.plan++
 	h.source = source
 	h.noteTw = note
 	h.steps = append([]Command(nil), steps...)
 	h.applied = 0
 	h.running = len(steps) > 0
+	h.lastDPS = 0
+	h.lastDPSValid = false
 	push = h.onPush
 	h.mu.Unlock()
 	return push
@@ -159,13 +167,18 @@ func (h *Hub) beginRun(source, note string, steps []Command) (push func()) {
 func (h *Hub) Append(step Command) {
 	h.mu.Lock()
 	gen := h.generation
+	plan := h.plan
 	h.mu.Unlock()
-	h.appendFor(gen, step)
+	h.appendFor(gen, plan, step)
 }
 
-func (h *Hub) appendFor(gen int, step Command) {
+func (h *Hub) appendFor(gen, plan int, step Command) {
 	h.mu.Lock()
 	if gen != 0 && h.generation != gen {
+		h.mu.Unlock()
+		return
+	}
+	if plan != 0 && h.plan != plan {
 		h.mu.Unlock()
 		return
 	}
@@ -205,18 +218,22 @@ func (h *Hub) startTimed(source, note string, seq []Command, delay time.Duration
 	ctx, cancel := context.WithCancel(context.Background())
 	h.cancel = cancel
 	h.generation++
+	h.plan++
 	runGen := h.generation
+	runPlan := h.plan
 	h.source = source
 	h.noteTw = note
 	h.steps = []Command{seq[0]}
 	h.applied = 0
 	h.running = true
+	h.lastDPS = 0
+	h.lastDPSValid = false
 	push := h.onPush
 	h.mu.Unlock()
 	if push != nil {
 		push()
 	}
-	go func(runGen int) {
+	go func(runGen, runPlan int) {
 		for i := 1; i < len(seq); i++ {
 			timer := time.NewTimer(delay)
 			select {
@@ -225,16 +242,20 @@ func (h *Hub) startTimed(source, note string, seq []Command, delay time.Duration
 				return
 			case <-timer.C:
 			}
-			h.appendFor(runGen, seq[i])
+			h.appendFor(runGen, runPlan, seq[i])
 		}
 		// running stays true until AckGen of the last applied step, so the
 		// overlay does not claim the run finished while the window is still applying.
-	}(runGen)
+	}(runGen, runPlan)
 }
 
 const demoNoteTw = "這是固定示範腳本，不是 Agent。用來驗證本機配裝視窗會逐步顯示變更。"
 
-const agentNoteTw = "Agent 依目標選擇下一步，並從敘述條件、中間效果、傷害加成能否套用、技能類型與資源等角度核對後給出一個判斷；兩邊對不上時會找中間效果銜接，條件未成立就不把加成當已成立。只顯示這一條結果，不會請你比較方案。完整市集搜裝／天賦最優化尚未接入。"
+// AgentNoteTW is the live overlay note. It does not claim the description
+// judgment already checked a local calculation.
+const AgentNoteTW = "Agent 依目標選擇下一步，並從敘述條件、中間效果、傷害加成能否套用、技能類型與資源等角度核對後給出一個判斷；核對過的敘述模式會在之後相似敘述上先用來決定能否接受加成。兩邊對不上時會找中間效果銜接，條件未成立就不把加成當已成立。套用傷害加成後，若本機計算已產出數字且未支持該加成，會撤回；敘述判斷當下不把計算當已核對。只顯示這一條結果，不會請你比較方案。完整市集搜裝／天賦最優化尚未接入。"
+
+const agentNoteTw = AgentNoteTW
 
 // StartDemo queues the scripted sequence. It is not the Agent.
 func (h *Hub) StartDemo(delay time.Duration) {
@@ -255,7 +276,108 @@ func (h *Hub) StartAgent(goal Goal, importedXML string, delay time.Duration) {
 	for i := range seq {
 		seq[i].Source = "agent"
 	}
+	h.mu.Lock()
+	h.agentGoal = goal
+	h.mu.Unlock()
 	h.startTimed("agent", agentNoteTw, seq, delay)
+}
+
+func isDamageBonusStep(c Command) bool {
+	return strings.HasPrefix(c.TitleTW, "互動：") && strings.Contains(c.TitleTW, "傷害加成")
+}
+
+func bonusPairTitle(title string) string {
+	t := strings.TrimPrefix(title, "互動：")
+	if i := strings.Index(t, "　"); i >= 0 {
+		t = t[:i]
+	}
+	return strings.TrimSpace(t)
+}
+
+// ReportCalc records a number from the local window after a step was applied.
+// If that step claimed a damage bonus and the numbers do not support it, the
+// bonus is withdrawn and later queued steps are rebuilt from the reverted build.
+func (h *Hub) ReportCalc(gen, seq int, available bool, dps float64) {
+	if h == nil || seq <= 0 {
+		return
+	}
+	h.mu.Lock()
+	if gen != 0 && gen != h.generation {
+		h.mu.Unlock()
+		return
+	}
+	if h.source != "agent" {
+		if available {
+			h.lastDPS = dps
+			h.lastDPSValid = true
+		}
+		h.mu.Unlock()
+		return
+	}
+	prev := h.lastDPS
+	prevOK := h.lastDPSValid
+	if available {
+		h.lastDPS = dps
+		h.lastDPSValid = true
+	} else {
+		h.mu.Unlock()
+		return
+	}
+	var bonus Command
+	prevXML := ""
+	found := false
+	keep := 0
+	for i, s := range h.steps {
+		if s.Seq == seq {
+			bonus = s
+			found = true
+			keep = i + 1
+			if i > 0 {
+				prevXML = h.steps[i-1].XML
+			}
+			break
+		}
+	}
+	if !found || !isDamageBonusStep(bonus) || !prevOK {
+		h.mu.Unlock()
+		return
+	}
+	if dps > prev*1.001 {
+		h.mu.Unlock()
+		return
+	}
+	goal := h.agentGoal
+	h.plan++
+	h.steps = h.steps[:keep]
+	h.running = true
+	runGen := h.generation
+	h.mu.Unlock()
+
+	live := BlankStart()
+	if strings.TrimSpace(prevXML) != "" {
+		live = ParseSnapshot(prevXML)
+	}
+	pair := bonusPairTitle(bonus.TitleTW)
+	rejectTitle := "不互動：" + pair + "　計算未支持此傷害加成"
+	rejectDetail := "Agent 套用後讀本機計算，數字未支持此傷害加成，因此撤回。敘述判斷當下沒有這筆計算。"
+	live = appendNote(live, bonus.TitleTW)
+	live = appendNote(live, rejectTitle)
+	withdraw := cmd(seq+1, rejectTitle, rejectDetail, firstNonEmpty(bonus.Tab, "calcs"), live)
+	withdraw.Source = "agent"
+	rest := AgentContinue(live, goal, seq+2)
+	h.mu.Lock()
+	if h.generation != runGen {
+		h.mu.Unlock()
+		return
+	}
+	h.steps = append(h.steps, withdraw)
+	h.steps = append(h.steps, rest...)
+	h.running = true
+	push := h.onPush
+	h.mu.Unlock()
+	if push != nil {
+		push()
+	}
 }
 
 // AgentSequence materializes the Agent's chosen path from live toward goal.
@@ -273,6 +395,43 @@ func AgentSequence(live Snapshot, goal Goal) []Command {
 	seq := 2
 	st := &walkState{}
 	for seq <= 24 {
+		next, title, detail, tab, done := ChooseNext(cur, goal, st)
+		if done {
+			if !imported {
+				break
+			}
+			var ok bool
+			next, title, detail, tab, ok = ContinueImported(cur)
+			if !ok {
+				break
+			}
+		}
+		c := cmd(seq, title, detail, tab, next)
+		c.Source = "agent"
+		out = append(out, c)
+		cur = next
+		seq++
+	}
+	return out
+}
+
+// AgentContinue continues from a live snapshot without repeating 「讀取目前配裝」.
+func AgentContinue(live Snapshot, goal Goal, startSeq int) []Command {
+	if goal.ClassName == "" {
+		goal = DefaultGoal()
+	}
+	if startSeq < 1 {
+		startSeq = 1
+	}
+	cur := cloneSnap(live)
+	if strings.TrimSpace(cur.Name) == "" {
+		cur.Name = "流亡估價師配裝"
+	}
+	imported := live.Ascendancy != "" || len(live.Items) > 0 || (goal.SkillID != "" && hasSkill(live, goal.SkillID))
+	st := &walkState{}
+	var out []Command
+	seq := startSeq
+	for seq <= startSeq+22 {
 		next, title, detail, tab, done := ChooseNext(cur, goal, st)
 		if done {
 			if !imported {

@@ -174,6 +174,61 @@ async function ack(seq: number): Promise<void> {
   }
 }
 
+function readCalcDps(state: { calcReady?: boolean; calc?: { offence?: { fullDps?: number; totalDps?: number; hitDps?: number } } }): number {
+  const off = state.calc?.offence;
+  const dps = Number(off?.fullDps ?? off?.totalDps ?? off?.hitDps ?? 0);
+  return Number.isFinite(dps) ? dps : 0;
+}
+
+async function waitForCalc(): Promise<{ available: boolean; dps: number }> {
+  const started = Date.now();
+  while (Date.now() - started < 1200) {
+    const st = useWebPobStore.getState() as { calcReady?: boolean };
+    if (!st.calcReady) break;
+    await new Promise((resolve) => window.setTimeout(resolve, 40));
+  }
+  const until = Date.now() + 6000;
+  while (Date.now() < until) {
+    const st = useWebPobStore.getState() as {
+      calcReady?: boolean;
+      dataLoading?: boolean;
+      calc?: { offence?: { fullDps?: number; totalDps?: number; hitDps?: number } };
+    };
+    const dps = readCalcDps(st);
+    if (st.calcReady && !st.dataLoading && Number.isFinite(dps) && dps >= 0) {
+      return { available: true, dps };
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 80));
+  }
+  const st = useWebPobStore.getState() as {
+    calcReady?: boolean;
+    calc?: { offence?: { fullDps?: number; totalDps?: number; hitDps?: number } };
+  };
+  const dps = readCalcDps(st);
+  if (st.calcReady && Number.isFinite(dps) && dps >= 0) {
+    return { available: true, dps };
+  }
+  return { available: false, dps: 0 };
+}
+
+async function reportCalc(seq: number): Promise<void> {
+  try {
+    const calc = await waitForCalc();
+    await fetch('/api/webpob/calc', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        seq,
+        generation: readGeneration(),
+        available: calc.available,
+        dps: calc.dps,
+      }),
+    });
+  } catch {
+    /* description judgment still stands if the window has no number */
+  }
+}
+
 let pollBusy = false;
 
 async function pollOnce(): Promise<void> {
@@ -206,13 +261,12 @@ async function pollOnce(): Promise<void> {
       if (typeof data.generation === 'number') writeGeneration(data.generation);
     }
     const commands = Array.isArray(data.commands) ? data.commands : [];
-    for (const cmd of commands) {
-      if (!cmd || typeof cmd.seq !== 'number' || cmd.seq <= after) continue;
-      await applyCommand(cmd);
-      writeAfterSeq(cmd.seq);
-      after = cmd.seq;
-      await ack(cmd.seq);
-    }
+    const cmd = commands.find((c) => c && typeof c.seq === 'number' && c.seq > after);
+    if (!cmd) return;
+    await applyCommand(cmd);
+    await reportCalc(cmd.seq);
+    writeAfterSeq(cmd.seq);
+    await ack(cmd.seq);
   } catch (err) {
     console.warn('[exile-valuer] WebPoB host poll failed', err);
   } finally {

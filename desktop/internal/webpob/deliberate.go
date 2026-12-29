@@ -87,7 +87,9 @@ func examinePair(a, b *GemInfo, opt examOpts) Judgment {
 	}
 
 	if j.Interacts {
-		if drop, angle, cond := failAngles(j, a, b, opt); drop {
+		if applyStoredLessons(&j, a, b, opt) {
+			// Stored checked failure participates before the relation is accepted.
+		} else if drop, angle, cond := failAngles(j, a, b, opt); drop {
 			j.Interacts = false
 			j.Effect = EffectNone
 			j.BackedUp = true
@@ -98,7 +100,7 @@ func examinePair(a, b *GemInfo, opt examOpts) Judgment {
 	}
 
 	key, outcome := lessonPattern(a, b, j)
-	if key != "" {
+	if key != "" && !j.ReusedLesson {
 		st := currentStore()
 		if les, ok := st.lookup(key); ok && les.Outcome == outcome {
 			j.ReusedLesson = true
@@ -106,7 +108,7 @@ func examinePair(a, b *GemInfo, opt examOpts) Judgment {
 				j.ConditionTW = les.ConditionTW
 			}
 			st.bumpReuse(key)
-		} else if !j.ReusedLesson {
+		} else {
 			st.remember(Lesson{
 				Key:         key,
 				Angle:       firstNonEmpty(j.MissedAngle, angleFromOutcome(outcome)),
@@ -119,6 +121,112 @@ func examinePair(a, b *GemInfo, opt examOpts) Judgment {
 		}
 	}
 	return finishJudgment(j)
+}
+
+func candidateLessonKeys(a, b *GemInfo) []string {
+	var keys []string
+	seen := map[string]bool{}
+	add := func(k string) {
+		if k == "" || seen[k] {
+			return
+		}
+		seen[k] = true
+		keys = append(keys, k)
+	}
+	for _, g := range []*GemInfo{a, b} {
+		if g == nil {
+			continue
+		}
+		f := factsOf(g)
+		for t := range f.Consume {
+			add("consume_if_able:" + string(t) + "|unmet")
+		}
+		for _, m := range f.Mods {
+			if !m.Conditional {
+				continue
+			}
+			for _, t := range m.Consume {
+				add("consume_if_able:" + string(t) + "|unmet")
+			}
+		}
+		for t := range f.NeedPartner {
+			add("need_partner:" + t + "|unmet")
+		}
+	}
+	return keys
+}
+
+func lessonToken(key string) token {
+	k := strings.TrimPrefix(key, "consume_if_able:")
+	k = strings.TrimSuffix(k, "|unmet")
+	return token(k)
+}
+
+func lessonResourceMet(tok token, a, b *GemInfo, opt examOpts) bool {
+	if tok == "" {
+		return false
+	}
+	for _, g := range []*GemInfo{a, b} {
+		if g == nil {
+			continue
+		}
+		if _, ok := factsOf(g).Produce[tok]; ok {
+			return true
+		}
+	}
+	return snapshotProduces(opt.Snap, tok)
+}
+
+func applyStoredLessons(j *Judgment, a, b *GemInfo, opt examOpts) bool {
+	if j == nil || !j.Interacts {
+		return false
+	}
+	st := currentStore()
+	if st == nil {
+		return false
+	}
+	for _, key := range candidateLessonKeys(a, b) {
+		les, ok := st.lookup(key)
+		if !ok {
+			continue
+		}
+		switch les.Outcome {
+		case outcomeBlockUncond:
+			tok := lessonToken(key)
+			if lessonResourceMet(tok, a, b, opt) {
+				continue
+			}
+			j.Interacts = false
+			j.Effect = EffectNone
+			j.BackedUp = true
+			j.ReusedLesson = true
+			j.MissedAngle = firstNonEmpty(les.Angle, angleResource)
+			j.ConditionTW = firstNonEmpty(les.ConditionTW, "傷害加成需"+tokenLabelTW(tok))
+			if j.QuoteEN == "" {
+				j.QuoteEN = les.QuoteEN
+			}
+			if j.QuoteTW == "" {
+				j.QuoteTW = les.QuoteTW
+			}
+			fillConditionalQuotes(j, a, b)
+			st.bumpReuse(key)
+			return true
+		case outcomeTypeConflict:
+			fa, fb := factsOf(a), factsOf(b)
+			if partnerTypesOK(fa, fb) && partnerTypesOK(fb, fa) {
+				continue
+			}
+			j.Interacts = false
+			j.Effect = EffectNone
+			j.BackedUp = true
+			j.ReusedLesson = true
+			j.MissedAngle = angleTypes
+			j.ConditionTW = firstNonEmpty(les.ConditionTW, "技能類型衝突")
+			st.bumpReuse(key)
+			return true
+		}
+	}
+	return false
 }
 
 func failAngles(j Judgment, a, b *GemInfo, opt examOpts) (drop bool, angle, cond string) {

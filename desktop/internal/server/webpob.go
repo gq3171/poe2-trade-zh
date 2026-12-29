@@ -55,6 +55,20 @@ func (s *Server) handleWebPoBAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		s.WebPoB.AckGen(payload.Seq, payload.Generation)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "appliedSeq": payload.Seq})
+	case r.Method == http.MethodPost && rest == "calc":
+		defer r.Body.Close()
+		var payload struct {
+			Seq        int     `json:"seq"`
+			Generation int     `json:"generation"`
+			Available  bool    `json:"available"`
+			DPS        float64 `json:"dps"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&payload); err != nil || payload.Seq <= 0 {
+			writeJSONErr(w, http.StatusBadRequest, "無效的計算回報", false)
+			return
+		}
+		s.WebPoB.ReportCalc(payload.Generation, payload.Seq, payload.Available, payload.DPS)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "seq": payload.Seq, "available": payload.Available})
 	case r.Method == http.MethodPost && rest == "open":
 		if r.Body != nil {
 			_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, 4096))
@@ -119,7 +133,7 @@ func (s *Server) handleWebPoBAPI(w http.ResponseWriter, r *http.Request) {
 			"class":   goal.ClassName,
 			"ascend":  goal.Ascendancy,
 			"skill":   goal.SkillID,
-			"noteTw":  "Agent 依目標選擇下一步，並細讀技能、道具、輔助、天賦、昇華、符文等敘述推演是否互動；兩邊對不上時會找中間效果銜接。只顯示這一條結果，不會請你比較方案。",
+			"noteTw":  webpob.AgentNoteTW,
 		})
 	default:
 		if r.Method != http.MethodGet && r.Method != http.MethodPost {

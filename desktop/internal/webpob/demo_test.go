@@ -145,7 +145,7 @@ func TestHubIgnoresStaleGenerationAckAndAppend(t *testing.T) {
 	if st["appliedSeq"] != 0 {
 		t.Fatalf("stale ack must not apply: %v", st["appliedSeq"])
 	}
-	h.appendFor(oldGen, Command{Seq: 99, TitleTW: "stale", Kind: "import_xml"})
+	h.appendFor(oldGen, 0, Command{Seq: 99, TitleTW: "stale", Kind: "import_xml"})
 	for _, s := range h.Pending(0) {
 		if s.Seq == 99 {
 			t.Fatal("stale append must not join the new run")
@@ -171,5 +171,95 @@ func TestHubIgnoresStaleGenerationAckAndAppend(t *testing.T) {
 	}
 	if h.Status()["appliedSeq"] != 7 {
 		t.Fatalf("appliedSeq=%v", h.Status()["appliedSeq"])
+	}
+}
+
+func TestReportCalcWithdrawsUnsupportedDamageBonus(t *testing.T) {
+	h := NewHub()
+	live := BlankStart()
+	read := cmd(1, "讀取目前配裝", "從目前配裝開始。", "overview", live)
+	read.Source = "agent"
+	bonus := cmd(2, "互動：大法師 × 電球　傷害加成", "敘述判斷兩者互動，效果是傷害加成。", "calcs", live)
+	bonus.Source = "agent"
+	extra := cmd(3, "後續步驟", "不該在撤回後仍套用。", "skills", live)
+	extra.Source = "agent"
+	if push := h.beginRun("agent", AgentNoteTW, []Command{read, bonus, extra}); push != nil {
+		push()
+	}
+	h.mu.Lock()
+	h.agentGoal = DefaultGoal()
+	h.mu.Unlock()
+
+	h.ReportCalc(h.Generation(), 1, true, 40)
+	if liveFlag, _ := h.Status()["calcLive"].(bool); !liveFlag {
+		t.Fatal("available calc must be marked connected")
+	}
+	h.ReportCalc(h.Generation(), 2, true, 40)
+
+	titles := titlesOf(h.Pending(0))
+	var sawWithdraw, sawStaleExtra bool
+	for _, title := range titles {
+		if strings.Contains(title, "計算未支持此傷害加成") {
+			sawWithdraw = true
+		}
+		if title == "後續步驟" {
+			sawStaleExtra = true
+		}
+	}
+	if !sawWithdraw {
+		t.Fatalf("live calc that does not support the bonus must withdraw it: %#v", titles)
+	}
+	if sawStaleExtra {
+		t.Fatalf("withdrawn bonus must drop the precomputed later step: %#v", titles)
+	}
+	oldPlan := 1
+	h.appendFor(h.Generation(), oldPlan, Command{Seq: 99, TitleTW: "過期計畫", Kind: "import_xml"})
+	for _, s := range h.Pending(0) {
+		if s.Seq == 99 {
+			t.Fatal("timed append from the withdrawn plan must not rejoin")
+		}
+	}
+}
+
+func TestReportCalcKeepsBonusWhenDPSRises(t *testing.T) {
+	h := NewHub()
+	live := BlankStart()
+	read := cmd(1, "讀取目前配裝", "從目前配裝開始。", "overview", live)
+	read.Source = "agent"
+	bonus := cmd(2, "互動：大法師 × 電球　傷害加成", "敘述判斷。", "calcs", live)
+	bonus.Source = "agent"
+	extra := cmd(3, "後續步驟", "應保留。", "skills", live)
+	extra.Source = "agent"
+	h.beginRun("agent", AgentNoteTW, []Command{read, bonus, extra})
+	h.ReportCalc(h.Generation(), 1, true, 40)
+	h.ReportCalc(h.Generation(), 2, true, 55)
+	titles := titlesOf(h.Pending(0))
+	if len(titles) != 3 || titles[2] != "後續步驟" {
+		t.Fatalf("rising DPS must keep the bonus and later steps: %#v", titles)
+	}
+	for _, title := range titles {
+		if strings.Contains(title, "計算未支持") {
+			t.Fatalf("must not withdraw a supported bonus: %#v", titles)
+		}
+	}
+}
+
+func TestReportCalcUnavailableDoesNotWithdraw(t *testing.T) {
+	h := NewHub()
+	live := BlankStart()
+	read := cmd(1, "讀取目前配裝", "從目前配裝開始。", "overview", live)
+	read.Source = "agent"
+	bonus := cmd(2, "互動：大法師 × 電球　傷害加成", "敘述判斷。", "calcs", live)
+	bonus.Source = "agent"
+	h.beginRun("agent", AgentNoteTW, []Command{read, bonus})
+	h.ReportCalc(h.Generation(), 1, true, 40)
+	h.ReportCalc(h.Generation(), 2, false, 0)
+	if liveFlag, _ := h.Status()["calcLive"].(bool); !liveFlag {
+		t.Fatal("previous available calc should remain connected")
+	}
+	for _, s := range h.Pending(0) {
+		if strings.Contains(s.TitleTW, "計算未支持") {
+			t.Fatalf("missing calc must not withdraw: %s", s.TitleTW)
+		}
 	}
 }

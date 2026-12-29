@@ -16,6 +16,11 @@ These edits live in `patches/` and were applied on top of the pinned commit:
      replays from step 1 even if the Windows window was only hidden.
    - POST `/api/webpob/ack` includes `generation` so a hidden window cannot
      acknowledge steps from a previous run.
+   - After each applied step, waits for `calcReady` and POSTs
+     `/api/webpob/calc` with local `fullDps|totalDps|hitDps`. Applies one
+     pending command per poll so a withdraw can rewrite the remaining queue.
+     If the window has no number, `available` is false and that step is not
+     treated as calculation-checked.
    - Banner prefix is `示範：` for the scripted demo and `Agent：` for Agent
      steps. The demo is not presented as the Agent.
    - Draws a 流亡估價師 chrome banner so the window is not branded as WebPoB

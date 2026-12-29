@@ -435,7 +435,7 @@ func finishJudgment(j Judgment) Judgment {
 		j.TitleTW = "不互動：" + left + " × " + right + "　" + j.ConditionTW
 		reason := "Agent 讀" + pairKindLabel(j.Left, j.Right) + "敘述後核對條件與資源，判斷不能把傷害加成當已成立。"
 		if j.MissedAngle == "calc" {
-			reason = "Agent 讀" + pairKindLabel(j.Left, j.Right) + "敘述後，本機計算未支持此判斷，因此撤回。"
+			reason = "Agent 讀本機計算後判斷數字未支持此傷害加成，因此撤回。敘述判斷當下沒有這筆計算。"
 		} else if j.MissedAngle == "types" {
 			reason = "Agent 讀" + pairKindLabel(j.Left, j.Right) + "敘述後判斷技能類型衝突，因此不套用。"
 		}

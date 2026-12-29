@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -293,6 +294,41 @@ func TestWebPoBAgentChoosesFromGoal(t *testing.T) {
 	}
 }
 
+func TestWebPoBCalcEndpoint(t *testing.T) {
+	t.Setenv("POE2_CONFIG_DIR", t.TempDir())
+	srv, err := Start(trade.NewClient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	resp, err := http.Post(srv.URL()+"/api/webpob/agent", "application/json", strings.NewReader(`{"delayMs":3600000,"goalTw":"女術者 風暴編織者 電球"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("agent status %d", resp.StatusCode)
+	}
+	gen := srv.WebPoB.Generation()
+	calc, err := http.Post(srv.URL()+"/api/webpob/calc", "application/json", strings.NewReader(fmt.Sprintf(`{"seq":1,"generation":%d,"available":true,"dps":12.5}`, gen)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(calc.Body)
+	calc.Body.Close()
+	if calc.StatusCode != http.StatusOK {
+		t.Fatalf("calc status %d body %s", calc.StatusCode, body)
+	}
+	if !strings.Contains(string(body), `"ok":true`) {
+		t.Fatalf("calc body %s", body)
+	}
+	st := srv.WebPoB.Status()
+	if live, _ := st["calcLive"].(bool); !live {
+		t.Fatalf("session must mark a live calc as connected: %#v", st)
+	}
+}
+
 func TestBareWebPoBVisitBootstrapsPoE2(t *testing.T) {
 	t.Setenv("POE2_CONFIG_DIR", t.TempDir())
 	srv, err := Start(trade.NewClient())
@@ -460,7 +496,7 @@ func TestWebPoBLicenseFilesAndHostPatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(host)
-	for _, want := range []string{"/api/webpob/pending", "replaceBuild", "importBuildInWorker", "流亡估價師", "zh-TW", "exileValuerGeneration", "generation=", "generation: readGeneration()", "switchGame", "exile-valuer-detail", "detailTw"} {
+	for _, want := range []string{"/api/webpob/pending", "/api/webpob/calc", "replaceBuild", "importBuildInWorker", "流亡估價師", "zh-TW", "exileValuerGeneration", "generation=", "generation: readGeneration()", "switchGame", "exile-valuer-detail", "detailTw", "calcReady"} {
 		if !strings.Contains(src, want) {
 			t.Errorf("host patch missing %q", want)
 		}
@@ -477,7 +513,7 @@ func TestWebPoBLicenseFilesAndHostPatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	js := string(bundle)
-	for _, want := range []string{"/api/webpob/pending", "__exileValuerWebPoB", "replaceBuild", "流亡估價師", "exileValuerGeneration", "generation=", `JSON.stringify({seq:e,generation:g})`, "switchGame(\"poe2\")", "exile-valuer-detail"} {
+	for _, want := range []string{"/api/webpob/pending", "/api/webpob/calc", "__exileValuerWebPoB", "replaceBuild", "流亡估價師", "exileValuerGeneration", "generation=", `JSON.stringify({seq:e,generation:g})`, "switchGame(\"poe2\")", "exile-valuer-detail", "calcReady"} {
 		if !strings.Contains(js, want) {
 			t.Errorf("embedded WebPoB bundle missing host bridge %q", want)
 		}

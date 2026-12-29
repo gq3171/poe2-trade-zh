@@ -237,6 +237,95 @@ func TestLessonPersistAndReuse(t *testing.T) {
 	}
 }
 
+func similarConsumeSpellBonus() *GemInfo {
+	return &GemInfo{
+		ID:       "audit-similar-consume-spell",
+		En:       "Similar Charge Payoff",
+		ZhTw:     "相似球加成",
+		Kind:     "notable",
+		Desc:     "Your spells consume a Power Charge. 40% increased Spell Damage.",
+		DescZhTw: "你的法術消耗一個暴擊球。法術傷害提高 40%。",
+	}
+}
+
+func TestLessonChangesLaterSimilarJudgment(t *testing.T) {
+	loadCatalog(t)
+	dir := t.TempDir()
+	prev := UseLessonStore(OpenLessonStore(filepath.Join(dir, "lessons.json")))
+	t.Cleanup(func() { UseLessonStore(prev) })
+
+	spark := LookupGem("SparkPlayer")
+	price := LookupDescribed("2516")
+	later := similarConsumeSpellBonus()
+	if spark == nil || price == nil {
+		t.Fatal("missing Spark or Price of Power")
+	}
+	if _, ok := factsOf(later).Consume[tokPowerCharge]; !ok {
+		t.Fatalf("later fixture must consume a power charge: %#v", factsOf(later))
+	}
+
+	empty := JudgePair(later, spark)
+	if !empty.Interacts || empty.Effect != EffectDamageBonus {
+		t.Fatalf("without a stored lesson the similar description is accepted by the rules: interacts=%v effect=%q %s", empty.Interacts, empty.Effect, empty.DetailTW)
+	}
+	if empty.ReusedLesson {
+		t.Fatal("empty store must not claim a reused lesson")
+	}
+
+	first := JudgePair(price, spark)
+	if first.Interacts && first.Effect == EffectDamageBonus {
+		t.Fatalf("checked failure must still reject 力量的代價: %s", first.DetailTW)
+	}
+	st := currentStore()
+	if st == nil || !st.HasPattern("consume_if_able:power_charge") {
+		t.Fatal("checked failure must store the unmet consume pattern")
+	}
+
+	withLesson := JudgePair(later, spark)
+	if withLesson.Interacts && withLesson.Effect == EffectDamageBonus {
+		t.Fatalf("stored lesson must change the later similar judgment: %s", withLesson.DetailTW)
+	}
+	if !withLesson.ReusedLesson {
+		t.Fatal("later similar description must read the stored lesson, not only relabel the same rule decision")
+	}
+	if empty.Interacts == withLesson.Interacts && empty.Effect == withLesson.Effect {
+		t.Fatal("later decision is the same with or without the store; lesson is only a label")
+	}
+	if !strings.Contains(withLesson.DetailTW, "先前已核對") {
+		t.Fatalf("must say the similar description reused a checked lesson: %s", withLesson.DetailTW)
+	}
+}
+
+func TestLessonDoesNotBlockWhenResourceNowPresent(t *testing.T) {
+	loadCatalog(t)
+	dir := t.TempDir()
+	prev := UseLessonStore(OpenLessonStore(filepath.Join(dir, "lessons.json")))
+	t.Cleanup(func() { UseLessonStore(prev) })
+
+	spark := LookupGem("SparkPlayer")
+	price := LookupDescribed("2516")
+	devour := LookupGem("WyvernDevourPlayer")
+	if devour == nil {
+		devour = LookupGem("Devour")
+	}
+	later := similarConsumeSpellBonus()
+	if spark == nil || price == nil || devour == nil {
+		t.Fatal("missing Spark, Price of Power, or Devour")
+	}
+	_ = JudgePair(price, spark)
+
+	sid := playerSkillID(devour)
+	snap := Snapshot{Skills: []SkillGroup{{Gems: []Gem{{
+		NameSpec: devour.En,
+		SkillID:  sid,
+		Level:    20,
+	}}}}}
+	j := examinePair(later, spark, examOpts{Snap: &snap})
+	if !j.Interacts || j.Effect != EffectDamageBonus {
+		t.Fatalf("current build now has the missing resource, so the earlier unmet lesson must not block: interacts=%v effect=%q %s", j.Interacts, j.Effect, j.DetailTW)
+	}
+}
+
 func TestFailAnglesNeedPartnerOneSided(t *testing.T) {
 	loadCatalog(t)
 	spark := LookupGem("SparkPlayer")
