@@ -41,6 +41,9 @@ func replyNamesAbsentFromWindow(reply string, snap Snapshot) []string {
 		}
 	}
 	for _, phrase := range claimedPhrases(reply) {
+		if !looksLikeClaimedContent(phrase) {
+			continue
+		}
 		add(phrase)
 	}
 	return missing
@@ -67,9 +70,24 @@ func claimedPhrases(reply string) []string {
 	return out
 }
 
+func looksLikeClaimedContent(name string) bool {
+	if LookupGem(name) != nil {
+		return true
+	}
+	for _, p := range []string{
+		"珠寶", "寶石", "紅寶石", "藍寶石", "綠寶石", "杖", "劍", "盾", "甲", "頭盔", "腰帶", "戒指", "護身符",
+		"Jewel", "Ruby", "Wand", "Staff", "Sword",
+	} {
+		if strings.Contains(name, p) {
+			return true
+		}
+	}
+	return false
+}
+
 func skipClaimName(name string) bool {
 	switch name {
-	case "天賦", "被動", "技能", "輔助", "裝備", "珠寶", "配裝", "視窗", "主技能", "藥劑", "護符", "被動樹", "天賦樹":
+	case "天賦", "被動", "技能", "輔助", "裝備", "珠寶", "配裝", "視窗", "主技能", "藥劑", "護符", "被動樹", "天賦樹", "頁面", "页面", "新建頁面", "新建页面":
 		return true
 	}
 	return utf8.RuneCountInString(name) < 2

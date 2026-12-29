@@ -129,6 +129,32 @@ func TestSuccessfulApplyRewritesReplyNamingAbsentWindowContent(t *testing.T) {
 	}
 }
 
+func TestRewriteThatRepeatsAbsentNamesIsNotShown(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if strings.Contains(messageBlob(messages), "你剛才對玩家說") {
+			return ai.TurnResult{Content: "我加了導雷，也鑲了時間失落紅寶石。"}, nil
+		}
+		if len(tools) > 0 && !alreadyCalled(messages, ToolNewBuild) {
+			return callTool(ToolNewBuild, newBuildArgsForSpeech("帮我做个能打图的电球")), nil
+		}
+		return ai.TurnResult{Content: "我加了導雷和細思施法，也鑲了時間失落紅寶石。"}, nil
+	}})
+	res := h.StartChat("帮我做个能打图的电球", "")
+	if !res.Done {
+		t.Fatalf("honest window apply must still count as success; reply=%q", res.Reply)
+	}
+	if res.Reply == NeedAISupportReply {
+		t.Fatal("must keep model communication, not the no-AI string")
+	}
+	if strings.Contains(res.Reply, "加了導雷") || strings.Contains(res.Reply, "鑲了時間失落") {
+		t.Fatalf("rewrite that repeats absent names must not be shown: %s", res.Reply)
+	}
+}
+
 func TestNeedAIReplyUnchangedWhenWindowUnused(t *testing.T) {
 	h := NewHub()
 	res := h.StartChat("帮我做个能打图的电球", "")
