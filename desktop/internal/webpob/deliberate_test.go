@@ -248,6 +248,100 @@ func similarConsumeSpellBonus() *GemInfo {
 	}
 }
 
+func unrelatedConsumeMention() *GemInfo {
+	return &GemInfo{
+		ID:       "audit-unrelated-consume-mention",
+		En:       "Charge Dash",
+		ZhTw:     "球衝刺",
+		Kind:     "notable",
+		Desc:     "You consume a Power Charge to Dash. Projectiles deal 10% increased Damage.",
+		DescZhTw: "你消耗一個暴擊球來衝刺。投射物傷害提高 10%。",
+	}
+}
+
+func TestFirstEncounterSimilarConsumeRejects(t *testing.T) {
+	loadCatalog(t)
+	dir := t.TempDir()
+	prev := UseLessonStore(OpenLessonStore(filepath.Join(dir, "lessons.json")))
+	t.Cleanup(func() { UseLessonStore(prev) })
+
+	spark := LookupGem("SparkPlayer")
+	later := similarConsumeSpellBonus()
+	if spark == nil {
+		t.Fatal("missing Spark")
+	}
+	if _, ok := factsOf(later).Consume[tokPowerCharge]; !ok {
+		t.Fatalf("fixture must consume a power charge: %#v", factsOf(later))
+	}
+	linked := false
+	for _, m := range factsOf(later).Mods {
+		if m.Effect != EffectDamageBonus {
+			continue
+		}
+		for _, tok := range m.Consume {
+			if tok == tokPowerCharge && m.Conditional {
+				linked = true
+			}
+		}
+	}
+	if !linked {
+		t.Fatalf("spell consume must be linked to the spell-damage payoff: %#v", factsOf(later).Mods)
+	}
+
+	naive := naiveRelation(later, spark)
+	if !naive.Interacts || naive.Effect != EffectDamageBonus {
+		t.Fatalf("provisional path should still see a spell damage bonus: interacts=%v effect=%q", naive.Interacts, naive.Effect)
+	}
+
+	j := JudgePair(later, spark)
+	if j.Interacts && j.Effect == EffectDamageBonus {
+		t.Fatalf("first encounter must reject the unmet consume payoff without a stored lesson: %s", j.DetailTW)
+	}
+	if !j.BackedUp {
+		t.Fatalf("expected resource backup, got %+v %s", j, j.DetailTW)
+	}
+	if j.ReusedLesson {
+		t.Fatal("first encounter must not claim a reused lesson")
+	}
+	shown := j.TitleTW + j.DetailTW + j.ConditionTW
+	if !strings.Contains(shown, "暴擊球") {
+		t.Fatalf("must name the missing charge: %s", shown)
+	}
+}
+
+func TestFirstEncounterConsumeAppliesWhenChargePresent(t *testing.T) {
+	loadCatalog(t)
+	dir := t.TempDir()
+	prev := UseLessonStore(OpenLessonStore(filepath.Join(dir, "lessons.json")))
+	t.Cleanup(func() { UseLessonStore(prev) })
+
+	spark := LookupGem("SparkPlayer")
+	later := similarConsumeSpellBonus()
+	devour := LookupGem("WyvernDevourPlayer")
+	if devour == nil {
+		devour = LookupGem("Devour")
+	}
+	if spark == nil || devour == nil {
+		t.Fatal("missing Spark or Devour")
+	}
+	if _, ok := factsOf(devour).Produce[tokPowerCharge]; !ok {
+		t.Fatalf("fixture Devour must produce a power charge: %q", devour.Desc)
+	}
+	sid := playerSkillID(devour)
+	snap := Snapshot{Skills: []SkillGroup{{Gems: []Gem{{
+		NameSpec: devour.En,
+		SkillID:  sid,
+		Level:    20,
+	}}}}}
+	j := examinePair(later, spark, examOpts{Snap: &snap})
+	if !j.Interacts || j.Effect != EffectDamageBonus {
+		t.Fatalf("current build produces the charge, so the similar bonus can apply: interacts=%v effect=%q %s", j.Interacts, j.Effect, j.DetailTW)
+	}
+	if j.ReusedLesson {
+		t.Fatal("first encounter with a produced charge must not claim a reused lesson")
+	}
+}
+
 func TestLessonChangesLaterSimilarJudgment(t *testing.T) {
 	loadCatalog(t)
 	dir := t.TempDir()
@@ -260,22 +354,16 @@ func TestLessonChangesLaterSimilarJudgment(t *testing.T) {
 	if spark == nil || price == nil {
 		t.Fatal("missing Spark or Price of Power")
 	}
-	if _, ok := factsOf(later).Consume[tokPowerCharge]; !ok {
-		t.Fatalf("later fixture must consume a power charge: %#v", factsOf(later))
-	}
 
-	empty := JudgePair(later, spark)
-	if !empty.Interacts || empty.Effect != EffectDamageBonus {
-		t.Fatalf("without a stored lesson the similar description is accepted by the rules: interacts=%v effect=%q %s", empty.Interacts, empty.Effect, empty.DetailTW)
-	}
-	if empty.ReusedLesson {
-		t.Fatal("empty store must not claim a reused lesson")
-	}
-
-	first := JudgePair(price, spark)
+	first := JudgePair(later, spark)
 	if first.Interacts && first.Effect == EffectDamageBonus {
-		t.Fatalf("checked failure must still reject 力量的代價: %s", first.DetailTW)
+		t.Fatalf("first similar consume must already be rejected from the descriptions: %s", first.DetailTW)
 	}
+	if first.ReusedLesson {
+		t.Fatal("first check in this store must not claim a reused lesson")
+	}
+
+	_ = JudgePair(price, spark)
 	st := currentStore()
 	if st == nil || !st.HasPattern("consume_if_able:power_charge") {
 		t.Fatal("checked failure must store the unmet consume pattern")
@@ -283,16 +371,61 @@ func TestLessonChangesLaterSimilarJudgment(t *testing.T) {
 
 	withLesson := JudgePair(later, spark)
 	if withLesson.Interacts && withLesson.Effect == EffectDamageBonus {
-		t.Fatalf("stored lesson must change the later similar judgment: %s", withLesson.DetailTW)
+		t.Fatalf("stored lesson must still reject the similar consume payoff: %s", withLesson.DetailTW)
 	}
 	if !withLesson.ReusedLesson {
-		t.Fatal("later similar description must read the stored lesson, not only relabel the same rule decision")
-	}
-	if empty.Interacts == withLesson.Interacts && empty.Effect == withLesson.Effect {
-		t.Fatal("later decision is the same with or without the store; lesson is only a label")
+		t.Fatal("later similar consume payoff must read the stored lesson")
 	}
 	if !strings.Contains(withLesson.DetailTW, "先前已核對") {
 		t.Fatalf("must say the similar description reused a checked lesson: %s", withLesson.DetailTW)
+	}
+}
+
+func TestStoredConsumeLessonDoesNotBlockUnrelated(t *testing.T) {
+	loadCatalog(t)
+	dir := t.TempDir()
+	prev := UseLessonStore(OpenLessonStore(filepath.Join(dir, "lessons.json")))
+	t.Cleanup(func() { UseLessonStore(prev) })
+
+	spark := LookupGem("SparkPlayer")
+	price := LookupDescribed("2516")
+	other := unrelatedConsumeMention()
+	if spark == nil || price == nil {
+		t.Fatal("missing Spark or Price of Power")
+	}
+	if _, ok := factsOf(other).Consume[tokPowerCharge]; !ok {
+		t.Fatalf("unrelated fixture must still mention consuming a power charge: %#v", factsOf(other))
+	}
+	for _, m := range factsOf(other).Mods {
+		if m.Effect != EffectDamageBonus {
+			continue
+		}
+		for _, tok := range m.Consume {
+			if tok == tokPowerCharge {
+				t.Fatalf("projectile damage must not inherit the dash consume: %#v", factsOf(other).Mods)
+			}
+		}
+	}
+
+	empty := JudgePair(other, spark)
+	if !empty.Interacts || empty.Effect != EffectDamageBonus {
+		t.Fatalf("unrelated projectile bonus must apply before any lesson: interacts=%v effect=%q %s", empty.Interacts, empty.Effect, empty.DetailTW)
+	}
+
+	checked := JudgePair(price, spark)
+	if checked.Interacts && checked.Effect == EffectDamageBonus {
+		t.Fatalf("力量的代價 must still be a checked unmet consume: %s", checked.DetailTW)
+	}
+	if !currentStore().HasPattern("consume_if_able:power_charge") {
+		t.Fatal("must have stored the unmet consume lesson")
+	}
+
+	later := JudgePair(other, spark)
+	if !later.Interacts || later.Effect != EffectDamageBonus {
+		t.Fatalf("stored unmet consume must not reject an unrelated projectile interaction: %s", later.DetailTW)
+	}
+	if later.ReusedLesson {
+		t.Fatal("unrelated interaction must not be labeled as the consume payoff lesson")
 	}
 }
 

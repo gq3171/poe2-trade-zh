@@ -138,11 +138,8 @@ func candidateLessonKeys(a, b *GemInfo) []string {
 			continue
 		}
 		f := factsOf(g)
-		for t := range f.Consume {
-			add("consume_if_able:" + string(t) + "|unmet")
-		}
 		for _, m := range f.Mods {
-			if !m.Conditional {
+			if !m.Conditional || (m.Effect != EffectDamageBonus && m.Effect != EffectOther) {
 				continue
 			}
 			for _, t := range m.Consume {
@@ -177,6 +174,37 @@ func lessonResourceMet(tok token, a, b *GemInfo, opt examOpts) bool {
 	return snapshotProduces(opt.Snap, tok)
 }
 
+func relationPayoffDependsOn(j Judgment, a, b *GemInfo, tok token) bool {
+	if tok == "" || (j.Effect != EffectDamageBonus && j.Effect != EffectOther) {
+		return false
+	}
+	for _, pair := range [][2]*GemInfo{{a, b}, {b, a}} {
+		need, have := pair[0], pair[1]
+		if need == nil || have == nil {
+			continue
+		}
+		haveF := factsOf(have)
+		for _, m := range factsOf(need).Mods {
+			quoted := (j.QuoteEN != "" && m.QuoteEN == j.QuoteEN) || (j.QuoteTW != "" && m.QuoteTW == j.QuoteTW)
+			if !quoted {
+				continue
+			}
+			if m.Effect != EffectDamageBonus && m.Effect != EffectOther {
+				continue
+			}
+			if !modAppliesTo(m, haveF) {
+				continue
+			}
+			for _, t := range m.Consume {
+				if t == tok {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 func applyStoredLessons(j *Judgment, a, b *GemInfo, opt examOpts) bool {
 	if j == nil || !j.Interacts {
 		return false
@@ -194,6 +222,9 @@ func applyStoredLessons(j *Judgment, a, b *GemInfo, opt examOpts) bool {
 		case outcomeBlockUncond:
 			tok := lessonToken(key)
 			if lessonResourceMet(tok, a, b, opt) {
+				continue
+			}
+			if !relationPayoffDependsOn(*j, a, b, tok) {
 				continue
 			}
 			j.Interacts = false

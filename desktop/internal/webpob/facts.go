@@ -29,15 +29,16 @@ const (
 )
 
 var (
-	reReqEnemiesWith = regexp.MustCompile(`(?i)(?:enemies|enemy|targets|target) with ([a-z][a-z0-9' -]{2,48}?)(?:[.,;:]|$| to | but | causing | making | ,)`)
-	reReqAgainst     = regexp.MustCompile(`(?i)(?:against|to) ([a-z][a-z0-9' -]{2,48}?) (?:enem(?:y|ies)|targets?)`)
-	reReqIfThere     = regexp.MustCompile(`(?i)if there is a ([a-z]+(?:-[a-z]+)?)`)
-	reProduceInflict = regexp.MustCompile(`(?i)inflicts? ([a-z][a-z0-9' -]{2,40}?)(?: on | when |\.|$|,)`)
-	reProduceChance  = regexp.MustCompile(`(?i)chance to (?:inflict |gain |break )?([a-z][a-z0-9' -]{2,40}?)(?: on | when |\.|$|,)`)
-	reProduceContrib = regexp.MustCompile(`(?i)contributes to ([a-z][a-z0-9' -]{2,40})`)
-	reProduceBreak   = regexp.MustCompile(`(?i)break(?:s|ing)? ((?:fully )?broken armour|armour)`)
-	reProduceCharge  = regexp.MustCompile(`(?i)gain (?:a |an )?((?:power|frenzy|endurance) charges?)`)
-	reConsumePhrase  = regexp.MustCompile(`(?i)consumes? (?:a |an |all )?((?:power|frenzy|endurance) charges?|(?:fire|cold|lightning) infusions?|fully broken armour|broken armour)`)
+	reReqEnemiesWith    = regexp.MustCompile(`(?i)(?:enemies|enemy|targets|target) with ([a-z][a-z0-9' -]{2,48}?)(?:[.,;:]|$| to | but | causing | making | ,)`)
+	reReqAgainst        = regexp.MustCompile(`(?i)(?:against|to) ([a-z][a-z0-9' -]{2,48}?) (?:enem(?:y|ies)|targets?)`)
+	reReqIfThere        = regexp.MustCompile(`(?i)if there is a ([a-z]+(?:-[a-z]+)?)`)
+	reProduceInflict    = regexp.MustCompile(`(?i)inflicts? ([a-z][a-z0-9' -]{2,40}?)(?: on | when |\.|$|,)`)
+	reProduceChance     = regexp.MustCompile(`(?i)chance to (?:inflict |gain |break )?([a-z][a-z0-9' -]{2,40}?)(?: on | when |\.|$|,)`)
+	reProduceContrib    = regexp.MustCompile(`(?i)contributes to ([a-z][a-z0-9' -]{2,40})`)
+	reProduceBreak      = regexp.MustCompile(`(?i)break(?:s|ing)? ((?:fully )?broken armour|armour)`)
+	reProduceCharge     = regexp.MustCompile(`(?i)gain (?:a |an )?((?:power|frenzy|endurance) charges?)`)
+	reConsumePhrase     = regexp.MustCompile(`(?i)consumes? (?:a |an |all )?((?:power|frenzy|endurance) charges?|(?:fire|cold|lightning) infusions?|fully broken armour|broken armour)`)
+	reConsumeToPayoffEN = regexp.MustCompile(`(?i)consumes?\b.{0,120}\bto\b`)
 )
 
 type quoteSpan struct {
@@ -123,7 +124,83 @@ func extractFacts(g *GemInfo) *Facts {
 	if f.Channel {
 		f.Types["channel"] = true
 	}
+	linkConsumeToPayoffMods(f)
 	return f
+}
+
+// linkConsumeToPayoffMods treats a consume and a damage bonus on the same
+// description as one conditional payoff when they name the same skill class
+// (spells consume + spell damage). A consume used for something else on the
+// same text is left unlinked.
+func linkConsumeToPayoffMods(f *Facts) {
+	if f == nil || len(f.Consume) == 0 || len(f.Mods) == 0 {
+		return
+	}
+	for i := range f.Mods {
+		m := &f.Mods[i]
+		if m.Effect != EffectDamageBonus && m.Effect != EffectOther {
+			continue
+		}
+		for tok, cq := range f.Consume {
+			already := false
+			for _, t := range m.Consume {
+				if t == tok {
+					already = true
+					break
+				}
+			}
+			if already {
+				continue
+			}
+			if !consumePayoffLinked(cq, *m) {
+				continue
+			}
+			m.Consume = appendUniqueToken(m.Consume, tok)
+			if m.Effect == EffectDamageBonus {
+				m.Conditional = true
+			}
+		}
+	}
+}
+
+func consumePayoffLinked(consumeQ quoteSpan, m modFact) bool {
+	if strings.TrimSpace(consumeQ.EN) != "" && consumeQ.EN == m.QuoteEN {
+		return true
+	}
+	if strings.TrimSpace(consumeQ.TW) != "" && consumeQ.TW == m.QuoteTW {
+		return true
+	}
+	// "Consumes X to add Lightning damage" already names its own payoff.
+	// Do not hang that consume on a sibling "added Fire" / projectile line.
+	if consumeSentenceHasOwnPayoff(consumeQ) {
+		return false
+	}
+	consApplies := appliesFromSentence(strings.ToLower(consumeQ.EN), consumeQ.TW)
+	return appliesOverlap(consApplies, m.Applies)
+}
+
+func consumeSentenceHasOwnPayoff(q quoteSpan) bool {
+	if reConsumeToPayoffEN.MatchString(strings.ToLower(q.EN)) {
+		return true
+	}
+	if strings.Contains(q.TW, "消耗") && containsAny(q.TW, "來", "以", "附加") {
+		return true
+	}
+	return false
+}
+
+func appliesOverlap(a, b []string) bool {
+	for _, x := range a {
+		if x == "hit" {
+			continue
+		}
+		for _, y := range b {
+			if x == y {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func addTypes(f *Facts, g *GemInfo) {

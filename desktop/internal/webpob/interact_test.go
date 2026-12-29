@@ -1,6 +1,7 @@
 package webpob
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -9,6 +10,9 @@ func TestJudgePairSupportedInteraction(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load gems: %v", err)
 	}
+	dir := t.TempDir()
+	prev := UseLessonStore(OpenLessonStore(filepath.Join(dir, "lessons.json")))
+	t.Cleanup(func() { UseLessonStore(prev) })
 	spark := LookupGem("SparkPlayer")
 	wall := LookupGem("FlameWallPlayer")
 	cast := LookupGem("SupportConsideredCastingPlayer")
