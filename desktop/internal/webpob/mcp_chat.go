@@ -5,6 +5,8 @@ import (
 )
 
 const maxMCPToolRounds = 12
+const maxMCPTotalTurns = 48
+const extraNewBuildTreeRounds = 6
 
 type mcpPlayResult struct {
 	kind   ChangeKind

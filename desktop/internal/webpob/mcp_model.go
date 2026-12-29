@@ -43,6 +43,7 @@ const modelSystemPrompt = `你是專業的《流亡黯道 2》BD 研究大師，
 工具若失敗會回 error，不可對玩家說已經改好。寫入視窗前會用 XML 欄位對欄位核對；套用後會等本機視窗 import/replace，再讀回視窗 store 裡實際持有的配裝。對不上或視窗沒回報，不可說已經改好。
 技能／裝備方案沒有 rename（WebPoB store 沒有這個動作）；天賦方案 rename 用 webpob_edit_tree_spec。符文、塗油寫在物品文本，用 webpob_edit_equipment。護符槽用 webpob_toggle_flask。盟友／幽魂用 webpob_add_granted_skill 與 webpob_edit_gem 的 minion。征服名望用 webpob_edit_node_override。
 你可以多輪呼叫工具、看結果、再試，直到做出一套符合請求的配裝。不要讓玩家一件一件配裝備、比較方案或填目標。
+新 BD 必須在這次對話裡把天賦和昇華點完。讀敘述不是完成。不要把未完成的天賦丟回給玩家，不要提工具額度或輪次，不要叫玩家下次再說。
 對玩家說話用繁體中文。遊戲內名稱用官方繁中。
 完成時不要再調工具，直接用你自己的判斷回覆：你選了什麼、為什麼、改了什麼。回覆必須對應本機視窗裡現在這一套。自己給判斷和要做的下一步，不要問玩家選哪邊、哪個方向或要不要繼續。主技能組裡的主動技能（例如電弧）不是輔助。不要說視窗空欄位裡有護符、戒指、頭身手套鞋或副手。
 禁止使用：藏身处战神、藏身處戰神、Hideout Warrior。`
@@ -78,16 +79,29 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 	wantsApply := wantsNewBuild(message) || pointedPartOf(message) != partNone
 	var reply string
 	nudgedApply := false
-	for round := 0; round < maxMCPToolRounds; round++ {
+	nudgedTree := false
+	spent := 0
+	treeExtra := 0
+	inspectTurns := 0
+	bumpSpent := func() {
+		if spent < maxMCPToolRounds {
+			spent++
+			return
+		}
+		if newBuildTreeUnfinished(message, s) {
+			treeExtra++
+		}
+	}
+	for turnN := 0; turnN < maxMCPTotalTurns; turnN++ {
+		treeUnfinished := newBuildTreeUnfinished(message, s)
+		writing := spent < maxMCPToolRounds || (treeUnfinished && treeExtra < extraNewBuildTreeRounds)
 		turnTools := tools
-		if round == maxMCPToolRounds-1 {
-			if !callsWroteBuild(s.Calls()) && wantsApply && !nudgedApply {
-				nudgedApply = true
-				msgs = append(msgs, ai.TurnMessage{Role: "user", Content: applyWriteNudge})
-			} else {
-				turnTools = nil
-				msgs = append(msgs, ai.TurnMessage{Role: "user", Content: "工具輪次已用盡。不要再呼叫工具，直接告訴玩家你的判斷、原因和你改了什麼。還沒寫入本機視窗就不可說已經改好。"})
-			}
+		if !writing {
+			turnTools = nil
+			msgs = append(msgs, ai.TurnMessage{Role: "user", Content: lastRoundSpeakNudge})
+		} else if !callsWroteBuild(s.Calls()) && wantsApply && spent >= maxMCPToolRounds-1 && !nudgedApply {
+			nudgedApply = true
+			msgs = append(msgs, ai.TurnMessage{Role: "user", Content: applyWriteNudge})
 		}
 		turn, err := model.ChatTurn(ctx, settings, msgs, turnTools)
 		if err != nil {
@@ -102,7 +116,7 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 			}
 		}
 		if len(turn.ToolCalls) == 0 {
-			if !callsWroteBuild(s.Calls()) && wantsApply && !nudgedApply && round < maxMCPToolRounds-1 {
+			if !callsWroteBuild(s.Calls()) && wantsApply && !nudgedApply && writing {
 				nudgedApply = true
 				if strings.TrimSpace(turn.Content) != "" {
 					msgs = append(msgs, ai.TurnMessage{
@@ -112,6 +126,20 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 					})
 				}
 				msgs = append(msgs, ai.TurnMessage{Role: "user", Content: applyWriteNudge})
+				bumpSpent()
+				continue
+			}
+			if treeUnfinished && writing {
+				if strings.TrimSpace(turn.Content) != "" {
+					msgs = append(msgs, ai.TurnMessage{
+						Role:             "assistant",
+						Content:          turn.Content,
+						ReasoningContent: turn.ReasoningContent,
+					})
+				}
+				nudgedTree = true
+				msgs = append(msgs, ai.TurnMessage{Role: "user", Content: allocateTreeNudge})
+				bumpSpent()
 				continue
 			}
 			reply = strings.TrimSpace(turn.Content)
@@ -145,6 +173,21 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 				Content:    text,
 			})
 		}
+		if turnInspectsOnly(turn.ToolCalls) {
+			inspectTurns++
+			if !callsWroteBuild(s.Calls()) && wantsApply && inspectTurns >= 8 && !nudgedApply {
+				nudgedApply = true
+				msgs = append(msgs, ai.TurnMessage{Role: "user", Content: applyWriteNudge})
+			}
+			if newBuildTreeUnfinished(message, s) && !nudgedTree {
+				nudgedTree = true
+				msgs = append(msgs, ai.TurnMessage{Role: "user", Content: allocateTreeNudge})
+			} else if newBuildTreeUnfinished(message, s) && nudgedTree {
+				bumpSpent()
+			}
+			continue
+		}
+		bumpSpent()
 	}
 	if callsWroteBuild(s.Calls()) {
 		if hint := requestedLevelHint(message, s.live()); hint != "" {
@@ -210,7 +253,15 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 			reply = "模型在多輪工具呼叫後沒有給出判斷。本機視窗以目前這一套為準。"
 		}
 	}
-	reply = scrubForbidden(reply)
+	reply = stripPlayerChoiceAsk(scrubForbidden(reply))
+	if reply == "" {
+		if c := lastAssistantJudgment(msgs); c != "" {
+			reply = stripPlayerChoiceAsk(c)
+		}
+		if reply == "" && callsWroteBuild(s.Calls()) {
+			reply = windowHeldAfterApply(s.live())
+		}
+	}
 	kind, part := kindFromCalls(s.Calls())
 	return mcpPlayResult{
 		kind:   kind,
@@ -277,6 +328,12 @@ func lastAssistantJudgment(msgs []ai.TurnMessage) string {
 		}
 		if !hasCJK(c) {
 			continue
+		}
+		if asksPlayerToChoose(c) {
+			c = stripPlayerChoiceAsk(c)
+			if c == "" || asksPlayerToChoose(c) {
+				continue
+			}
 		}
 		return c
 	}
@@ -346,7 +403,7 @@ func (h *Hub) rewriteReplyToWindowFact(ctx context.Context, model ai.ChatModel, 
 func (h *Hub) askRewriteFromWindow(ctx context.Context, model ai.ChatModel, settings ai.Settings, original, fact string) string {
 	turn, err := model.ChatTurn(ctx, settings, []ai.TurnMessage{
 		{Role: "system", Content: modelSystemPrompt},
-		{Role: "user", Content: "本機配裝視窗實際持有的內容：" + fact + "\n你剛才對玩家說：「" + original + "」。用你自己的判斷、原因和你改了什麼改寫給玩家，技能與輔助名稱改成視窗裡的官方繁中，視窗裡有的輔助都要說到，只拿掉或改掉跟視窗不符的部分。視窗職業是女術者就不要說女巫。不可說視窗沒有的天賦點數，也不可說配了視窗沒有的副手、法器、盾牌、焦點、護符、戒指或頭身手套鞋。主技能組裡的主動技能不要說成輔助。不要問玩家選哪邊、哪個方向或要不要繼續；你自己給判斷和要做的下一步。不要改成固定短句，不要用「本機配裝視窗目前是」開頭，不要重開話題。"},
+		{Role: "user", Content: "本機配裝視窗實際持有的內容：" + fact + "\n你剛才對玩家說：「" + original + "」。用你自己的判斷、原因和你改了什麼改寫給玩家，技能與輔助名稱改成視窗裡的官方繁中，視窗裡有的輔助都要說到，只拿掉或改掉跟視窗不符的部分。視窗職業是女術者就不要說女巫。不可說視窗沒有的天賦點數，也不可說配了視窗沒有的副手、法器、盾牌、焦點、護符、戒指或頭身手套鞋。主技能組裡的主動技能不要說成輔助。不要問玩家選哪邊、哪個方向或要不要繼續；不要叫玩家下次再說，不要提工具額度；你自己給判斷和要做的下一步。不要改成固定短句，不要用「本機配裝視窗目前是」開頭，不要重開話題。"},
 	}, nil)
 	if err != nil || strings.TrimSpace(turn.Content) == "" {
 		return ""
@@ -494,6 +551,47 @@ func requestedLevelHint(message string, live Snapshot) string {
 }
 
 const applyWriteNudge = "你還沒有把配裝寫進本機視窗。讀敘述不是套用。請用 webpob_new_build（你必須自己指定 class 與 skill）或局部編輯工具寫入你選的配裝。不要只丟玩家原話，不要套關鍵字食譜。還沒寫入就不可對玩家說已經改好或視窗已更新。"
+
+const allocateTreeNudge = "這套新 BD 的天賦還只有職業起點，還沒完成。請用 webpob_edit_passives 自己選 nodes 或 add，把主技能需要的天賦與昇華點上去。不要套固定食譜。不要叫玩家下次再來，也不要提工具額度或輪次。"
+
+const lastRoundSpeakNudge = "不要再呼叫工具。直接告訴玩家你的判斷、原因和你改了什麼。還沒寫入本機視窗就不可說已經改好。不要提工具額度，不要叫玩家下次再說。"
+
+func toolInspectsOnly(name string) bool {
+	switch name {
+	case ToolReadBuild, ToolRefreshBuild, ToolReadDesc, ToolJudgePair, ToolCalc, ToolReadNotes, ToolExportBuild:
+		return true
+	default:
+		return false
+	}
+}
+
+func turnInspectsOnly(calls []ai.CalledTool) bool {
+	if len(calls) == 0 {
+		return false
+	}
+	for _, c := range calls {
+		if !toolInspectsOnly(c.Name) {
+			return false
+		}
+	}
+	return true
+}
+
+func treeIsOnlyClassStart(snap Snapshot) bool {
+	n := allocatedTreeCount(snap)
+	start := classStart(snap.ClassName)
+	if n <= len(start) {
+		return true
+	}
+	return sameNodeSet(snap.Nodes, start)
+}
+
+func newBuildTreeUnfinished(message string, s *MCPSession) bool {
+	if s == nil || !wantsNewBuild(message) {
+		return false
+	}
+	return callsWroteBuild(s.Calls()) && treeIsOnlyClassStart(s.live())
+}
 
 func callsWroteBuild(calls []string) bool {
 	for _, name := range calls {

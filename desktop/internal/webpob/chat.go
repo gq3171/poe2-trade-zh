@@ -331,7 +331,7 @@ func (h *Hub) alignReplyToSnap(ctx context.Context, model ai.ChatModel, settings
 		fact += " " + strings.Join(mismatches, " ")
 	}
 	if asksPlayerToChoose(reply) {
-		fact += " 不要問玩家選哪邊、哪個方向或要不要繼續；你自己給判斷和要做的下一步。"
+		fact += " 不要問玩家選哪邊、哪個方向或要不要繼續；不要叫玩家下次再說，不要提工具額度；你自己給判斷和要做的下一步。"
 	}
 	fact += " 遊戲內技能與輔助名稱必須用官方繁中。保留你自己的判斷、原因和你改了什麼，只把名稱改成視窗裡的官方繁中，只改跟視窗不符的部分。不可說視窗沒有的職業（例如把女術者說成女巫）。不可說視窗沒有的天賦點數或沒裝備的副手／法器／盾牌／焦點／護符／戒指／頭身手套鞋。主技能組裡的主動技能不要說成輔助。不可說視窗還是起始配裝、原本那一套或沒有套用。不要用「本機配裝視窗目前是」開頭。"
 	out := officializeGemNames(h.rewriteReplyToWindowFact(ctx, model, settings, reply, fact, snap))

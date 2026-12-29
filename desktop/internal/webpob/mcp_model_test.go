@@ -45,7 +45,8 @@ func lastPlayerText(msgs []ai.TurnMessage) string {
 		c := msgs[i].Content
 		if strings.Contains(c, "工具轮次") || strings.Contains(c, "工具輪次") ||
 			strings.Contains(c, "還沒有把配裝寫進") || strings.Contains(c, "还没有把配装写进") ||
-			strings.Contains(c, "玩家要求角色等級") || strings.Contains(c, "不要再呼叫工具") {
+			strings.Contains(c, "玩家要求角色等級") || strings.Contains(c, "不要再呼叫工具") ||
+			strings.Contains(c, "天賦還只有職業起點") {
 			continue
 		}
 		return msgs[i].Content

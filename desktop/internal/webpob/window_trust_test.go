@@ -1138,3 +1138,101 @@ func TestChatWitchStormweaverBannerMatchesFinalReply(t *testing.T) {
 		t.Fatalf("banner must match aligned class and strip markdown: %s", pending[0].DetailTW)
 	}
 }
+
+func TestNewBuildStartNodeContinuesForTalents(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	quota := "天賦目前只有 1 個點，我這輪工具額度用完了，沒能把電球需要的天賦樹點上去。你下次開著這套時跟我說一聲，我直接從現在這個狀態接著點，不用重做。"
+	judgment := "我認為女術者風暴編織者電球清圖最快。輔助細思施法、秘能波動。我把天賦從職業起點往電球需要的節點點上去了。"
+	reads := 0
+	supports := 0
+	h := NewHub()
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		blob := messageBlob(messages)
+		if strings.Contains(blob, "你剛才對玩家說") || strings.Contains(blob, "不要再呼叫工具") {
+			return ai.TurnResult{Content: judgment}, nil
+		}
+		if strings.Contains(blob, "天賦還只有職業起點") && len(tools) > 0 && !alreadyCalled(messages, ToolEditPassives) {
+			return callTool(ToolEditPassives, map[string]any{"nodes": intsAsAny(esManaPath)}), nil
+		}
+		if alreadyCalled(messages, ToolEditPassives) {
+			return ai.TurnResult{Content: judgment}, nil
+		}
+		if alreadyCalled(messages, ToolNewBuild) && supports < 2 && len(tools) > 0 {
+			supports++
+			name := "SupportArcaneSurgePlayer"
+			if supports == 2 {
+				name = "SupportLightningExposurePlayer"
+			}
+			return callTool(ToolEditSupport, map[string]any{"support": name, "skill": "SparkPlayer"}), nil
+		}
+		if alreadyCalled(messages, ToolNewBuild) {
+			return ai.TurnResult{Content: quota}, nil
+		}
+		if reads < 8 && len(tools) > 0 {
+			reads++
+			return callTool(ToolReadDesc, map[string]any{"query": "SparkPlayer", "kind": "skill"}), nil
+		}
+		if len(tools) > 0 && !alreadyCalled(messages, ToolNewBuild) {
+			return callTool(ToolNewBuild, map[string]any{
+				"class":      "Sorceress",
+				"ascendancy": "Stormweaver",
+				"skill":      "SparkPlayer",
+				"supports":   []any{"SupportConsideredCastingPlayer"},
+				"nodes":      []any{54447},
+				"level":      99,
+			}), nil
+		}
+		return ai.TurnResult{Content: judgment}, nil
+	}})
+	res := h.StartChat("帮我配个炸裂的BD吧，要求等级最高99级", "")
+	joined := strings.Join(res.Tools, ",")
+	if !strings.Contains(joined, ToolReadDesc) {
+		t.Fatalf("must still let the model read descriptions, tools=%v", res.Tools)
+	}
+	if !strings.Contains(joined, ToolNewBuild) {
+		t.Fatalf("must write a new build, tools=%v", res.Tools)
+	}
+	if !strings.Contains(joined, ToolEditPassives) {
+		t.Fatalf("start-node new BD must continue so the model can allocate talents, tools=%v", res.Tools)
+	}
+	if !res.Done {
+		t.Fatalf("applied BD must mark done; reply=%q tools=%v", res.Reply, res.Tools)
+	}
+	pending := h.Pending(0)
+	if len(pending) == 0 {
+		t.Fatal("pending command missing")
+	}
+	snap := ParseSnapshot(pending[0].XML)
+	if allocatedTreeCount(snap) <= 1 {
+		t.Fatalf("model must allocate beyond the class start node, nodes=%v", snap.Nodes)
+	}
+	if !strings.Contains(res.Reply, "我認為") || !strings.Contains(res.Reply, "電球") {
+		t.Fatalf("must keep the model's judgment: %s", res.Reply)
+	}
+	for _, bad := range []string{"下次", "額度", "工具輪次", "跟我說一聲", NeedAISupportReply} {
+		if strings.Contains(res.Reply, bad) {
+			t.Fatalf("reply must not hand the unfinished tree or quota back to the player (%q): %s", bad, res.Reply)
+		}
+	}
+	if isCannedWindowHeld(res.Reply) {
+		t.Fatalf("must keep the model's own judgment, not windowHeldTW: %s", res.Reply)
+	}
+}
+
+func TestStripQuotaAndContinueLaterAsk(t *testing.T) {
+	quota := "我認為女術者風暴編織者電球清圖最快。天賦目前只有 1 個點，我這輪工具額度用完了，沒能把電球需要的天賦樹點上去。你下次開著這套時跟我說一聲，我直接從現在這個狀態接著點，不用重做。"
+	if !asksPlayerToChoose(quota) {
+		t.Fatal("must detect quota and continue-later asks")
+	}
+	got := stripPlayerChoiceAsk(quota)
+	if !strings.Contains(got, "我認為") || !strings.Contains(got, "電球") {
+		t.Fatalf("must keep the model's judgment: %s", got)
+	}
+	for _, bad := range []string{"下次", "額度", "工具輪次", "跟我說一聲", "接著點"} {
+		if strings.Contains(got, bad) {
+			t.Fatalf("strip must drop %q: %s", bad, got)
+		}
+	}
+}
