@@ -89,7 +89,49 @@ function injectChatDockScript(): void {
   document.head.appendChild(s);
 }
 
+const VIEWPORT_FIT_CSS = [
+  '#exile-valuer-workspace{overflow:hidden;}',
+  '#exile-valuer-workspace #root,#exile-valuer-workspace #app{height:100%;min-height:0;max-height:100%;overflow:hidden;}',
+  '#exile-valuer-workspace #root>*,#exile-valuer-workspace #app>*{height:100%!important;min-height:0!important;max-height:100%!important;}',
+  '#exile-valuer-workspace .h-screen,#exile-valuer-workspace .min-h-screen,',
+  '#exile-valuer-workspace .h-\\[100vh\\],#exile-valuer-workspace .min-h-\\[100vh\\],',
+  '#exile-valuer-workspace .h-\\[100dvh\\],#exile-valuer-workspace .min-h-\\[100dvh\\]',
+  '{height:100%!important;min-height:0!important;max-height:100%!important;}',
+].join('');
+
+function injectViewportFitStyle(): void {
+  if (document.getElementById('exile-valuer-viewport-fit')) return;
+  const el = document.createElement('style');
+  el.id = 'exile-valuer-viewport-fit';
+  el.textContent = VIEWPORT_FIT_CSS;
+  document.head.appendChild(el);
+}
+
+function fitWorkspaceInnerHeights(): void {
+  const workspace = document.getElementById('exile-valuer-workspace');
+  if (!workspace) return;
+  const nodes = workspace.querySelectorAll(
+    '#root, #app, #root > *, #app > *, .h-screen, .min-h-screen, .h-\\[100vh\\], .min-h-\\[100vh\\], .h-\\[100dvh\\], .min-h-\\[100dvh\\]',
+  );
+  nodes.forEach((node) => {
+    const el = node as HTMLElement;
+    el.style.height = '100%';
+    el.style.minHeight = '0';
+    el.style.maxHeight = '100%';
+  });
+}
+
+function watchWorkspaceInnerHeights(): void {
+  fitWorkspaceInnerHeights();
+  const root = document.getElementById('root');
+  if (!root || root.getAttribute('data-ev-fit') === '1') return;
+  root.setAttribute('data-ev-fit', '1');
+  const mo = new MutationObserver(() => fitWorkspaceInnerHeights());
+  mo.observe(root, { childList: true, subtree: false });
+}
+
 function installViewportShell(): HTMLElement {
+  injectViewportFitStyle();
   document.documentElement.style.height = '100%';
   document.documentElement.style.scrollPaddingTop = '0';
   const body = document.body;
@@ -105,7 +147,7 @@ function installViewportShell(): HTMLElement {
     workspace.id = 'exile-valuer-workspace';
     workspace.setAttribute('data-testid', 'exile-valuer-workspace');
     workspace.style.cssText =
-      'flex:1 1 auto;min-height:0;min-width:0;display:flex;flex-direction:row;width:100%';
+      'flex:1 1 auto;min-height:0;min-width:0;display:flex;flex-direction:row;width:100%;overflow:hidden';
     const root = document.getElementById('root');
     if (root) {
       root.style.paddingTop = '';
@@ -114,10 +156,13 @@ function installViewportShell(): HTMLElement {
       root.style.minWidth = '0';
       root.style.minHeight = '0';
       root.style.height = '100%';
+      root.style.maxHeight = '100%';
+      root.style.overflow = 'hidden';
       workspace.appendChild(root);
     }
     body.appendChild(workspace);
   }
+  watchWorkspaceInnerHeights();
   return workspace;
 }
 
@@ -153,6 +198,7 @@ function wireDetailToggle(): void {
 
 function injectChrome(): void {
   installViewportShell();
+  fitWorkspaceInnerHeights();
   if (document.getElementById('exile-valuer-webpob-chrome')) {
     wireDetailToggle();
     return;

@@ -39,6 +39,10 @@ These edits live in `patches/` and were applied on top of the pinned commit:
      `position: fixed`) so it cannot cover WebPoB's toolbar or tabs.
      `#exile-valuer-detail` stays single-line truncated (`ellipsis`) with an
      「展開 / 收起」 toggle; `.textContent` still holds the full aligned reply.
+   - WebPoB's `#app` / `#root` and top-level `h-screen` / `min-h-screen` /
+     `100vh` / `100dvh` wrappers inside `#exile-valuer-workspace` are forced
+     to `height: 100%` and `min-height: 0`, so the build UI fills the remaining
+     space below the banner instead of using `100vh` and clipping its bottom.
    - After a command is applied, `exileValuerRefreshBanner` re-reads pending
      for that seq (`after-1`) and updates `#exile-valuer-detail` when
      `detailTw` changes. Empty `detailTw` is not shown, so the banner waits
