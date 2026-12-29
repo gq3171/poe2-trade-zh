@@ -5,6 +5,18 @@ import (
 	"testing"
 )
 
+func TestWantsNewBuild配个BD(t *testing.T) {
+	if !wantsNewBuild("帮我配个炸裂的BD吧，要求等级最高99级") {
+		t.Fatal("配个炸裂的BD is a new complete BD, not a local edit of the starter")
+	}
+	if !wantsNewBuild("我想做一套炸裂的bd") {
+		t.Fatal("做一套 still counts as a new BD")
+	}
+	if wantsNewBuild("天赋加点有点不对") {
+		t.Fatal("指哪打哪 is not a new BD")
+	}
+}
+
 func TestGoalFromChatOrdinaryLanguage(t *testing.T) {
 	g := GoalFromChat([]string{"帮我做个能打图的电球"})
 	if g.ClassName != "Sorceress" || g.Ascendancy != "Stormweaver" || g.SkillID != "SparkPlayer" {

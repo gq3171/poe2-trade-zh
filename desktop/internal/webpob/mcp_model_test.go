@@ -42,7 +42,8 @@ func lastPlayerText(msgs []ai.TurnMessage) string {
 		if msgs[i].Role != "user" {
 			continue
 		}
-		if strings.Contains(msgs[i].Content, "工具轮次") || strings.Contains(msgs[i].Content, "工具輪次") {
+		if strings.Contains(msgs[i].Content, "工具轮次") || strings.Contains(msgs[i].Content, "工具輪次") ||
+			strings.Contains(msgs[i].Content, "還沒有把配裝寫進") || strings.Contains(msgs[i].Content, "还没有把配装写进") {
 			continue
 		}
 		return msgs[i].Content

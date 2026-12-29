@@ -109,6 +109,8 @@ func TestEncodedFollowUpMatchesOpenAICompatibleProviders(t *testing.T) {
 		{Provider: "xai", Model: "grok-3-mini"},
 		{Provider: "gemini", Model: "gemini-2.5-flash"},
 		{Provider: "openrouter", Model: "openai/gpt-4o-mini"},
+		{Provider: "qwen", Model: "qwen-plus"},
+		{Provider: "glm", Model: "glm-4-flash"},
 		{Provider: "ollama", Model: "qwen2.5:7b"},
 		{Provider: "custom", Model: "any"},
 	}
@@ -204,13 +206,16 @@ func assertOpenAICompatibleChatBody(t *testing.T, req map[string]any) {
 		m, _ := raw.(map[string]any)
 		for k := range m {
 			switch k {
-			case "role", "content", "tool_calls", "tool_call_id":
+			case "role", "content", "tool_calls", "tool_call_id", "reasoning_content":
 			default:
 				t.Errorf("messages[%d] unexpected field %q", i, k)
 			}
 		}
 		if _, ok := m["content"].(string); !ok {
 			t.Errorf("messages[%d] content must be a string, got %T %v", i, m["content"], m["content"])
+		}
+		if _, ok := m["reasoning_content"]; ok {
+			t.Errorf("messages[%d] must not send reasoning_content unless this provider returned it", i)
 		}
 		role, _ := m["role"].(string)
 		if role == "tool" {
@@ -227,6 +232,12 @@ func assertOpenAICompatibleChatBody(t *testing.T, req map[string]any) {
 	calls, _ := asst["tool_calls"].([]any)
 	if len(calls) != 2 {
 		t.Fatalf("assistant tool_calls=%d", len(calls))
+	}
+	for j, raw := range calls {
+		tc, _ := raw.(map[string]any)
+		if _, ok := tc["extra_content"]; ok {
+			t.Errorf("tool_calls[%d] extra_content must not be sent unless this provider returned it", j)
+		}
 	}
 	emptyArgs := functionArgumentsOf(t, calls[0])
 	if emptyArgs != "{}" {
@@ -293,6 +304,70 @@ func TestSettingsConfiguredRequiresKeyForRemote(t *testing.T) {
 	local := Settings{Provider: "ollama", BaseURL: "http://127.0.0.1:11434/v1", Model: "qwen"}
 	if !local.Configured() {
 		t.Fatal("ollama may omit a key")
+	}
+}
+
+func TestFollowUpEchoesOnlyReturnedProviderFields(t *testing.T) {
+	n := 0
+	var followUp json.RawMessage
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n++
+		body, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		if n == 1 {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{{"message": map[string]any{
+					"role":              "assistant",
+					"content":           "",
+					"reasoning_content": "thinking-ds",
+					"tool_calls": []map[string]any{{
+						"id":            "call_1",
+						"type":          "function",
+						"extra_content": map[string]any{"google": map[string]any{"thought_signature": "sig-gemini"}},
+						"function":      map[string]any{"name": "webpob_read_build", "arguments": `{}`},
+					}},
+				}}},
+			})
+			return
+		}
+		followUp = body
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": "已讀。"}}},
+		})
+	}))
+	defer srv.Close()
+	c := NewClient()
+	s := Settings{Provider: "gemini", BaseURL: srv.URL + "/v1", APIKey: "k", Model: "gemini-2.5-flash"}
+	first, err := c.ChatTurn(context.Background(), s, []TurnMessage{{Role: "user", Content: "bd"}}, []ToolDef{{Name: "webpob_read_build", Parameters: map[string]any{"type": "object"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.ReasoningContent != "thinking-ds" {
+		t.Fatalf("must capture reasoning_content, got %q", first.ReasoningContent)
+	}
+	if string(first.ToolCalls[0].ExtraContent) == "" || !strings.Contains(string(first.ToolCalls[0].ExtraContent), "thought_signature") {
+		t.Fatalf("must capture extra_content, got %s", first.ToolCalls[0].ExtraContent)
+	}
+	_, err = c.ChatTurn(context.Background(), s, []TurnMessage{
+		{Role: "user", Content: "bd"},
+		{Role: "assistant", Content: first.Content, ToolCalls: first.ToolCalls, ReasoningContent: first.ReasoningContent},
+		{Role: "tool", ToolCallID: first.ToolCalls[0].ID, Content: `{"ok":true}`},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var req map[string]any
+	if err := json.Unmarshal(followUp, &req); err != nil {
+		t.Fatal(err)
+	}
+	asst, _ := req["messages"].([]any)[1].(map[string]any)
+	if asst["reasoning_content"] != "thinking-ds" {
+		t.Fatalf("must echo reasoning_content only because this turn returned it, got %v", asst["reasoning_content"])
+	}
+	tc, _ := asst["tool_calls"].([]any)[0].(map[string]any)
+	rawExtra, _ := json.Marshal(tc["extra_content"])
+	if !strings.Contains(string(rawExtra), "sig-gemini") {
+		t.Fatalf("must echo extra_content thought_signature, got %s", rawExtra)
 	}
 }
 

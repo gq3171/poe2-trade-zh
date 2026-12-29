@@ -35,6 +35,28 @@ func TestMCPToolsCoverLocalWebPoB(t *testing.T) {
 	}
 }
 
+func TestMCPToolArraySchemasHaveItems(t *testing.T) {
+	var walk func(path string, v any)
+	walk = func(path string, v any) {
+		m, ok := v.(map[string]any)
+		if !ok {
+			return
+		}
+		if m["type"] == "array" {
+			if _, ok := m["items"]; !ok {
+				t.Errorf("%s is type array without items (Gemini rejects this)", path)
+			}
+		}
+		for k, child := range m {
+			walk(path+"."+k, child)
+		}
+	}
+	for _, tool := range MCPTools() {
+		name, _ := tool["name"].(string)
+		walk(name, tool["inputSchema"])
+	}
+}
+
 func TestMCPJSONRPCInitializeAndCall(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)

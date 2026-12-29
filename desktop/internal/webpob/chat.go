@@ -149,6 +149,10 @@ func containsNewSetPhrase(orig, raw string) bool {
 	if strings.Contains(orig, "做好") && (strings.Contains(raw, "bd") || strings.Contains(orig, "配裝")) {
 		return true
 	}
+	if (strings.Contains(orig, "配個") || strings.Contains(orig, "幫我配") || strings.Contains(orig, "配一套")) &&
+		(strings.Contains(raw, "bd") || strings.Contains(orig, "配裝")) {
+		return true
+	}
 	return false
 }
 
@@ -425,6 +429,16 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 				fact := "本機配裝視窗實際持有：" + currentBuildContext(windowSnap) + "。你提到了視窗沒有的：" + strings.Join(missing, "、") + "。"
 				reply = h.rewriteReplyToWindowFact(ctx, model, settings, reply, fact, windowSnap)
 			}
+		}
+	} else {
+		heldSnap := snap
+		if isPlaceholderStart(heldSnap) && !isPlaceholderStart(prevSnap) {
+			heldSnap = prevSnap
+		}
+		if claimsWindowUpdated(reply) || len(replyNamesAbsentFromWindow(reply, heldSnap)) > 0 {
+			held := windowHeldTW(heldSnap)
+			fact := "本機配裝視窗沒有更新，仍是起始配裝。" + held + "不能當成已改好。"
+			reply = h.speakWindowTruth(ctx, model, settings, reply, fact)
 		}
 	}
 	cancel()

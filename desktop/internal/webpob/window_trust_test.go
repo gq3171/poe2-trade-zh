@@ -162,6 +162,101 @@ func TestRewriteThatRepeatsAbsentNamesIsNotShown(t *testing.T) {
 	t.Logf("fallback: %s", res.Reply)
 }
 
+func TestReadOnlyStarterDoesNotClaimWindowUpdated(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		blob := messageBlob(messages)
+		if strings.Contains(blob, "真實狀態") || strings.Contains(blob, "你剛才對玩家說") {
+			return ai.TurnResult{Content: "本機配裝視窗沒有更新，仍是女巫烈焰之牆，不能當成已改好。"}, nil
+		}
+		if strings.Contains(blob, "還沒有把配裝寫進") {
+			return ai.TurnResult{Content: "目前這套已經寫進本機視窗，角色等級是 99，我開了風暴編織者電球。"}, nil
+		}
+		if len(tools) > 0 && !alreadyCalled(messages, ToolReadBuild) {
+			return callTool(ToolReadBuild, map[string]any{}), nil
+		}
+		if len(tools) > 0 && !alreadyCalled(messages, ToolReadDesc) {
+			return callTool(ToolReadDesc, map[string]any{"query": "SparkPlayer", "kind": "skill"}), nil
+		}
+		return ai.TurnResult{Content: "目前這套已經寫進本機視窗，角色等級是 99，我開了風暴編織者電球。"}, nil
+	}})
+	res := h.StartChat("帮我配个炸裂的BD吧，要求等级最高99级", "")
+	if res.Done {
+		t.Fatal("unchanged starter must not mark chat done")
+	}
+	joined := strings.Join(res.Tools, ",")
+	if strings.Contains(joined, ToolNewBuild) || strings.Contains(joined, ToolEditClass) || strings.Contains(joined, ToolEditLevel) {
+		t.Fatalf("this script only reads; must not inject a keyword write, tools=%v", res.Tools)
+	}
+	if !strings.Contains(joined, ToolReadBuild) && !strings.Contains(joined, ToolReadDesc) {
+		t.Fatalf("model still used tools, got %v", res.Tools)
+	}
+	if claimsWindowUpdated(res.Reply) && !mentionsWindowNotUpdated(res.Reply) {
+		t.Fatalf("must not leave the false window-written claim: %s", res.Reply)
+	}
+	if !mentionsWindowNotUpdated(res.Reply) && !strings.Contains(res.Reply, "沒有") {
+		t.Fatalf("player reply must say the window was not updated: %s", res.Reply)
+	}
+	if strings.Contains(res.Reply, NeedAISupportReply) {
+		t.Fatal("must keep model communication, not the no-AI string")
+	}
+	if res.Class == "Sorceress" && res.Skill == "SparkPlayer" {
+		t.Fatal("must not substitute the keyword recipe when the window is still the starter")
+	}
+}
+
+func TestModelAppliesAfterReadOnlyNudge(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		blob := messageBlob(messages)
+		if strings.Contains(blob, "還沒有把配裝寫進") && !alreadyCalled(messages, ToolNewBuild) {
+			w := siphoningWand()
+			return callTool(ToolNewBuild, map[string]any{
+				"class":      "Sorceress",
+				"ascendancy": "Stormweaver",
+				"skill":      "SparkPlayer",
+				"supports":   []any{"SupportConsideredCastingPlayer"},
+				"nodes":      intsAsAny(esManaPath),
+				"equipment":  []any{map[string]any{"slot": w.Slot, "lines": w.Lines}},
+				"level":      99,
+			}), nil
+		}
+		if len(tools) > 0 && !alreadyCalled(messages, ToolReadBuild) {
+			return callTool(ToolReadBuild, map[string]any{}), nil
+		}
+		if len(tools) > 0 && !alreadyCalled(messages, ToolReadDesc) {
+			return callTool(ToolReadDesc, map[string]any{"query": "SparkPlayer", "kind": "skill"}), nil
+		}
+		if alreadyCalled(messages, ToolNewBuild) {
+			return ai.TurnResult{Content: "我認為該新開女術者風暴編織者電球，等級 99。原因是你要一套新的爆發 BD。目前這套已經寫進本機視窗。"}, nil
+		}
+		return ai.TurnResult{Content: "目前這套已經寫進本機視窗，角色等級是 99。"}, nil
+	}})
+	res := h.StartChat("帮我配个炸裂的BD吧，要求等级最高99级", "")
+	joined := strings.Join(res.Tools, ",")
+	if !strings.Contains(joined, ToolReadDesc) && !strings.Contains(joined, ToolReadBuild) {
+		t.Fatalf("must still explore by reading first, tools=%v", res.Tools)
+	}
+	if !strings.Contains(joined, ToolNewBuild) {
+		t.Fatalf("after the write nudge the model must apply its own BD, tools=%v", res.Tools)
+	}
+	if !res.Done {
+		t.Fatalf("applied BD must mark done; reply=%q tools=%v", res.Reply, res.Tools)
+	}
+	if res.Class != "Sorceress" || res.Skill != "SparkPlayer" {
+		t.Fatalf("window must follow the model's write, class=%s skill=%s", res.Class, res.Skill)
+	}
+	if strings.Contains(res.Reply, NeedAISupportReply) {
+		t.Fatal("must keep model communication")
+	}
+}
+
 func TestNeedAIReplyUnchangedWhenWindowUnused(t *testing.T) {
 	h := NewHub()
 	res := h.StartChat("帮我做个能打图的电球", "")

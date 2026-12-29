@@ -73,12 +73,19 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 	msgs = append(msgs, ai.TurnMessage{Role: "user", Content: message})
 	tools := mcpToolDefs()
 
+	wantsApply := wantsNewBuild(message) || pointedPartOf(message) != partNone
 	var reply string
+	nudgedApply := false
 	for round := 0; round < maxMCPToolRounds; round++ {
 		turnTools := tools
 		if round == maxMCPToolRounds-1 {
-			turnTools = nil
-			msgs = append(msgs, ai.TurnMessage{Role: "user", Content: "工具輪次已用盡。不要再呼叫工具，直接告訴玩家你的判斷、原因和你改了什麼。"})
+			if !callsWroteBuild(s.Calls()) && wantsApply && !nudgedApply {
+				nudgedApply = true
+				msgs = append(msgs, ai.TurnMessage{Role: "user", Content: applyWriteNudge})
+			} else {
+				turnTools = nil
+				msgs = append(msgs, ai.TurnMessage{Role: "user", Content: "工具輪次已用盡。不要再呼叫工具，直接告訴玩家你的判斷、原因和你改了什麼。還沒寫入本機視窗就不可說已經改好。"})
+			}
 		}
 		turn, err := model.ChatTurn(ctx, settings, msgs, turnTools)
 		if err != nil {
@@ -90,13 +97,26 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 			}
 		}
 		if len(turn.ToolCalls) == 0 {
+			if !callsWroteBuild(s.Calls()) && wantsApply && !nudgedApply && round < maxMCPToolRounds-1 {
+				nudgedApply = true
+				if strings.TrimSpace(turn.Content) != "" {
+					msgs = append(msgs, ai.TurnMessage{
+						Role:             "assistant",
+						Content:          turn.Content,
+						ReasoningContent: turn.ReasoningContent,
+					})
+				}
+				msgs = append(msgs, ai.TurnMessage{Role: "user", Content: applyWriteNudge})
+				continue
+			}
 			reply = strings.TrimSpace(turn.Content)
 			break
 		}
 		msgs = append(msgs, ai.TurnMessage{
-			Role:      "assistant",
-			Content:   turn.Content,
-			ToolCalls: turn.ToolCalls,
+			Role:             "assistant",
+			Content:          turn.Content,
+			ToolCalls:        turn.ToolCalls,
+			ReasoningContent: turn.ReasoningContent,
 		})
 		for i, tc := range turn.ToolCalls {
 			if strings.TrimSpace(tc.ID) == "" {
@@ -251,7 +271,13 @@ func (h *Hub) speakWindowTruth(ctx context.Context, model ai.ChatModel, settings
 
 func claimsWindowUpdated(reply string) bool {
 	s := reply
-	for _, p := range []string{"視窗已更新", "已经改好", "已經改好", "已經把", "已经把", "已寫入本機", "已写入本机", "視窗已套用"} {
+	for _, p := range []string{
+		"視窗已更新", "已经改好", "已經改好", "已經把", "已经把",
+		"已寫入本機", "已写入本机", "視窗已套用",
+		"寫進本機", "写入本机", "寫進視窗", "写进视窗",
+		"已經寫進", "已经写进", "已寫進", "已写进",
+		"目前這套已經", "目前这套已经",
+	} {
 		if strings.Contains(s, p) {
 			return true
 		}
@@ -267,6 +293,28 @@ func mentionsWindowNotUpdated(reply string) bool {
 		}
 	}
 	return false
+}
+
+const applyWriteNudge = "你還沒有把配裝寫進本機視窗。讀敘述不是套用。請用 webpob_new_build（你必須自己指定 class 與 skill）或局部編輯工具寫入你選的配裝。不要只丟玩家原話，不要套關鍵字食譜。還沒寫入就不可對玩家說已經改好或視窗已更新。"
+
+func callsWroteBuild(calls []string) bool {
+	for _, name := range calls {
+		if toolWritesBuild(name) {
+			return true
+		}
+	}
+	return false
+}
+
+func toolWritesBuild(name string) bool {
+	switch name {
+	case ToolReadBuild, ToolRefreshBuild, ToolReadDesc, ToolJudgePair, ToolCalc, ToolReadNotes, ToolExportBuild:
+		return false
+	case "":
+		return false
+	default:
+		return true
+	}
 }
 
 func kindFromCalls(calls []string) (ChangeKind, pointedPart) {

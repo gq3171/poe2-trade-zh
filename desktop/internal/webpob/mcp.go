@@ -148,8 +148,20 @@ func MCPTools() []map[string]any {
 			"skill":      map[string]any{"type": "string", "description": "Main skill id or official name you chose."},
 			"supports":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 			"nodes":      map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
-			"equipment":  map[string]any{"type": "array", "description": "Items you chose: {slot, base, name, lines}."},
-			"request":    map[string]any{"type": "string", "description": "Optional player speech for notes. Not a recipe."},
+			"equipment": map[string]any{
+				"type":        "array",
+				"description": "Items you chose: {slot, base, name, lines}.",
+				"items": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"slot":  map[string]any{"type": "string"},
+						"base":  map[string]any{"type": "string"},
+						"name":  map[string]any{"type": "string"},
+						"lines": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					},
+				},
+			},
+			"request": map[string]any{"type": "string", "description": "Optional player speech for notes. Not a recipe."},
 		}),
 		obj(ToolEditPassives, OpLocal, "Local operation: change only the passive tree. Use for 「天赋加点有点不对」 (指哪打哪). Pass nodes to set the allocation you chose, and/or add and remove to allocate or unallocate specific nodes (wrong points should be removed). Omitting the change returns an error. Skills, supports, equipment, and class stay.", map[string]any{
 			"nodes":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "The passive allocation you chose. Replaces the current tree (class start is kept unless you remove it)."},
@@ -315,7 +327,19 @@ func MCPTools() []map[string]any {
 			"clone":  map[string]any{"type": "boolean"},
 		}),
 		obj(ToolEditConfig, OpLocal, "Local operation: write PoB config inputs (updateConfig). You must pass at least one input {name, boolean|number|string}. Existing unrelated inputs stay.", map[string]any{
-			"inputs":  map[string]any{"type": "array", "description": "[{name, boolean|number|string}]"},
+			"inputs": map[string]any{
+				"type":        "array",
+				"description": "[{name, boolean|number|string}]",
+				"items": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"name":    map[string]any{"type": "string"},
+						"boolean": map[string]any{"type": "boolean"},
+						"number":  map[string]any{"type": "number"},
+						"string":  map[string]any{"type": "string"},
+					},
+				},
+			},
 			"name":    map[string]any{"type": "string"},
 			"boolean": map[string]any{"type": "boolean"},
 			"number":  map[string]any{"type": "number"},

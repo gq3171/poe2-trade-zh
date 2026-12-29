@@ -22,24 +22,27 @@ type ToolDef struct {
 
 // CalledTool is one tool invocation from the model.
 type CalledTool struct {
-	ID        string
-	Name      string
-	Arguments map[string]any
+	ID           string
+	Name         string
+	Arguments    map[string]any
+	ExtraContent json.RawMessage // echo extra_content (e.g. Gemini thought_signature) only if this provider returned it
 }
 
 // TurnMessage is one role in the tool-calling conversation.
 type TurnMessage struct {
-	Role       string
-	Content    string
-	ToolCallID string
-	ToolCalls  []CalledTool
+	Role             string
+	Content          string
+	ToolCallID       string
+	ToolCalls        []CalledTool
+	ReasoningContent string // echo reasoning_content only if this provider returned it
 }
 
 // TurnResult is one model step: either tool calls or a spoken reply.
 type TurnResult struct {
-	Content   string
-	ToolCalls []CalledTool
-	Model     string
+	Content          string
+	ToolCalls        []CalledTool
+	Model            string
+	ReasoningContent string
 }
 
 // Configured reports whether these settings are enough to invoke an LLM.
@@ -81,9 +84,10 @@ func (c *Client) ChatTurn(ctx context.Context, s Settings, messages []TurnMessag
 		return TurnResult{}, fmt.Errorf("AI 服務未回傳內容或工具調用")
 	}
 	return TurnResult{
-		Content:   msg.Content,
-		ToolCalls: calls,
-		Model:     model,
+		Content:          msg.Content,
+		ToolCalls:        calls,
+		Model:            model,
+		ReasoningContent: msg.ReasoningContent,
 	}, nil
 }
 
@@ -114,6 +118,9 @@ func encodeTurnMessages(messages []TurnMessage) []chatMessage {
 			Role:    role,
 			Content: m.Content,
 		}
+		if role == "assistant" {
+			cm.ReasoningContent = m.ReasoningContent
+		}
 		if role == "tool" {
 			cm.ToolCallID = strings.TrimSpace(m.ToolCallID)
 		}
@@ -131,6 +138,9 @@ func encodeCalledTools(calls []CalledTool) []chatToolCall {
 		tc := chatToolCall{ID: c.ID, Type: "function"}
 		tc.Function.Name = c.Name
 		tc.Function.Arguments = encodeFunctionArguments(c.Arguments)
+		if extra := bytes.TrimSpace(c.ExtraContent); len(extra) > 0 && string(extra) != "null" {
+			tc.ExtraContent = extra
+		}
 		out = append(out, tc)
 	}
 	return out
@@ -139,8 +149,8 @@ func encodeCalledTools(calls []CalledTool) []chatToolCall {
 // encodeFunctionArguments is the OpenAI Chat Completions wire form of
 // tool_calls[].function.arguments: a JSON string whose value is the argument
 // object, or "{}" when empty. DeepSeek, OpenAI, xAI, Gemini's OpenAI-compatible
-// endpoint, OpenRouter, Ollama /v1, and other OpenAI-compatible bases all
-// deserialize this field as a string, not a map.
+// endpoint, OpenRouter, DashScope Qwen, Zhipu GLM, Ollama /v1, and other
+// OpenAI-compatible bases all deserialize this field as a string, not a map.
 func encodeFunctionArguments(args map[string]any) json.RawMessage {
 	obj, err := json.Marshal(args)
 	if err != nil || len(args) == 0 {
@@ -160,10 +170,15 @@ func decodeToolCalls(raw []chatToolCall) []CalledTool {
 		if id == "" {
 			id = fmt.Sprintf("call_%d", i+1)
 		}
+		extra := bytes.TrimSpace(c.ExtraContent)
+		if string(extra) == "null" {
+			extra = nil
+		}
 		out = append(out, CalledTool{
-			ID:        id,
-			Name:      strings.TrimSpace(c.Function.Name),
-			Arguments: parseToolArgs(c.Function.Arguments),
+			ID:           id,
+			Name:         strings.TrimSpace(c.Function.Name),
+			Arguments:    parseToolArgs(c.Function.Arguments),
+			ExtraContent: extra,
 		})
 	}
 	return out
