@@ -2,6 +2,7 @@ package webpob
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -354,6 +355,10 @@ func windowHeldTW(snap Snapshot) string {
 		b.WriteString(strings.Join(who, "、"))
 	} else {
 		b.WriteString("這一套")
+	}
+	if snap.Level > 1 {
+		b.WriteString("，角色等級")
+		b.WriteString(strconv.Itoa(snap.Level))
 	}
 	if skillTW != "" {
 		b.WriteString("，主技能")

@@ -3,6 +3,8 @@ package webpob
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -14,7 +16,7 @@ const modelSystemPrompt = `你是專業的《流亡黯道 2》BD 研究大師，
 你熟悉技能、輔助、天賦、昇華、裝備以及它們如何互動。不要憑空猜；用工具讀官方敘述、核對能否互動、有本機計算就讀計算。
 工具是分開的瀏覽器操作：
 - webpob_refresh_build / webpob_read_build：刷新或重讀當前配裝，不替換、不新建。
-- webpob_new_build：新建頁面，做一套新的 BD。玩家說「我想做一套炸裂的bd」就用這個。你必須自己指定 class、skill，以及你選的 ascendancy、supports、nodes、equipment。不要只丟玩家原話，不要靠關鍵字食譜。缺欄位會回錯誤，那時補上再呼叫。全局重做是新開，不是局部修改。
+- webpob_new_build：新建頁面，做一套新的 BD。玩家說「我想做一套炸裂的bd」就用這個。你必須自己指定 class、skill，以及你選的 ascendancy、supports、nodes、equipment。玩家指定角色等級時必須傳 level（或接著 webpob_edit_level）。不要只丟玩家原話，不要靠關鍵字食譜。缺欄位會回錯誤，那時補上再呼叫。全局重做是新開，不是局部修改。
 - webpob_edit_passives：指哪打哪，只改天賦。玩家說「天賦加點有點不對」只用這個。傳 nodes 設成你選的配置，或用 add／remove 加點與取消錯誤點。必須傳其中一種；缺了就回錯誤，不要套食譜。不要重做技能、裝備和職業。
 - webpob_edit_skill：只設主技能，必須傳 skill。其他技能組留下。
 - webpob_edit_active：加、換或拿掉非主技能組（光環、位移、詛咒等）。必須傳 skill；remove 拿掉該組；replace 指定要換掉的那一組。不要動主技能、天賦、裝備和其他組。
@@ -131,6 +133,9 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 				raw, _ := json.Marshal(slimToolOut(out))
 				text = string(raw)
 			}
+			if hint := requestedLevelHint(message, s.live()); hint != "" {
+				text = strings.TrimSpace(text + "\n" + hint)
+			}
 			msgs = append(msgs, ai.TurnMessage{
 				Role:       "tool",
 				ToolCallID: tc.ID,
@@ -138,8 +143,56 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 			})
 		}
 	}
+	if callsWroteBuild(s.Calls()) {
+		if hint := requestedLevelHint(message, s.live()); hint != "" {
+			msgs = append(msgs, ai.TurnMessage{Role: "user", Content: hint + " 寫完等級後不要再呼叫其他工具，直接告訴玩家你的判斷、原因和你改了什麼。不可說視窗還是起始配裝。"})
+			turn, err := model.ChatTurn(ctx, settings, msgs, tools)
+			if err == nil {
+				if len(turn.ToolCalls) > 0 {
+					msgs = append(msgs, ai.TurnMessage{
+						Role:             "assistant",
+						Content:          turn.Content,
+						ToolCalls:        turn.ToolCalls,
+						ReasoningContent: turn.ReasoningContent,
+					})
+					for i, tc := range turn.ToolCalls {
+						if strings.TrimSpace(tc.ID) == "" {
+							tc.ID = "call_" + strings.ReplaceAll(tc.Name, "webpob_", "") + "_" + strconv.Itoa(i+1)
+							turn.ToolCalls[i] = tc
+						}
+						out, callErr := s.Call(tc.Name, tc.Arguments)
+						text := ""
+						if callErr != nil {
+							text = callErr.Error()
+						} else {
+							raw, _ := json.Marshal(slimToolOut(out))
+							text = string(raw)
+						}
+						msgs = append(msgs, ai.TurnMessage{Role: "tool", ToolCallID: tc.ID, Content: text})
+					}
+					if strings.TrimSpace(turn.Content) != "" {
+						reply = strings.TrimSpace(turn.Content)
+					}
+				} else if strings.TrimSpace(turn.Content) != "" {
+					reply = strings.TrimSpace(turn.Content)
+				}
+			}
+		}
+	}
+	if reply == "" && callsWroteBuild(s.Calls()) {
+		fact := currentBuildContext(s.live())
+		msgs = append(msgs, ai.TurnMessage{Role: "user", Content: "不要再呼叫工具。根據本機目前這一套說出你的判斷、原因和你改了什麼。視窗已套用目前這一套，不可說還是起始配裝、原本那一套或沒有套用。" + fact})
+		turn, err := model.ChatTurn(ctx, settings, msgs, nil)
+		if err == nil {
+			reply = strings.TrimSpace(turn.Content)
+		}
+	}
 	if reply == "" {
-		reply = "模型在多輪工具呼叫後沒有給出判斷。本機視窗以目前這一套為準。"
+		if live := s.live(); !isPlaceholderStart(live) {
+			reply = windowHeldTW(live)
+		} else {
+			reply = "模型在多輪工具呼叫後沒有給出判斷。本機視窗以目前這一套為準。"
+		}
 	}
 	reply = scrubForbidden(reply)
 	kind, part := kindFromCalls(s.Calls())
@@ -212,7 +265,7 @@ func (h *Hub) rewriteReplyToWindowFact(ctx context.Context, model ai.ChatModel, 
 		if out == "" {
 			return held
 		}
-		if len(replyNamesAbsentFromWindow(out, snap)) == 0 {
+		if replyFitsWindow(out, snap) {
 			return out
 		}
 		candidate = out
@@ -293,6 +346,75 @@ func mentionsWindowNotUpdated(reply string) bool {
 		}
 	}
 	return false
+}
+
+func claimsStillOriginal(reply string) bool {
+	s := reply
+	for _, p := range []string{
+		"原本那一套", "還是原本", "还是原本", "仍是原本", "仍是起始",
+		"起始配裝", "起始配装", "沒有成功套用", "没有成功套用",
+	} {
+		if strings.Contains(s, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func isNoJudgmentFallback(reply string) bool {
+	return strings.Contains(reply, "沒有給出判斷") || strings.Contains(reply, "沒有說出判斷")
+}
+
+func replyFitsWindow(reply string, snap Snapshot) bool {
+	if strings.TrimSpace(reply) == "" || isNoJudgmentFallback(reply) {
+		return false
+	}
+	if !isPlaceholderStart(snap) && (claimsStillOriginal(reply) || mentionsWindowNotUpdated(reply)) {
+		return false
+	}
+	return len(replyNamesAbsentFromWindow(reply, snap)) == 0
+}
+
+func replyContradictsAppliedWindow(reply string) bool {
+	return claimsStillOriginal(reply) || mentionsWindowNotUpdated(reply) || isNoJudgmentFallback(reply)
+}
+
+func requestedCharLevel(text string) int {
+	text = tradify(strings.TrimSpace(text))
+	if text == "" {
+		return 0
+	}
+	patterns := []string{
+		`(?:等級|等级|level)\s*(?:最高|最多|至少)?\s*(\d{1,3})`,
+		`(\d{1,3})\s*(?:級|级)`,
+	}
+	for _, p := range patterns {
+		m := regexp.MustCompile(p).FindStringSubmatch(text)
+		if len(m) < 2 {
+			continue
+		}
+		n, err := strconv.Atoi(m[1])
+		if err != nil || n < 2 || n > 100 {
+			continue
+		}
+		return n
+	}
+	return 0
+}
+
+func requestedLevelHint(message string, live Snapshot) string {
+	want := requestedCharLevel(message)
+	if want <= 0 {
+		return ""
+	}
+	have := live.Level
+	if have == want {
+		return ""
+	}
+	if have <= 1 {
+		return fmt.Sprintf("玩家要求角色等級 %d。呼叫 webpob_new_build 時必須傳 level=%d，或寫入後立刻呼叫 webpob_edit_level 傳 level=%d。", want, want, want)
+	}
+	return fmt.Sprintf("玩家要求角色等級 %d，目前本機是 %d。請呼叫 webpob_edit_level，參數 level=%d。不要改職業或技能。", want, have, want)
 }
 
 const applyWriteNudge = "你還沒有把配裝寫進本機視窗。讀敘述不是套用。請用 webpob_new_build（你必須自己指定 class 與 skill）或局部編輯工具寫入你選的配裝。不要只丟玩家原話，不要套關鍵字食譜。還沒寫入就不可對玩家說已經改好或視窗已更新。"

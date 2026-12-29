@@ -46,8 +46,9 @@ func TestWindowReadBackMismatchDoesNotClaimSuccess(t *testing.T) {
 	}
 	h := NewHub()
 	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
-		if strings.Contains(messageBlob(messages), "真實狀態") {
-			return ai.TurnResult{Content: "珠寶和符文沒有出現在本機視窗讀回裡，所以不能說已經改好。"}, nil
+		blob := messageBlob(messages)
+		if strings.Contains(blob, "你剛才對玩家說") || strings.Contains(blob, "真實狀態") {
+			return ai.TurnResult{Content: "本機視窗是女術者電球，沒有鑲珠寶。"}, nil
 		}
 		if len(tools) > 0 && !alreadyCalled(messages, ToolNewBuild) {
 			return callTool(ToolNewBuild, newBuildArgsForSpeech("帮我做个能打图的电球")), nil
@@ -64,14 +65,17 @@ func TestWindowReadBackMismatchDoesNotClaimSuccess(t *testing.T) {
 		return ApplyReport{OK: true, Snap: snap, XML: RenderXML(snap)}
 	})
 	res := h.StartChat("帮我做个能打图的电球", "")
-	if res.Done {
-		t.Fatal("window mismatch must not report success")
+	if !res.Done {
+		t.Fatalf("window that applied a real BD must mark done; reply=%q", res.Reply)
 	}
-	if strings.Contains(res.Reply, "視窗已更新") && !mentionsWindowNotUpdated(res.Reply) {
-		t.Fatalf("must not claim the window has the change: %s", res.Reply)
+	if strings.Contains(res.Reply, "鑲上了") || (strings.Contains(res.Reply, "珠寶") && !strings.Contains(res.Reply, "沒有")) {
+		t.Fatalf("must not claim jewels the window does not have: %s", res.Reply)
 	}
-	if !strings.Contains(res.Reply, "不能說已經改好") && !strings.Contains(res.Reply, "沒有出現") && !mentionsWindowNotUpdated(res.Reply) {
-		t.Fatalf("reply must match window read-back: %s", res.Reply)
+	if claimsStillOriginal(res.Reply) {
+		t.Fatalf("applied window must not be described as the original starter: %s", res.Reply)
+	}
+	if !strings.Contains(res.Reply, "電球") && !strings.Contains(res.Reply, "女術者") {
+		t.Fatalf("reply must describe the window build, got %s", res.Reply)
 	}
 }
 
@@ -254,6 +258,142 @@ func TestModelAppliesAfterReadOnlyNudge(t *testing.T) {
 	}
 	if strings.Contains(res.Reply, NeedAISupportReply) {
 		t.Fatal("must keep model communication")
+	}
+}
+
+func TestWindowAppliedMustNotSayStillOriginal(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		blob := messageBlob(messages)
+		if strings.Contains(blob, "你剛才對玩家說") || strings.Contains(blob, "真實狀態") {
+			return ai.TurnResult{Content: "抱歉，剛才那句話講得太含糊了。實際情況是沒有成功套用。現在視窗裡還是原本那一套。"}, nil
+		}
+		if len(tools) > 0 && !alreadyCalled(messages, ToolNewBuild) {
+			args := newBuildArgsForSpeech("帮我配个炸裂的BD吧")
+			args["class"] = "Witch"
+			return callTool(ToolNewBuild, args), nil
+		}
+		return ai.TurnResult{Content: "已更新。"}, nil
+	}})
+	h.SetWindowApply(func(c Command) ApplyReport {
+		snap := ParseSnapshot(c.XML)
+		if snap.ClassName == "Witch" {
+			snap.ClassName = "Sorceress"
+		}
+		if len(snap.Skills) > 0 && len(snap.Skills[0].Gems) > 1 {
+			snap.Skills[0].Gems = snap.Skills[0].Gems[:1]
+		}
+		return ApplyReport{OK: true, Snap: snap, XML: RenderXML(snap)}
+	})
+	res := h.StartChat("帮我配个炸裂的BD吧", "")
+	if !res.Done {
+		t.Fatalf("applied window must mark done; reply=%q tools=%v", res.Reply, res.Tools)
+	}
+	if claimsStillOriginal(res.Reply) {
+		t.Fatalf("chat must not say the window is still the original starter: %s", res.Reply)
+	}
+	if !strings.Contains(res.Reply, "電球") && !strings.Contains(res.Reply, "女術者") && !strings.Contains(res.Reply, "風暴編織者") {
+		t.Fatalf("reply must describe the applied window, got %s", res.Reply)
+	}
+	if res.Class != "Sorceress" {
+		t.Fatalf("API class must follow the window, got %s", res.Class)
+	}
+	if res.Reply == NeedAISupportReply {
+		t.Fatal("must keep model communication, not the no-AI string")
+	}
+}
+
+func TestWriteWithoutSpeechDescribesWindow(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		blob := messageBlob(messages)
+		if strings.Contains(blob, "不要再呼叫工具") || strings.Contains(blob, "你剛才對玩家說") {
+			return ai.TurnResult{Content: "本機視窗已套用女術者風暴編織者電球。"}, nil
+		}
+		if len(tools) > 0 && !alreadyCalled(messages, ToolNewBuild) {
+			return callTool(ToolNewBuild, newBuildArgsForSpeech("帮我配个炸裂的BD吧")), nil
+		}
+		return ai.TurnResult{}, nil
+	}})
+	res := h.StartChat("帮我配个炸裂的BD吧", "")
+	if !res.Done {
+		t.Fatalf("write then speech must mark done; reply=%q tools=%v", res.Reply, res.Tools)
+	}
+	if isNoJudgmentFallback(res.Reply) {
+		t.Fatalf("must not leave the no-judgment fallback after a write: %s", res.Reply)
+	}
+	if claimsStillOriginal(res.Reply) {
+		t.Fatalf("must not say the window is still the starter: %s", res.Reply)
+	}
+	if !strings.Contains(res.Reply, "電球") && !strings.Contains(res.Reply, "女術者") {
+		t.Fatalf("reply must describe the window, got %s", res.Reply)
+	}
+	if res.Reply == NeedAISupportReply {
+		t.Fatal("must keep model communication, not the no-AI string")
+	}
+}
+
+func TestLastRoundWriteHonorsRequestedLevel(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	n := 0
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		n++
+		blob := messageBlob(messages)
+		if strings.Contains(blob, "不要再呼叫工具") {
+			return ai.TurnResult{Content: "本機視窗是女術者風暴編織者電球，角色等級99。"}, nil
+		}
+		if alreadyCalled(messages, ToolNewBuild) && len(tools) > 0 && !alreadyCalled(messages, ToolEditLevel) &&
+			strings.Contains(blob, "玩家要求角色等級") {
+			return callTool(ToolEditLevel, map[string]any{"level": 99}), nil
+		}
+		if n < maxMCPToolRounds && !alreadyCalled(messages, ToolNewBuild) {
+			return callTool(ToolReadDesc, map[string]any{"query": "SparkPlayer", "kind": "skill"}), nil
+		}
+		if len(tools) > 0 && !alreadyCalled(messages, ToolNewBuild) {
+			return callTool(ToolNewBuild, newBuildArgsForSpeech("帮我配个炸裂的BD吧，要求等级最高99级")), nil
+		}
+		return ai.TurnResult{}, nil
+	}})
+	res := h.StartChat("帮我配个炸裂的BD吧，要求等级最高99级", "")
+	joined := strings.Join(res.Tools, ",")
+	if !strings.Contains(joined, ToolNewBuild) {
+		t.Fatalf("must write a build, tools=%v", res.Tools)
+	}
+	if !strings.Contains(joined, ToolEditLevel) {
+		t.Fatalf("after a write without the requested level, must hint webpob_edit_level, tools=%v", res.Tools)
+	}
+	if !res.Done {
+		t.Fatalf("applied BD must mark done; reply=%q tools=%v", res.Reply, res.Tools)
+	}
+	if !strings.Contains(res.Reply, "99") && !strings.Contains(res.Reply, "電球") {
+		t.Fatalf("reply must match the window including requested level, got %s", res.Reply)
+	}
+	if claimsStillOriginal(res.Reply) || isNoJudgmentFallback(res.Reply) {
+		t.Fatalf("must not contradict the applied window: %s", res.Reply)
+	}
+	if res.Reply == NeedAISupportReply {
+		t.Fatal("must keep model communication, not the no-AI string")
+	}
+}
+
+func TestRequestedCharLevelFromPlayerSpeech(t *testing.T) {
+	if n := requestedCharLevel("帮我配个炸裂的BD吧，要求等级最高99级"); n != 99 {
+		t.Fatalf("got %d", n)
+	}
+	if n := requestedCharLevel("角色等級 90"); n != 90 {
+		t.Fatalf("got %d", n)
+	}
+	if n := requestedCharLevel("随便做一套"); n != 0 {
+		t.Fatalf("got %d", n)
 	}
 }
 

@@ -421,13 +421,25 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 			reply = h.speakWindowTruth(ctx, model, settings, reply, fact)
 		} else {
 			windowSnap = report.Snap
-			if lost := snapshotDiff(snap, windowSnap); len(lost) > 0 {
+			if isPlaceholderStart(windowSnap) {
 				applied = false
-				fact := "本機配裝視窗已套用，但讀回和打算寫入的配裝不一樣（" + formatDiffList(lost) + "）。不能說已經改好。"
+				fact := "本機配裝視窗沒有更新，仍是起始配裝。" + windowHeldTW(windowSnap) + "不能當成已改好。"
 				reply = h.speakWindowTruth(ctx, model, settings, reply, fact)
-			} else if missing := replyNamesAbsentFromWindow(reply, windowSnap); len(missing) > 0 {
-				fact := "本機配裝視窗實際持有：" + currentBuildContext(windowSnap) + "。你提到了視窗沒有的：" + strings.Join(missing, "、") + "。"
-				reply = h.rewriteReplyToWindowFact(ctx, model, settings, reply, fact, windowSnap)
+			} else {
+				applied = true
+				lost := snapshotDiff(snap, windowSnap)
+				missing := replyNamesAbsentFromWindow(reply, windowSnap)
+				if len(lost) > 0 || len(missing) > 0 || replyContradictsAppliedWindow(reply) {
+					fact := "本機配裝視窗實際持有：" + windowHeldTW(windowSnap)
+					if len(lost) > 0 {
+						fact += " 讀回和打算寫入的不完全一樣（" + formatDiffList(lost) + "），以視窗目前這一套為準。"
+					}
+					if len(missing) > 0 {
+						fact += " 你提到了視窗沒有的：" + strings.Join(missing, "、") + "。"
+					}
+					fact += " 不可說視窗還是起始配裝、原本那一套或沒有套用。"
+					reply = h.rewriteReplyToWindowFact(ctx, model, settings, reply, fact, windowSnap)
+				}
 			}
 		}
 	} else {
@@ -530,14 +542,24 @@ func (h *Hub) modelReady() (ai.ChatModel, ai.Settings, bool) {
 }
 
 func fillDisplayNames(g Goal, snap Snapshot) Goal {
-	if g.ClassName == "" {
+	if id := mainSkillID(snap); id != "" && id != g.SkillID {
+		g.SkillID = id
+		g.SkillTW = ""
+		g.SkillName = ""
+	} else if g.SkillID == "" {
+		g.SkillID = id
+	}
+	if snap.ClassName != "" && snap.ClassName != g.ClassName {
+		g.ClassName = snap.ClassName
+		g.ClassTW = ""
+	} else if g.ClassName == "" {
 		g.ClassName = snap.ClassName
 	}
-	if g.Ascendancy == "" {
+	if snap.Ascendancy != "" && snap.Ascendancy != g.Ascendancy {
 		g.Ascendancy = snap.Ascendancy
-	}
-	if g.SkillID == "" {
-		g.SkillID = mainSkillID(snap)
+		g.AscendTW = ""
+	} else if g.Ascendancy == "" {
+		g.Ascendancy = snap.Ascendancy
 	}
 	if g.ClassTW == "" {
 		switch g.ClassName {
