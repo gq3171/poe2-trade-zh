@@ -2,7 +2,7 @@ package webpob
 
 import (
 	"encoding/json"
-	"os"
+	"io/fs"
 	"sort"
 	"strings"
 	"sync"
@@ -59,33 +59,32 @@ func ensureTreeIndex() {
 	if ready {
 		return
 	}
-	_ = loadTreeIndexFromDisk()
+	_ = LoadTreeIndexFS(embeddedWebPoB())
 }
 
-func loadTreeIndexFromDisk() error {
+// LoadTreeIndexFS reads poe2-tree-1_0.json (nodes + adjacency) from a WebPoB app/ root.
+func LoadTreeIndexFS(root fs.FS) error {
+	treeIdxMu.Lock()
+	if treeLoaded {
+		err := treeLoadErr
+		treeIdxMu.Unlock()
+		return err
+	}
+	treeIdxMu.Unlock()
+	b, err := fs.ReadFile(root, "data/poe2-tree-1_0.json")
 	treeIdxMu.Lock()
 	defer treeIdxMu.Unlock()
 	if treeLoaded {
 		return treeLoadErr
 	}
-	var last error
-	for _, p := range dataFileCandidates("poe2-tree-1_0.json") {
-		b, err := os.ReadFile(p)
-		if err != nil {
-			last = err
-			continue
-		}
-		last = setTreeIndex(b)
+	if err != nil {
 		treeLoaded = true
-		treeLoadErr = last
-		return last
+		treeLoadErr = err
+		return err
 	}
+	treeLoadErr = setTreeIndex(b)
 	treeLoaded = true
-	if last == nil {
-		last = os.ErrNotExist
-	}
-	treeLoadErr = last
-	return last
+	return treeLoadErr
 }
 
 func setTreeIndex(raw []byte) error {

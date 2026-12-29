@@ -3,8 +3,6 @@ package webpob
 import (
 	"encoding/json"
 	"io/fs"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"unicode"
@@ -69,33 +67,9 @@ func LoadGemCatalogFS(root fs.FS) error {
 	return setGemCatalog(b)
 }
 
-// LoadGemCatalogFromDisk looks next to the module for the vendored gems file.
+// LoadGemCatalogFromDisk loads gems from the binary embed.FS (name kept for tests).
 func LoadGemCatalogFromDisk() error {
-	candidates := []string{
-		filepath.Join("web", "webpob", "app", "data", "poe2-gems.json"),
-		filepath.Join("..", "..", "web", "webpob", "app", "data", "poe2-gems.json"),
-		filepath.Join("..", "..", "..", "web", "webpob", "app", "data", "poe2-gems.json"),
-		filepath.Join("app", "data", "poe2-gems.json"),
-	}
-	if wd, err := os.Getwd(); err == nil {
-		candidates = append(candidates,
-			filepath.Join(wd, "web", "webpob", "app", "data", "poe2-gems.json"),
-			filepath.Join(wd, "..", "..", "web", "webpob", "app", "data", "poe2-gems.json"),
-		)
-	}
-	var last error
-	for _, p := range candidates {
-		b, err := os.ReadFile(p)
-		if err != nil {
-			last = err
-			continue
-		}
-		return setGemCatalog(b)
-	}
-	if last == nil {
-		last = os.ErrNotExist
-	}
-	return last
+	return LoadGemCatalogFS(embeddedWebPoB())
 }
 
 func ensureGemCatalog() {
@@ -105,7 +79,7 @@ func ensureGemCatalog() {
 	if n > 0 {
 		return
 	}
-	_ = LoadGemCatalogFromDisk()
+	_ = LoadGemCatalogFS(embeddedWebPoB())
 }
 
 func setGemCatalog(raw []byte) error {

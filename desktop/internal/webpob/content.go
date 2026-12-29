@@ -3,8 +3,6 @@ package webpob
 import (
 	"encoding/json"
 	"io/fs"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -88,23 +86,17 @@ func LoadDescribedCatalogFS(root fs.FS) error {
 	if err := LoadGemCatalogFS(root); err != nil {
 		return err
 	}
+	if err := LoadTreeIndexFS(root); err != nil {
+		return err
+	}
 	return loadContentFS(func(name string) ([]byte, error) {
 		return fs.ReadFile(root, "data/"+name)
 	})
 }
 
-// LoadDescribedCatalogFromDisk loads all described-content files next to poe2-gems.json.
+// LoadDescribedCatalogFromDisk loads described content from the binary embed.FS.
 func LoadDescribedCatalogFromDisk() error {
-	if err := LoadGemCatalogFromDisk(); err != nil {
-		return err
-	}
-	dir := findDataDir()
-	if dir == "" {
-		return os.ErrNotExist
-	}
-	return loadContentFS(func(name string) ([]byte, error) {
-		return os.ReadFile(filepath.Join(dir, name))
-	})
+	return LoadDescribedCatalogFS(embeddedWebPoB())
 }
 
 func ensureContentCatalog() {
@@ -115,32 +107,7 @@ func ensureContentCatalog() {
 	if loaded {
 		return
 	}
-	_ = LoadDescribedCatalogFromDisk()
-}
-
-func findDataDir() string {
-	for _, p := range dataFileCandidates("poe2-gems.json") {
-		if _, err := os.Stat(p); err == nil {
-			return filepath.Dir(p)
-		}
-	}
-	return ""
-}
-
-func dataFileCandidates(name string) []string {
-	candidates := []string{
-		filepath.Join("web", "webpob", "app", "data", name),
-		filepath.Join("..", "..", "web", "webpob", "app", "data", name),
-		filepath.Join("..", "..", "..", "web", "webpob", "app", "data", name),
-		filepath.Join("app", "data", name),
-	}
-	if wd, err := os.Getwd(); err == nil {
-		candidates = append(candidates,
-			filepath.Join(wd, "web", "webpob", "app", "data", name),
-			filepath.Join(wd, "..", "..", "web", "webpob", "app", "data", name),
-		)
-	}
-	return candidates
+	_ = LoadDescribedCatalogFS(embeddedWebPoB())
 }
 
 func loadContentFS(read func(string) ([]byte, error)) error {
