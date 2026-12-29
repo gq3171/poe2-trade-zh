@@ -44,7 +44,7 @@ const modelSystemPrompt = `你是專業的《流亡黯道 2》BD 研究大師，
 技能／裝備方案沒有 rename（WebPoB store 沒有這個動作）；天賦方案 rename 用 webpob_edit_tree_spec。符文、塗油寫在物品文本，用 webpob_edit_equipment。護符槽用 webpob_toggle_flask。盟友／幽魂用 webpob_add_granted_skill 與 webpob_edit_gem 的 minion。征服名望用 webpob_edit_node_override。
 你可以多輪呼叫工具、看結果、再試，直到做出一套符合請求的配裝。不要讓玩家一件一件配裝備、比較方案或填目標。
 對玩家說話用繁體中文。遊戲內名稱用官方繁中。
-完成時不要再調工具，直接用你自己的判斷回覆：你選了什麼、為什麼、改了什麼。回覆必須對應本機視窗裡現在這一套。
+完成時不要再調工具，直接用你自己的判斷回覆：你選了什麼、為什麼、改了什麼。回覆必須對應本機視窗裡現在這一套。自己給判斷和要做的下一步，不要問玩家選哪邊、哪個方向或要不要繼續。主技能組裡的主動技能（例如電弧）不是輔助。不要說視窗空欄位裡有護符、戒指、頭身手套鞋或副手。
 禁止使用：藏身处战神、藏身處戰神、Hideout Warrior。`
 
 // PlayWithModel lets the configured LLM choose MCP tools from the catalog,
@@ -91,6 +91,9 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 		}
 		turn, err := model.ChatTurn(ctx, settings, msgs, turnTools)
 		if err != nil {
+			if callsWroteBuild(s.Calls()) {
+				break
+			}
 			return mcpPlayResult{
 				model:  true,
 				titles: s.Titles(),
@@ -201,6 +204,8 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 	if reply == "" {
 		if c := lastAssistantJudgment(msgs); c != "" {
 			reply = c
+		} else if callsWroteBuild(s.Calls()) {
+			reply = windowHeldAfterApply(s.live())
 		} else {
 			reply = "模型在多輪工具呼叫後沒有給出判斷。本機視窗以目前這一套為準。"
 		}
@@ -279,7 +284,7 @@ func lastAssistantJudgment(msgs []ai.TurnMessage) string {
 }
 
 func replyNeedsWindowRewrite(reply string, snap Snapshot) bool {
-	return !replyFitsWindow(reply, snap) || len(unofficialSupportClaims(reply, snap)) > 0 || isCannedWindowHeld(reply)
+	return !replyFitsWindow(reply, snap) || len(unofficialSupportClaims(reply, snap)) > 0 || isCannedWindowHeld(reply) || asksPlayerToChoose(reply)
 }
 
 func (h *Hub) rewriteReplyToWindowFact(ctx context.Context, model ai.ChatModel, settings ai.Settings, original, fact string, snap Snapshot) string {
@@ -316,22 +321,23 @@ func (h *Hub) rewriteReplyToWindowFact(ctx context.Context, model ai.ChatModel, 
 		}
 		candidate = out
 	}
-	if original != "" && !claimsStillOriginal(original) && !isNoJudgmentFallback(original) &&
-		!isCannedWindowHeld(original) &&
-		len(replyNamesAbsentFromWindow(original, snap)) == 0 &&
-		len(replyFactMismatches(original, snap)) == 0 {
+	keep := func(s string) bool {
+		s = strings.TrimSpace(s)
+		return s != "" && !claimsStillOriginal(s) && !isNoJudgmentFallback(s) &&
+			!isCannedWindowHeld(s) && !asksPlayerToChoose(s) &&
+			len(replyNamesAbsentFromWindow(s, snap)) == 0 &&
+			len(replyFactMismatches(s, snap)) == 0
+	}
+	if keep(original) {
 		return original
 	}
-	if candidate != "" && !claimsStillOriginal(candidate) && !isNoJudgmentFallback(candidate) &&
-		!isCannedWindowHeld(candidate) &&
-		len(replyNamesAbsentFromWindow(candidate, snap)) == 0 &&
-		len(replyFactMismatches(candidate, snap)) == 0 {
+	if keep(candidate) {
 		return candidate
 	}
-	if stripped := stripFalseTreeAndGearClaims(original, snap); stripped != "" &&
-		!isCannedWindowHeld(stripped) && !isNoJudgmentFallback(stripped) &&
-		len(replyNamesAbsentFromWindow(stripped, snap)) == 0 &&
-		len(replyFactMismatches(stripped, snap)) == 0 {
+	if stripped := stripFalseTreeAndGearClaims(original, snap); keep(stripped) {
+		return officializeGemNames(stripped)
+	}
+	if stripped := stripFalseTreeAndGearClaims(candidate, snap); keep(stripped) {
 		return officializeGemNames(stripped)
 	}
 	return held
@@ -340,7 +346,7 @@ func (h *Hub) rewriteReplyToWindowFact(ctx context.Context, model ai.ChatModel, 
 func (h *Hub) askRewriteFromWindow(ctx context.Context, model ai.ChatModel, settings ai.Settings, original, fact string) string {
 	turn, err := model.ChatTurn(ctx, settings, []ai.TurnMessage{
 		{Role: "system", Content: modelSystemPrompt},
-		{Role: "user", Content: "本機配裝視窗實際持有的內容：" + fact + "\n你剛才對玩家說：「" + original + "」。用你自己的判斷、原因和你改了什麼改寫給玩家，技能與輔助名稱改成視窗裡的官方繁中，視窗裡有的輔助都要說到，只拿掉或改掉跟視窗不符的部分。不可說視窗沒有的天賦點數，也不可說配了視窗沒有的副手、法器或盾牌。不要改成固定短句，不要用「本機配裝視窗目前是」開頭，不要重開話題。"},
+		{Role: "user", Content: "本機配裝視窗實際持有的內容：" + fact + "\n你剛才對玩家說：「" + original + "」。用你自己的判斷、原因和你改了什麼改寫給玩家，技能與輔助名稱改成視窗裡的官方繁中，視窗裡有的輔助都要說到，只拿掉或改掉跟視窗不符的部分。不可說視窗沒有的天賦點數，也不可說配了視窗沒有的副手、法器、盾牌、護符、戒指或頭身手套鞋。主技能組裡的主動技能不要說成輔助。不要問玩家選哪邊、哪個方向或要不要繼續；你自己給判斷和要做的下一步。不要改成固定短句，不要用「本機配裝視窗目前是」開頭，不要重開話題。"},
 	}, nil)
 	if err != nil || strings.TrimSpace(turn.Content) == "" {
 		return ""
@@ -426,7 +432,7 @@ func claimsStillOriginal(reply string) bool {
 }
 
 func isNoJudgmentFallback(reply string) bool {
-	return strings.Contains(reply, "沒有給出判斷") || strings.Contains(reply, "沒有說出判斷")
+	return strings.Contains(reply, "沒有給出判斷") || strings.Contains(reply, "沒有說出判斷") || strings.Contains(reply, "模型呼叫失敗")
 }
 
 func mentionsFailedApply(reply string) bool {

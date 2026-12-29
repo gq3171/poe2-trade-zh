@@ -462,7 +462,11 @@ func (c *Client) chatOnce(ctx context.Context, s Settings, reqBody chatRequest) 
 		case http.StatusTooManyRequests:
 			return chatMessage{}, s.Model, latency, errors.New("API 請求頻率超限或帳戶餘額不足 (HTTP 429)" + detail)
 		default:
-			return chatMessage{}, s.Model, latency, fmt.Errorf("AI 服務回傳 HTTP %d%s", resp.StatusCode, detail)
+			msg := fmt.Sprintf("AI 服務回傳 HTTP %d%s", resp.StatusCode, detail)
+			if resp.StatusCode >= 500 && resp.StatusCode <= 599 {
+				return chatMessage{}, s.Model, latency, &httpStatusError{code: resp.StatusCode, msg: msg}
+			}
+			return chatMessage{}, s.Model, latency, errors.New(msg)
 		}
 	}
 
@@ -475,6 +479,35 @@ func (c *Client) chatOnce(ctx context.Context, s Settings, reqBody chatRequest) 
 		modelUsed = s.Model
 	}
 	return parsed.Choices[0].Message, modelUsed, latency, nil
+}
+
+type httpStatusError struct {
+	code int
+	msg  string
+}
+
+func (e *httpStatusError) Error() string {
+	if e == nil {
+		return ""
+	}
+	return e.msg
+}
+
+func isTransientHTTPStatus(err error) bool {
+	if err == nil {
+		return false
+	}
+	var se *httpStatusError
+	if errors.As(err, &se) && se != nil {
+		return se.code >= 500 && se.code <= 599
+	}
+	msg := err.Error()
+	for _, code := range []string{"HTTP 500", "HTTP 502", "HTTP 503", "HTTP 504"} {
+		if strings.Contains(msg, code) {
+			return true
+		}
+	}
+	return false
 }
 
 // CompleteText runs a single system+user completion for auxiliary tasks such as experience distillation.

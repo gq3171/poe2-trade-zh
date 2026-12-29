@@ -1,6 +1,7 @@
 package webpob
 
 import (
+	"fmt"
 	"regexp"
 	"sort"
 	"strconv"
@@ -622,6 +623,9 @@ func windowSupportNamesTW(snap Snapshot, mainID, skillTW string) []string {
 			if mainID != "" && (g.SkillID == mainID || gemIDsEqual(g.SkillID, mainID)) {
 				continue
 			}
+			if !isSupportGem(g) {
+				continue
+			}
 			add(g)
 		}
 	}
@@ -744,6 +748,188 @@ func windowConstraintFact(snap Snapshot) string {
 	return b.String()
 }
 
+func windowHeldAfterApply(snap Snapshot) string {
+	held := windowHeldTW(snap)
+	rest := strings.TrimPrefix(held, "本機配裝視窗目前是")
+	return "視窗已套用" + rest
+}
+
+func slotFilled(snap Snapshot, slot string) bool {
+	slot = strings.TrimSpace(slot)
+	if slot == "" {
+		return false
+	}
+	for _, it := range snap.Items {
+		if strings.TrimSpace(it.Slot) != slot {
+			continue
+		}
+		if itemSlotFilled(it) {
+			return true
+		}
+	}
+	return false
+}
+
+func itemSlotFilled(it Item) bool {
+	if strings.TrimSpace(it.StoreID) != "" {
+		return true
+	}
+	for _, line := range it.Lines {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "Rarity:") || line == "--------" {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func charmSlotFilled(snap Snapshot) bool {
+	for i := 1; i <= 6; i++ {
+		if slotFilled(snap, fmt.Sprintf("Charm %d", i)) {
+			return true
+		}
+	}
+	return false
+}
+
+func gemInfoIsSupport(info *GemInfo) bool {
+	if info == nil {
+		return false
+	}
+	if strings.EqualFold(info.Cat, "support") || strings.EqualFold(info.Kind, KindSupport) {
+		return true
+	}
+	if strings.HasPrefix(info.ID, "Support") {
+		return true
+	}
+	for _, alt := range info.AltIDs {
+		if strings.HasPrefix(alt, "Support") {
+			return true
+		}
+	}
+	return false
+}
+
+func activeSkillsClaimedAsSupports(reply string, snap Snapshot) []string {
+	reply = tradify(strings.TrimSpace(reply))
+	if reply == "" {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, chunk := range supportListChunks(reply) {
+		info := LookupGem(chunk)
+		if info == nil || gemInfoIsSupport(info) {
+			continue
+		}
+		name := displayNameTW(info)
+		if name == "" {
+			name = chunk
+		}
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	return out
+}
+
+func claimsEquippedCharms(reply string) bool {
+	reply = tradify(strings.TrimSpace(reply))
+	if reply == "" {
+		return false
+	}
+	return listNameMentioned(reply, "護符") && !nameNegated(reply, "護符") && !offhandEmptyMention(reply, "護符")
+}
+
+func claimsArmorSet(reply string) bool {
+	reply = tradify(strings.TrimSpace(reply))
+	return strings.Contains(reply, "頭身手套鞋")
+}
+
+func claimsBelt(reply string) bool {
+	reply = tradify(strings.TrimSpace(reply))
+	return listNameMentioned(reply, "腰帶") && !nameNegated(reply, "腰帶") && !offhandEmptyMention(reply, "腰帶")
+}
+
+func listNameMentioned(reply, name string) bool {
+	reply = tradify(strings.TrimSpace(reply))
+	name = strings.TrimSpace(name)
+	if reply == "" || name == "" || !strings.Contains(reply, name) {
+		return false
+	}
+	search := 0
+	for {
+		i := strings.Index(reply[search:], name)
+		if i < 0 {
+			return false
+		}
+		i += search
+		end := i + len(name)
+		if end >= len(reply) {
+			return true
+		}
+		r, _ := utf8.DecodeRuneInString(reply[end:])
+		switch r {
+		case '和', '與', '与', '、', '，', ',', '。', '；', '：', ':', ' ', '！', '？', '的', '欄', '槽', '格':
+			return true
+		}
+		if !unicode.Is(unicode.Han, r) {
+			return true
+		}
+		search = end
+	}
+}
+
+func claimsTwoRings(reply string) bool {
+	reply = tradify(strings.TrimSpace(reply))
+	for _, p := range []string{"兩枚戒指", "兩隻戒指", "兩只戒指", "兩顆戒指"} {
+		if strings.Contains(reply, p) && !nameNegated(reply, "戒指") {
+			return true
+		}
+	}
+	return false
+}
+
+func claimsWeapon(reply string) bool {
+	reply = tradify(strings.TrimSpace(reply))
+	for _, name := range []string{"權杖", "魔杖", "法杖"} {
+		if nameMentioned(reply, name) && !nameNegated(reply, name) && !offhandEmptyMention(reply, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func asksPlayerToChoose(reply string) bool {
+	reply = tradify(strings.TrimSpace(reply))
+	if reply == "" {
+		return false
+	}
+	for _, p := range []string{
+		"請選擇", "请选择",
+		"哪個方向", "哪个方向",
+		"哪邊繼續", "哪边继续",
+		"往哪邊", "往哪边",
+		"要往哪",
+		"你想先", "你要先",
+		"你比較想", "你比较想",
+		"告訴我你想", "告诉我你想",
+		"要不要繼續", "要不要继续",
+		"你想怎麼繼續", "你想怎么继续",
+		"方案一", "方案二",
+		"還是想先", "还是想先",
+		"你想往哪",
+	} {
+		if strings.Contains(reply, p) {
+			return true
+		}
+	}
+	return false
+}
+
 func claimedAllocatedNodes(reply string) (int, bool) {
 	reply = tradify(strings.TrimSpace(reply))
 	if reply == "" {
@@ -830,6 +1016,24 @@ func replyFactMismatches(reply string, snap Snapshot) []string {
 	if claimsEquippedOffhand(reply) && !windowHasOffhand(snap) {
 		out = append(out, "你說配了法器、盾牌或副手，視窗副手是空欄位。")
 	}
+	if actives := activeSkillsClaimedAsSupports(reply, snap); len(actives) > 0 {
+		out = append(out, strings.Join(actives, "、")+"是技能不是輔助。")
+	}
+	if claimsEquippedCharms(reply) && !charmSlotFilled(snap) {
+		out = append(out, "你說有護符，視窗護符欄是空的。")
+	}
+	if claimsArmorSet(reply) && (!slotFilled(snap, "Helmet") || !slotFilled(snap, "Body Armour") || !slotFilled(snap, "Gloves") || !slotFilled(snap, "Boots")) {
+		out = append(out, "你說有頭身手套鞋，視窗那些欄位沒有齊。")
+	}
+	if claimsBelt(reply) && !slotFilled(snap, "Belt") {
+		out = append(out, "你說有腰帶，視窗腰帶是空欄位。")
+	}
+	if claimsTwoRings(reply) && (!slotFilled(snap, "Ring 1") || !slotFilled(snap, "Ring 2")) {
+		out = append(out, "你說有兩枚戒指，視窗沒有兩枚戒指。")
+	}
+	if claimsWeapon(reply) && !slotFilled(snap, "Weapon 1") {
+		out = append(out, "你說有權杖或魔杖，視窗主手是空欄位。")
+	}
 	return out
 }
 
@@ -844,9 +1048,144 @@ func stripFalseTreeAndGearClaims(reply string, snap Snapshot) string {
 	if claimsEquippedOffhand(s) && !windowHasOffhand(snap) {
 		s = dropOffhandClaims(s)
 	}
+	s = dropActivesFromSupportLists(s, snap)
+	s = dropEmptyEquippedSlotClaims(s, snap)
+	s = stripPlayerChoiceAsk(s)
 	s = strings.TrimSpace(s)
 	s = strings.Trim(s, "，、；")
 	return s
+}
+
+func dropActivesFromSupportLists(s string, snap Snapshot) string {
+	actives := activeSkillsClaimedAsSupports(s, snap)
+	if len(actives) == 0 {
+		return s
+	}
+	parts := regexp.MustCompile(`[。！？\n]`).Split(s, -1)
+	var keep []string
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		if strings.Contains(p, "輔助") || strings.Contains(p, "辅助") || strings.Contains(p, "支援") {
+			for _, n := range actives {
+				p = dropListItem(p, n)
+			}
+			p = tidyClaimPunct(p)
+			if onlySupportLabel(p) {
+				continue
+			}
+		}
+		if p != "" {
+			keep = append(keep, p)
+		}
+	}
+	if len(keep) == 0 {
+		return ""
+	}
+	return strings.Join(keep, "。") + "。"
+}
+
+func onlySupportLabel(p string) bool {
+	p = strings.TrimSpace(p)
+	p = strings.Trim(p, "：: ，、。")
+	p = strings.TrimPrefix(p, "已掛上的")
+	p = strings.TrimPrefix(p, "已挂上的")
+	p = strings.TrimSpace(p)
+	return p == "輔助" || p == "辅助" || p == "支援" || p == ""
+}
+
+func dropEmptyEquippedSlotClaims(s string, snap Snapshot) string {
+	if claimsArmorSet(s) && (!slotFilled(snap, "Helmet") || !slotFilled(snap, "Body Armour") || !slotFilled(snap, "Gloves") || !slotFilled(snap, "Boots")) {
+		s = strings.ReplaceAll(s, "頭身手套鞋", "")
+		s = strings.ReplaceAll(s, "头身手套鞋", "")
+	}
+	if claimsBelt(s) && !slotFilled(snap, "Belt") {
+		s = dropListItem(s, "腰帶")
+		s = dropListItem(s, "腰带")
+	}
+	if claimsEquippedCharms(s) && !charmSlotFilled(snap) {
+		s = dropListItem(s, "護符")
+		s = dropListItem(s, "护符")
+	}
+	if claimsTwoRings(s) && (!slotFilled(snap, "Ring 1") || !slotFilled(snap, "Ring 2")) {
+		for _, n := range []string{"兩枚戒指", "兩隻戒指", "兩只戒指", "兩顆戒指", "两枚戒指", "两只戒指"} {
+			s = dropListItem(s, n)
+		}
+	}
+	if claimsWeapon(s) && !slotFilled(snap, "Weapon 1") {
+		for _, n := range []string{"權杖", "魔杖", "法杖", "权杖"} {
+			s = dropListItem(s, n)
+		}
+	}
+	s = tidyClaimPunct(s)
+	parts := regexp.MustCompile(`[。！？\n]`).Split(s, -1)
+	var keep []string
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		p = strings.Trim(p, "，、；")
+		if p == "" || p == "包含" || p == "裝備包含" || p == "装备包含" {
+			continue
+		}
+		keep = append(keep, p)
+	}
+	if len(keep) == 0 {
+		return ""
+	}
+	return strings.Join(keep, "。") + "。"
+}
+
+func dropListItem(s, name string) string {
+	if name == "" || !strings.Contains(s, name) {
+		return s
+	}
+	s = strings.ReplaceAll(s, "、"+name+"、", "、")
+	s = strings.ReplaceAll(s, "、"+name, "")
+	s = strings.ReplaceAll(s, name+"、", "")
+	s = strings.ReplaceAll(s, "和"+name, "")
+	s = strings.ReplaceAll(s, "與"+name, "")
+	s = strings.ReplaceAll(s, "与"+name, "")
+	s = strings.ReplaceAll(s, name, "")
+	return s
+}
+
+func tidyClaimPunct(s string) string {
+	for strings.Contains(s, "、、") {
+		s = strings.ReplaceAll(s, "、、", "、")
+	}
+	s = strings.ReplaceAll(s, "，，", "，")
+	s = strings.ReplaceAll(s, "、和", "和")
+	s = strings.ReplaceAll(s, "、與", "與")
+	s = strings.ReplaceAll(s, "、与", "与")
+	for _, p := range []string{"包含、", "包含和", "包含與", "包含与"} {
+		for strings.Contains(s, p) {
+			s = strings.ReplaceAll(s, p, "包含")
+		}
+	}
+	s = strings.Trim(s, "、，")
+	s = strings.ReplaceAll(s, "  ", " ")
+	return strings.TrimSpace(s)
+}
+
+func stripPlayerChoiceAsk(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" || !asksPlayerToChoose(s) {
+		return s
+	}
+	parts := regexp.MustCompile(`[。！？?\n]`).Split(s, -1)
+	var keep []string
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" || asksPlayerToChoose(p) {
+			continue
+		}
+		keep = append(keep, p)
+	}
+	if len(keep) == 0 {
+		return ""
+	}
+	return strings.Join(keep, "。") + "。"
 }
 
 func dropSentencesWithWrongTreeCount(s string) string {

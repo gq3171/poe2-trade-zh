@@ -6,7 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 )
+
+// chatTurnRetryWait is the pause before one replay of a transient 5xx.
+// Tests set this to 0.
+var chatTurnRetryWait = 400 * time.Millisecond
 
 // ChatModel is an LLM that can call tools and then speak a reply.
 type ChatModel interface {
@@ -76,6 +81,11 @@ func (c *Client) ChatTurn(ctx context.Context, s Settings, messages []TurnMessag
 		req.ToolChoice = "auto"
 	}
 	msg, model, _, err := c.chatOnce(ctx, s, req)
+	if err != nil && isTransientHTTPStatus(err) {
+		if waitErr := sleepCtx(ctx, chatTurnRetryWait); waitErr == nil {
+			msg, model, _, err = c.chatOnce(ctx, s, req)
+		}
+	}
 	if err != nil {
 		return TurnResult{}, err
 	}
@@ -89,6 +99,20 @@ func (c *Client) ChatTurn(ctx context.Context, s Settings, messages []TurnMessag
 		Model:            model,
 		ReasoningContent: msg.ReasoningContent,
 	}, nil
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return nil
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
 }
 
 func encodeToolDefs(tools []ToolDef) []chatToolDef {

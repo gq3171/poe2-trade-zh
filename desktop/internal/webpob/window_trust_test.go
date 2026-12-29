@@ -1,6 +1,7 @@
 package webpob
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -787,5 +788,176 @@ func TestWebPoBStoreHasNoSkillOrItemSetRename(t *testing.T) {
 		if n == ToolEditTreeSpec && !strings.Contains(d, "rename") {
 			t.Fatal("tree spec rename exists in the store and must stay in MCP")
 		}
+	}
+}
+
+func TestChatDoesNotReportModelFailAfterWindowWrite(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if len(tools) > 0 && !alreadyCalled(messages, ToolNewBuild) {
+			w := siphoningWand()
+			return callTool(ToolNewBuild, map[string]any{
+				"class":      "Sorceress",
+				"ascendancy": "Stormweaver",
+				"skill":      "SparkPlayer",
+				"supports":   []any{"SupportConsideredCastingPlayer"},
+				"nodes":      intsAsAny(esManaPath),
+				"equipment":  []any{map[string]any{"slot": w.Slot, "lines": w.Lines}},
+				"level":      99,
+			}), nil
+		}
+		return ai.TurnResult{}, fmt.Errorf("AI 服務回傳 HTTP 500")
+	}})
+	res := h.StartChat("帮我配个炸裂的BD吧，要求等级最高99级", "")
+	if !res.Done {
+		t.Fatalf("window already applied must stay done; reply=%q tools=%v", res.Reply, res.Tools)
+	}
+	if strings.Contains(res.Reply, "模型呼叫失敗") || strings.Contains(res.Reply, "HTTP 500") {
+		t.Fatalf("must not tell the player the model failed after the window updated: %s", res.Reply)
+	}
+	if isCannedWindowHeld(res.Reply) {
+		t.Fatalf("must not fall back to canned windowHeldTW: %s", res.Reply)
+	}
+	for _, want := range []string{"風暴編織者", "電球", "99"} {
+		if !strings.Contains(res.Reply, want) {
+			t.Fatalf("must say what the window holds, missing %s: %s", want, res.Reply)
+		}
+	}
+}
+
+func TestWindowHeldTWDoesNotListActiveArcAsSupport(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	snap := Snapshot{
+		ClassName:  "Sorceress",
+		Ascendancy: "Stormweaver",
+		Level:      99,
+		Skills: []SkillGroup{{
+			Gems: []Gem{
+				{SkillID: "SparkPlayer", NameSpec: "Spark", Level: 20, Quality: 20},
+				{SkillID: "ArcPlayer", NameSpec: "Arc", Level: 20, Quality: 20},
+				{SkillID: "SupportConsideredCastingPlayer", NameSpec: "Considered Casting"},
+			},
+		}},
+	}
+	held := windowHeldTW(snap)
+	if !strings.Contains(held, "細思施法") {
+		t.Fatalf("must still list real supports: %s", held)
+	}
+	if i := strings.Index(held, "輔助"); i >= 0 && strings.Contains(held[i:], "電弧") {
+		t.Fatalf("電弧 is an active skill, not a support: %s", held)
+	}
+}
+
+func TestReplyFactMismatchesArcAsSupportEmptyCharmsAndChoice(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	snap := Snapshot{
+		ClassName:  "Sorceress",
+		Ascendancy: "Stormweaver",
+		Level:      99,
+		Items:      []Item{siphoningWand()},
+		Skills: []SkillGroup{{
+			Gems: []Gem{
+				{SkillID: "SparkPlayer", NameSpec: "Spark"},
+				{SkillID: "ArcPlayer", NameSpec: "Arc"},
+				{SkillID: "SupportControlledDestructionPlayer", NameSpec: "Controlled Destruction"},
+				{SkillID: "SupportConsideredCastingPlayer", NameSpec: "Considered Casting"},
+			},
+		}},
+	}
+	reply := "我認為該用女術者風暴編織者電球，清圖最快。已掛上的輔助：電弧、精準破壞、細思施法。包含權杖、頭身手套鞋、腰帶、護符和兩枚戒指。你想往哪個方向繼續？"
+	got := replyFactMismatches(reply, snap)
+	if len(got) == 0 {
+		t.Fatal("must flag 電弧-as-support and empty charm/armor/ring claims")
+	}
+	if !asksPlayerToChoose(reply) {
+		t.Fatal("must detect the player-choice ask")
+	}
+	if replyFitsWindow(reply, snap) {
+		t.Fatal("false support/gear claims must not fit the window")
+	}
+	stripped := stripFalseTreeAndGearClaims(reply, snap)
+	if isCannedWindowHeld(stripped) {
+		t.Fatalf("must not replace with windowHeldTW: %s", stripped)
+	}
+	if !strings.Contains(stripped, "我認為") || !strings.Contains(stripped, "電球") {
+		t.Fatalf("must keep the model's judgment: %s", stripped)
+	}
+	if !strings.Contains(stripped, "精準破壞") || !strings.Contains(stripped, "細思施法") {
+		t.Fatalf("must keep real supports: %s", stripped)
+	}
+	if i := strings.Index(stripped, "輔助"); i >= 0 && strings.Contains(stripped[i:], "電弧") {
+		t.Fatalf("電弧 must not stay listed as a support: %s", stripped)
+	}
+	for _, bad := range []string{"護符", "頭身手套鞋", "兩枚戒指", "腰帶", "哪個方向"} {
+		if strings.Contains(stripped, bad) {
+			t.Fatalf("strip must drop %q: %s", bad, stripped)
+		}
+	}
+	if asksPlayerToChoose(stripped) {
+		t.Fatalf("must not leave a player-choice ask: %s", stripped)
+	}
+}
+
+func TestChatDropsArcAsSupportEmptyCharmsAndChoiceAsk(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	judgment := "我認為該用女術者風暴編織者電球，清圖最快。已掛上的輔助：電弧、精準破壞、細思施法。包含權杖、頭身手套鞋、腰帶、護符和兩枚戒指。你想往哪個方向繼續？"
+	h := NewHub()
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if strings.Contains(messageBlob(messages), "你剛才對玩家說") {
+			return ai.TurnResult{Content: judgment}, nil
+		}
+		if len(tools) > 0 && !alreadyCalled(messages, ToolNewBuild) {
+			w := siphoningWand()
+			return callTool(ToolNewBuild, map[string]any{
+				"class":      "Sorceress",
+				"ascendancy": "Stormweaver",
+				"skill":      "SparkPlayer",
+				"supports": []any{
+					"SupportControlledDestructionPlayer",
+					"SupportConsideredCastingPlayer",
+				},
+				"nodes":     intsAsAny(esManaPath),
+				"equipment": []any{map[string]any{"slot": w.Slot, "lines": w.Lines}},
+				"level":     99,
+			}), nil
+		}
+		if len(tools) > 0 && !alreadyCalled(messages, ToolEditActive) {
+			return callTool(ToolEditActive, map[string]any{"skill": "ArcPlayer"}), nil
+		}
+		return ai.TurnResult{Content: judgment}, nil
+	}})
+	res := h.StartChat("帮我配个炸裂的BD吧，要求等级最高99级", "")
+	if !res.Done {
+		t.Fatalf("applied BD must mark done; reply=%q tools=%v", res.Reply, res.Tools)
+	}
+	if isCannedWindowHeld(res.Reply) {
+		t.Fatalf("must keep the model's own judgment, not windowHeldTW: %s", res.Reply)
+	}
+	if !strings.Contains(res.Reply, "我認為") {
+		t.Fatalf("must keep the model's judgment: %s", res.Reply)
+	}
+	if i := strings.Index(res.Reply, "輔助"); i >= 0 && strings.Contains(res.Reply[i:], "電弧") {
+		t.Fatalf("電弧 is an active skill, not a support: %s", res.Reply)
+	}
+	for _, bad := range []string{"護符", "頭身手套鞋", "兩枚戒指", "哪個方向", "模型呼叫失敗"} {
+		if strings.Contains(res.Reply, bad) {
+			t.Fatalf("left false claim, choice-ask, or fail banner %q: %s", bad, res.Reply)
+		}
+	}
+	pending := h.Pending(0)
+	if len(pending) == 0 {
+		t.Fatal("pending command missing")
+	}
+	if !strings.Contains(pending[0].DetailTW, res.Reply) {
+		t.Fatalf("banner must match chat\nchat=%s\nbanner=%s", res.Reply, pending[0].DetailTW)
 	}
 }

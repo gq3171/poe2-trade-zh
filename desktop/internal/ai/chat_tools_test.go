@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -383,5 +384,65 @@ func TestChatTurnRejectsEmptyMessage(t *testing.T) {
 	}, []TurnMessage{{Role: "user", Content: "hi"}}, nil)
 	if err == nil || !strings.Contains(err.Error(), "未回傳") {
 		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestChatTurnRetriesTransientHTTP500(t *testing.T) {
+	prev := chatTurnRetryWait
+	chatTurnRetryWait = 0
+	defer func() { chatTurnRetryWait = prev }()
+
+	var n atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if n.Add(1) == 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"error":{"message":"internal"}}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"model": "mock",
+			"choices": []map[string]any{
+				{"message": map[string]any{"role": "assistant", "content": "我認為該用女術者。"}},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	res, err := NewClient().ChatTurn(context.Background(), Settings{
+		Provider: "custom", BaseURL: srv.URL + "/v1", APIKey: "k", Model: "m",
+	}, []TurnMessage{{Role: "user", Content: "帮我配个炸裂的BD吧，要求等级最高99级"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.Load() != 2 {
+		t.Fatalf("transient 500 must retry once, calls=%d", n.Load())
+	}
+	if !strings.Contains(res.Content, "我認為") {
+		t.Fatalf("retry must return the 200 body: %q", res.Content)
+	}
+}
+
+func TestChatTurnDoesNotRetryHTTP401(t *testing.T) {
+	prev := chatTurnRetryWait
+	chatTurnRetryWait = 0
+	defer func() { chatTurnRetryWait = prev }()
+
+	var n atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n.Add(1)
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":{"message":"bad key"}}`))
+	}))
+	defer srv.Close()
+
+	_, err := NewClient().ChatTurn(context.Background(), Settings{
+		Provider: "custom", BaseURL: srv.URL + "/v1", APIKey: "k", Model: "m",
+	}, []TurnMessage{{Role: "user", Content: "hi"}}, nil)
+	if err == nil || !strings.Contains(err.Error(), "401") {
+		t.Fatalf("err=%v", err)
+	}
+	if n.Load() != 1 {
+		t.Fatalf("401 must not retry, calls=%d", n.Load())
 	}
 }
