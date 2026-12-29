@@ -28,4 +28,5 @@ func resetWebPoBCatalogsForTest() {
 	contentByKey = nil
 	contentLoaded = false
 	gemMu.Unlock()
+	resetBaseCatalogForTest()
 }

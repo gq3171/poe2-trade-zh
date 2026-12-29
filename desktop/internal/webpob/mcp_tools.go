@@ -211,7 +211,13 @@ func (s *MCPSession) toolNewBuild(args map[string]any) map[string]any {
 			next = appendSupport(next, g)
 		}
 	}
-	for _, it := range itemsFromModel(firstPresent(args, "equipment", "items", "item")) {
+	incoming := itemsFromModel(firstPresent(args, "equipment", "items", "item"))
+	incoming, resolved, itemWarns := resolveItemsForWrite(incoming, baseHint{
+		Class: class,
+		Skill: info,
+		Level: next.Level,
+	})
+	for _, it := range incoming {
 		if it.Slot == "" || len(it.Lines) == 0 {
 			continue
 		}
@@ -234,6 +240,7 @@ func (s *MCPSession) toolNewBuild(args map[string]any) map[string]any {
 	out["kind"] = string(ChangeNewAttempt)
 	out["classTw"] = classTW
 	out["skillTw"] = skillTW
+	attachResolvedBases(out, resolved, itemWarns)
 	return out
 }
 
@@ -727,6 +734,14 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 	if it.Slot == "" || len(it.Lines) == 0 {
 		return toolFail("webpob_edit_equipment requires the item you chose (slot plus base/name/lines). Slot alone is not enough.")
 	}
+	fixed, resolved, itemWarns := resolveItemsForWrite([]Item{it}, baseHint{
+		Class: live.ClassName,
+		Skill: LookupGem(mainSkillID(live)),
+		Level: live.Level,
+	})
+	if len(fixed) > 0 {
+		it = fixed[0]
+	}
 	next := upsertItem(live, it)
 	title := "裝備"
 	if len(it.Lines) >= 2 {
@@ -739,6 +754,7 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 	out["operation"] = OpLocal
 	out["kind"] = string(ChangeLocal)
 	out["part"] = string(partItem)
+	attachResolvedBases(out, resolved, itemWarns)
 	return out
 }
 
@@ -1094,7 +1110,7 @@ func (s *MCPSession) toolReadDescription(args map[string]any) map[string]any {
 			if s.hub != nil {
 				calc = s.hub.liveCalc()
 			}
-			if hint := liveFeedbackHint(emptyCoreSlots(live), skillWarnings(live), calc, calcWarnings(live, calc)); hint != "" {
+			if hint := liveFeedbackHint(emptyCoreSlots(live), skillWarnings(live), calc, calcWarnings(live, calc), unknownItemBases(live)); hint != "" {
 				out["hint"] = hint
 			}
 		}

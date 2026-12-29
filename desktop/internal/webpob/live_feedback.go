@@ -68,6 +68,9 @@ func weaponIsTwoHanded(snap Snapshot) bool {
 		if normalizeEquipmentSlot(it.Slot) != "Weapon 1" || !itemSlotFilled(it) {
 			continue
 		}
+		if b := LookupItemBase(itemDeclaredBase(it.Lines)); b != nil && b.TwoHanded {
+			return true
+		}
 		blob := strings.ToLower(strings.Join(it.Lines, "\n"))
 		for _, k := range []string{
 			"two hand", "two-hand", "twohanded", "2h ",
@@ -158,6 +161,12 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 	} else {
 		delete(out, "calcWarnings")
 	}
+	unknown := unknownItemBases(snap)
+	if len(unknown) > 0 {
+		out["unknownItemBases"] = unknown
+	} else {
+		delete(out, "unknownItemBases")
+	}
 	summary := map[string]any{
 		"emptySlots": empty,
 		"calc":       out["calc"],
@@ -168,8 +177,11 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 	if len(cwarns) > 0 {
 		summary["calcWarnings"] = cwarns
 	}
+	if len(unknown) > 0 {
+		summary["unknownItemBases"] = unknown
+	}
 	out["summary"] = summary
-	if hint := liveFeedbackHint(empty, warns, calc, cwarns); hint != "" {
+	if hint := liveFeedbackHint(empty, warns, calc, cwarns, unknown); hint != "" {
 		if _, ok := out["hint"]; !ok {
 			out["hint"] = hint
 		}
@@ -177,7 +189,7 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 	return out
 }
 
-func liveFeedbackHint(empty []string, warns []map[string]any, calc LiveCalc, cwarns []map[string]any) string {
+func liveFeedbackHint(empty []string, warns []map[string]any, calc LiveCalc, cwarns []map[string]any, unknown []map[string]any) string {
 	var parts []string
 	if len(empty) > 0 {
 		parts = append(parts, "emptySlots 仍空："+strings.Join(empty, "、")+"。請用真實 PoE2 底材／傳奇與詞綴填滿所有核心欄位，不要只放 4 件占位。")
@@ -192,6 +204,9 @@ func liveFeedbackHint(empty []string, warns []map[string]any, calc LiveCalc, cwa
 	}
 	if len(cwarns) > 0 {
 		parts = append(parts, "calcWarnings：主技能 DPS 為 0 或計算不可用。請核對武器底材、雙手武器是否重複佔 Weapon 2、主動技能是否啟用，不要把全 0 當成真實數字。")
+	}
+	if len(unknown) > 0 {
+		parts = append(parts, "unknownItemBases：有裝備底材不在 WebPoB 資料庫，武器傷害／護甲會是 0。請改用真實 PoE2 底材（見 resolvedBases）。")
 	}
 	return strings.Join(parts, " ")
 }

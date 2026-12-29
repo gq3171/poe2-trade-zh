@@ -144,7 +144,7 @@ func MCPTools() []map[string]any {
 	return []map[string]any{
 		obj(ToolRefreshBuild, OpRefresh, "Refresh: reload the current local WebPoB build. Like refreshing a browser page. Does not create a new BD and does not replace the current one.", nil),
 		obj(ToolReadBuild, OpRefresh, "Reread the current build (class, skills, supports, tree, equipment, emptySlots, skillWarnings, live calc/resGaps). Like looking at the open page. Does not replace it. Same family as refresh, not new-page.", nil),
-		obj(ToolNewBuild, OpNewPage, "New page: create a new complete BD you chose. Use for 「我想做一套炸裂的bd」. You must pass class and skill (and optionally ascendancy, supports, nodes, equipment). Do not send only player speech. Missing fields return an error so you can choose. This is a new build, not a local modification.", map[string]any{
+		obj(ToolNewBuild, OpNewPage, "New page: create a new complete BD you chose. Use for 「我想做一套炸裂的bd」. You must pass class and skill (and optionally ascendancy, supports, nodes, equipment). Equipment bases must be real WebPoB item types; Chinese or generic names (十字弓, 精兵頭盔) are mapped to a real base and returned as resolvedBases. Do not send only player speech. Missing fields return an error so you can choose. This is a new build, not a local modification.", map[string]any{
 			"class":      map[string]any{"type": "string", "description": "Class you chose, e.g. Monk or 僧侶."},
 			"ascendancy": map[string]any{"type": "string", "description": "Ascendancy you chose, e.g. Invoker."},
 			"skill":      map[string]any{"type": "string", "description": "Main skill id or official name you chose."},
@@ -184,7 +184,7 @@ func MCPTools() []map[string]any {
 			"remove":  map[string]any{"type": "boolean"},
 			"replace": map[string]any{"type": "string", "description": "Existing support on that group to swap out."},
 		}),
-		obj(ToolEditEquipment, OpLocal, "Local operation: put the item you named into one slot, or remove the item in a slot. Put requires the item (slot plus base/name/lines). remove=true requires slot. Omitting the target returns an error.", map[string]any{
+		obj(ToolEditEquipment, OpLocal, "Local operation: put the item you named into one slot, or remove the item in a slot. Put requires the item (slot plus base/name/lines). Chinese or generic bases (十字弓, 精兵頭盔) are mapped to a real WebPoB base and returned as resolvedBases. remove=true requires slot. Omitting the target returns an error.", map[string]any{
 			"slot":   map[string]any{"type": "string"},
 			"base":   map[string]any{"type": "string"},
 			"name":   map[string]any{"type": "string"},
@@ -234,8 +234,8 @@ func MCPTools() []map[string]any {
 			"left":  map[string]any{"type": "string"},
 			"right": map[string]any{"type": "string"},
 		}),
-		obj(ToolCalc, OpInspect, "Inspect: read the last local WebPoB calculation when the window has reported one (dps, life, energyShield, effectiveHP, fire/cold/lightning/chaos res, armour, evasion, block, resGaps, emptySlots). Does not edit the build.", nil),
-		obj(ToolApply, OpLocal, "Show the current session build in the local WebPoB window as one finished XML snapshot. Transport is a full XML; that is not a global redo. Fails if the XML would drop stored fields (field-by-field read-back). Chat waits for the window store export after import.", nil),
+		obj(ToolCalc, OpInspect, "Inspect: read the last local WebPoB calculation when the window has reported one (dps, life, energyShield, effectiveHP, fire/cold/lightning/chaos res, armour, evasion, block, resGaps, emptySlots). Equipped items whose base is not in WebPoB's catalog are listed as unknownItemBases (those contribute 0 weapon damage / 0 armour). Does not edit the build.", nil),
+		obj(ToolApply, OpLocal, "Show the current session build in the local WebPoB window as one finished XML snapshot. Transport is a full XML; that is not a global redo. Fails if the XML would drop stored fields (field-by-field read-back). Chat waits for the window store export after import. Reports unknownItemBases if an equipped item's base is not a real WebPoB type.", nil),
 		obj(ToolUndo, OpLocal, "Undo the last build-changing MCP edit in this session (WebPoB store undo). Does not change inspect-only reads.", nil),
 		obj(ToolRedo, OpLocal, "Redo the last undone build-changing MCP edit in this session (WebPoB store redo).", nil),
 		obj(ToolEditMeta, OpLocal, "Local operation: patch build meta without wiping skills or items. Maps to WebPoB setBuildMeta. Pass at least one of name, level, class, ascendancy, secondaryAscendancy, weaponSet, notes. Class change reseeds the tree start like the store; skills and items stay.", map[string]any{

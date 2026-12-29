@@ -429,6 +429,7 @@ func TestModelSystemPromptCoversSlotsCalcAndSkillTags(t *testing.T) {
 		"填滿所有核心欄位",
 		"佣兵／傭兵就是 Mercenary",
 		"不要發明假底材",
+		"resolvedBases",
 		"雙手武器只放 Weapon 1",
 		"dpsZero",
 	} {

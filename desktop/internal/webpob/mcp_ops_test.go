@@ -515,10 +515,15 @@ func TestNewBuildOffhandWritesWeapon2XML(t *testing.T) {
 		}
 		found = true
 		text := strings.Join(it.Lines, "\n")
-		for _, want := range []string{"Rarity: RARE", "雷鳴之核", "Expert Crackling Focus", "增加 90% 能量護盾"} {
+		for _, want := range []string{"Rarity: RARE", "雷鳴之核", "增加 90% 能量護盾"} {
 			if !strings.Contains(text, want) {
 				t.Errorf("item missing %q in %q", want, text)
 			}
+		}
+		base := itemDeclaredBase(it.Lines)
+		info := LookupItemBase(base)
+		if info == nil || info.Type != "Focus" {
+			t.Errorf("Offhand fake base must resolve to a real Focus, got %q in %q", base, text)
 		}
 	}
 	if !found {

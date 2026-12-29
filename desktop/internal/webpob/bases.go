@@ -1,0 +1,767 @@
+package webpob
+
+import (
+	"encoding/json"
+	"io/fs"
+	"strings"
+	"sync"
+	"unicode"
+)
+
+// ItemBase is one WebPoB poe2-bases.json entry the calculator matches by English name.
+type ItemBase struct {
+	Name         string
+	Type         string
+	Tags         []string
+	Zh           string
+	ZhTw         string
+	Level        int
+	Armour       int
+	Evasion      int
+	EnergyShield int
+	WeaponMin    float64
+	WeaponMax    float64
+	AttackSpeed  float64
+	CritChance   float64
+	TwoHanded    bool
+}
+
+type BaseResolution struct {
+	Slot   string
+	From   string
+	To     string
+	Reason string // mapped | auto | unknown
+}
+
+type baseHint struct {
+	Slot  string
+	Class string
+	Skill *GemInfo
+	Level int
+	Name  string
+	Text  string
+	From  string
+}
+
+type basesFile struct {
+	Bases map[string]baseJSON `json:"bases"`
+}
+
+type baseJSON struct {
+	Zh   string    `json:"zh"`
+	ZhTw string    `json:"zhTw"`
+	T    string    `json:"t"`
+	G    []string  `json:"g"`
+	RQ   []float64 `json:"rq"`
+	A    []float64 `json:"a"`
+	W    []any     `json:"w"`
+}
+
+type i18nBasesFile struct {
+	Bases map[string]string `json:"bases"`
+}
+
+var (
+	baseMu      sync.Mutex
+	baseCatalog []*ItemBase
+	baseByKey   map[string]*ItemBase
+)
+
+var genericTypeAliases = []struct {
+	typ     string
+	needles []string
+}{
+	{typ: "Crossbow", needles: []string{"crossbow", "十字弓", "戰弩", "战弩"}},
+	{typ: "Quarterstaff", needles: []string{"quarterstaff", "warstaff", "長杖", "长杖", "細杖", "细杖"}},
+	{typ: "Two Hand Mace", needles: []string{"two hand mace", "two-hand mace", "雙手錘", "双手锤"}},
+	{typ: "Two Hand Sword", needles: []string{"two hand sword", "two-hand sword", "雙手劍", "双手剑"}},
+	{typ: "Two Hand Axe", needles: []string{"two hand axe", "two-hand axe", "雙手斧", "双手斧"}},
+	{typ: "One Hand Mace", needles: []string{"one hand mace", "one-hand mace", "單手錘", "单手锤"}},
+	{typ: "One Hand Sword", needles: []string{"one hand sword", "one-hand sword", "單手劍", "单手剑"}},
+	{typ: "One Hand Axe", needles: []string{"one hand axe", "one-hand axe", "單手斧", "单手斧"}},
+	{typ: "Body Armour", needles: []string{"body armour", "body armor", "胸甲", "鎧甲", "铠甲", "衣服", "袍"}},
+	{typ: "Helmet", needles: []string{"helmet", "helm", "頭盔", "头盔", "頭冠", "头冠", "面罩", "巨盔"}},
+	{typ: "Gloves", needles: []string{"gloves", "glove", "mitts", "gauntlets", "手套", "護手"}},
+	{typ: "Boots", needles: []string{"boots", "slippers", "sabatons", "鞋子", "長靴", "短靴", "靴"}},
+	{typ: "Shield", needles: []string{"shield", "buckler", "targe", "盾"}},
+	{typ: "Focus", needles: []string{"focus", "法器", "焦點", "焦点"}},
+	{typ: "Amulet", needles: []string{"amulet", "護符", "护符", "項鍊", "项链"}},
+	{typ: "Belt", needles: []string{"belt", "腰帶", "腰带"}},
+	{typ: "Ring", needles: []string{"ring", "戒指"}},
+	{typ: "Wand", needles: []string{"wand", "法杖"}},
+	{typ: "Staff", needles: []string{"staff", "法杖長杖"}},
+	{typ: "Bow", needles: []string{"bow", "短弓", "長弓", "长弓", "戰弓", "战弓"}},
+	{typ: "Spear", needles: []string{"spear", "長矛", "长矛", "矛"}},
+	{typ: "Dagger", needles: []string{"dagger", "匕首"}},
+	{typ: "Claw", needles: []string{"claw", "爪"}},
+	{typ: "Flail", needles: []string{"flail", "連枷", "连枷"}},
+	{typ: "Sceptre", needles: []string{"sceptre", "scepter", "權杖", "权杖"}},
+	{typ: "Quiver", needles: []string{"quiver", "箭袋"}},
+	{typ: "Jewel", needles: []string{"jewel", "珠寶", "珠宝"}},
+}
+
+var slotDefaultType = map[string]string{
+	"Helmet":      "Helmet",
+	"Body Armour": "Body Armour",
+	"Gloves":      "Gloves",
+	"Boots":       "Boots",
+	"Belt":        "Belt",
+	"Amulet":      "Amulet",
+	"Ring 1":      "Ring",
+	"Ring 2":      "Ring",
+	"Weapon 2":    "Focus",
+}
+
+var classWeaponType = map[string]string{
+	"Mercenary": "Crossbow",
+	"Ranger":    "Bow",
+	"Huntress":  "Spear",
+	"Monk":      "Quarterstaff",
+	"Warrior":   "Two Hand Mace",
+	"Sorceress": "Wand",
+	"Witch":     "Wand",
+	"Druid":     "Talisman",
+}
+
+var classArmourTag = map[string]string{
+	"Warrior":   "str_armour",
+	"Mercenary": "str_dex_armour",
+	"Ranger":    "dex_armour",
+	"Huntress":  "dex_armour",
+	"Monk":      "dex_int_armour",
+	"Sorceress": "int_armour",
+	"Witch":     "int_armour",
+	"Druid":     "str_int_armour",
+}
+
+var expertPrefixes = []string{
+	"expert ", "advanced ", "exceptional ", "fine ",
+	"專家", "進階", "卓越", "精良", "精兵", "傭兵", "佣兵",
+}
+
+// LoadBaseCatalogFS reads poe2-bases.json plus zh-TW i18n base names from a WebPoB app/ root.
+func LoadBaseCatalogFS(root fs.FS) error {
+	raw, err := fs.ReadFile(root, "data/poe2-bases.json")
+	if err != nil {
+		return err
+	}
+	var i18n i18nBasesFile
+	if tw, err := fs.ReadFile(root, "data/poe2-i18n-zh-TW.json"); err == nil {
+		_ = json.Unmarshal(tw, &i18n)
+	}
+	return setBaseCatalog(raw, i18n.Bases)
+}
+
+func LoadBaseCatalogFromDisk() error {
+	return LoadBaseCatalogFS(embeddedWebPoB())
+}
+
+func ensureBaseCatalog() {
+	baseMu.Lock()
+	n := len(baseCatalog)
+	baseMu.Unlock()
+	if n > 0 {
+		return
+	}
+	_ = LoadBaseCatalogFS(embeddedWebPoB())
+}
+
+func setBaseCatalog(raw []byte, i18n map[string]string) error {
+	baseMu.Lock()
+	defer baseMu.Unlock()
+	if len(baseCatalog) > 0 {
+		return nil
+	}
+	var file basesFile
+	if err := json.Unmarshal(raw, &file); err != nil {
+		return err
+	}
+	out := make([]*ItemBase, 0, len(file.Bases))
+	idx := make(map[string]*ItemBase, len(file.Bases)*6)
+	put := func(key string, b *ItemBase) {
+		key = strings.ToLower(strings.TrimSpace(key))
+		if key == "" {
+			return
+		}
+		if _, ok := idx[key]; !ok {
+			idx[key] = b
+		}
+		tw := tradify(key)
+		if tw != key {
+			if _, ok := idx[tw]; !ok {
+				idx[tw] = b
+			}
+		}
+	}
+	for name, src := range file.Bases {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		b := &ItemBase{
+			Name: name,
+			Type: strings.TrimSpace(src.T),
+			Tags: append([]string(nil), src.G...),
+			Zh:   strings.TrimSpace(src.Zh),
+			ZhTw: strings.TrimSpace(src.ZhTw),
+		}
+		if tw := strings.TrimSpace(i18n[name]); tw != "" {
+			b.ZhTw = tw
+		}
+		if len(src.RQ) > 0 {
+			b.Level = int(src.RQ[0])
+		}
+		if len(src.A) > 0 {
+			b.Armour = int(src.A[0])
+		}
+		if len(src.A) > 1 {
+			b.Evasion = int(src.A[1])
+		}
+		if len(src.A) > 2 {
+			b.EnergyShield = int(src.A[2])
+		}
+		parseWeaponStats(src.W, b)
+		for _, t := range b.Tags {
+			switch strings.ToLower(t) {
+			case "twohand", "two_hand_weapon", "two_hand":
+				b.TwoHanded = true
+			}
+		}
+		switch b.Type {
+		case "Crossbow", "Bow", "Two Hand Sword", "Two Hand Mace", "Two Hand Axe", "Quarterstaff", "Staff":
+			b.TwoHanded = true
+		}
+		out = append(out, b)
+		put(b.Name, b)
+		put(b.Zh, b)
+		put(b.ZhTw, b)
+		put(tradify(b.Zh), b)
+	}
+	baseCatalog = out
+	baseByKey = idx
+	return nil
+}
+
+func parseWeaponStats(w []any, b *ItemBase) {
+	if b == nil || len(w) == 0 {
+		return
+	}
+	nums := make([]float64, 0, 4)
+	for _, v := range w {
+		switch n := v.(type) {
+		case float64:
+			nums = append(nums, n)
+		case json.Number:
+			f, _ := n.Float64()
+			nums = append(nums, f)
+		}
+		if len(nums) == 4 {
+			break
+		}
+	}
+	if len(nums) > 0 {
+		b.WeaponMin = nums[0]
+	}
+	if len(nums) > 1 {
+		b.WeaponMax = nums[1]
+	}
+	if len(nums) > 2 {
+		b.AttackSpeed = nums[2]
+	}
+	if len(nums) > 3 {
+		b.CritChance = nums[3]
+	}
+}
+
+func resetBaseCatalogForTest() {
+	baseMu.Lock()
+	baseCatalog = nil
+	baseByKey = nil
+	baseMu.Unlock()
+}
+
+// LookupItemBase finds a WebPoB base by English or localized name.
+func LookupItemBase(name string) *ItemBase {
+	ensureBaseCatalog()
+	key := strings.ToLower(strings.TrimSpace(name))
+	if key == "" {
+		return nil
+	}
+	baseMu.Lock()
+	defer baseMu.Unlock()
+	if b := baseByKey[key]; b != nil {
+		return b
+	}
+	if b := baseByKey[tradify(key)]; b != nil {
+		return b
+	}
+	return nil
+}
+
+func lookupBaseLoose(name string) *ItemBase {
+	if b := LookupItemBase(name); b != nil {
+		return b
+	}
+	stripped := stripExpertPrefix(name)
+	if stripped != name {
+		if b := LookupItemBase(stripped); b != nil {
+			return b
+		}
+	}
+	if u := lookupUniqueBase(name); u != nil {
+		return u
+	}
+	return nil
+}
+
+func lookupUniqueBase(name string) *ItemBase {
+	g := LookupDescribed(name)
+	if g == nil || !strings.EqualFold(g.Kind, KindUnique) {
+		return nil
+	}
+	if b := LookupItemBase(g.Base); b != nil {
+		return b
+	}
+	return nil
+}
+
+func stripExpertPrefix(name string) string {
+	s := strings.TrimSpace(name)
+	low := strings.ToLower(s)
+	for _, p := range expertPrefixes {
+		if strings.HasPrefix(low, strings.ToLower(p)) {
+			return strings.TrimSpace(s[len(p):])
+		}
+		if strings.HasPrefix(s, p) {
+			return strings.TrimSpace(s[len([]byte(p)):])
+		}
+	}
+	return s
+}
+
+func resolveItemBase(it Item, hint baseHint) (Item, *BaseResolution) {
+	if len(it.Lines) == 0 {
+		return it, nil
+	}
+	hint.Slot = normalizeEquipmentSlot(it.Slot)
+	if hint.Text == "" {
+		hint.Text = strings.Join(it.Lines, "\n")
+	}
+	if hint.Name == "" {
+		hint.Name = itemRareName(it.Lines)
+	}
+	from := itemDeclaredBase(it.Lines)
+	if from == "" {
+		from = hint.Name
+	}
+	hint.From = from
+	to, reason := resolveBaseName(from, hint)
+	if to == "" {
+		if LookupItemBase(from) != nil {
+			return it, nil
+		}
+		return it, &BaseResolution{Slot: hint.Slot, From: from, Reason: "unknown"}
+	}
+	if strings.EqualFold(to, from) {
+		return it, nil
+	}
+	it.Lines = replaceItemBase(it.Lines, to)
+	return it, &BaseResolution{Slot: hint.Slot, From: from, To: to, Reason: reason}
+}
+
+func resolveItemsForWrite(items []Item, hint baseHint) ([]Item, []map[string]any, []map[string]any) {
+	if len(items) == 0 {
+		return items, nil, nil
+	}
+	out := make([]Item, 0, len(items))
+	var resolved []map[string]any
+	var warns []map[string]any
+	for _, it := range items {
+		it, res := resolveItemBase(it, hint)
+		out = append(out, it)
+		if res == nil {
+			continue
+		}
+		row := map[string]any{
+			"slot":   res.Slot,
+			"from":   res.From,
+			"to":     res.To,
+			"reason": res.Reason,
+		}
+		if res.To != "" {
+			resolved = append(resolved, row)
+		}
+		if res.Reason == "auto" || res.Reason == "unknown" {
+			detail := "底材「" + res.From + "」不是 WebPoB 可計算的真實底材。"
+			if res.To != "" {
+				detail += "已改成 " + res.To + "，請之後沿用這個英文底材名。"
+			} else {
+				detail += "武器傷害／護甲會是 0。請改用真實 PoE2 底材。"
+			}
+			warns = append(warns, map[string]any{
+				"slot":     res.Slot,
+				"from":     res.From,
+				"to":       res.To,
+				"reason":   res.Reason,
+				"detailTw": detail,
+			})
+		}
+	}
+	return out, resolved, warns
+}
+
+func attachResolvedBases(out map[string]any, resolved []map[string]any, warns []map[string]any) {
+	if out == nil {
+		return
+	}
+	if len(resolved) > 0 {
+		out["resolvedBases"] = resolved
+	}
+	if len(warns) > 0 {
+		out["itemWarnings"] = warns
+	}
+}
+
+func resolveBaseName(from string, hint baseHint) (string, string) {
+	from = strings.TrimSpace(from)
+	if from == "" {
+		picked := pickHighLevelBase(hint)
+		if picked == nil {
+			return "", "unknown"
+		}
+		return picked.Name, "auto"
+	}
+	if b := LookupItemBase(from); b != nil {
+		return b.Name, "exact"
+	}
+	if b := lookupBaseLoose(from); b != nil {
+		return b.Name, "mapped"
+	}
+	picked := pickHighLevelBase(hint)
+	if picked == nil {
+		return "", "unknown"
+	}
+	return picked.Name, "auto"
+}
+
+func pickHighLevelBase(hint baseHint) *ItemBase {
+	ensureBaseCatalog()
+	wantType := wantedItemType(hint)
+	if wantType == "" {
+		return nil
+	}
+	wantTags := wantedArmourTags(hint)
+	baseMu.Lock()
+	defer baseMu.Unlock()
+	var best *ItemBase
+	bestScore := -1 << 20
+	for _, b := range baseCatalog {
+		if b == nil || !strings.EqualFold(b.Type, wantType) {
+			continue
+		}
+		sc := scoreItemBase(b, hint, wantTags)
+		if sc > bestScore {
+			bestScore = sc
+			best = b
+		}
+	}
+	return best
+}
+
+func wantedItemType(hint baseHint) string {
+	if t := genericItemType(hint.From); t != "" {
+		return t
+	}
+	if t := genericItemType(hint.Name + " " + hint.Text); t != "" && slotDefaultType[hint.Slot] == "" {
+		return t
+	}
+	if t := genericItemType(hint.Name + " " + hint.Text); t != "" && (hint.Slot == "Weapon 1" || hint.Slot == "Weapon 2") {
+		return t
+	}
+	if hint.Slot == "Weapon 1" {
+		if t := skillWeaponType(hint.Skill); t != "" {
+			return t
+		}
+		if t := classWeaponType[hint.Class]; t != "" {
+			return t
+		}
+	}
+	if t := slotDefaultType[hint.Slot]; t != "" {
+		if hint.Slot == "Weapon 2" && skillWeaponType(hint.Skill) == "Crossbow" {
+			return ""
+		}
+		return t
+	}
+	if t := genericItemType(hint.Name + " " + hint.Text); t != "" {
+		return t
+	}
+	return ""
+}
+
+func skillWeaponType(skill *GemInfo) string {
+	if skill == nil {
+		return ""
+	}
+	blob := strings.ToLower(strings.Join(gemTypeList(skill), " "))
+	switch {
+	case strings.Contains(blob, "crossbow") || strings.Contains(blob, "grenade"):
+		return "Crossbow"
+	case strings.Contains(blob, "bow"):
+		return "Bow"
+	case strings.Contains(blob, "wand"):
+		return "Wand"
+	case strings.Contains(blob, "quarterstaff") || strings.Contains(blob, "warstaff"):
+		return "Quarterstaff"
+	case strings.Contains(blob, "spear"):
+		return "Spear"
+	case strings.Contains(blob, "staff"):
+		return "Staff"
+	}
+	return ""
+}
+
+func genericItemType(s string) string {
+	raw := tradify(strings.TrimSpace(s))
+	if raw == "" {
+		return ""
+	}
+	low := strings.ToLower(raw)
+	for _, a := range genericTypeAliases {
+		for _, n := range a.needles {
+			if low == strings.ToLower(n) || raw == n {
+				return a.typ
+			}
+		}
+	}
+	for _, a := range genericTypeAliases {
+		for _, n := range a.needles {
+			if n == "弓" || n == "袍" || n == "盾" || n == "爪" || n == "矛" || n == "靴" {
+				continue
+			}
+			if strings.Contains(low, strings.ToLower(n)) || strings.Contains(raw, n) {
+				return a.typ
+			}
+		}
+	}
+	return ""
+}
+
+func wantedArmourTags(hint baseHint) []string {
+	var tags []string
+	blob := tradify(strings.ToLower(hint.Text + " " + hint.Name))
+	if strings.Contains(blob, "energy shield") || strings.Contains(blob, "能量護盾") || strings.Contains(blob, "能量护盾") {
+		tags = append(tags, "int_armour")
+	}
+	if strings.Contains(blob, "evasion") || strings.Contains(blob, "閃避") || strings.Contains(blob, "闪避") {
+		tags = append(tags, "dex_armour")
+	}
+	if strings.Contains(blob, "armour") || strings.Contains(blob, "armor") || strings.Contains(blob, "護甲") || strings.Contains(blob, "护甲") {
+		tags = append(tags, "str_armour")
+	}
+	if len(tags) == 0 {
+		if t := classArmourTag[hint.Class]; t != "" {
+			tags = append(tags, t)
+		}
+	}
+	return tags
+}
+
+func scoreItemBase(b *ItemBase, hint baseHint, wantTags []string) int {
+	if b == nil {
+		return -1 << 20
+	}
+	sc := b.Level * 20
+	if hasBaseTag(b, "runeforged") && !strings.Contains(strings.ToLower(hint.From+" "+hint.Name), "rune") {
+		sc -= 120
+	}
+	if hasBaseTag(b, "cannon") {
+		sc -= 80
+	}
+	for _, t := range wantTags {
+		if hasBaseTag(b, t) {
+			sc += 250
+		}
+	}
+	sc += b.Armour + b.Evasion + b.EnergyShield
+	if b.WeaponMin > 0 || b.WeaponMax > 0 {
+		aps := b.AttackSpeed
+		if aps <= 0 {
+			aps = 1
+		}
+		sc += int((b.WeaponMin + b.WeaponMax) / 2 * aps)
+	}
+	from := strings.ToLower(hint.From + " " + hint.Name)
+	for _, tok := range latinTokens(b.Name) {
+		if len(tok) >= 4 && strings.Contains(from, tok) {
+			sc += 40
+		}
+	}
+	return sc
+}
+
+func hasBaseTag(b *ItemBase, tag string) bool {
+	if b == nil {
+		return false
+	}
+	tag = strings.ToLower(tag)
+	if strings.EqualFold(b.Type, tag) {
+		return true
+	}
+	for _, t := range b.Tags {
+		if strings.EqualFold(t, tag) {
+			return true
+		}
+	}
+	return false
+}
+
+func latinTokens(s string) []string {
+	var out []string
+	var b strings.Builder
+	flush := func() {
+		tok := strings.ToLower(strings.TrimSpace(b.String()))
+		b.Reset()
+		if tok != "" {
+			out = append(out, tok)
+		}
+	}
+	for _, r := range s {
+		if unicode.IsLetter(r) && r < 128 {
+			b.WriteRune(r)
+			continue
+		}
+		flush()
+	}
+	flush()
+	return out
+}
+
+func itemHeaderParts(lines []string) (rarity string, headers []string, rest []string) {
+	seenRarity := false
+	inRest := false
+	for _, line := range lines {
+		trim := strings.TrimSpace(line)
+		if !seenRarity && isRarityLine(trim) {
+			rarity = rarityFromLine(trim)
+			seenRarity = true
+			continue
+		}
+		if trim == "--------" || inRest {
+			inRest = true
+			rest = append(rest, line)
+			continue
+		}
+		if seenRarity && trim != "" && isItemModLine(trim) {
+			inRest = true
+			rest = append(rest, line)
+			continue
+		}
+		if trim == "" {
+			if seenRarity && len(headers) > 0 {
+				inRest = true
+				rest = append(rest, line)
+			}
+			continue
+		}
+		headers = append(headers, trim)
+	}
+	return rarity, headers, rest
+}
+
+func isItemModLine(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return false
+	}
+	if strings.HasPrefix(s, "+") || strings.HasPrefix(s, "-") {
+		return true
+	}
+	if strings.Contains(s, "%") {
+		return true
+	}
+	low := strings.ToLower(s)
+	for _, p := range []string{"requires ", "sockets:", "quality:", "item level:", "rune:", "grants skill"} {
+		if strings.HasPrefix(low, p) {
+			return true
+		}
+	}
+	if strings.Contains(s, "增加") || strings.Contains(s, "附加") || strings.HasPrefix(s, "獲得") || strings.HasPrefix(s, "获得") {
+		return true
+	}
+	return false
+}
+
+func itemDeclaredBase(lines []string) string {
+	_, headers, _ := itemHeaderParts(lines)
+	switch len(headers) {
+	case 0:
+		return ""
+	case 1:
+		if LookupItemBase(headers[0]) != nil || lookupBaseLoose(headers[0]) != nil {
+			return headers[0]
+		}
+		if genericItemType(headers[0]) != "" && LookupItemBase(headers[0]) == nil {
+			return headers[0]
+		}
+		return ""
+	default:
+		return headers[1]
+	}
+}
+
+func itemRareName(lines []string) string {
+	_, headers, _ := itemHeaderParts(lines)
+	if len(headers) == 0 {
+		return ""
+	}
+	return headers[0]
+}
+
+func replaceItemBase(lines []string, canonical string) []string {
+	canonical = strings.TrimSpace(canonical)
+	if canonical == "" {
+		return lines
+	}
+	rarity, headers, rest := itemHeaderParts(lines)
+	if rarity == "" {
+		rarity = "RARE"
+	}
+	switch len(headers) {
+	case 0:
+		headers = []string{canonical, canonical}
+	case 1:
+		headers = []string{headers[0], canonical}
+	default:
+		headers[1] = canonical
+	}
+	out := []string{"Rarity: " + strings.ToUpper(rarity)}
+	out = append(out, headers...)
+	out = append(out, rest...)
+	return out
+}
+
+func unknownItemBases(snap Snapshot) []map[string]any {
+	var out []map[string]any
+	for _, it := range snap.Items {
+		if !itemSlotFilled(it) {
+			continue
+		}
+		slot := normalizeEquipmentSlot(it.Slot)
+		if slot == "" || strings.HasPrefix(strings.ToLower(slot), "jewel") {
+			continue
+		}
+		base := itemDeclaredBase(it.Lines)
+		if base == "" {
+			base = itemRareName(it.Lines)
+		}
+		if LookupItemBase(base) != nil {
+			continue
+		}
+		out = append(out, map[string]any{
+			"slot":     slot,
+			"base":     base,
+			"detailTw": "底材「" + base + "」不在 WebPoB 物品資料庫，武器傷害／護甲會是 0。請改用真實 PoE2 底材（工具會在 resolvedBases 寫入實際使用的英文底材）。",
+		})
+	}
+	return out
+}
