@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -70,6 +71,186 @@ func TestChatTurnSendsToolsAndParsesCalls(t *testing.T) {
 	if res.ToolCalls[0].ID != "call_refresh" {
 		t.Fatalf("id=%q", res.ToolCalls[0].ID)
 	}
+}
+
+func TestEncodeCalledToolsArgumentsAreJSONStrings(t *testing.T) {
+	raw, err := json.Marshal(encodeCalledTools([]CalledTool{
+		{ID: "call_read", Name: "webpob_read_build"},
+		{ID: "call_new", Name: "webpob_new_build", Arguments: map[string]any{"request": "bd"}},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded []map[string]any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if len(decoded) != 2 {
+		t.Fatalf("calls=%d", len(decoded))
+	}
+	empty, ok := decoded[0]["function"].(map[string]any)["arguments"].(string)
+	if !ok || empty != "{}" {
+		t.Fatalf("empty arguments must be JSON string %q, got %T %v", "{}", decoded[0]["function"].(map[string]any)["arguments"], decoded[0]["function"].(map[string]any)["arguments"])
+	}
+	filled, ok := decoded[1]["function"].(map[string]any)["arguments"].(string)
+	if !ok {
+		t.Fatalf("non-empty arguments must be a JSON string, got %T %v", decoded[1]["function"].(map[string]any)["arguments"], decoded[1]["function"].(map[string]any)["arguments"])
+	}
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(filled), &obj); err != nil || obj["request"] != "bd" {
+		t.Fatalf("arguments string %q: %v %+v", filled, err, obj)
+	}
+}
+
+func TestEncodedFollowUpMatchesOpenAICompatibleProviders(t *testing.T) {
+	providers := []Settings{
+		{Provider: "deepseek", Model: "deepseek-chat"},
+		{Provider: "openai", Model: "gpt-4o-mini"},
+		{Provider: "xai", Model: "grok-3-mini"},
+		{Provider: "gemini", Model: "gemini-2.5-flash"},
+		{Provider: "openrouter", Model: "openai/gpt-4o-mini"},
+		{Provider: "ollama", Model: "qwen2.5:7b"},
+		{Provider: "custom", Model: "any"},
+	}
+	msgs := []TurnMessage{
+		{Role: "system", Content: "use tools"},
+		{Role: "user", Content: "帮我配个炸裂的BD吧，要求等级最高99级"},
+		{Role: "assistant", ToolCalls: []CalledTool{
+			{ID: "call_read", Name: "webpob_read_build", Arguments: map[string]any{}},
+			{ID: "call_new", Name: "webpob_new_build", Arguments: map[string]any{"request": "bd", "level": 99}},
+		}},
+		{Role: "tool", ToolCallID: "call_read", Content: `{"ok":true}`},
+		{Role: "tool", ToolCallID: "call_new", Content: `{"ok":true}`},
+	}
+	tools := []ToolDef{
+		{Name: "webpob_read_build", Parameters: map[string]any{"type": "object", "properties": map[string]any{}}},
+		{Name: "webpob_new_build", Parameters: map[string]any{"type": "object"}},
+	}
+	for _, s := range providers {
+		t.Run(s.Provider, func(t *testing.T) {
+			req := captureChatTurnBody(t, s, msgs, tools)
+			assertOpenAICompatibleChatBody(t, req)
+		})
+	}
+}
+
+func TestParseToolArgsAcceptsStringAndObject(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  json.RawMessage
+		want string
+	}{
+		{name: "object", raw: json.RawMessage(`{"request":"bd"}`), want: "bd"},
+		{name: "string", raw: json.RawMessage(`"{\"request\":\"bd\"}"`), want: "bd"},
+		{name: "empty-object", raw: json.RawMessage(`{}`), want: ""},
+		{name: "empty-string", raw: json.RawMessage(`"{}"`), want: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := parseToolArgs(tc.raw)
+			if tc.want == "" {
+				if len(got) != 0 {
+					t.Fatalf("got %+v", got)
+				}
+				return
+			}
+			if got["request"] != tc.want {
+				t.Fatalf("got %+v", got)
+			}
+		})
+	}
+}
+
+func captureChatTurnBody(t *testing.T, s Settings, messages []TurnMessage, tools []ToolDef) map[string]any {
+	t.Helper()
+	var got json.RawMessage
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": "已讀目前配裝。"}}},
+		})
+	}))
+	defer srv.Close()
+	s.BaseURL = srv.URL + "/v1"
+	if s.Provider != "ollama" && strings.TrimSpace(s.APIKey) == "" {
+		s.APIKey = "k"
+	}
+	if _, err := NewClient().ChatTurn(context.Background(), s, messages, tools); err != nil {
+		t.Fatal(err)
+	}
+	var req map[string]any
+	if err := json.Unmarshal(got, &req); err != nil {
+		t.Fatal(err)
+	}
+	return req
+}
+
+func assertOpenAICompatibleChatBody(t *testing.T, req map[string]any) {
+	t.Helper()
+	allowedTop := map[string]struct{}{
+		"model": {}, "messages": {}, "tools": {}, "tool_choice": {}, "max_tokens": {}, "temperature": {},
+	}
+	for k := range req {
+		if _, ok := allowedTop[k]; !ok {
+			t.Errorf("unexpected top-level field %q (do not send provider-specific fields)", k)
+		}
+	}
+	msgs, _ := req["messages"].([]any)
+	if len(msgs) < 5 {
+		t.Fatalf("messages=%d", len(msgs))
+	}
+	for i, raw := range msgs {
+		m, _ := raw.(map[string]any)
+		for k := range m {
+			switch k {
+			case "role", "content", "tool_calls", "tool_call_id":
+			default:
+				t.Errorf("messages[%d] unexpected field %q", i, k)
+			}
+		}
+		if _, ok := m["content"].(string); !ok {
+			t.Errorf("messages[%d] content must be a string, got %T %v", i, m["content"], m["content"])
+		}
+		role, _ := m["role"].(string)
+		if role == "tool" {
+			id, _ := m["tool_call_id"].(string)
+			if strings.TrimSpace(id) == "" {
+				t.Errorf("messages[%d] tool result missing tool_call_id", i)
+			}
+			if _, has := m["tool_calls"]; has {
+				t.Errorf("messages[%d] tool result must not include tool_calls", i)
+			}
+		}
+	}
+	asst, _ := msgs[2].(map[string]any)
+	calls, _ := asst["tool_calls"].([]any)
+	if len(calls) != 2 {
+		t.Fatalf("assistant tool_calls=%d", len(calls))
+	}
+	emptyArgs := functionArgumentsOf(t, calls[0])
+	if emptyArgs != "{}" {
+		t.Fatalf("empty arguments must encode as %q, got %T %v", "{}", emptyArgs, emptyArgs)
+	}
+	filledArgs := functionArgumentsOf(t, calls[1])
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(filledArgs), &obj); err != nil {
+		t.Fatalf("non-empty arguments %q: %v", filledArgs, err)
+	}
+	if obj["request"] != "bd" {
+		t.Fatalf("filled arguments %+v", obj)
+	}
+}
+
+func functionArgumentsOf(t *testing.T, raw any) string {
+	t.Helper()
+	tc, _ := raw.(map[string]any)
+	fn, _ := tc["function"].(map[string]any)
+	args, ok := fn["arguments"].(string)
+	if !ok {
+		t.Fatalf("function.arguments must be a JSON string, got %T %v", fn["arguments"], fn["arguments"])
+	}
+	return args
 }
 
 func TestChatTurnParsesStringAndObjectArguments(t *testing.T) {

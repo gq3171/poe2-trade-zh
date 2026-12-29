@@ -106,12 +106,18 @@ func encodeToolDefs(tools []ToolDef) []chatToolDef {
 func encodeTurnMessages(messages []TurnMessage) []chatMessage {
 	out := make([]chatMessage, 0, len(messages))
 	for _, m := range messages {
-		cm := chatMessage{
-			Role:       m.Role,
-			Content:    m.Content,
-			ToolCallID: m.ToolCallID,
+		role := strings.TrimSpace(m.Role)
+		if role == "function" {
+			role = "tool"
 		}
-		if len(m.ToolCalls) > 0 {
+		cm := chatMessage{
+			Role:    role,
+			Content: m.Content,
+		}
+		if role == "tool" {
+			cm.ToolCallID = strings.TrimSpace(m.ToolCallID)
+		}
+		if role == "assistant" && len(m.ToolCalls) > 0 {
 			cm.ToolCalls = encodeCalledTools(m.ToolCalls)
 		}
 		out = append(out, cm)
@@ -122,16 +128,29 @@ func encodeTurnMessages(messages []TurnMessage) []chatMessage {
 func encodeCalledTools(calls []CalledTool) []chatToolCall {
 	out := make([]chatToolCall, 0, len(calls))
 	for _, c := range calls {
-		raw, _ := json.Marshal(c.Arguments)
-		if len(c.Arguments) == 0 {
-			raw = []byte(`{}`)
-		}
 		tc := chatToolCall{ID: c.ID, Type: "function"}
 		tc.Function.Name = c.Name
-		tc.Function.Arguments = raw
+		tc.Function.Arguments = encodeFunctionArguments(c.Arguments)
 		out = append(out, tc)
 	}
 	return out
+}
+
+// encodeFunctionArguments is the OpenAI Chat Completions wire form of
+// tool_calls[].function.arguments: a JSON string whose value is the argument
+// object, or "{}" when empty. DeepSeek, OpenAI, xAI, Gemini's OpenAI-compatible
+// endpoint, OpenRouter, Ollama /v1, and other OpenAI-compatible bases all
+// deserialize this field as a string, not a map.
+func encodeFunctionArguments(args map[string]any) json.RawMessage {
+	obj, err := json.Marshal(args)
+	if err != nil || len(args) == 0 {
+		obj = []byte(`{}`)
+	}
+	quoted, err := json.Marshal(string(obj))
+	if err != nil {
+		return json.RawMessage(`"{}"`)
+	}
+	return quoted
 }
 
 func decodeToolCalls(raw []chatToolCall) []CalledTool {
