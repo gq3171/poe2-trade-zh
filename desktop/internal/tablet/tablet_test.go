@@ -116,8 +116,20 @@ func TestBuildSearchQueryUsesRemaining(t *testing.T) {
 
 func TestResolveRitualTabletEnglish(t *testing.T) {
 	en := ResolveEnglishBase(Item{BaseType: "儀式先驅者碑牌", EnBaseType: ""})
-	if en != "Ritual Precursor Tablet" {
-		t.Fatalf("en = %q", en)
+	if en != "Ritual Tablet" {
+		t.Fatalf("old TW name = %q, want Ritual Tablet", en)
+	}
+	if got := ResolveEnglishBase(Item{BaseType: "祭祀碑牌"}); got != "Ritual Tablet" {
+		t.Fatalf("current TW name = %q", got)
+	}
+	if got := ResolveEnglishBase(Item{EnBaseType: "Ritual Precursor Tablet"}); got != "Ritual Tablet" {
+		t.Fatalf("old EN name = %q", got)
+	}
+	if got := ResolveEnglishBase(Item{EnBaseType: "Ritual Tablet"}); got != "Ritual Tablet" {
+		t.Fatalf("current EN name = %q", got)
+	}
+	if got := ResolveEnglishBase(Item{EnBaseType: "Precursor Tablet", BaseType: "先驅者碑牌"}); got != "" {
+		t.Fatalf("generic precursor must not invent a type, got %q", got)
 	}
 }
 
@@ -166,8 +178,11 @@ func TestChineseTabletSearches(t *testing.T) {
 		calls++
 		if method == "POST" {
 			s := string(body)
-			if !strings.Contains(s, "Ritual Precursor Tablet") && !strings.Contains(s, "map.tablet") {
-				t.Fatalf("query missing tablet type/category: %s", s)
+			if !strings.Contains(s, "Ritual Tablet") {
+				t.Fatalf("query missing current Ritual Tablet type: %s", s)
+			}
+			if strings.Contains(s, "Precursor") {
+				t.Fatalf("must not search invented Precursor type: %s", s)
 			}
 			if !strings.Contains(s, "map.tablet") {
 				t.Fatalf("missing category: %s", s)
@@ -190,7 +205,7 @@ func TestChineseTabletSearches(t *testing.T) {
 
 func TestBuildSearchQueryIncludesMods(t *testing.T) {
 	it := Item{
-		EnBaseType: "Precursor Tablet", Rarity: "Rare", TabletUses: intPtr(10),
+		EnBaseType: "Ritual Tablet", Rarity: "Rare", TabletUses: intPtr(10),
 		Mods: []string{"+40 to Spirit", "+80 to maximum Life"},
 	}
 	b, err := BuildSearchQuery(it)
@@ -200,6 +215,40 @@ func TestBuildSearchQueryIncludesMods(t *testing.T) {
 	s := string(b)
 	if !strings.Contains(s, `"id"`) {
 		t.Fatalf("expected stat id in query %s", s)
+	}
+}
+
+func TestTraditionalRareTabletQueryIncludesSpacedMods(t *testing.T) {
+	withMods := Item{
+		BaseType: "祭祀碑牌", Rarity: "Rare", TabletUses: intPtr(10),
+		Mods: []string{"增加 30% 地圖內找到的物品數量"},
+	}
+	noMods := Item{BaseType: "祭祀碑牌", Rarity: "Rare", TabletUses: intPtr(10)}
+	withQ, err := BuildSearchQuery(withMods)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noQ, err := BuildSearchQuery(noMods)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(withQ) == string(noQ) {
+		t.Fatalf("rare tablet with mods must differ from uses-only query: %s", withQ)
+	}
+	if !strings.Contains(string(withQ), "explicit.stat_") {
+		t.Fatalf("Traditional spaced mod must add a stat id: %s", withQ)
+	}
+	if !strings.Contains(string(withQ), "Ritual Tablet") {
+		t.Fatalf("must search Ritual Tablet: %s", withQ)
+	}
+	raised := withMods
+	raised.Mods = []string{"提高 30% 地圖內找到的物品數量"}
+	raiseQ, err := BuildSearchQuery(raised)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raiseQ), "explicit.stat_") {
+		t.Fatalf("提高 wording must add a stat id: %s", raiseQ)
 	}
 }
 

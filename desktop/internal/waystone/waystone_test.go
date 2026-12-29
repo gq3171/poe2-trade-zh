@@ -131,6 +131,41 @@ func TestCorruptedBricksWithSamplesConsistent(t *testing.T) {
 	}
 }
 
+func TestDivineSamplesSellWhenConverted(t *testing.T) {
+	it := Item{BaseType: "換界石（16 階）", ItemClass: "換界石", WaystoneTier: intPtr(16)}
+	listings := []tradeq.Listing{
+		{Amount: 1, Currency: "神聖石"},
+		{Amount: 1, Currency: "神聖石"},
+		{Amount: 1, Currency: "神聖石"},
+		{Amount: 1, Currency: "神聖石"},
+	}
+	st := tradeq.SummarizeForCompare(listings, tradeq.CurrencyRates{DivineToExalted: 15})
+	d := DecideFromEvidence(it, st, Evidence{Searched: true})
+	if d.Action != ActionSell {
+		t.Fatalf("1 divine is not cheap in exalted; action %s reasons %v", d.Action, d.Reasons)
+	}
+	if d.ListPrice != "1 神聖石" {
+		t.Fatalf("quote original currency, got %s", d.ListPrice)
+	}
+}
+
+func TestDivineSamplesDoNotSellWithoutRates(t *testing.T) {
+	it := Item{BaseType: "換界石（16 階）", ItemClass: "換界石", WaystoneTier: intPtr(16)}
+	listings := []tradeq.Listing{
+		{Amount: 1, Currency: "神聖石"},
+		{Amount: 1, Currency: "神聖石"},
+		{Amount: 1, Currency: "神聖石"},
+	}
+	st := tradeq.SummarizeForCompare(listings, tradeq.CurrencyRates{})
+	d := DecideFromEvidence(it, st, Evidence{Searched: true})
+	if d.Action == ActionSell {
+		t.Fatalf("unconverted divine must not sell at %s", d.ListPrice)
+	}
+	if d.ListPrice != "" {
+		t.Fatalf("must not quote sell from unconverted samples: %s", d.ListPrice)
+	}
+}
+
 func TestSearchQuerySeparatesRarity(t *testing.T) {
 	it := Item{EnBaseType: "Waystone (Tier 15)", Rarity: "Normal", WaystoneTier: intPtr(15)}
 	b, err := BuildSearchQuery(it)

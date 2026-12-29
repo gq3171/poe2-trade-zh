@@ -386,8 +386,29 @@ func lookupVariants(text string) []string {
 		add(englishSingular(out[i]))
 		add(collapseIncreasedAllAttributes(out[i]))
 		add(englishSingular(collapseIncreasedAllAttributes(out[i])))
+		add(raiseToIncrease(out[i]))
+		add(compactNumericSpaces(out[i]))
+		add(compactNumericSpaces(raiseToIncrease(out[i])))
 	}
 	return out
+}
+
+func raiseToIncrease(s string) string {
+	t := s
+	t = strings.ReplaceAll(t, "提高", "增加")
+	t = strings.ReplaceAll(t, "降低", "減少")
+	return t
+}
+
+var (
+	reSpaceNum = regexp.MustCompile(`\s*([+-]?\d+(?:\.\d+)?)\s*`)
+	reSpacePct = regexp.MustCompile(`\s*%\s*`)
+)
+
+func compactNumericSpaces(s string) string {
+	s = reSpaceNum.ReplaceAllString(s, "$1")
+	s = reSpacePct.ReplaceAllString(s, "%")
+	return s
 }
 
 func swapPolarity(s string) string {
@@ -398,6 +419,12 @@ func swapPolarity(s string) string {
 	}
 	if strings.Contains(t, "減少") {
 		t = strings.ReplaceAll(t, "減少", "增加")
+	}
+	if strings.Contains(t, "降低") {
+		t = strings.ReplaceAll(t, "降低", "增加")
+	}
+	if strings.Contains(t, "提高") {
+		t = strings.ReplaceAll(t, "提高", "增加")
 	}
 	if strings.Contains(low, "less") {
 		t = strings.ReplaceAll(strings.ReplaceAll(t, "less", "more"), "Less", "More")
@@ -499,12 +526,18 @@ func templateRegex(tmpl string) *regexp.Regexp {
 		if t[i] == '#' {
 			// Accept a filled magnitude or another "#" placeholder so
 			// English Trade2 templates match Traditional Chinese clipboard lines.
-			b.WriteString(`([+-]?(?:\d+(?:\.\d+)?|#))`)
+			// Game text often has spaces around the number and % (「增加 30% 地圖…」).
+			b.WriteString(`\s*([+-]?(?:\d+(?:\.\d+)?|#))\s*`)
+			i++
+			continue
+		}
+		if t[i] == '%' {
+			b.WriteString(`\s*%\s*`)
 			i++
 			continue
 		}
 		j := i + 1
-		for j < len(t) && t[j] != '#' {
+		for j < len(t) && t[j] != '#' && t[j] != '%' {
 			j++
 		}
 		b.WriteString(regexp.QuoteMeta(t[i:j]))

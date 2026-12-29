@@ -7,39 +7,49 @@ import (
 	"poe2-price-checker/internal/gamedict"
 )
 
-// English Trade2 `type` values for tablets. The bundled dictionary has no tablet
-// bases, so Traditional/Simplified clipboard names would otherwise skip search.
-var tabletBaseEN = map[string]string{
-	"precursor tablet":            "Precursor Tablet",
-	"先驅者碑牌":                       "Precursor Tablet",
-	"先驱者碑牌":                       "Precursor Tablet",
-	"ritual precursor tablet":     "Ritual Precursor Tablet",
-	"儀式先驅者碑牌":                     "Ritual Precursor Tablet",
-	"仪式先驱者碑牌":                     "Ritual Precursor Tablet",
-	"儀式碑牌":                        "Ritual Precursor Tablet",
-	"仪式碑牌":                        "Ritual Precursor Tablet",
-	"breach precursor tablet":     "Breach Precursor Tablet",
-	"裂痕先驅者碑牌":                     "Breach Precursor Tablet",
-	"裂痕先驱者碑牌":                     "Breach Precursor Tablet",
-	"裂隙先驅者碑牌":                     "Breach Precursor Tablet",
-	"裂隙先驱者碑牌":                     "Breach Precursor Tablet",
-	"expedition precursor tablet": "Expedition Precursor Tablet",
-	"探險先驅者碑牌":                     "Expedition Precursor Tablet",
-	"探险先驱者碑牌":                     "Expedition Precursor Tablet",
-	"delirium precursor tablet":   "Delirium Precursor Tablet",
-	"譫妄先驅者碑牌":                     "Delirium Precursor Tablet",
-	"谵妄先驱者碑牌":                     "Delirium Precursor Tablet",
-	"irradiated precursor tablet": "Irradiated Precursor Tablet",
-	"輻照先驅者碑牌":                     "Irradiated Precursor Tablet",
-	"辐照先驱者碑牌":                     "Irradiated Precursor Tablet",
-	"overseer's precursor tablet": "Overseer's Precursor Tablet",
-	"overseer precursor tablet":   "Overseer's Precursor Tablet",
-	"總督先驅者碑牌":                     "Overseer's Precursor Tablet",
-	"总督先驱者碑牌":                     "Overseer's Precursor Tablet",
-	"abyss precursor tablet":      "Abyss Precursor Tablet",
-	"abyssal precursor tablet":    "Abyss Precursor Tablet",
-	"深淵先驅者碑牌":                     "Abyss Precursor Tablet",
-	"深渊先驱者碑牌":                     "Abyss Precursor Tablet",
+// Current official Trade2 types from the bundled dict (pathofexile.tw items).
+// Older clipboard names (先驅者碑牌 / Ritual Precursor Tablet) map onto these
+// current types. Names that are not in the dict are not sent as `type`.
+var currentTabletEN = map[string]string{
+	"abyss tablet":      "Abyss Tablet",
+	"breach tablet":     "Breach Tablet",
+	"delirium tablet":   "Delirium Tablet",
+	"expedition tablet": "Expedition Tablet",
+	"irradiated tablet": "Irradiated Tablet",
+	"overseer tablet":   "Overseer Tablet",
+	"ritual tablet":     "Ritual Tablet",
+	"temple tablet":     "Temple Tablet",
+}
+
+// oldClipboardToCurrent is verified only as an alias onto a type that exists above.
+var oldClipboardToCurrent = map[string]string{
+	"ritual precursor tablet":     "Ritual Tablet",
+	"儀式先驅者碑牌":                     "Ritual Tablet",
+	"仪式先驱者碑牌":                     "Ritual Tablet",
+	"儀式碑牌":                        "Ritual Tablet",
+	"仪式碑牌":                        "Ritual Tablet",
+	"breach precursor tablet":     "Breach Tablet",
+	"裂痕先驅者碑牌":                     "Breach Tablet",
+	"裂痕先驱者碑牌":                     "Breach Tablet",
+	"裂隙先驅者碑牌":                     "Breach Tablet",
+	"裂隙先驱者碑牌":                     "Breach Tablet",
+	"expedition precursor tablet": "Expedition Tablet",
+	"探險先驅者碑牌":                     "Expedition Tablet",
+	"探险先驱者碑牌":                     "Expedition Tablet",
+	"delirium precursor tablet":   "Delirium Tablet",
+	"譫妄先驅者碑牌":                     "Delirium Tablet",
+	"谵妄先驱者碑牌":                     "Delirium Tablet",
+	"irradiated precursor tablet": "Irradiated Tablet",
+	"輻照先驅者碑牌":                     "Irradiated Tablet",
+	"辐照先驱者碑牌":                     "Irradiated Tablet",
+	"overseer's precursor tablet": "Overseer Tablet",
+	"overseer precursor tablet":   "Overseer Tablet",
+	"總督先驅者碑牌":                     "Overseer Tablet",
+	"总督先驱者碑牌":                     "Overseer Tablet",
+	"abyss precursor tablet":      "Abyss Tablet",
+	"abyssal precursor tablet":    "Abyss Tablet",
+	"深淵先驅者碑牌":                     "Abyss Tablet",
+	"深渊先驱者碑牌":                     "Abyss Tablet",
 }
 
 func ResolveEnglishBase(it Item) string {
@@ -56,37 +66,47 @@ func tabletTypeEN(s string) string {
 	if s == "" {
 		return ""
 	}
-	if en, ok := tabletBaseEN[strings.ToLower(s)]; ok {
+	if en := gamedict.EnglishTradeType(s); en != "" && isCurrentTabletType(en) {
 		return en
 	}
-	if en, ok := tabletBaseEN[s]; ok {
+	if en, ok := currentTabletEN[strings.ToLower(s)]; ok {
 		return en
 	}
-	if en := gamedict.EnglishTradeType(s); en != "" && looksLikeTabletName(en) {
+	if en, ok := oldClipboardToCurrent[s]; ok {
 		return en
 	}
-	if IsASCIIBase(s) && looksLikeTabletName(s) {
+	if en, ok := oldClipboardToCurrent[strings.ToLower(s)]; ok {
+		return en
+	}
+	if looksLikeTabletName(s) {
+		switch {
+		case containsAny(s, "祭祀", "儀式", "仪式"):
+			return "Ritual Tablet"
+		case containsAny(s, "裂痕", "裂隙"):
+			return "Breach Tablet"
+		case containsAny(s, "探險", "探险"):
+			return "Expedition Tablet"
+		case containsAny(s, "譫妄", "谵妄"):
+			return "Delirium Tablet"
+		case containsAny(s, "輻照", "辐照"):
+			return "Irradiated Tablet"
+		case containsAny(s, "總督", "总督"):
+			return "Overseer Tablet"
+		case containsAny(s, "深淵", "深渊"):
+			return "Abyss Tablet"
+		case containsAny(s, "神廟", "神庙"):
+			return "Temple Tablet"
+		}
+	}
+	if IsASCIIBase(s) && isCurrentTabletType(s) {
 		return s
 	}
-	switch {
-	case containsAny(s, "儀式", "仪式"):
-		return "Ritual Precursor Tablet"
-	case containsAny(s, "裂痕", "裂隙"):
-		return "Breach Precursor Tablet"
-	case containsAny(s, "探險", "探险"):
-		return "Expedition Precursor Tablet"
-	case containsAny(s, "譫妄", "谵妄"):
-		return "Delirium Precursor Tablet"
-	case containsAny(s, "輻照", "辐照"):
-		return "Irradiated Precursor Tablet"
-	case containsAny(s, "總督", "总督"):
-		return "Overseer's Precursor Tablet"
-	case containsAny(s, "深淵", "深渊"):
-		return "Abyss Precursor Tablet"
-	case containsAny(s, "先驅者碑牌", "先驱者碑牌"):
-		return "Precursor Tablet"
-	}
 	return ""
+}
+
+func isCurrentTabletType(s string) bool {
+	_, ok := currentTabletEN[strings.ToLower(strings.TrimSpace(s))]
+	return ok
 }
 
 func looksLikeTabletName(s string) bool {

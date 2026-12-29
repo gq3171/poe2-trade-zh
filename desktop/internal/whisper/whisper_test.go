@@ -128,6 +128,24 @@ func TestEnglishWhisperMatchesChineseQuote(t *testing.T) {
 	}
 }
 
+func TestEnglishUniqueWhisperMatchesVaalCuirassBase(t *testing.T) {
+	q := Quote{ItemName: "瓦爾胸甲", BaseType: "瓦爾胸甲", BaseTypeEN: "Vaal Cuirass", ListAmount: 12, Currency: "崇高石", ListPrice: "12 崇高石"}
+	in := Incoming{From: "A", ItemName: "Doom Shell Vaal Cuirass", Amount: 12, Currency: "崇高石", OfferTW: "12 崇高石", TradeLike: true, At: time.Now()}
+	d := DecideIncoming(in, q)
+	if d.Action != ActionAccept {
+		t.Fatalf("unique EN whisper vs 瓦爾胸甲/Vaal Cuirass: action %s matched=%v %s", d.Action, d.Matched, d.SummaryTW)
+	}
+}
+
+func TestEnglishMagicWhisperMatchesVaalCuirassBase(t *testing.T) {
+	q := Quote{ItemName: "瓦爾胸甲", BaseType: "瓦爾胸甲", BaseTypeEN: "Vaal Cuirass", ListAmount: 12, Currency: "崇高石", ListPrice: "12 崇高石"}
+	in := Incoming{From: "A", ItemName: "Gladiator's Vaal Cuirass of the Brute", Amount: 12, Currency: "崇高石", OfferTW: "12 崇高石", TradeLike: true, At: time.Now()}
+	d := DecideIncoming(in, q)
+	if d.Action != ActionAccept {
+		t.Fatalf("magic EN whisper vs 瓦爾胸甲/Vaal Cuirass: action %s matched=%v %s", d.Action, d.Matched, d.SummaryTW)
+	}
+}
+
 func TestSubstringBaseDoesNotMatch(t *testing.T) {
 	q := Quote{ItemName: "戒指", BaseType: "戒指", ListAmount: 10, Currency: "崇高石", ListPrice: "10 崇高石"}
 	in := Incoming{From: "A", ItemName: "雙石戒指", Amount: 10, Currency: "崇高石", OfferTW: "10 崇高石", TradeLike: true, At: time.Now()}

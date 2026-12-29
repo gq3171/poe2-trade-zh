@@ -274,13 +274,68 @@ func FormatPrice(amount float64, currency string) string {
 	return fmt.Sprintf("%g %s", rounded, cur)
 }
 
-// Stats is a same-currency price summary. Amounts stay in the dominant listing currency.
+// CurrencyRates converts listing prices into exalted for comparison.
+type CurrencyRates struct {
+	DivineToExalted float64
+	ChaosToExalted  float64
+	Extra           map[string]float64
+}
+
+func currencyID(cur string) string {
+	switch strings.ToLower(strings.TrimSpace(cur)) {
+	case "divine", "divine orb", "神聖石", "神圣石":
+		return "divine"
+	case "chaos", "chaos orb", "混沌石":
+		return "chaos"
+	case "regal", "regal orb", "富豪石":
+		return "regal"
+	case "alch", "alchemy", "orb of alchemy", "點金石", "点金石":
+		return "alchemy"
+	case "exalted", "exalted orb", "崇高石", "":
+		return "exalted"
+	default:
+		return strings.ToLower(strings.TrimSpace(cur))
+	}
+}
+
+// ToExalted converts a priced amount into exalted using known rates.
+// Exalted amounts convert without rates. Other currencies need a positive rate.
+func ToExalted(amount float64, currency string, rates CurrencyRates) (float64, bool) {
+	if amount <= 0 {
+		return 0, false
+	}
+	id := currencyID(currency)
+	switch id {
+	case "exalted":
+		return amount, true
+	case "divine":
+		if rates.DivineToExalted > 0 {
+			return amount * rates.DivineToExalted, true
+		}
+		return 0, false
+	case "chaos":
+		if rates.ChaosToExalted > 0 {
+			return amount * rates.ChaosToExalted, true
+		}
+		return 0, false
+	default:
+		if rates.Extra != nil && rates.Extra[id] > 0 {
+			return amount * rates.Extra[id], true
+		}
+		return 0, false
+	}
+}
+
+// Stats is a same-currency price summary. Amounts stay in the dominant listing currency
+// unless ExaltedMedian is set from a converted comparison.
 type Stats struct {
-	Count     int
-	Lowest    float64
-	Median    float64
-	HasMedian bool
-	Currency  string
+	Count         int
+	Lowest        float64
+	Median        float64
+	HasMedian     bool
+	Currency      string
+	ExaltedMedian float64
+	HasExalted    bool
 }
 
 // Summarize keeps listings in their original currency if they share one;
@@ -312,7 +367,55 @@ func Summarize(listings []Listing) Stats {
 	st := Stats{Count: len(vals), Lowest: vals[0], Currency: cur}
 	st.Median = percentile(vals, 0.5)
 	st.HasMedian = st.Median > 0
+	if st.HasMedian && cur == "崇高石" {
+		st.ExaltedMedian = st.Median
+		st.HasExalted = true
+	}
 	return st
+}
+
+// SummarizeExalted converts each listing into exalted and summarises those that convert.
+func SummarizeExalted(listings []Listing, rates CurrencyRates) Stats {
+	vals := make([]float64, 0, len(listings))
+	for _, l := range listings {
+		if l.Amount <= 0 || l.IsBait {
+			continue
+		}
+		ex, ok := ToExalted(l.Amount, l.Currency, rates)
+		if !ok {
+			continue
+		}
+		vals = append(vals, ex)
+	}
+	if len(vals) == 0 {
+		return Stats{}
+	}
+	sortFloats(vals)
+	st := Stats{Count: len(vals), Lowest: vals[0], Currency: "崇高石"}
+	st.Median = percentile(vals, 0.5)
+	st.HasMedian = st.Median > 0
+	st.ExaltedMedian = st.Median
+	st.HasExalted = st.HasMedian
+	return st
+}
+
+// SummarizeForCompare quotes in the original currency when every sample converts,
+// and always exposes an exalted median for cheap/sell checks.
+func SummarizeForCompare(listings []Listing, rates CurrencyRates) Stats {
+	orig := Summarize(listings)
+	ex := SummarizeExalted(listings, rates)
+	if ex.HasExalted && ex.Count >= MinComparable {
+		if orig.HasMedian && orig.Count == ex.Count {
+			orig.ExaltedMedian = ex.Median
+			orig.HasExalted = true
+			return orig
+		}
+		return ex
+	}
+	if orig.HasMedian && orig.Currency == "崇高石" {
+		return orig
+	}
+	return orig
 }
 
 func sortFloats(v []float64) {

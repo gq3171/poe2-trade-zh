@@ -81,10 +81,11 @@ type Evidence struct {
 }
 
 type DecideRequest struct {
-	League   string           `json:"league"`
-	Refresh  bool             `json:"refresh,omitempty"`
-	Item     Item             `json:"item"`
-	Listings []tradeq.Listing `json:"listings,omitempty"`
+	League   string               `json:"league"`
+	Refresh  bool                 `json:"refresh,omitempty"`
+	Item     Item                 `json:"item"`
+	Listings []tradeq.Listing     `json:"listings,omitempty"`
+	Rates    tradeq.CurrencyRates `json:"-"`
 }
 
 type DecideResponse struct {
@@ -260,12 +261,15 @@ func DecideFromEvidence(it Item, st tradeq.Stats, ev Evidence) Decision {
 		d.Reasons = append(d.Reasons, fmt.Sprintf("譫妄塗層 %d%%。", *it.WaystoneDeliriumPct))
 	}
 
-	enough := st.HasMedian && st.Count >= tradeq.MinComparable && !ev.Insufficient
+	exMed, compared := compareExalted(st)
+	enough := compared && st.Count >= tradeq.MinComparable && !ev.Insufficient
 	if enough {
 		d.ListAmount = st.Median
 		d.Currency = st.Currency
 		d.ListPrice = tradeq.FormatPrice(st.Median, st.Currency)
 		d.Reasons = append(d.Reasons, fmt.Sprintf("同階級可比掛單 %d 筆，中位 %s。", st.Count, d.ListPrice))
+	} else if st.HasMedian && !compared {
+		d.Reasons = append(d.Reasons, fmt.Sprintf("掛單是%s，沒有匯率不能換成崇高石比較，不報賣價。", st.Currency))
 	} else if st.Count > 0 {
 		d.Reasons = append(d.Reasons, "同階級掛單不足兩筆，不報賣價。")
 	} else if ev.Searched || ev.UsedCache {
@@ -310,7 +314,7 @@ func DecideFromEvidence(it Item, st tradeq.Stats, ev Evidence) Decision {
 		return finish(d)
 	}
 
-	cheap := enough && st.Currency == "崇高石" && st.Median <= 2
+	cheap := enough && exMed <= 2
 	juiced := it.WaystoneDeliriumPct != nil && *it.WaystoneDeliriumPct >= 40 && d.BrickCount == 0
 
 	switch {
@@ -354,6 +358,16 @@ func DecideFromEvidence(it Item, st tradeq.Stats, ev Evidence) Decision {
 	return finish(d)
 }
 
+func compareExalted(st tradeq.Stats) (float64, bool) {
+	if st.HasExalted && st.ExaltedMedian > 0 {
+		return st.ExaltedMedian, true
+	}
+	if st.HasMedian && st.Currency == "崇高石" && st.Median > 0 {
+		return st.Median, true
+	}
+	return 0, false
+}
+
 func finish(d Decision) Decision {
 	d.OK = true
 	d.ActionTW = actionTW(d.Action)
@@ -381,7 +395,7 @@ func (s *Service) Decide(ctx context.Context, searcher Searcher, req DecideReque
 			row, ok := s.cache[key]
 			s.mu.Unlock()
 			if ok && s.now().Sub(row.At) < CacheTTL {
-				st := tradeq.Summarize(row.Listings)
+				st := tradeq.SummarizeForCompare(row.Listings, req.Rates)
 				d := DecideFromEvidence(it, st, Evidence{UsedCache: true, Searched: true})
 				return DecideResponse{OK: true, Decision: d, Trade2Calls: 0}
 			}
@@ -416,7 +430,7 @@ func (s *Service) Decide(ctx context.Context, searcher Searcher, req DecideReque
 			ev.QueryFailed = true
 		}
 	}
-	st := tradeq.Summarize(listings)
+	st := tradeq.SummarizeForCompare(listings, req.Rates)
 	if supplied {
 		ev.Searched = true
 		if st.Count < tradeq.MinComparable {

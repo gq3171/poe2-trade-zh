@@ -78,6 +78,20 @@ func TestAffixKeysMatchEnglishAndTW(t *testing.T) {
 	}
 }
 
+func TestLookupStatTraditionalQuantitySpacesAndRaise(t *testing.T) {
+	id, _, _ := LookupStat("增加 30% 地圖內找到的物品數量")
+	if id == "" {
+		t.Fatal("spaced Traditional quantity mod must resolve")
+	}
+	id2, _, _ := LookupStat("提高 30% 地圖內找到的物品數量")
+	if id2 == "" {
+		t.Fatal("提高 quantity wording must resolve")
+	}
+	if id != id2 {
+		t.Fatalf("ids %s vs %s", id, id2)
+	}
+}
+
 func TestModLineTWDoesNotPresentUnknownEnglishAsTW(t *testing.T) {
 	got := ModLineTW("Regenerate 5.2 Life per second")
 	if HasCJK(got) {

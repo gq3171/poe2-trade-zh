@@ -606,10 +606,7 @@ func (s *Service) saveBatchLocked() {
 var numInMod = regexp.MustCompile(`-?\d+(?:\.\d+)?`)
 
 func BuildSearchQuery(it Item) ([]byte, error) {
-	base := strings.TrimSpace(it.EnBaseType)
-	if !IsASCIIBase(base) {
-		base = ResolveEnglishBase(it)
-	}
+	base := ResolveEnglishBase(it)
 	q := map[string]any{
 		"status": map[string]any{"option": "securable"},
 		"stats":  []any{map[string]any{"type": "and", "filters": []any{}}},

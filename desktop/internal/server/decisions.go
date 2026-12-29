@@ -15,6 +15,7 @@ import (
 	"poe2-price-checker/internal/config"
 	"poe2-price-checker/internal/tablet"
 	"poe2-price-checker/internal/trade"
+	"poe2-price-checker/internal/tradeq"
 	"poe2-price-checker/internal/waystone"
 	"poe2-price-checker/internal/whisper"
 )
@@ -166,6 +167,18 @@ func (s *Server) handleWaystoneDecide(w http.ResponseWriter, r *http.Request) {
 	var searcher waystone.Searcher
 	if needSearch {
 		searcher = s
+	}
+	if s.AIClient != nil {
+		league := strings.TrimSpace(req.League)
+		if league == "" {
+			league = waystone.DefaultLeague
+		}
+		lr := s.AIClient.FetchCurrencyRatesStruct(r.Context(), s, league)
+		req.Rates = tradeq.CurrencyRates{
+			DivineToExalted: lr.DivineToExalted,
+			ChaosToExalted:  lr.ChaosToExalted,
+			Extra:           lr.Extra,
+		}
 	}
 	out := s.waystoneSvc().Decide(r.Context(), searcher, req)
 	s.rememberQuote(whisper.Quote{

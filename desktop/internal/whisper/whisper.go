@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"poe2-price-checker/internal/tradeq"
 )
@@ -253,10 +254,11 @@ func foldName(s string) string {
 }
 
 func namesMatch(whisperName string, q Quote) bool {
-	w := foldName(whisperName)
+	w := strings.TrimSpace(whisperName)
 	if w == "" {
 		return false
 	}
+	folded := foldName(w)
 	exact := []string{
 		q.ItemName, q.ItemNameEN, q.BaseType, q.BaseTypeEN,
 		strings.TrimSpace(q.ItemName + q.BaseType),
@@ -265,7 +267,104 @@ func namesMatch(whisperName string, q Quote) bool {
 		strings.TrimSpace(q.ItemNameEN + q.BaseTypeEN),
 	}
 	for _, c := range exact {
-		if foldName(c) == w {
+		if foldName(c) != "" && foldName(c) == folded {
+			return true
+		}
+	}
+	for _, c := range []string{q.BaseTypeEN, q.ItemNameEN} {
+		if englishContainsBase(w, c) {
+			return true
+		}
+	}
+	for _, c := range []string{q.BaseType, q.ItemName} {
+		if cjkContainsBase(w, c) {
+			return true
+		}
+	}
+	return false
+}
+
+func isWordChar(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r)
+}
+
+func englishContainsBase(whisper, base string) bool {
+	whisper = strings.ToLower(strings.TrimSpace(whisper))
+	base = strings.ToLower(strings.TrimSpace(base))
+	if base == "" || tradeq.HasHan(base) {
+		return false
+	}
+	if strings.HasSuffix(whisper, base) {
+		if len(whisper) == len(base) {
+			return true
+		}
+		prev := rune(whisper[len(whisper)-len(base)-1])
+		if !isWordChar(prev) {
+			return true
+		}
+	}
+	return containsPhrase(whisper, base)
+}
+
+func containsPhrase(haystack, phrase string) bool {
+	hWords := wordTokens(haystack)
+	pWords := wordTokens(phrase)
+	if len(pWords) == 0 || len(hWords) < len(pWords) {
+		return false
+	}
+	for i := 0; i+len(pWords) <= len(hWords); i++ {
+		ok := true
+		for j := range pWords {
+			if hWords[i+j] != pWords[j] {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return true
+		}
+	}
+	return false
+}
+
+func wordTokens(s string) []string {
+	var out []string
+	var b strings.Builder
+	flush := func() {
+		if b.Len() == 0 {
+			return
+		}
+		out = append(out, b.String())
+		b.Reset()
+	}
+	for _, r := range strings.ToLower(s) {
+		if isWordChar(r) {
+			b.WriteRune(r)
+			continue
+		}
+		flush()
+	}
+	flush()
+	return out
+}
+
+func cjkContainsBase(whisper, base string) bool {
+	whisper = strings.TrimSpace(whisper)
+	base = strings.TrimSpace(base)
+	if base == "" {
+		return false
+	}
+	if foldName(whisper) == foldName(base) {
+		return true
+	}
+	for _, part := range strings.Fields(whisper) {
+		if foldName(part) == foldName(base) {
+			return true
+		}
+	}
+	if strings.HasSuffix(whisper, base) {
+		before := whisper[:len(whisper)-len(base)]
+		if strings.HasSuffix(before, " ") || strings.HasSuffix(before, "　") {
 			return true
 		}
 	}
