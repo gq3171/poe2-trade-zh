@@ -736,9 +736,16 @@ func windowHasOffhand(snap Snapshot) bool {
 
 func windowConstraintFact(snap Snapshot) string {
 	var b strings.Builder
+	have := displayedPassiveCount(snap)
+	budget := displayedPassiveBudget(snap.Level)
+	asc := displayedAscendancyCount(snap)
 	b.WriteString("已配置天賦")
-	b.WriteString(strconv.Itoa(allocatedTreeCount(snap)))
-	b.WriteString("個點。")
+	b.WriteString(strconv.Itoa(have))
+	b.WriteString("/")
+	b.WriteString(strconv.Itoa(budget))
+	b.WriteString("。昇華")
+	b.WriteString(strconv.Itoa(asc))
+	b.WriteString("/8。")
 	if !windowHasOffhand(snap) {
 		b.WriteString("副手／盾牌／法器／焦點是空欄位。")
 	}
@@ -942,6 +949,9 @@ func claimedAllocatedNodes(reply string) (int, bool) {
 		return 0, false
 	}
 	patterns := []string{
+		`已配置天賦\s*(\d{1,3})`,
+		`這\s*(\d{1,3})\s*點`,
+		`保留了[^\d]{0,24}(\d{1,3})\s*(?:個)?點`,
 		`共\s*(\d{1,3})\s*個點`,
 		`共\s*(\d{1,3})\s*點`,
 		`(\d{1,3})\s*個(?:天賦)?點`,
@@ -1016,13 +1026,16 @@ func replyFactMismatches(reply string, snap Snapshot) []string {
 	}
 	var out []string
 	if n, ok := claimedAllocatedNodes(reply); ok {
-		have := allocatedTreeCount(snap)
+		have := displayedPassiveCount(snap)
 		if !treeCountFits(n, have) {
-			out = append(out, "你說已點"+strconv.Itoa(n)+"個天賦，視窗只有"+strconv.Itoa(have)+"個。")
+			out = append(out, "你說已點"+strconv.Itoa(n)+"個天賦，視窗已配置天賦"+strconv.Itoa(have)+"/"+strconv.Itoa(displayedPassiveBudget(snap.Level))+"。")
 		}
 	}
 	if claimsFullTree(reply) && !fullTreeFits(snap) {
-		out = append(out, "你說天賦已全部點完，視窗只有"+strconv.Itoa(allocatedTreeCount(snap))+"個點。")
+		out = append(out, "你說天賦已全部點完，視窗已配置天賦"+strconv.Itoa(displayedPassiveCount(snap))+"/"+strconv.Itoa(displayedPassiveBudget(snap.Level))+"。")
+	}
+	if claimsMissingNameDatabase(reply) {
+		out = append(out, "輔助沒寫進視窗不是因為資料庫缺少官方繁中名稱。")
 	}
 	if others := mainGroupActivesClaimedAsOtherSet(reply, snap); len(others) > 0 {
 		out = append(out, strings.Join(others, "、")+"在主技能組裡，不是其他技能組。")
@@ -1059,11 +1072,14 @@ func stripFalseTreeAndGearClaims(reply string, snap Snapshot) string {
 	if s == "" {
 		return s
 	}
-	if n, ok := claimedAllocatedNodes(s); ok && !treeCountFits(n, allocatedTreeCount(snap)) {
+	if n, ok := claimedAllocatedNodes(s); ok && !treeCountFits(n, displayedPassiveCount(snap)) {
 		s = dropSentencesWithWrongTreeCount(s)
 	}
 	if claimsFullTree(s) && !fullTreeFits(snap) {
 		s = dropSentencesWithFullTreeClaim(s)
+	}
+	if claimsMissingNameDatabase(s) {
+		s = dropSentencesWithDatabaseBlame(s)
 	}
 	if claimsEquippedOffhand(s) && !windowHasOffhand(snap) {
 		s = dropOffhandClaims(s)
@@ -1312,7 +1328,42 @@ func claimsFullTree(reply string) bool {
 }
 
 func fullTreeFits(snap Snapshot) bool {
-	return allocatedTreeCount(snap) >= 40
+	budget := displayedPassiveBudget(snap.Level)
+	have := displayedPassiveCount(snap)
+	if budget >= 40 {
+		return have >= budget-15
+	}
+	return have >= 40
+}
+
+func claimsMissingNameDatabase(reply string) bool {
+	reply = tradify(strings.TrimSpace(reply))
+	if reply == "" {
+		return false
+	}
+	hasDB := strings.Contains(reply, "資料庫") || strings.Contains(reply, "數據庫") || strings.Contains(reply, "数据库") || strings.Contains(reply, "本地庫") || strings.Contains(reply, "本地数据库")
+	if !hasDB {
+		return false
+	}
+	return strings.Contains(reply, "找不到") || strings.Contains(reply, "找不到官方") ||
+		strings.Contains(reply, "沒有官方") || strings.Contains(reply, "無法找到") ||
+		strings.Contains(reply, "查不到") || strings.Contains(reply, "沒找到")
+}
+
+func dropSentencesWithDatabaseBlame(s string) string {
+	parts := regexp.MustCompile(`[。！？\n]`).Split(s, -1)
+	var keep []string
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" || claimsMissingNameDatabase(p) {
+			continue
+		}
+		keep = append(keep, p)
+	}
+	if len(keep) == 0 {
+		return ""
+	}
+	return strings.Join(keep, "。") + "。"
 }
 
 func dropSentencesWithFullTreeClaim(s string) string {

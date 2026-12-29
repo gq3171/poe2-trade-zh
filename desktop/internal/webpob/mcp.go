@@ -89,16 +89,17 @@ type mcpToolCall struct {
 
 // MCPSession is one model's working copy of the local WebPoB build.
 type MCPSession struct {
-	mu          sync.Mutex
-	hub         *Hub
-	snap        Snapshot
-	goal        Goal
-	users       []string
-	calls       []string
-	titles      []string
-	past        []Snapshot
-	future      []Snapshot
-	skipHistory bool
+	mu             sync.Mutex
+	hub            *Hub
+	snap           Snapshot
+	goal           Goal
+	users          []string
+	calls          []string
+	titles         []string
+	past           []Snapshot
+	future         []Snapshot
+	skipHistory    bool
+	failedSupports []string
 }
 
 func (h *Hub) ensureMCP() *MCPSession {
@@ -457,6 +458,46 @@ func (s *MCPSession) Calls() []string {
 	return append([]string(nil), s.calls...)
 }
 
+func (s *MCPSession) noteFailedSupport(query string) {
+	query = strings.TrimSpace(query)
+	if s == nil || query == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, q := range s.failedSupports {
+		if strings.EqualFold(q, query) {
+			return
+		}
+	}
+	s.failedSupports = append(s.failedSupports, query)
+}
+
+func (s *MCPSession) clearFailedSupport(query string) {
+	query = strings.TrimSpace(query)
+	if s == nil || query == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := s.failedSupports[:0]
+	for _, q := range s.failedSupports {
+		if !strings.EqualFold(q, query) {
+			out = append(out, q)
+		}
+	}
+	s.failedSupports = out
+}
+
+func (s *MCPSession) supportWritePending() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.failedSupports) > 0
+}
+
 func marshalRPC(resp jsonRPCResponse) []byte {
 	b, err := json.Marshal(resp)
 	if err != nil {
@@ -622,26 +663,30 @@ func compactBuild(s Snapshot) map[string]any {
 		cfg = append(cfg, in.Name)
 	}
 	return map[string]any{
-		"name":            s.Name,
-		"class":           s.ClassName,
-		"ascendancy":      s.Ascendancy,
-		"level":           s.Level,
-		"weaponSet":       s.ActiveWeaponSet,
-		"skills":          skills,
-		"supports":        supports,
-		"gems":            gems,
-		"nodes":           append([]int(nil), s.Nodes...),
-		"weaponSet1Nodes": append([]int(nil), s.WeaponSet1...),
-		"weaponSet2Nodes": append([]int(nil), s.WeaponSet2...),
-		"weaponSet3Nodes": append([]int(nil), s.WeaponSet3...),
-		"jewels":          cloneIntIntMap(s.Jewels),
-		"items":           items,
-		"notes":           s.Notes,
-		"config":          cfg,
-		"treeSpecs":       len(s.TreeSpecs),
-		"skillSets":       len(s.SkillSets),
-		"itemSets":        len(s.ItemSets),
-		"xml":             RenderXML(s),
+		"name":              s.Name,
+		"class":             s.ClassName,
+		"ascendancy":        s.Ascendancy,
+		"level":             s.Level,
+		"weaponSet":         s.ActiveWeaponSet,
+		"skills":            skills,
+		"supports":          supports,
+		"gems":              gems,
+		"nodes":             append([]int(nil), s.Nodes...),
+		"weaponSet1Nodes":   append([]int(nil), s.WeaponSet1...),
+		"weaponSet2Nodes":   append([]int(nil), s.WeaponSet2...),
+		"weaponSet3Nodes":   append([]int(nil), s.WeaponSet3...),
+		"jewels":            cloneIntIntMap(s.Jewels),
+		"items":             items,
+		"notes":             s.Notes,
+		"config":            cfg,
+		"treeSpecs":         len(s.TreeSpecs),
+		"skillSets":         len(s.SkillSets),
+		"itemSets":          len(s.ItemSets),
+		"allocatedPassives": displayedPassiveCount(s),
+		"passiveBudget":     displayedPassiveBudget(s.Level),
+		"ascendancyUsed":    displayedAscendancyCount(s),
+		"ascendancyBudget":  8,
+		"xml":               RenderXML(s),
 	}
 }
 

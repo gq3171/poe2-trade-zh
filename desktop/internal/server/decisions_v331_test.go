@@ -123,8 +123,8 @@ func TestV331TabletBatchAndBuyWatchPassSecurityMiddleware(t *testing.T) {
 }
 
 func TestV331DecisionsJSSendsJSONAndHidesRawParseError(t *testing.T) {
-	if version.AppVersion != "3.4.14" {
-		t.Fatalf("AppVersion = %q, want 3.4.14", version.AppVersion)
+	if version.AppVersion != "3.4.15" {
+		t.Fatalf("AppVersion = %q, want 3.4.15", version.AppVersion)
 	}
 	b, err := os.ReadFile(filepath.Join("..", "..", "web", "assets", "decisions.js"))
 	if err != nil {

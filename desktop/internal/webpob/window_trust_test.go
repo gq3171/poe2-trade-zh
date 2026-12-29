@@ -1419,8 +1419,8 @@ func TestWindowDroppedPassivesContinueAndReplyUsesWindowCount(t *testing.T) {
 		t.Fatal("pending command missing")
 	}
 	snap := ParseSnapshot(pending[0].XML)
-	have := allocatedTreeCount(snap)
-	if have <= 1 {
+	have := displayedPassiveCount(snap)
+	if have <= 0 && allocatedTreeCount(snap) <= 1 {
 		t.Fatalf("window must keep a connected tree after continue, nodes=%v", snap.Nodes)
 	}
 	if n, ok := claimedAllocatedNodes(res.Reply); ok && !treeCountFits(n, have) {
@@ -1437,5 +1437,215 @@ func TestWindowDroppedPassivesContinueAndReplyUsesWindowCount(t *testing.T) {
 	}
 	if pending[0].DetailTW != "" && strings.Contains(pending[0].DetailTW, "59") {
 		t.Fatalf("banner must not quote the dropped XML count: %s", pending[0].DetailTW)
+	}
+}
+
+func liveHandfulNodes() []int {
+	return []int{54447, 1755, 1543, 4061, 2446, 9843, 5088, 40721}
+}
+
+func TestDisplayedPassiveCountMatchesOverview(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	snap := Snapshot{ClassName: "Sorceress", Ascendancy: "Stormweaver", Level: 99, Nodes: liveHandfulNodes()}
+	if got := displayedPassiveCount(snap); got != 5 {
+		t.Fatalf("已配置天賦 numerator = %d, want 5 (exclude start and ascendancy), nodes=%v", got, snap.Nodes)
+	}
+	if got := displayedPassiveBudget(99); got != 123 {
+		t.Fatalf("已配置天賦 denominator = %d, want 123", got)
+	}
+	if got := displayedAscendancyCount(snap); got != 1 {
+		t.Fatalf("昇華 = %d, want 1", got)
+	}
+	fact := windowConstraintFact(snap)
+	if !strings.Contains(fact, "已配置天賦5/123") || !strings.Contains(fact, "昇華1/8") {
+		t.Fatalf("constraint fact must match the window banner, got %s", fact)
+	}
+}
+
+func TestClaimedEightPointsDoesNotMatchDisplay(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	reply := "我認為女術者風暴編織者電弧清圖最快。視窗只保留了我實際點上的這 8 點，下一步是補昇華。"
+	n, ok := claimedAllocatedNodes(reply)
+	if !ok || n != 8 {
+		t.Fatalf("must read 這 8 點, got %d ok=%v", n, ok)
+	}
+	snap := Snapshot{ClassName: "Sorceress", Ascendancy: "Stormweaver", Level: 99, Nodes: liveHandfulNodes()}
+	if treeCountFits(n, displayedPassiveCount(snap)) {
+		t.Fatal("8 must not fit 已配置天賦 5/123")
+	}
+	got := stripFalseTreeAndGearClaims(reply, snap)
+	if strings.Contains(got, "8 點") || strings.Contains(got, "這 8") {
+		t.Fatalf("must drop the internal 8-point count: %s", got)
+	}
+	if !strings.Contains(got, "我認為") {
+		t.Fatalf("must keep the model's judgment: %s", got)
+	}
+}
+
+func TestNewBuildLevel99ContinuesUntilTreeFitsLevel(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	connected := walkNormalPassives(54447, 100)
+	asc := ascendancyNodeIDs("Stormweaver", true)
+	if len(connected) < 80 || len(asc) < 6 {
+		t.Fatalf("tree walk too small: passives=%d ascendancy=%d", len(connected), len(asc))
+	}
+	full := append(append([]int(nil), connected...), asc[:8]...)
+	judgment := "我認為女術者風暴編織者電弧清圖最快。輔助精準破壞。天賦已依視窗已配置天賦點完昇華。"
+	h := NewHub()
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		blob := messageBlob(messages)
+		if strings.Contains(blob, "你剛才對玩家說") || strings.Contains(blob, "不要再呼叫工具") {
+			return ai.TurnResult{Content: judgment}, nil
+		}
+		if (strings.Contains(blob, "天賦還只有職業起點") || strings.Contains(blob, "還沒點到符合等級")) &&
+			len(tools) > 0 && !alreadyCalled(messages, ToolEditPassives) {
+			return callTool(ToolEditPassives, map[string]any{"nodes": intsAsAny(full)}), nil
+		}
+		if alreadyCalled(messages, ToolEditPassives) {
+			return ai.TurnResult{Content: judgment}, nil
+		}
+		if len(tools) > 0 && !alreadyCalled(messages, ToolNewBuild) {
+			return callTool(ToolNewBuild, map[string]any{
+				"class":      "Sorceress",
+				"ascendancy": "Stormweaver",
+				"skill":      "ArcPlayer",
+				"supports":   []any{"SupportControlledDestructionPlayer"},
+				"nodes":      intsAsAny(liveHandfulNodes()),
+				"level":      99,
+			}), nil
+		}
+		return ai.TurnResult{Content: judgment}, nil
+	}})
+	res := h.StartChat("帮我配个炸裂的BD吧，要求等级最高99级", "")
+	joined := strings.Join(res.Tools, ",")
+	if !strings.Contains(joined, ToolNewBuild) || !strings.Contains(joined, ToolEditPassives) {
+		t.Fatalf("level 99 new BD must keep allocating after a handful of nodes, tools=%v", res.Tools)
+	}
+	if !res.Done {
+		t.Fatalf("applied BD must mark done; reply=%q tools=%v", res.Reply, res.Tools)
+	}
+	pending := h.Pending(0)
+	if len(pending) == 0 {
+		t.Fatal("pending command missing")
+	}
+	snap := ParseSnapshot(pending[0].XML)
+	have := displayedPassiveCount(snap)
+	budget := displayedPassiveBudget(99)
+	if have*4 < budget*3 {
+		t.Fatalf("window must reach a level-99 tree, 已配置天賦 %d/%d nodes=%d", have, budget, allocatedTreeCount(snap))
+	}
+	if displayedAscendancyCount(snap) < 6 {
+		t.Fatalf("model must allocate ascendancy points it chose, 昇華 %d/8", displayedAscendancyCount(snap))
+	}
+	if n, ok := claimedAllocatedNodes(res.Reply); ok && !treeCountFits(n, have) {
+		t.Fatalf("reply count must match 已配置天賦 %d/123: %s", have, res.Reply)
+	}
+	if !strings.Contains(res.Reply, "我認為") {
+		t.Fatalf("must keep the model's judgment: %s", res.Reply)
+	}
+	if isCannedWindowHeld(res.Reply) || res.Reply == NeedAISupportReply {
+		t.Fatalf("must keep the model's own judgment: %s", res.Reply)
+	}
+	if pending[0].DetailTW != "" && pending[0].DetailTW != res.Reply && !strings.Contains(pending[0].DetailTW, res.Reply) {
+		t.Fatalf("banner must match chat\nchat=%s\nbanner=%s", res.Reply, pending[0].DetailTW)
+	}
+}
+
+func TestLightningInfusionAppliesAsOfficialTW(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	info := resolveGem("Lightning Infusion")
+	if info == nil || !strings.EqualFold(info.Cat, "support") {
+		t.Fatalf("Lightning Infusion must resolve to a support, got %+v", info)
+	}
+	if displayNameTW(info) != "閃電同調" {
+		t.Fatalf("official TW name = %q, want 閃電同調", displayNameTW(info))
+	}
+	judgment := "我認為女術者風暴編織者電弧清圖最快。輔助精準破壞、閃電同調。"
+	h := NewHub()
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		blob := messageBlob(messages)
+		if strings.Contains(blob, "你剛才對玩家說") || strings.Contains(blob, "不要再呼叫工具") ||
+			strings.Contains(blob, "還沒點到符合等級") || strings.Contains(blob, "天賦還只有職業起點") {
+			if strings.Contains(blob, "還沒點到符合等級") && len(tools) > 0 && !alreadyCalled(messages, ToolEditPassives) {
+				full := append(walkNormalPassives(54447, 100), ascendancyNodeIDs("Stormweaver", true)[:8]...)
+				return callTool(ToolEditPassives, map[string]any{"nodes": intsAsAny(full)}), nil
+			}
+			return ai.TurnResult{Content: judgment}, nil
+		}
+		if alreadyCalled(messages, ToolNewBuild) && !alreadyCalled(messages, ToolEditSupport) && len(tools) > 0 {
+			return callTool(ToolEditSupport, map[string]any{"support": "Lightning Infusion", "skill": "Arc"}), nil
+		}
+		if alreadyCalled(messages, ToolEditSupport) {
+			return ai.TurnResult{Content: judgment}, nil
+		}
+		if len(tools) > 0 && !alreadyCalled(messages, ToolNewBuild) {
+			return callTool(ToolNewBuild, map[string]any{
+				"class":      "Sorceress",
+				"ascendancy": "Stormweaver",
+				"skill":      "ArcPlayer",
+				"supports":   []any{"SupportControlledDestructionPlayer"},
+				"nodes":      intsAsAny(liveHandfulNodes()),
+				"level":      99,
+			}), nil
+		}
+		return ai.TurnResult{Content: judgment}, nil
+	}})
+	res := h.StartChat("帮我配个炸裂的BD吧，要求等级最高99级", "")
+	if !res.Done {
+		t.Fatalf("applied BD must mark done; reply=%q tools=%v", res.Reply, res.Tools)
+	}
+	pending := h.Pending(0)
+	if len(pending) == 0 {
+		t.Fatal("pending command missing")
+	}
+	snap := ParseSnapshot(pending[0].XML)
+	found := false
+	for _, grp := range snap.Skills {
+		for _, g := range grp.Gems {
+			tw := gemNameTW(g)
+			if tw == "閃電同調" || strings.Contains(strings.ToLower(g.SkillID), "addedlightning") ||
+				strings.Contains(strings.ToLower(g.NameSpec), "attunement") {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("window must receive Lightning Infusion as 閃電同調, skills=%v xml=%s", snap.Skills, pending[0].XML)
+	}
+	if strings.Contains(res.Reply, "資料庫") || strings.Contains(res.Reply, "找不到官方") {
+		t.Fatalf("must not blame a missing-name database: %s", res.Reply)
+	}
+}
+
+func TestSupportMissMustNotBlameDatabase(t *testing.T) {
+	reply := "我認為女術者風暴編織者電弧清圖最快。輔助精準破壞。本來還想加閃電灌注，但本地資料庫找不到官方繁中名稱，所以只留一個輔助。"
+	if !claimsMissingNameDatabase(reply) {
+		t.Fatal("must detect database-name-failure claims")
+	}
+	snap := Snapshot{
+		ClassName:  "Sorceress",
+		Ascendancy: "Stormweaver",
+		Level:      99,
+		Skills: []SkillGroup{{
+			Gems: []Gem{
+				{SkillID: "ArcPlayer", NameSpec: "Arc"},
+				{SkillID: "SupportControlledDestructionPlayer", NameSpec: "Controlled Destruction"},
+			},
+		}},
+	}
+	got := stripFalseTreeAndGearClaims(reply, snap)
+	if strings.Contains(got, "資料庫") || strings.Contains(got, "找不到官方") || strings.Contains(got, "閃電灌注") && strings.Contains(got, "資料庫") {
+		t.Fatalf("must not imply a database-name failure: %s", got)
+	}
+	if !strings.Contains(got, "我認為") {
+		t.Fatalf("must keep the model's judgment: %s", got)
 	}
 }

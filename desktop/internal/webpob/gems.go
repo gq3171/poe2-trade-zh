@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"unicode"
 )
 
 // GemInfo is one skill or support as stored in embedded WebPoB poe2-gems.json.
@@ -166,10 +167,63 @@ func setGemCatalog(raw []byte) error {
 		for _, sid := range g.SkillIDs {
 			put(sid, g)
 		}
+		for _, alias := range gemNameAliases(g) {
+			put(alias, g)
+		}
 	}
 	gemCatalog = out
 	gemByKey = idx
 	return nil
+}
+
+func gemNameAliases(g *GemInfo) []string {
+	if g == nil {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if s == "" || seen[strings.ToLower(s)] {
+			return
+		}
+		seen[strings.ToLower(s)] = true
+		out = append(out, s)
+	}
+	for _, alt := range g.AltIDs {
+		core := stripGemIDAffixes(alt)
+		if core == "" || len(core) < 8 {
+			continue
+		}
+		add(core)
+		if spaced := camelToSpaced(core); spaced != core {
+			add(spaced)
+		}
+	}
+	return out
+}
+
+func stripGemIDAffixes(alt string) string {
+	s := strings.TrimSpace(alt)
+	for _, p := range []string{"Metadata/Items/Gems/", "Metadata/Items/Gem/", "SupportGem", "SkillGem", "Support", "Skill"} {
+		s = strings.TrimPrefix(s, p)
+	}
+	s = strings.TrimSuffix(s, "Player")
+	s = strings.TrimSuffix(s, "Support")
+	return s
+}
+
+func camelToSpaced(s string) string {
+	var b strings.Builder
+	prevLower := false
+	for _, r := range s {
+		if unicode.IsUpper(r) && prevLower {
+			b.WriteByte(' ')
+		}
+		b.WriteRune(r)
+		prevLower = unicode.IsLower(r)
+	}
+	return b.String()
 }
 
 func gemSkillIDs(g *GemInfo) []string {

@@ -44,7 +44,7 @@ const modelSystemPrompt = `你是專業的《流亡黯道 2》BD 研究大師，
 技能／裝備方案沒有 rename（WebPoB store 沒有這個動作）；天賦方案 rename 用 webpob_edit_tree_spec。符文、塗油寫在物品文本，用 webpob_edit_equipment。護符槽用 webpob_toggle_flask。盟友／幽魂用 webpob_add_granted_skill 與 webpob_edit_gem 的 minion。征服名望用 webpob_edit_node_override。
 你可以多輪呼叫工具、看結果、再試，直到做出一套符合請求的配裝。不要讓玩家一件一件配裝備、比較方案或填目標。
 新 BD 必須在這次對話裡把天賦和昇華點完。讀敘述不是完成。不要把未完成的天賦丟回給玩家，不要提工具額度或輪次，不要叫玩家下次再說。
-天賦點數以本機視窗套用後實際保留的為準，不要報 XML 寫入但視窗丟掉的點。主技能組裡的第二個主動（例如電弧）不是其他技能組，也不是輔助。
+天賦點數以本機視窗套用後「已配置天賦 x/123」為準，不要把職業起點算進去，不要報 XML 寫入但視窗丟掉的點。新 BD 要點到符合角色等級的天賦與昇華，不要只點幾個節點就停。主技能組裡的第二個主動（例如電弧）不是其他技能組，也不是輔助。輔助要用官方繁中名稱寫入；寫不進去不是資料庫缺少官方繁中。
 對玩家說話用繁體中文。遊戲內名稱用官方繁中。
 完成時不要再調工具，直接用你自己的判斷回覆：你選了什麼、為什麼、改了什麼。回覆必須對應本機視窗裡現在這一套。自己給判斷和要做的下一步，不要問玩家選哪邊、哪個方向或要不要繼續。主技能組裡的主動技能（例如電弧）不是輔助。不要說視窗空欄位裡有護符、戒指、頭身手套鞋或副手。
 禁止使用：藏身处战神、藏身處戰神、Hideout Warrior。`
@@ -89,13 +89,13 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 			spent++
 			return
 		}
-		if newBuildTreeUnfinished(message, s) {
+		if newBuildWorkUnfinished(message, s) {
 			treeExtra++
 		}
 	}
 	for turnN := 0; turnN < maxMCPTotalTurns; turnN++ {
-		treeUnfinished := newBuildTreeUnfinished(message, s)
-		writing := spent < maxMCPToolRounds || (treeUnfinished && treeExtra < extraNewBuildTreeRounds)
+		workUnfinished := newBuildWorkUnfinished(message, s)
+		writing := spent < maxMCPToolRounds || (workUnfinished && treeExtra < extraTreeRoundsFor(message))
 		turnTools := tools
 		if !writing {
 			turnTools = nil
@@ -130,7 +130,7 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 				bumpSpent()
 				continue
 			}
-			if treeUnfinished && writing {
+			if workUnfinished && writing {
 				if strings.TrimSpace(turn.Content) != "" {
 					msgs = append(msgs, ai.TurnMessage{
 						Role:             "assistant",
@@ -139,7 +139,7 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 					})
 				}
 				nudgedTree = true
-				msgs = append(msgs, ai.TurnMessage{Role: "user", Content: allocateTreeNudge})
+				msgs = append(msgs, ai.TurnMessage{Role: "user", Content: treeOrSupportNudge(message, s)})
 				bumpSpent()
 				continue
 			}
@@ -180,10 +180,10 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 				nudgedApply = true
 				msgs = append(msgs, ai.TurnMessage{Role: "user", Content: applyWriteNudge})
 			}
-			if newBuildTreeUnfinished(message, s) && !nudgedTree {
+			if newBuildWorkUnfinished(message, s) && !nudgedTree {
 				nudgedTree = true
-				msgs = append(msgs, ai.TurnMessage{Role: "user", Content: allocateTreeNudge})
-			} else if newBuildTreeUnfinished(message, s) && nudgedTree {
+				msgs = append(msgs, ai.TurnMessage{Role: "user", Content: treeOrSupportNudge(message, s)})
+			} else if newBuildWorkUnfinished(message, s) && nudgedTree {
 				bumpSpent()
 			}
 			continue
@@ -275,8 +275,10 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 }
 
 func droppedTreeNudge(snap Snapshot) string {
-	n := allocatedTreeCount(snap)
-	return fmt.Sprintf("本機視窗套用後只保留了 %d 個天賦點，其餘寫入的點沒有連上或無效。不能對玩家說 XML 裡的點數。請用 webpob_edit_passives 自己選能從職業起點連上的 nodes 或 add。不要套固定食譜。主技能組裡的第二個主動技能（例如電弧）不要說成其他技能組或輔助。", n)
+	have := displayedPassiveCount(snap)
+	budget := displayedPassiveBudget(snap.Level)
+	asc := displayedAscendancyCount(snap)
+	return fmt.Sprintf("本機視窗套用後只保留了已配置天賦 %d/%d、昇華 %d/8，其餘寫入的點沒有連上或無效。不能對玩家說 XML 裡的點數，也不要把職業起點算進已配置天賦。請用 webpob_edit_passives 自己選能從職業起點連上的 nodes 或 add。不要套固定食譜。主技能組裡的第二個主動技能（例如電弧）不要說成其他技能組或輔助。", have, budget, asc)
 }
 
 func treeMostlyDropped(written, kept Snapshot) bool {
@@ -316,7 +318,7 @@ func (s *MCPSession) continueDroppedTree(ctx context.Context, model ai.ChatModel
 	tools := mcpToolDefs()
 	var reply string
 	wrotePassives := false
-	limit := extraNewBuildTreeRounds + 2
+	limit := extraTreeRoundsFor(message) + 2
 	for round := 0; round < limit; round++ {
 		turnTools := tools
 		if round == limit-1 {
@@ -328,7 +330,8 @@ func (s *MCPSession) continueDroppedTree(ctx context.Context, model ai.ChatModel
 			break
 		}
 		if len(turn.ToolCalls) == 0 {
-			if !wrotePassives && round < limit-1 {
+			stillShort := treeShortOfLevel(message, s.live()) || !wrotePassives
+			if stillShort && round < limit-1 {
 				if strings.TrimSpace(turn.Content) != "" {
 					msgs = append(msgs, ai.TurnMessage{
 						Role:             "assistant",
@@ -336,7 +339,11 @@ func (s *MCPSession) continueDroppedTree(ctx context.Context, model ai.ChatModel
 						ReasoningContent: turn.ReasoningContent,
 					})
 				}
-				msgs = append(msgs, ai.TurnMessage{Role: "user", Content: droppedTreeNudge(s.live())})
+				nudge := droppedTreeNudge(s.live())
+				if wrotePassives {
+					nudge = allocateTreeNudgeFor(s.live(), message)
+				}
+				msgs = append(msgs, ai.TurnMessage{Role: "user", Content: nudge})
 				continue
 			}
 			reply = strings.TrimSpace(turn.Content)
@@ -398,7 +405,6 @@ func (s *MCPSession) continueDroppedTree(ctx context.Context, model ai.ChatModel
 		model:  true,
 	}
 }
-
 
 func mcpToolDefs() []ai.ToolDef {
 	out := make([]ai.ToolDef, 0)
@@ -681,7 +687,44 @@ const applyWriteNudge = "你還沒有把配裝寫進本機視窗。讀敘述不�
 
 const allocateTreeNudge = "這套新 BD 的天賦還只有職業起點，還沒完成。請用 webpob_edit_passives 自己選 nodes 或 add，把主技能需要的天賦與昇華點上去。不要套固定食譜。不要叫玩家下次再來，也不要提工具額度或輪次。"
 
+const supportNameNudge = "剛才的輔助沒有寫進視窗。這不是資料庫缺少官方繁中名稱。請用官方繁中名稱再呼叫 webpob_edit_support（skill 用主技能的官方繁中或 id）。不要叫玩家下次再來。"
+
 const lastRoundSpeakNudge = "不要再呼叫工具。直接告訴玩家你的判斷、原因和你改了什麼。還沒寫入本機視窗就不可說已經改好。不要提工具額度，不要叫玩家下次再說。"
+
+func extraTreeRoundsFor(message string) int {
+	lv := requestedCharLevel(message)
+	if lv >= 80 {
+		return extraHighLevelTreeRounds
+	}
+	if lv >= 50 {
+		return 12
+	}
+	return extraNewBuildTreeRounds
+}
+
+func allocateTreeNudgeFor(snap Snapshot, message string) string {
+	if treeIsOnlyClassStart(snap) {
+		return allocateTreeNudge
+	}
+	want := requestedCharLevel(message)
+	if want <= 0 {
+		want = snap.Level
+	}
+	have := displayedPassiveCount(snap)
+	budget := displayedPassiveBudget(want)
+	asc := displayedAscendancyCount(snap)
+	return fmt.Sprintf("這套新 BD 的天賦還沒點到符合等級的程度（視窗已配置天賦 %d/%d，昇華 %d/8）。請繼續用 webpob_edit_passives 自己選能從目前節點連上的 nodes 或 add，把主技能需要的天賦與昇華點上去。點數以視窗「已配置天賦」為準，不要把職業起點算進去。不要套固定食譜。不要叫玩家下次再來，也不要提工具額度或輪次。", have, budget, asc)
+}
+
+func treeOrSupportNudge(message string, s *MCPSession) string {
+	if s != nil && s.supportWritePending() && !newBuildTreeUnfinished(message, s) {
+		return supportNameNudge
+	}
+	if s == nil {
+		return allocateTreeNudge
+	}
+	return allocateTreeNudgeFor(s.live(), message)
+}
 
 func toolInspectsOnly(name string) bool {
 	switch name {
@@ -717,7 +760,17 @@ func newBuildTreeUnfinished(message string, s *MCPSession) bool {
 	if s == nil || !wantsNewBuild(message) {
 		return false
 	}
-	return callsWroteBuild(s.Calls()) && treeIsOnlyClassStart(s.live())
+	return callsWroteBuild(s.Calls()) && treeShortOfLevel(message, s.live())
+}
+
+func newBuildWorkUnfinished(message string, s *MCPSession) bool {
+	if s == nil || !wantsNewBuild(message) {
+		return false
+	}
+	if !callsWroteBuild(s.Calls()) {
+		return false
+	}
+	return newBuildTreeUnfinished(message, s) || s.supportWritePending()
 }
 
 func callsWroteBuild(calls []string) bool {

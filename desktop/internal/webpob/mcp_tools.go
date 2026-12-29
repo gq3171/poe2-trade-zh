@@ -441,11 +441,13 @@ func (s *MCPSession) toolEditSupport(args map[string]any) map[string]any {
 	} else {
 		info := resolveGem(query)
 		if info == nil {
-			return toolFail("unknown support: " + query)
+			s.noteFailedSupport(query)
+			return toolFail(unknownSupportHint(query))
 		}
 		g := gemFromInfo(info)
 		if g.SkillID == "" || !isSupportGem(g) {
-			return toolFail("webpob_edit_support requires a support gem you chose.")
+			s.noteFailedSupport(query)
+			return toolFail("webpob_edit_support requires a support gem you chose. 這不是資料庫缺少官方繁中名稱。請改用官方繁中名稱。")
 		}
 		if replaceFrom != "" {
 			next = dropSupportAt(next, idx, gemIDFromQuery(replaceFrom))
@@ -453,6 +455,7 @@ func (s *MCPSession) toolEditSupport(args map[string]any) map[string]any {
 		if !groupHasGem(next.Skills[idx], g.SkillID) {
 			next = appendSupportAt(next, idx, g)
 		}
+		s.clearFailedSupport(query)
 		title = displayNameTW(info)
 	}
 	s.setSnap(next)
@@ -1049,7 +1052,65 @@ func resolveGem(query string) *GemInfo {
 	if g := LookupGem(query); g != nil {
 		return g
 	}
+	if g := findSupportByName(query); g != nil {
+		return g
+	}
 	return findSkillInGoal(tradify(query))
+}
+
+func findSupportByName(query string) *GemInfo {
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return nil
+	}
+	lower := strings.ToLower(query)
+	for _, g := range allGems() {
+		if g == nil || !strings.EqualFold(g.Cat, "support") {
+			continue
+		}
+		for _, name := range []string{g.ZhTw, g.En, g.Zh} {
+			if strings.EqualFold(strings.TrimSpace(name), query) {
+				return g
+			}
+		}
+		for _, alias := range gemNameAliases(g) {
+			if strings.EqualFold(alias, query) || strings.ToLower(alias) == lower {
+				return g
+			}
+		}
+	}
+	return nil
+}
+
+func unknownSupportHint(query string) string {
+	hint := "unknown support: " + query + "。這不是資料庫缺少官方繁中名稱。請改用官方繁中名稱再呼叫 webpob_edit_support"
+	if sug := suggestSupportTW(query); sug != "" {
+		hint += "，例如 " + sug
+	}
+	return hint + "。"
+}
+
+func suggestSupportTW(query string) string {
+	if g := findSupportByName(query); g != nil {
+		return displayNameTW(g)
+	}
+	lower := strings.ToLower(query)
+	var best *GemInfo
+	bestLen := 0
+	for _, g := range allGems() {
+		if g == nil || !strings.EqualFold(g.Cat, "support") {
+			continue
+		}
+		en := strings.ToLower(strings.TrimSpace(g.En))
+		if en == "" || len(en) <= bestLen {
+			continue
+		}
+		if strings.Contains(lower, en) || strings.Contains(en, lower) {
+			best = g
+			bestLen = len(en)
+		}
+	}
+	return displayNameTW(best)
 }
 
 func resolveClassName(s string) (string, string) {
