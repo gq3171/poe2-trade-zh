@@ -1,0 +1,8 @@
+WebPoB (Apache License 2.0)
+Upstream: https://github.com/zhnpeng/WebPoB
+Pinned commit: 6936e0a4ba5c44c6387a4b074752597247dc3e01
+Upstream version: 0.9.90
+Live site (not used by this app): https://webpob.pages.dev
+
+The local desktop window serves a built copy from desktop/web/webpob/app
+instead of opening the public website.

@@ -93,7 +93,7 @@ func TestWindowActions(t *testing.T) {
 		mu.Unlock()
 	})
 
-	for _, action := range []string{"drag-start", "hide", "open-auth", "check-clipboard"} {
+	for _, action := range []string{"drag-start", "hide", "open-auth", "check-clipboard", "open-webpob"} {
 		resp, err := http.Post(srv.URL()+"/api/window/"+action, "application/json", strings.NewReader("{}"))
 		if err != nil {
 			t.Fatalf("POST %s: %v", action, err)
@@ -129,7 +129,7 @@ func TestWindowActions(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	joined := strings.Join(got, ",")
-	for _, want := range []string{"drag-start|", "hide|", "open-auth|", "check-clipboard|", "open-url|https://www.pathofexile.com/trade2/search/poe2"} {
+	for _, want := range []string{"drag-start|", "hide|", "open-auth|", "check-clipboard|", "open-webpob|", "open-url|https://www.pathofexile.com/trade2/search/poe2"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("missing %s in %s", want, joined)
 		}

@@ -1,0 +1,16 @@
+{
+  "name": "WebPoB — Path of Building for Web (PoE 1 & PoE 2)",
+  "short_name": "WebPoB",
+  "description": "Open-source, pure-TypeScript Path of Building for Web supporting Path of Exile 1 (3.30) & Path of Exile 2 (1.0) in English & Chinese.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#0b0e14",
+  "theme_color": "#0b0e14",
+  "icons": [
+    {
+      "src": "/webpob.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

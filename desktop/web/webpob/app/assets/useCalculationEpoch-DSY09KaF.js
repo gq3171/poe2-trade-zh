@@ -1,0 +1,1 @@
+import{r}from"./react-vendor-CycvGi9z.js";import{u as n}from"./index-XycHWvi9.js";import{b as f}from"./referenceComparison-D_PJtZ0K.js";function m(o){const t=r.useRef(0),e=r.useRef(o);e.current=o;const[u,c]=r.useState(0);return r.useEffect(()=>f(n.subscribe,()=>{var s;t.current++,(s=e.current)==null||s.call(e),c(t.current)}),[]),{epoch:u,current:t}}export{m as u};

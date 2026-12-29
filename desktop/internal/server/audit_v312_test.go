@@ -140,6 +140,7 @@ func TestP1_WindowActionsRejectGET(t *testing.T) {
 		"/api/window/open-url?url=https://example.com",
 		"/api/window/hide",
 		"/api/window/open-auth",
+		"/api/window/open-webpob",
 		"/api/window/check-clipboard",
 	} {
 		resp, err := http.Get("http://" + srv.addr + path)

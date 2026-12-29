@@ -23,6 +23,7 @@ import (
 	"poe2-price-checker/internal/trade"
 	"poe2-price-checker/internal/version"
 	"poe2-price-checker/internal/waystone"
+	"poe2-price-checker/internal/webpob"
 	"poe2-price-checker/internal/whisper"
 	"poe2-price-checker/web"
 )
@@ -43,6 +44,7 @@ type Server struct {
 	Waystone        *waystone.Service
 	Whisper         *whisper.Service
 	BuyWatch        *buywatch.Service
+	WebPoB          *webpob.Hub
 	ln              net.Listener
 	srv             *http.Server
 	addr            string
@@ -96,6 +98,7 @@ func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
 		Waystone:        waystone.NewService(),
 		Whisper:         whisper.NewService(),
 		BuyWatch:        buywatch.NewService(config.Dir()),
+		WebPoB:          webpob.NewHub(),
 		ln:              ln,
 		addr:            ln.Addr().String(),
 	}
@@ -133,6 +136,10 @@ func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
 	mux.HandleFunc("/api/buypick", s.handleBuyPick)
 	mux.HandleFunc("/api/buywatch", s.handleBuyWatch)
 	mux.HandleFunc("/api/trade2/", s.handleTradeProxy)
+	mux.HandleFunc("/api/webpob/", s.handleWebPoBAPI)
+	mux.HandleFunc("/api/webpob", s.handleWebPoBAPI)
+	mux.HandleFunc("/webpob/", s.serveWebPoB)
+	mux.HandleFunc("/webpob", s.serveWebPoB)
 	mux.Handle("/", noStoreStatic(http.FileServer(http.FS(web.Assets()))))
 
 	s.srv = &http.Server{
@@ -237,10 +244,14 @@ func (s *Server) handleWindowAction(w http.ResponseWriter, r *http.Request) {
 	action := strings.TrimPrefix(r.URL.Path, "/api/window/")
 	action = strings.Trim(action, "/")
 	switch action {
-	case "drag-start", "hide", "open-auth", "open-url", "check-clipboard":
+	case "drag-start", "hide", "open-auth", "open-url", "check-clipboard", "open-webpob":
 	default:
 		writeJSONErr(w, http.StatusNotFound, "未知的視窗操作", false)
 		return
+	}
+
+	if action == "open-webpob" && s.WebPoB != nil {
+		s.WebPoB.EnsureBootstrap()
 	}
 
 	rawURL := ""

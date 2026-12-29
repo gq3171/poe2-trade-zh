@@ -64,7 +64,8 @@
     settingsOpen: false,
     arbWatchMinutes: 10,
     reqSeq: 0,
-    appVersion: '3.3.0',
+    appVersion: '3.4.0',
+    webpob: { running: false, appliedSeq: 0, total: 0, currentTw: '', steps: [], noteTw: '' },
     fbVerdict: '',
     fbActualPrice: '',
     fbSaving: false,
@@ -140,6 +141,69 @@
 
   function openVerifyWindow() {
     hostAction('open-auth').catch((err) => showOverlayToast('開啟驗證視窗失敗：' + err.message, true));
+  }
+
+  function openWebPoBWindow() {
+    fetch('/api/webpob/open', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: '{}',
+    }).then((resp) => {
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      return resp.json().catch(() => ({ ok: true }));
+    }).catch((err) => showOverlayToast('開啟本機配裝視窗失敗：' + err.message, true));
+  }
+
+  function startWebPoBDemo() {
+    fetch('/api/webpob/demo', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ delayMs: 1400 }),
+    }).then((resp) => {
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      return resp.json();
+    }).then((data) => {
+      showOverlayToast('Agent 開始在本機配裝視窗逐步顯示配裝', false);
+      pollWebPoBSession();
+      return data;
+    }).catch((err) => showOverlayToast('啟動 Agent 配裝失敗：' + err.message, true));
+  }
+
+  let webpobPollTimer = 0;
+  function pollWebPoBSession() {
+    fetch('/api/webpob/session', { cache: 'no-store', headers: { Accept: 'application/json' } })
+      .then((resp) => resp.json())
+      .then((data) => {
+        if (!data || !data.ok) return;
+        state.webpob = {
+          running: !!data.running,
+          appliedSeq: data.appliedSeq || 0,
+          total: data.total || 0,
+          currentTw: data.currentTw || '',
+          steps: Array.isArray(data.steps) ? data.steps : [],
+          noteTw: data.noteTw || '',
+        };
+        const card = document.getElementById('webpob-progress');
+        if (card) renderWebPoBProgress(card);
+        if (state.webpob.running || (state.webpob.appliedSeq > 0 && state.webpob.appliedSeq < state.webpob.total)) {
+          clearTimeout(webpobPollTimer);
+          webpobPollTimer = setTimeout(pollWebPoBSession, 500);
+        }
+      })
+      .catch(() => {});
+  }
+
+  function renderWebPoBProgress(host) {
+    const wp = state.webpob || {};
+    const steps = wp.steps || [];
+    host.replaceChildren(
+      h('div', { class: 'webpob-kicker' }, '本機配裝視窗 · Agent 只顯示這一條結果'),
+      wp.currentTw ? h('div', { class: 'webpob-current' }, '目前：' + wp.currentTw) : null,
+      h('ol', { class: 'webpob-steps' },
+        ...steps.map((s) => h('li', { class: s.applied ? 'done' : (s.seq === (wp.appliedSeq || 0) + 1 ? 'now' : '') }, s.titleTw || ('步驟 ' + s.seq))),
+      ),
+      wp.noteTw ? h('div', { class: 'webpob-note' }, wp.noteTw) : null,
+    );
   }
 
   function openExternal(url) {
@@ -450,10 +514,25 @@
           h('button', { class: 'btn', type: 'button', onclick: () => openSettingsDrawer() }, '⚙️ 開啟設定'),
         ),
       ),
+      h('div', { class: 'welcome-card webpob-card' },
+        h('div', { class: 'welcome-title' }, '📖 本機配裝視窗'),
+        h('ul', { class: 'welcome-list' },
+          h('li', {}, '在本機開啟 WebPoB 配裝畫面（不是 ', h('b', {}, 'webpob.pages.dev'), '）。'),
+          h('li', {}, 'Agent 會把職業、昇華、天賦、技能、輔助與裝備逐步寫進該視窗；產品只顯示這一條結果，不會請你比較方案。'),
+          h('li', {}, '此版本示範逐步更新路徑。完整自動配裝產生器尚未接入。'),
+        ),
+        h('div', { class: 'quick-actions' },
+          h('button', { class: 'btn primary', type: 'button', onclick: openWebPoBWindow }, '📖 開啟本機配裝視窗'),
+          h('button', { class: 'btn', type: 'button', onclick: startWebPoBDemo }, '🤖 讓 Agent 逐步配裝'),
+        ),
+        h('div', { id: 'webpob-progress', class: 'webpob-progress' }),
+      ),
       buildPasteDetails(false),
     );
     body.replaceChildren(...nodes.filter(Boolean));
     updateVerifyButtonVisibility();
+    const progress = document.getElementById('webpob-progress');
+    if (progress && (state.webpob.steps || []).length) renderWebPoBProgress(progress);
   }
 
 
@@ -2126,6 +2205,7 @@
   function bindChromeEvents() {
     document.getElementById('btn-close')?.addEventListener('click', hideOverlay);
     document.getElementById('btn-verify')?.addEventListener('click', openVerifyWindow);
+    document.getElementById('btn-webpob')?.addEventListener('click', openWebPoBWindow);
     document.getElementById('btn-settings')?.addEventListener('click', () => {
       if (state.settingsOpen) closeSettingsDrawer();
       else openSettingsDrawer();

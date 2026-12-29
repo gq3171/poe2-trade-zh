@@ -171,6 +171,8 @@ const (
 	wmAppVerifyLayout = 0x8000 + 11
 	wmAppVerifyPos    = 0x8000 + 12
 	wmAppVerifyShown  = 0x8000 + 13
+	wmAppOpenWebPoB   = 0x8000 + 14
+	wmAppWebPoBPush   = 0x8000 + 15
 
 	htCaption = 2
 

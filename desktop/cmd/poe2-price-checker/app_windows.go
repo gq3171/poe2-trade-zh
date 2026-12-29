@@ -32,6 +32,8 @@ const (
 	overlayHeight        = 860 // logical DIPs
 	verifyWidth          = 1120
 	verifyHeight         = 828
+	webpobWidth          = 1280
+	webpobHeight         = 860
 	verifyToolbarDIP     = 48
 	verifyRefreshBtnWDIP = 132
 	verifyRefreshBtnHDIP = 30
@@ -47,6 +49,7 @@ const (
 	menuOpenTradeWeb   = 1003
 	menuToggleOverlay  = 1004
 	menuExit           = 1005
+	menuOpenWebPoB     = 1006
 	idVerifyRefresh    = 1101
 )
 
@@ -102,6 +105,12 @@ type desktopApp struct {
 	verifyLastHostW   int32
 	verifyLastHostH   int32
 	verifyPaintLogged bool
+
+	webpobHwnd      uintptr
+	webpobWV        *edge.Chromium
+	webpobEmbedBusy bool
+	webpobLastW     int32
+	webpobLastH     int32
 	// uiThreadID is the Win32 thread that owns the message loop (saved after
 	// LockOSThread). Used to refuse verifyFetch waits on that thread only —
 	// not a global flag that trips HTTP/learn goroutines during drainDispatch.
@@ -231,6 +240,13 @@ func runDesktopApp() {
 		bridgePending: make(map[string]chan bridgeResult),
 	}
 	globalApp = app
+	if srv.WebPoB != nil {
+		srv.WebPoB.SetPushHandler(func() {
+			if app.overlayHwnd != 0 {
+				procPostMessageW.Call(app.overlayHwnd, wmAppWebPoBPush, 0, 0)
+			}
+		})
+	}
 	if tid, _, _ := procGetCurrentThreadId.Call(); tid != 0 {
 		app.uiThreadID = uint32(tid)
 	}
@@ -273,6 +289,8 @@ func runDesktopApp() {
 			procPostMessageW.Call(app.overlayHwnd, wmAppHide, 0, 0)
 		case "open-auth":
 			procPostMessageW.Call(app.overlayHwnd, wmAppOpenAuth, 0, 0)
+		case "open-webpob":
+			procPostMessageW.Call(app.overlayHwnd, wmAppOpenWebPoB, 0, 0)
 		case "check-clipboard":
 			procPostMessageW.Call(app.overlayHwnd, wmAppClipboard, 0, 0)
 		case "open-url":
@@ -1054,6 +1072,153 @@ func (a *desktopApp) restoreVerifySession() {
 	debugLog("restoreVerifySession host ready (hidden); waiting for navigation/probe")
 }
 
+func (a *desktopApp) localWebPoBURL() string {
+	if a.srv == nil {
+		return ""
+	}
+	return strings.TrimRight(a.srv.URL(), "/") + "/webpob/?lang=zh-TW"
+}
+
+func (a *desktopApp) kickWebPoBHost() {
+	if a.webpobWV == nil {
+		return
+	}
+	a.webpobWV.Eval("window.__exileValuerWebPoB && window.__exileValuerWebPoB.poll && window.__exileValuerWebPoB.poll();")
+}
+
+func (a *desktopApp) hideWebPoBWindow() {
+	if a.webpobWV != nil {
+		_ = a.webpobWV.Hide()
+	}
+	if a.webpobHwnd != 0 {
+		procShowWindow.Call(a.webpobHwnd, swHide)
+	}
+}
+
+func (a *desktopApp) presentWebPoBWindow() {
+	if a.webpobHwnd == 0 {
+		return
+	}
+	fitW, fitH := fitOverlaySizeDPI(webpobWidth, webpobHeight, overlayDPIForWindow(a.webpobHwnd))
+	cx, cy := centerWindowCoords(fitW, fitH)
+	procSetWindowPos.Call(
+		a.webpobHwnd,
+		hwndTop,
+		uintptr(cx), uintptr(cy),
+		uintptr(fitW), uintptr(fitH),
+		swpShowWind,
+	)
+	procShowWindow.Call(a.webpobHwnd, swShow)
+	procSetForegroundWindow.Call(a.webpobHwnd)
+	if a.webpobWV != nil {
+		_ = a.webpobWV.Show()
+		a.webpobWV.Resize()
+		a.webpobWV.Focus()
+	}
+}
+
+func (a *desktopApp) openWebPoBWindow() {
+	debugLog("openWebPoBWindow begin hwnd=%#x wv=%v", a.webpobHwnd, a.webpobWV != nil)
+	if a.webpobEmbedBusy {
+		debugLog("openWebPoBWindow skipped: embed already in progress")
+		return
+	}
+	if a.webpobHwnd == 0 {
+		className := utf16Ptr("PoE2PriceCheckerWebPoBClass")
+		hCursor, _, _ := procLoadCursorW.Call(0, 32512)
+		hBrush, _, _ := procCreateSolidBrush.Call(0x000B0E14)
+		wc := wndClassExW{
+			CbSize:        uint32(unsafe.Sizeof(wndClassExW{})),
+			LpfnWndProc:   syscall.NewCallback(webpobWndProc),
+			HInstance:     a.hInst,
+			HIcon:         a.hIcon,
+			HIconSm:       a.hIcon,
+			HCursor:       hCursor,
+			HbrBackground: hBrush,
+			LpszClassName: className,
+		}
+		procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
+		fitW, fitH := fitOverlaySizeDPI(webpobWidth, webpobHeight, overlayDPIForWindow(0))
+		cx, cy := centerWindowCoords(fitW, fitH)
+		hwnd, _, err := procCreateWindowExW.Call(
+			0,
+			uintptr(unsafe.Pointer(className)),
+			uintptr(unsafe.Pointer(utf16Ptr("流亡估價師 — 本機配裝視窗"))),
+			wsOverlappedWindow|wsClipChildren|wsVisible,
+			uintptr(cx), uintptr(cy),
+			uintptr(fitW), uintptr(fitH),
+			0, 0, a.hInst, 0,
+		)
+		if hwnd == 0 {
+			debugLog("CreateWindowExW webpob failed: %v", err)
+			showInfoBox("流亡估價師", "無法建立本機配裝視窗")
+			return
+		}
+		a.webpobHwnd = hwnd
+	}
+
+	if a.webpobWV == nil {
+		wv := edge.NewChromium()
+		wv.DataPath = filepath.Join(a.dataPath, "WebPoB")
+		setWebPoBNavDone(wv, a)
+		a.webpobEmbedBusy = true
+		ok := wv.Embed(a.webpobHwnd)
+		a.webpobEmbedBusy = false
+		if !ok {
+			debugLog("webpob WebView2 Embed failed")
+			showInfoBox("流亡估價師", "無法初始化本機配裝視窗的 WebView2。\n請確認已安裝 Microsoft Edge WebView2 Runtime。")
+			return
+		}
+		a.webpobWV = wv
+		wv.Resize()
+		target := a.localWebPoBURL()
+		if target == "" {
+			showInfoBox("流亡估價師", "本機配裝視窗沒有可用的本機位址")
+			return
+		}
+		wv.Navigate(target)
+		debugLog("webpob WebView2 embedded and navigated to %s", target)
+	}
+
+	a.presentWebPoBWindow()
+	debugLog("openWebPoBWindow done")
+}
+
+func webpobWndProc(hwnd uintptr, uMsg uint32, wParam, lParam uintptr) uintptr {
+	a := globalApp
+	if a == nil {
+		r, _, _ := procDefWindowProcW.Call(hwnd, uintptr(uMsg), wParam, lParam)
+		return r
+	}
+	switch uMsg {
+	case wmSize:
+		if a.webpobWV != nil && !a.webpobEmbedBusy {
+			var rc rect
+			procGetClientRect.Call(hwnd, uintptr(unsafe.Pointer(&rc)))
+			if rc.Right != a.webpobLastW || rc.Bottom != a.webpobLastH {
+				a.webpobLastW = rc.Right
+				a.webpobLastH = rc.Bottom
+				a.webpobWV.Resize()
+			}
+		}
+		return 0
+	case wmMove:
+		if a.webpobWV != nil && !a.webpobEmbedBusy {
+			_ = a.webpobWV.NotifyParentWindowPositionChanged()
+		}
+		return 0
+	case wmClose:
+		a.hideWebPoBWindow()
+		return 0
+	case wmDestroy:
+		a.webpobHwnd = 0
+		a.webpobWV = nil
+		return 0
+	}
+	r, _, _ := procDefWindowProcW.Call(hwnd, uintptr(uMsg), wParam, lParam)
+	return r
+}
+
 func (a *desktopApp) openVerifyWindow() {
 	debugLog("openVerifyWindow begin verifyHwnd=%#x verifyWV=%v", a.verifyHwnd, a.verifyWV != nil)
 	if !a.ensureVerifyWebView() {
@@ -1147,6 +1312,13 @@ func (a *desktopApp) ensureVerifyWebView() bool {
 		debugLog("verify WebView2 embedded and navigated")
 	}
 	return true
+}
+
+func setWebPoBNavDone(wv *edge.Chromium, a *desktopApp) {
+	wv.NavigationCompletedCallback = func(_ *edge.ICoreWebView2, _ *edge.ICoreWebView2NavigationCompletedEventArgs) {
+		debugLog("webpob navigation completed")
+		a.kickWebPoBHost()
+	}
 }
 
 func verifyHostWndProc(hwnd uintptr, uMsg uint32, wParam, lParam uintptr) uintptr {
@@ -1727,6 +1899,7 @@ func (a *desktopApp) showTrayMenu() {
 	procAppendMenuW.Call(hMenu, mfString, menuCheckClipboard, uintptr(unsafe.Pointer(utf16Ptr("立即用剪貼簿查價"))))
 	procAppendMenuW.Call(hMenu, mfString, menuOpenVerify, uintptr(unsafe.Pointer(utf16Ptr("驗證／登入國際服市集（解決 Cloudflare）"))))
 	procAppendMenuW.Call(hMenu, mfString, menuOpenTradeWeb, uintptr(unsafe.Pointer(utf16Ptr("打開國際服市集"))))
+	procAppendMenuW.Call(hMenu, mfString, menuOpenWebPoB, uintptr(unsafe.Pointer(utf16Ptr("本機配裝視窗（WebPoB）"))))
 	procAppendMenuW.Call(hMenu, mfString, menuToggleOverlay, uintptr(unsafe.Pointer(utf16Ptr("顯示／隱藏查價浮窗"))))
 	procAppendMenuW.Call(hMenu, mfSeparator, 0, 0)
 	procAppendMenuW.Call(hMenu, mfString, menuExit, uintptr(unsafe.Pointer(utf16Ptr("結束程式"))))
@@ -1788,6 +1961,13 @@ func overlayWndProc(hwnd uintptr, uMsg uint32, wParam, lParam uintptr) uintptr {
 		debugLog("ui open auth")
 		a.openVerifyWindow()
 		return 0
+	case wmAppOpenWebPoB:
+		debugLog("ui open local webpob")
+		a.openWebPoBWindow()
+		return 0
+	case wmAppWebPoBPush:
+		a.kickWebPoBHost()
+		return 0
 	case wmAppSetHotkey:
 		a.hotkeyMu.Lock()
 		name := a.pendingHotkey
@@ -1831,6 +2011,8 @@ func overlayWndProc(hwnd uintptr, uMsg uint32, wParam, lParam uintptr) uintptr {
 			a.openVerifyWindow()
 		case menuOpenTradeWeb:
 			openURLInBrowser("https://www.pathofexile.com/trade2/search/poe2")
+		case menuOpenWebPoB:
+			a.openWebPoBWindow()
 		case menuToggleOverlay:
 			a.toggleOverlay()
 		case menuExit:
@@ -1846,6 +2028,9 @@ func overlayWndProc(hwnd uintptr, uMsg uint32, wParam, lParam uintptr) uintptr {
 			a.destroyArbCornerBubble()
 			if a.verifyHwnd != 0 {
 				procDestroyWindow.Call(a.verifyHwnd)
+			}
+			if a.webpobHwnd != 0 {
+				procDestroyWindow.Call(a.webpobHwnd)
 			}
 			procDestroyWindow.Call(a.overlayHwnd)
 			procPostQuitMessage.Call(0)

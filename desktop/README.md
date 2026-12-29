@@ -2,6 +2,8 @@
 
 純 Go（`CGO_ENABLED=0`）+ Windows 系統內建 WebView2 編譯的單檔 Windows x64 桌面查價工具，專為《流亡黯道 2》（Path of Exile 2 1.0 國際服）設計。
 
+v3.4.0 起可開啟本機配裝視窗（內嵌 WebPoB，Apache-2.0；見 `third_party/webpob/`）。Agent 逐步更新會顯示在該視窗。本程式不是 WebPoB 官方產品。
+
 ## 建置（Linux 跨平台編譯或 Windows 原生編譯）
 
 ```bash

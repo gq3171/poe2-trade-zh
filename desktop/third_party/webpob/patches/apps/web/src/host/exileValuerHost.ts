@@ -1,0 +1,207 @@
+/**
+ * Host bridge used only when WebPoB is served inside 流亡估價師.
+ * This file is a recorded modification of WebPoB (Apache-2.0).
+ * It does not present 流亡估價師 as WebPoB.
+ */
+import { useWebPobStore, type ActiveTab } from '../store/useWebPobStore';
+import { importBuildInWorker } from '../workers/importPobWorkerClient';
+
+const TABS: readonly ActiveTab[] = [
+  'overview',
+  'compare',
+  'tree',
+  'skills',
+  'allies',
+  'items',
+  'craft',
+  'calcs',
+  'config',
+  'import',
+  'notes',
+];
+
+interface HostCommand {
+  seq: number;
+  kind: string;
+  titleTw?: string;
+  detailTw?: string;
+  tab?: string;
+  xml?: string;
+}
+
+const AFTER_KEY = 'exileValuerAfterSeq';
+const POLL_MS = 400;
+
+function isLocalHostApp(): boolean {
+  if (typeof window === 'undefined') return false;
+  const base = String(import.meta.env.BASE_URL || '');
+  if (base.includes('/webpob')) return true;
+  return window.location.pathname.startsWith('/webpob');
+}
+
+function parseTab(raw: string | undefined): ActiveTab | null {
+  const tab = String(raw || '').trim() as ActiveTab;
+  return (TABS as readonly string[]).includes(tab) ? tab : null;
+}
+
+function readAfterSeq(): number {
+  try {
+    const n = Number(sessionStorage.getItem(AFTER_KEY) || '0');
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeAfterSeq(seq: number): void {
+  try {
+    sessionStorage.setItem(AFTER_KEY, String(seq));
+  } catch {
+    /* ignore quota */
+  }
+}
+
+function injectChrome(): void {
+  if (document.getElementById('exile-valuer-webpob-chrome')) return;
+  const bar = document.createElement('div');
+  bar.id = 'exile-valuer-webpob-chrome';
+  bar.setAttribute('data-testid', 'exile-valuer-webpob-chrome');
+  bar.style.cssText = [
+    'position:fixed',
+    'top:0',
+    'left:0',
+    'right:0',
+    'z-index:2147483000',
+    'display:flex',
+    'flex-direction:column',
+    'gap:2px',
+    'padding:7px 12px',
+    'background:linear-gradient(180deg,#1d1812 0%,#15120e 100%)',
+    'border-bottom:1px solid #5a4626',
+    'color:#f5f1e8',
+    'font:13px/1.45 "Microsoft YaHei UI","Segoe UI",sans-serif',
+    'pointer-events:none',
+  ].join(';');
+  bar.innerHTML = [
+    '<div style="font-weight:700;color:#ebd08c">流亡估價師 · 本機配裝視窗</div>',
+    '<div style="font-size:11px;color:#d4ccbc">配裝畫面由 Apache-2.0 開源專案 WebPoB 在本機執行，不是 WebPoB 官方產品。遊戲美術版權屬 Grinding Gear Games。</div>',
+    '<div id="exile-valuer-step" data-testid="exile-valuer-step" style="font-size:12px;color:#7ab3ff;min-height:1.2em"></div>',
+  ].join('');
+  document.documentElement.style.scrollPaddingTop = '64px';
+  const padRoot = (): void => {
+    const root = document.getElementById('root');
+    if (root) root.style.paddingTop = '58px';
+  };
+  padRoot();
+  document.body.prepend(bar);
+  document.title = '流亡估價師 — 本機配裝視窗';
+}
+
+function setStepBanner(text: string): void {
+  const el = document.getElementById('exile-valuer-step');
+  if (el) el.textContent = text;
+}
+
+async function waitUntilReady(): Promise<void> {
+  await new Promise<void>((resolve) => {
+    const started = Date.now();
+    const tick = (): void => {
+      const state = useWebPobStore.getState();
+      if (!state.dataLoading || Date.now() - started > 20_000) {
+        resolve();
+        return;
+      }
+      window.setTimeout(tick, 120);
+    };
+    tick();
+  });
+}
+
+async function applyCommand(cmd: HostCommand): Promise<void> {
+  const title = String(cmd.titleTw || '').trim();
+  if (title) setStepBanner('Agent：' + title);
+  if (cmd.kind === 'import_xml') {
+    const xml = String(cmd.xml || '').trim();
+    if (!xml.startsWith('<')) {
+      throw new Error('missing PoB XML');
+    }
+    const { build } = await importBuildInWorker(xml);
+    const ok = await useWebPobStore.getState().replaceBuild(build, {
+      skipBeforeReplaceBackup: true,
+    });
+    if (!ok) {
+      throw new Error('replaceBuild rejected');
+    }
+  }
+  const tab = parseTab(cmd.tab);
+  if (tab) useWebPobStore.getState().setActiveTab(tab);
+}
+
+async function ack(seq: number): Promise<void> {
+  try {
+    await fetch('/api/webpob/ack', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ seq }),
+    });
+  } catch {
+    /* overlay poll still works without ack */
+  }
+}
+
+let pollBusy = false;
+
+async function pollOnce(): Promise<void> {
+  if (pollBusy) return;
+  pollBusy = true;
+  try {
+    await waitUntilReady();
+    const after = readAfterSeq();
+    const resp = await fetch('/api/webpob/pending?after=' + encodeURIComponent(String(after)), {
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+    });
+    if (!resp.ok) return;
+    const data = (await resp.json()) as { ok?: boolean; commands?: HostCommand[] };
+    const commands = Array.isArray(data.commands) ? data.commands : [];
+    for (const cmd of commands) {
+      if (!cmd || typeof cmd.seq !== 'number' || cmd.seq <= after) continue;
+      await applyCommand(cmd);
+      writeAfterSeq(cmd.seq);
+      await ack(cmd.seq);
+    }
+  } catch (err) {
+    console.warn('[exile-valuer] WebPoB host poll failed', err);
+  } finally {
+    pollBusy = false;
+  }
+}
+
+export function installExileValuerHost(): void {
+  if (!isLocalHostApp()) return;
+  const w = window as unknown as {
+    __exileValuerWebPoB?: { poll: () => Promise<void>; ready: boolean };
+  };
+  if (w.__exileValuerWebPoB?.ready) return;
+
+  const boot = (): void => {
+    injectChrome();
+    try {
+      useWebPobStore.getState().setLocale('zh-TW');
+    } catch {
+      /* locale overlay may still be loading */
+    }
+  };
+  if (document.body) boot();
+  else document.addEventListener('DOMContentLoaded', boot, { once: true });
+
+  w.__exileValuerWebPoB = {
+    ready: true,
+    poll: pollOnce,
+  };
+
+  void pollOnce();
+  window.setInterval(() => {
+    void pollOnce();
+  }, POLL_MS);
+}
