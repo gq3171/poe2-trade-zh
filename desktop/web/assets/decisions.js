@@ -7,6 +7,28 @@
   const waystoneState = { loading: false, error: null, item: null, decision: null };
   const buyState = { text: '', loading: false, watching: false, error: null, pick: null, watches: [], lastWatch: null };
   const whisperState = { loading: false, error: null, poll: null, timer: 0 };
+  const JSON_HEADERS = { 'Content-Type': 'application/json' };
+
+  async function readAPIJSON(resp) {
+    const text = await resp.text();
+    const trimmed = String(text || '').trim();
+    if (!trimmed) {
+      if (resp.ok) return {};
+      throw new Error('伺服器沒有回傳內容（HTTP ' + resp.status + '）');
+    }
+    try {
+      return JSON.parse(trimmed);
+    } catch (_) {
+      throw new Error('伺服器回傳不是 JSON（HTTP ' + resp.status + '）');
+    }
+  }
+
+  function apiErrorMessage(data, resp, fallback) {
+    if (data && data.error && typeof data.error === 'object' && data.error.message) return data.error.message;
+    if (data && typeof data.error === 'string' && data.error) return data.error;
+    if (resp && !resp.ok) return 'HTTP ' + resp.status;
+    return fallback;
+  }
 
   function h(tag, attrs, ...children) {
     const el = document.createElement(tag);
@@ -256,11 +278,11 @@
     renderTablet();
     try {
       const resp = await fetch('/api/tablet/decide', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: JSON_HEADERS,
         body: JSON.stringify({ league: currentLeague(), item: itemPayload(parsed) }),
       });
-      const data = await resp.json();
-      if (!resp.ok || !data.ok) throw new Error((data.error && data.error.message) || data.error || ('HTTP ' + resp.status));
+      const data = await readAPIJSON(resp);
+      if (!resp.ok || !data.ok) throw new Error(apiErrorMessage(data, resp, '碑牌決策失敗'));
       tabletState.decision = data.decision || null;
       tabletState.batch = data.batch || null;
     } catch (err) {
@@ -273,8 +295,11 @@
 
   async function addTabletBatch() {
     try {
-      const resp = await fetch('/api/tablet/batch', { method: 'POST' });
-      tabletState.batch = await resp.json();
+      const resp = await fetch('/api/tablet/batch', { method: 'POST', headers: JSON_HEADERS });
+      const data = await readAPIJSON(resp);
+      if (!resp.ok || (data && data.ok === false)) throw new Error(apiErrorMessage(data, resp, '無法加入批次'));
+      tabletState.batch = data;
+      tabletState.error = null;
     } catch (err) {
       tabletState.error = err.message || '無法加入批次';
     }
@@ -283,9 +308,14 @@
 
   async function clearTabletBatch() {
     try {
-      const resp = await fetch('/api/tablet/batch', { method: 'DELETE' });
-      tabletState.batch = await resp.json();
-    } catch (_) { /* ignore */ }
+      const resp = await fetch('/api/tablet/batch', { method: 'DELETE', headers: JSON_HEADERS });
+      const data = await readAPIJSON(resp);
+      if (!resp.ok || (data && data.ok === false)) throw new Error(apiErrorMessage(data, resp, '無法清空批次'));
+      tabletState.batch = data;
+      tabletState.error = null;
+    } catch (err) {
+      tabletState.error = err.message || '無法清空批次';
+    }
     renderTablet();
   }
 
@@ -296,11 +326,11 @@
     renderWaystone();
     try {
       const resp = await fetch('/api/waystone/decide', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: JSON_HEADERS,
         body: JSON.stringify({ league: currentLeague(), item: itemPayload(parsed) }),
       });
-      const data = await resp.json();
-      if (!resp.ok || !data.ok) throw new Error((data.error && data.error.message) || data.error || ('HTTP ' + resp.status));
+      const data = await readAPIJSON(resp);
+      if (!resp.ok || !data.ok) throw new Error(apiErrorMessage(data, resp, '換界石決策失敗'));
       waystoneState.decision = data.decision || null;
     } catch (err) {
       waystoneState.error = err.message || '換界石決策失敗';
@@ -338,13 +368,13 @@
     renderBuy();
     try {
       const resp = await fetch('/api/buypick', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: JSON_HEADERS,
         body: JSON.stringify({ league: currentLeague(), text: buyState.text }),
       });
-      const data = await resp.json();
+      const data = await readAPIJSON(resp);
       buyState.pick = data;
       buyState.lastWatch = null;
-      if (!data.ok && data.error) throw new Error(data.error);
+      if (!resp.ok || (!data.ok && data.error)) throw new Error(apiErrorMessage(data, resp, '求購失敗'));
     } catch (err) {
       buyState.error = err.message || '求購失敗';
     } finally {
@@ -358,10 +388,11 @@
     buyState.text = el ? el.value : buyState.text;
     try {
       const resp = await fetch('/api/buywatch', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: JSON_HEADERS,
         body: JSON.stringify({ league: currentLeague(), text: buyState.text }),
       });
-      const data = await resp.json();
+      const data = await readAPIJSON(resp);
+      if (!resp.ok) throw new Error(apiErrorMessage(data, resp, '無法開始盯價'));
       if (data.list) buyState.watches = data.list.watches || [];
       buyState.watching = true;
     } catch (err) {
@@ -373,10 +404,11 @@
   async function tickWatch(id) {
     try {
       const resp = await fetch('/api/buywatch', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: JSON_HEADERS,
         body: JSON.stringify({ tickId: id }),
       });
-      buyState.lastWatch = await resp.json();
+      buyState.lastWatch = await readAPIJSON(resp);
+      if (!resp.ok) throw new Error(apiErrorMessage(buyState.lastWatch, resp, '盯價失敗'));
       await refreshWatches();
     } catch (err) {
       buyState.error = err.message || '盯價失敗';
@@ -385,14 +417,20 @@
   }
 
   async function removeWatch(id) {
-    await fetch('/api/buywatch?id=' + encodeURIComponent(id), { method: 'DELETE' });
+    try {
+      const resp = await fetch('/api/buywatch?id=' + encodeURIComponent(id), { method: 'DELETE', headers: JSON_HEADERS });
+      await readAPIJSON(resp);
+      if (!resp.ok) throw new Error('無法停止盯價（HTTP ' + resp.status + '）');
+    } catch (err) {
+      buyState.error = err.message || '無法停止盯價';
+    }
     await refreshWatches();
   }
 
   async function refreshWatches() {
     try {
       const resp = await fetch('/api/buywatch', { cache: 'no-store' });
-      const data = await resp.json();
+      const data = await readAPIJSON(resp);
       buyState.watches = (data && data.watches) || [];
     } catch (_) { /* ignore */ }
     renderBuy();
@@ -401,7 +439,7 @@
   async function pollWhisper() {
     try {
       const resp = await fetch('/api/whisper/poll', { cache: 'no-store' });
-      whisperState.poll = await resp.json();
+      whisperState.poll = await readAPIJSON(resp);
       whisperState.error = null;
     } catch (err) {
       whisperState.error = err.message || '讀取來信失敗';

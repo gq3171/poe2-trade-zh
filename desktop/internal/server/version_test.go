@@ -55,7 +55,7 @@ func TestInstallerVersionMatchesAppVersion(t *testing.T) {
 	if strings.Contains(nsi, "3.1.11") {
 		t.Error("installer still pins PR #7 v3.1.11")
 	}
-	for _, stale := range []string{"3.1.13", "3.1.14", "3.1.15", "3.1.16", "3.1.17", "3.1.18", "3.2.0"} {
+	for _, stale := range []string{"3.1.13", "3.1.14", "3.1.15", "3.1.16", "3.1.17", "3.1.18", "3.2.0", "3.3.0"} {
 		if strings.Contains(nsi, stale) {
 			t.Errorf("installer still pins published-build leftover %s; want %s", stale, v)
 		}
