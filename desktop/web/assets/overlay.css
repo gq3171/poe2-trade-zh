@@ -53,7 +53,8 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
   padding: 8px 12px;
   background: linear-gradient(180deg, #1d1812 0%, #15120e 100%);
   border-bottom: 1px solid var(--border);
@@ -70,7 +71,8 @@ html, body {
   display: flex;
   align-items: center;
   gap: 7px;
-  min-width: 0;
+  flex: 0 0 auto;
+  min-width: max-content;
 }
 
 .brand-dot {
@@ -92,6 +94,8 @@ html, body {
   font-weight: 700;
   color: var(--gold-bright);
   letter-spacing: 0.4px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .ver-pill {
@@ -102,6 +106,8 @@ html, body {
   border-radius: 999px;
   padding: 0 6px;
   line-height: 1.5;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .topbar-actions {
@@ -1912,14 +1918,20 @@ html, body {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  margin-left: 4px;
+  margin-left: 0;
   padding: 2px;
   background: rgba(12, 10, 8, 0.75);
   border: 1px solid var(--border);
   border-radius: 7px;
-  flex-shrink: 1;
+  flex: 1 1 100%;
   min-width: 0;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.mode-switch::-webkit-scrollbar {
+  display: none;
 }
 
 .mode-tab {
