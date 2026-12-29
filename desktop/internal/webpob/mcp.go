@@ -12,11 +12,19 @@ import (
 // MCPProtocol is the JSON-RPC protocol version this WebPoB scaffold speaks.
 const MCPProtocol = "2024-11-05"
 
-// MCP tool names. Chat is player speech; a model calls these to operate the
-// local embedded WebPoB build. A modification is one local change. A global
-// redo is webpob_new_build, not a modification.
+// MCP operations are separate actions, like browser ops: refresh the current
+// page, open a new page, or act on the page that is already open. They are
+// not one bundled Agent procedure. A new build is not a modification.
+const (
+	OpRefresh = "refresh"  // reload / reread the current build; do not replace it
+	OpNewPage = "new_page" // create a new build (「我想做一套炸裂的bd」)
+	OpLocal   = "local"    // one change on the current build (指哪打哪)
+	OpInspect = "inspect"  // read a description or local calc; no edit
+)
+
 const (
 	ToolReadBuild     = "webpob_read_build"
+	ToolRefreshBuild  = "webpob_refresh_build"
 	ToolNewBuild      = "webpob_new_build"
 	ToolEditPassives  = "webpob_edit_passives"
 	ToolEditSkill     = "webpob_edit_skill"
@@ -86,13 +94,15 @@ func (h *Hub) HandleMCP(raw []byte) []byte {
 }
 
 // MCPTools is the catalog a model can call against local WebPoB.
+// Each entry is one operation (browser-like), not a bundled Agent walk.
 func MCPTools() []map[string]any {
-	obj := func(name, desc string, props map[string]any) map[string]any {
+	obj := func(name, kind, desc string, props map[string]any) map[string]any {
 		if props == nil {
 			props = map[string]any{}
 		}
 		return map[string]any{
 			"name":        name,
+			"kind":        kind,
 			"description": desc,
 			"inputSchema": map[string]any{
 				"type":       "object",
@@ -101,38 +111,39 @@ func MCPTools() []map[string]any {
 		}
 	}
 	return []map[string]any{
-		obj(ToolReadBuild, "Read the current local WebPoB build (class, skills, supports, tree, equipment).", nil),
-		obj(ToolNewBuild, "Create a new complete BD from player speech. Use for 「我想做一套炸裂的bd」. This is a new build, not a local modification.", map[string]any{
+		obj(ToolRefreshBuild, OpRefresh, "Refresh: reload the current local WebPoB build. Like refreshing a browser page. Does not create a new BD and does not replace the current one.", nil),
+		obj(ToolReadBuild, OpRefresh, "Reread the current build (class, skills, supports, tree, equipment). Like looking at the open page. Does not replace it. Same family as refresh, not new-page.", nil),
+		obj(ToolNewBuild, OpNewPage, "New page: create a new complete BD from player speech. Use for 「我想做一套炸裂的bd」. Like opening a new browser page. This is a new build, not a local modification. A global redo is this operation, not an edit.", map[string]any{
 			"request": map[string]any{"type": "string", "description": "Player speech asking for a new BD."},
 		}),
-		obj(ToolEditPassives, "Change only the passive tree. Use for 「天赋加点有点不对」. Skills, supports, equipment, and class stay.", map[string]any{
+		obj(ToolEditPassives, OpLocal, "Local operation on the current build: change only the passive tree. Use for 「天赋加点有点不对」 (指哪打哪). Skills, supports, equipment, and class stay. Not a new page.", map[string]any{
 			"nodes":   map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
 			"request": map[string]any{"type": "string"},
 		}),
-		obj(ToolEditSkill, "Change only the main skill. Other skill groups, tree, and equipment stay.", map[string]any{
+		obj(ToolEditSkill, OpLocal, "Local operation: change only the main skill on the current build. Other skill groups, tree, and equipment stay.", map[string]any{
 			"skill": map[string]any{"type": "string", "description": "Skill id or official name."},
 		}),
-		obj(ToolEditSupport, "Change only supports on the main skill group.", map[string]any{
+		obj(ToolEditSupport, OpLocal, "Local operation: change only supports on the current main skill group.", map[string]any{
 			"support": map[string]any{"type": "string"},
 			"remove":  map[string]any{"type": "boolean"},
 		}),
-		obj(ToolEditEquipment, "Change only equipment (one slot). Do not ask the player to fill slots piece by piece.", map[string]any{
+		obj(ToolEditEquipment, OpLocal, "Local operation: change only one equipment slot on the current build. Do not ask the player to fill slots piece by piece.", map[string]any{
 			"slot": map[string]any{"type": "string"},
 		}),
-		obj(ToolEditClass, "Change class or ascendancy. Resets the tree. A class identity change is a new BD, not a local tree edit.", map[string]any{
+		obj(ToolEditClass, OpNewPage, "New page for class/ascendancy identity. Resets the tree. A class change is a new BD, not a local tree modification.", map[string]any{
 			"class":      map[string]any{"type": "string"},
 			"ascendancy": map[string]any{"type": "string"},
 		}),
-		obj(ToolReadDesc, "Read a skill, support, item, passive, ascendancy, or rune description so interactions can be judged.", map[string]any{
+		obj(ToolReadDesc, OpInspect, "Inspect: read a skill, support, item, passive, ascendancy, or rune description. Does not edit the build.", map[string]any{
 			"query": map[string]any{"type": "string"},
 			"kind":  map[string]any{"type": "string"},
 		}),
-		obj(ToolJudgePair, "Judge whether two described pieces interact, from official wording (not a combo list).", map[string]any{
+		obj(ToolJudgePair, OpInspect, "Inspect: judge whether two descriptions interact. Does not edit the build.", map[string]any{
 			"left":  map[string]any{"type": "string"},
 			"right": map[string]any{"type": "string"},
 		}),
-		obj(ToolCalc, "Read the last local WebPoB calculation when the window has reported one.", nil),
-		obj(ToolApply, "Show the current session build in the local WebPoB window as one finished XML snapshot.", nil),
+		obj(ToolCalc, OpInspect, "Inspect: read the last local WebPoB calculation when the window has reported one. Does not edit the build.", nil),
+		obj(ToolApply, OpLocal, "Show the current session build in the local WebPoB window as one finished XML snapshot. Transport is a full XML; that is not a global redo.", nil),
 	}
 }
 

@@ -9,6 +9,8 @@ func (s *MCPSession) dispatchTool(name string, args map[string]any) (map[string]
 	switch name {
 	case ToolReadBuild:
 		return s.toolReadBuild(), nil
+	case ToolRefreshBuild:
+		return s.toolRefreshBuild(), nil
 	case ToolNewBuild:
 		return s.toolNewBuild(args), nil
 	case ToolEditPassives:
@@ -64,6 +66,31 @@ func (s *MCPSession) noteTitle(title string) {
 func (s *MCPSession) toolReadBuild() map[string]any {
 	out := compactBuild(s.live())
 	out["ok"] = true
+	out["operation"] = OpRefresh
+	out["replaced"] = false
+	return out
+}
+
+// toolRefreshBuild reloads the current window build. Like refreshing a page:
+// it rereads, it does not open a new BD.
+func (s *MCPSession) toolRefreshBuild() map[string]any {
+	live := Snapshot{}
+	if s.hub != nil {
+		s.hub.mu.Lock()
+		live = cloneSnap(s.hub.lastSnap)
+		s.hub.mu.Unlock()
+	}
+	if live.ClassName == "" {
+		live = s.live()
+	} else {
+		s.mu.Lock()
+		s.snap = cloneSnap(live)
+		s.mu.Unlock()
+	}
+	out := compactBuild(live)
+	out["ok"] = true
+	out["operation"] = OpRefresh
+	out["replaced"] = false
 	return out
 }
 
@@ -81,6 +108,7 @@ func (s *MCPSession) toolNewBuild(args map[string]any) map[string]any {
 	s.noteTitle("新配裝：" + goal.ClassTW + "／" + goal.SkillTW)
 	out := compactBuild(next)
 	out["ok"] = true
+	out["operation"] = OpNewPage
 	out["kind"] = string(ChangeNewAttempt)
 	out["classTw"] = goal.ClassTW
 	out["skillTw"] = goal.SkillTW
@@ -155,6 +183,7 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 	s.noteTitle(title)
 	out := compactBuild(next)
 	out["ok"] = true
+	out["operation"] = OpLocal
 	out["kind"] = string(ChangeLocal)
 	out["part"] = string(partTree)
 	out["changed"] = !sameNodeSet(live.Nodes, next.Nodes)
@@ -202,6 +231,7 @@ func (s *MCPSession) toolEditSkill(args map[string]any) map[string]any {
 	s.noteTitle("主技能：" + displayNameTW(info))
 	out := compactBuild(next)
 	out["ok"] = true
+	out["operation"] = OpLocal
 	out["kind"] = string(ChangeLocal)
 	out["part"] = string(partSkill)
 	out["skillTw"] = displayNameTW(info)
@@ -249,6 +279,7 @@ func (s *MCPSession) toolEditSupport(args map[string]any) map[string]any {
 	s.noteTitle(title)
 	out := compactBuild(next)
 	out["ok"] = true
+	out["operation"] = OpLocal
 	out["kind"] = string(ChangeLocal)
 	out["part"] = string(partSupport)
 	return out
@@ -295,6 +326,7 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 	s.noteTitle(title)
 	out := compactBuild(next)
 	out["ok"] = true
+	out["operation"] = OpLocal
 	out["kind"] = string(ChangeLocal)
 	out["part"] = string(partItem)
 	return out
@@ -324,6 +356,7 @@ func (s *MCPSession) toolEditClass(args map[string]any) map[string]any {
 	s.noteTitle("新嘗試：職業改為" + goal.ClassTW)
 	out := compactBuild(next)
 	out["ok"] = true
+	out["operation"] = OpNewPage
 	out["kind"] = string(ChangeNewAttempt)
 	out["classTw"] = goal.ClassTW
 	return out
@@ -342,16 +375,17 @@ func (s *MCPSession) toolReadDescription(args map[string]any) map[string]any {
 		return map[string]any{"ok": false, "error": "not found", "query": query}
 	}
 	return map[string]any{
-		"ok":       true,
-		"id":       info.ID,
-		"en":       info.En,
-		"zhTw":     scrubForbidden(info.ZhTw),
-		"kind":     info.Kind,
-		"cat":      info.Cat,
-		"desc":     scrubForbidden(info.Desc),
-		"descZhTw": scrubForbidden(info.DescZhTw),
-		"nodeId":   info.NodeID,
-		"slot":     info.Slot,
+		"ok":        true,
+		"operation": OpInspect,
+		"id":        info.ID,
+		"en":        info.En,
+		"zhTw":      scrubForbidden(info.ZhTw),
+		"kind":      info.Kind,
+		"cat":       info.Cat,
+		"desc":      scrubForbidden(info.Desc),
+		"descZhTw":  scrubForbidden(info.DescZhTw),
+		"nodeId":    info.NodeID,
+		"slot":      info.Slot,
 	}
 }
 
@@ -367,6 +401,7 @@ func (s *MCPSession) toolJudgePair(args map[string]any) map[string]any {
 	j := JudgePair(left, right)
 	return map[string]any{
 		"ok":        true,
+		"operation": OpInspect,
 		"interacts": j.Interacts,
 		"effect":    string(j.Effect),
 		"quoteEn":   scrubForbidden(j.QuoteEN),
@@ -380,7 +415,7 @@ func (s *MCPSession) toolJudgePair(args map[string]any) map[string]any {
 }
 
 func (s *MCPSession) toolCalc() map[string]any {
-	out := map[string]any{"ok": true, "available": false, "dps": 0}
+	out := map[string]any{"ok": true, "operation": OpInspect, "available": false, "dps": 0}
 	if s.hub == nil {
 		return out
 	}
@@ -410,7 +445,7 @@ func (s *MCPSession) toolApply() map[string]any {
 	if push := s.hub.beginRun("mcp", ChatNote, []Command{c}); push != nil {
 		push()
 	}
-	return map[string]any{"ok": true, "applied": true, "titleTw": c.TitleTW}
+	return map[string]any{"ok": true, "operation": OpLocal, "applied": true, "titleTw": c.TitleTW}
 }
 
 func (s *MCPSession) Titles() []string {

@@ -566,7 +566,7 @@ func TestWebPoBMCPJSONRPC(t *testing.T) {
 	}
 	lb, _ := io.ReadAll(listed.Body)
 	listed.Body.Close()
-	if listed.StatusCode != http.StatusOK || !strings.Contains(string(lb), "webpob_new_build") || !strings.Contains(string(lb), "webpob_edit_passives") {
+	if listed.StatusCode != http.StatusOK || !strings.Contains(string(lb), "webpob_new_build") || !strings.Contains(string(lb), "webpob_edit_passives") || !strings.Contains(string(lb), "webpob_refresh_build") {
 		t.Fatalf("GET mcp %d %s", listed.StatusCode, lb)
 	}
 
@@ -752,7 +752,7 @@ func TestOverlayMentionsLocalWebPoBWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(js)
-	for _, want := range []string{"/api/webpob/open", "/api/webpob/demo", "/api/webpob/chat", "/api/webpob/mcp", "开启本机配装窗口", "固定示范脚本", "不是 Agent", "webpob-chat-input", "webpob-import", "发送", "多轮摸索", "局部修改", "新尝试", "指哪打哪", "炸裂的bd", "MCP"} {
+	for _, want := range []string{"/api/webpob/open", "/api/webpob/demo", "/api/webpob/chat", "/api/webpob/mcp", "开启本机配装窗口", "固定示范脚本", "不是 Agent", "webpob-chat-input", "webpob-import", "发送", "多轮摸索", "局部修改", "新尝试", "指哪打哪", "炸裂的bd", "MCP", "新建页面", "浏览器"} {
 		if !strings.Contains(src, want) {
 			t.Errorf("app.js missing %q", want)
 		}

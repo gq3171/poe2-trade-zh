@@ -12,7 +12,7 @@ type ChatMessage struct {
 
 // ChatNote is the session note after a chat-built BD. Overlay chrome is Simplified;
 // game names in the reply stay official Traditional Chinese.
-const ChatNote = "聊天是玩家说话。模型用 MCP 工具操作本机 WebPoB：说要一套新的 BD 就新做；点到哪一块就只改那一块（指哪打哪）。不用自己一件一件配装备，也不用比较方案。"
+const ChatNote = "聊天是玩家说话。模型用 MCP 工具像操作浏览器一样操作本机 WebPoB：新建页面就是做一套新的 BD；刷新是重读当前配装，不是替换；点到哪一块就只改那一块（指哪打哪）。不用自己一件一件配装备，也不用比较方案。"
 
 var tradifier = strings.NewReplacer(
 	"女术者", "女術者",

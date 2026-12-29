@@ -29,7 +29,8 @@ func (s *MCPSession) Play(message string, followUp bool) mcpPlayResult {
 	goal := s.goal
 	s.mu.Unlock()
 
-	_, _ = s.Call(ToolReadBuild, nil)
+	// Refresh the current page first. That is a reread, not a new BD.
+	_, _ = s.Call(ToolRefreshBuild, nil)
 
 	kind := ChangeLocal
 	switch {

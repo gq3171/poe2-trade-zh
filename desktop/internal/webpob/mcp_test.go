@@ -19,7 +19,7 @@ func TestMCPToolsCoverLocalWebPoB(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		ToolReadBuild, ToolNewBuild, ToolEditPassives, ToolEditSkill,
+		ToolRefreshBuild, ToolReadBuild, ToolNewBuild, ToolEditPassives, ToolEditSkill,
 		ToolEditSupport, ToolEditEquipment, ToolEditClass, ToolReadDesc,
 		ToolJudgePair, ToolCalc,
 	} {
@@ -54,8 +54,12 @@ func TestMCPJSONRPCInitializeAndCall(t *testing.T) {
 	}
 
 	listBody := h.HandleMCP([]byte(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`))
-	if !strings.Contains(string(listBody), ToolNewBuild) || !strings.Contains(string(listBody), ToolEditPassives) {
+	listed := string(listBody)
+	if !strings.Contains(listed, ToolNewBuild) || !strings.Contains(listed, ToolEditPassives) || !strings.Contains(listed, ToolRefreshBuild) {
 		t.Fatalf("tools/list %s", listBody)
+	}
+	if !strings.Contains(listed, `"kind":"refresh"`) || !strings.Contains(listed, `"kind":"new_page"`) || !strings.Contains(listed, `"kind":"local"`) {
+		t.Fatalf("tools must be separate operations, list=%s", listed)
 	}
 
 	call := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"webpob_new_build","arguments":{"request":"我想做一套炸裂的bd"}}}`
@@ -87,10 +91,10 @@ func TestStartChatUsesMCPNewBuildTool(t *testing.T) {
 	}
 	joined := strings.Join(res.Tools, ",")
 	if !strings.Contains(joined, ToolNewBuild) {
-		t.Fatalf("new BD speech must call %s, tools=%v", ToolNewBuild, res.Tools)
+		t.Fatalf("new BD speech must call %s (new page), tools=%v", ToolNewBuild, res.Tools)
 	}
-	if !strings.Contains(joined, ToolReadBuild) {
-		t.Fatalf("model must read the build, tools=%v", res.Tools)
+	if !strings.Contains(joined, ToolRefreshBuild) {
+		t.Fatalf("model must refresh/reread the current build first, tools=%v", res.Tools)
 	}
 	if strings.Contains(res.Reply, "局部修改") {
 		t.Fatalf("new BD must not be a modification: %s", res.Reply)
@@ -123,6 +127,73 @@ func TestStartChatTreeComplaintUsesEditPassives(t *testing.T) {
 	}
 	if sameNodeSet(before.Nodes, h.lastSnap.Nodes) {
 		t.Fatal("edit_passives must change the tree")
+	}
+	if !strings.Contains(joined, ToolRefreshBuild) {
+		t.Fatalf("tree complaint still refreshes the current page first, tools=%v", res.Tools)
+	}
+}
+
+func TestMCPRefreshDoesNotReplaceBuild(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	_ = h.StartChat("帮我做个能打图的电球", "")
+	before := cloneSnap(h.lastSnap)
+	if before.ClassName != "Sorceress" || !hasSkill(before, "SparkPlayer") {
+		t.Fatalf("need a live BD first: %+v", before)
+	}
+	sess := h.ensureMCP()
+	out, err := sess.Call(ToolRefreshBuild, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asString(out["operation"]) != OpRefresh {
+		t.Fatalf("operation=%v", out["operation"])
+	}
+	if asBool(out["replaced"]) {
+		t.Fatal("refresh must not replace the BD")
+	}
+	after := sess.live()
+	if after.ClassName != before.ClassName || after.Ascendancy != before.Ascendancy {
+		t.Fatal("refresh must keep class")
+	}
+	if skillSignature(after) != skillSignature(before) {
+		t.Fatal("refresh must not rebuild skills")
+	}
+	if itemSignature(after) != itemSignature(before) {
+		t.Fatal("refresh must not rebuild equipment")
+	}
+	if !sameNodeSet(before.Nodes, after.Nodes) {
+		t.Fatal("refresh must not rewrite the tree")
+	}
+}
+
+func TestMCPOperationsAreSeparateBrowserActions(t *testing.T) {
+	byName := map[string]string{}
+	for _, tool := range MCPTools() {
+		n, _ := tool["name"].(string)
+		k, _ := tool["kind"].(string)
+		byName[n] = k
+		desc := asString(tool["description"])
+		if k == "" {
+			t.Errorf("%s missing kind", n)
+		}
+		if strings.TrimSpace(desc) == "" {
+			t.Errorf("%s missing description", n)
+		}
+	}
+	if byName[ToolNewBuild] != OpNewPage {
+		t.Fatalf("new build must be a new page, got %q", byName[ToolNewBuild])
+	}
+	if byName[ToolRefreshBuild] != OpRefresh || byName[ToolReadBuild] != OpRefresh {
+		t.Fatal("refresh/read must be refresh, not new_page")
+	}
+	if byName[ToolEditPassives] != OpLocal {
+		t.Fatalf("tree edit must be local, got %q", byName[ToolEditPassives])
+	}
+	if byName[ToolNewBuild] == byName[ToolEditPassives] {
+		t.Fatal("new page and local tree edit must be different operations")
 	}
 }
 
