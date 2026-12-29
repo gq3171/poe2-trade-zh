@@ -12,7 +12,7 @@ type ChatMessage struct {
 
 // ChatNote is the session note after a chat-built BD. Overlay chrome is Simplified;
 // game names in the reply stay official Traditional Chinese.
-const ChatNote = "Agent 已根据聊天做好一整套配装并写入本机配装窗口。不用自己一件一件配装备，也不用比较方案。"
+const ChatNote = "Agent 已根据聊天自行多轮摸索，做好一套配装并写入本机配装窗口。不用自己一件一件配装备，也不用比较方案。"
 
 var tradifier = strings.NewReplacer(
 	"女术者", "女術者",
@@ -227,10 +227,10 @@ func ChatReply(goal Goal, snap Snapshot, titles []string, followUp bool) string 
 	if w := weaponTitleTW(goal, snap); w != "" {
 		parts = append(parts, "主手 "+w)
 	}
-	why := "技能、装备和天赋的互动已按官方叙述核对。"
+	why := "技能、装备、天赋和参数的互动已按官方叙述核对。"
 	for _, t := range titles {
 		if strings.HasPrefix(t, "互動：") {
-			why = "技能、装备和天赋的互动已按官方叙述核对，并写进配装。"
+			why = "技能、装备、天赋和参数的互动已按官方叙述核对，并写进配装。"
 			break
 		}
 	}
@@ -238,7 +238,7 @@ func ChatReply(goal Goal, snap Snapshot, titles []string, followUp bool) string 
 	if len(parts) > 0 {
 		out += strings.Join(parts, "，") + "。"
 	}
-	return out + why + "配装已完成，不用再一件一件配装备。"
+	return out + why + "Agent 已自行多轮摸索，不符合的尝试已丢掉。配装已完成，不用再一件一件配装备。"
 }
 
 func chatDetailTW(goal Goal) string {
@@ -292,7 +292,7 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 	if strings.TrimSpace(importedXML) != "" {
 		live = ParseImported(importedXML)
 	}
-	snap, titles := FinishBuild(live, goal)
+	snap, titles, _ := ExploreBuild(live, goal, message)
 	followUp := false
 	for _, m := range prev {
 		if m.Role == "user" {
