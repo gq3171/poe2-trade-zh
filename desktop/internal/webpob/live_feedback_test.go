@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"poe2-price-checker/internal/ai"
 )
@@ -271,6 +272,151 @@ func TestPlayWithModelFollowUpSeesPriorAssistantTurn(t *testing.T) {
 	}
 }
 
+func asWarningMaps(v any) []map[string]any {
+	if m, ok := v.([]map[string]any); ok {
+		return m
+	}
+	raw, ok := v.([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]map[string]any, 0, len(raw))
+	for _, x := range raw {
+		if m, ok := x.(map[string]any); ok {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func TestActiveSkillInSupportsProducesSkillWarnings(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	snap.Skills[0].Gems = append(snap.Skills[0].Gems, Gem{
+		SkillID:  "ElementalConfluxPlayer",
+		NameSpec: "Elemental Conflux",
+	})
+	sess.setSnap(snap)
+	out, err := sess.Call(ToolReadBuild, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, w := range asWarningMaps(out["skillWarnings"]) {
+		if asString(w["reason"]) != "notSupportGem" {
+			continue
+		}
+		blob := asString(w["support"]) + asString(w["supportTw"]) + asString(w["detailTw"])
+		if strings.Contains(blob, "元素匯流") || strings.Contains(blob, "Conflux") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("active 元素匯流 in the main skill group must warn notSupportGem: %#v", out["skillWarnings"])
+	}
+	apply, err := sess.Call(ToolApply, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found = false
+	for _, w := range asWarningMaps(apply["skillWarnings"]) {
+		if asString(w["reason"]) == "notSupportGem" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("apply must also warn that 元素匯流 is not a support: %#v", apply["skillWarnings"])
+	}
+
+	built, err := sess.Call(ToolNewBuild, map[string]any{
+		"class":    "Mercenary",
+		"skill":    "爆炸擲彈",
+		"supports": []any{"元素匯流"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found = false
+	for _, w := range asWarningMaps(built["skillWarnings"]) {
+		if asString(w["reason"]) == "notSupportGem" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("new_build supports=[元素匯流] must warn notSupportGem: %#v", built["skillWarnings"])
+	}
+}
+
+func TestApplyReturnsFreshCalcAndDpsZeroWarning(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+
+	go func() {
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			gen := h.Generation()
+			if gen > 0 {
+				h.ReportLiveCalc(gen, 1, LiveCalc{
+					Available:    true,
+					DPS:          0,
+					Life:         2130,
+					EffectiveHP:  5664,
+					FireRes:      75,
+					ColdRes:      75,
+					LightningRes: 75,
+					Armour:       4397,
+				})
+				return
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+	}()
+	out, err := sess.Call(ToolApply, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calc, _ := out["calc"].(map[string]any)
+	if calc == nil {
+		t.Fatalf("apply missing calc: %v", out)
+	}
+	if asFloat(calc["life"]) != 2130 || asFloat(calc["effectiveHP"]) != 5664 || asFloat(calc["armour"]) != 4397 {
+		t.Fatalf("apply must return fresh post-apply calc, not zeros: %#v", calc)
+	}
+	if asFloat(calc["fireRes"]) != 75 {
+		t.Fatalf("fresh fire res: %#v", calc)
+	}
+	found := false
+	for _, w := range asWarningMaps(out["calcWarnings"]) {
+		if asString(w["reason"]) == "dpsZero" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("dps==0 with a main skill must set calcWarnings: %#v", out["calcWarnings"])
+	}
+	got, err := sess.Call(ToolCalc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asFloat(got["life"]) != 2130 {
+		t.Fatalf("webpob_calc must keep the fresh numbers, got %#v", got)
+	}
+}
+
 func TestModelSystemPromptCoversSlotsCalcAndSkillTags(t *testing.T) {
 	for _, want := range []string{
 		"tags／skillTypes",
@@ -281,6 +427,10 @@ func TestModelSystemPromptCoversSlotsCalcAndSkillTags(t *testing.T) {
 		"Rise of the Phoenix",
 		"接下來我會",
 		"填滿所有核心欄位",
+		"佣兵／傭兵就是 Mercenary",
+		"不要發明假底材",
+		"雙手武器只放 Weapon 1",
+		"dpsZero",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("system prompt missing %q", want)

@@ -152,6 +152,12 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 		calc = s.hub.liveCalc()
 	}
 	out["calc"] = liveCalcJSON(calc)
+	cwarns := calcWarnings(snap, calc)
+	if len(cwarns) > 0 {
+		out["calcWarnings"] = cwarns
+	} else {
+		delete(out, "calcWarnings")
+	}
 	summary := map[string]any{
 		"emptySlots": empty,
 		"calc":       out["calc"],
@@ -159,8 +165,11 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 	if len(warns) > 0 {
 		summary["skillWarnings"] = warns
 	}
+	if len(cwarns) > 0 {
+		summary["calcWarnings"] = cwarns
+	}
 	out["summary"] = summary
-	if hint := liveFeedbackHint(empty, warns, calc); hint != "" {
+	if hint := liveFeedbackHint(empty, warns, calc, cwarns); hint != "" {
 		if _, ok := out["hint"]; !ok {
 			out["hint"] = hint
 		}
@@ -168,18 +177,21 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 	return out
 }
 
-func liveFeedbackHint(empty []string, warns []map[string]any, calc LiveCalc) string {
+func liveFeedbackHint(empty []string, warns []map[string]any, calc LiveCalc, cwarns []map[string]any) string {
 	var parts []string
 	if len(empty) > 0 {
 		parts = append(parts, "emptySlots 仍空："+strings.Join(empty, "、")+"。請用真實 PoE2 底材／傳奇與詞綴填滿所有核心欄位，不要只放 4 件占位。")
 	}
 	if len(warns) > 0 {
-		parts = append(parts, "skillWarnings：有輔助的 requireSkillTypes／tags 與主動技能不符，請立刻換成匹配該技能標籤與機制的輔助。")
+		parts = append(parts, "skillWarnings：有輔助的 requireSkillTypes／tags 與主動技能不符，或把主動／精魂技能當成輔助。請立刻換成匹配該技能標籤的輔助，主動技能改用 webpob_edit_active。")
 	}
 	if calc.Available {
 		if gaps := resGaps(calc); len(gaps) > 0 {
 			parts = append(parts, "calc.resGaps 顯示元素抗未到 75%。請改詞綴／天賦補抗，不可說四抗拉滿或抗性已接近上限。")
 		}
+	}
+	if len(cwarns) > 0 {
+		parts = append(parts, "calcWarnings：主技能 DPS 為 0 或計算不可用。請核對武器底材、雙手武器是否重複佔 Weapon 2、主動技能是否啟用，不要把全 0 當成真實數字。")
 	}
 	return strings.Join(parts, " ")
 }
@@ -207,20 +219,34 @@ func skillWarnings(snap Snapshot) []map[string]any {
 			continue
 		}
 		for _, g := range grp.Gems {
+			if gemIDsEqual(g.SkillID, activeGem.SkillID) {
+				continue
+			}
+			info := LookupGem(g.SkillID)
+			if info == nil {
+				info = LookupGem(g.NameSpec)
+			}
+			if info == nil {
+				continue
+			}
+			if !isSupportGem(g) && !strings.EqualFold(info.Cat, "support") && !strings.EqualFold(info.Kind, KindSupport) {
+				out = append(out, map[string]any{
+					"skill":     activeGem.SkillID,
+					"skillTw":   displayNameTW(active),
+					"support":   g.SkillID,
+					"supportTw": displayNameTW(info),
+					"reason":    "notSupportGem",
+					"detailTw":  displayNameTW(info) + " 是主動／精魂持續技能，不是輔助寶石。請用 webpob_edit_active 放到獨立技能組，並換成真正匹配主技能 tags 的輔助。",
+				})
+				continue
+			}
 			if !isSupportGem(g) {
 				continue
 			}
-			sup := LookupGem(g.SkillID)
-			if sup == nil {
-				sup = LookupGem(g.NameSpec)
-			}
-			if sup == nil {
-				continue
-			}
 			reason := ""
-			if supportExcluded(sup, active) {
+			if supportExcluded(info, active) {
 				reason = "excludedTypes"
-			} else if len(supportReqTypes(sup)) > 0 && !supportMatches(sup, active) {
+			} else if len(supportReqTypes(info)) > 0 && !supportMatches(info, active) {
 				reason = "requireSkillTypes"
 			}
 			if reason == "" {
@@ -230,12 +256,70 @@ func skillWarnings(snap Snapshot) []map[string]any {
 				"skill":     activeGem.SkillID,
 				"skillTw":   displayNameTW(active),
 				"support":   g.SkillID,
-				"supportTw": displayNameTW(sup),
+				"supportTw": displayNameTW(info),
 				"reason":    reason,
 			})
 		}
 	}
 	return out
+}
+
+func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
+	mainID := mainSkillID(snap)
+	if mainID == "" {
+		return nil
+	}
+	if calc.Available && calc.DPS > 0 {
+		return nil
+	}
+	var out []map[string]any
+	add := func(reason, detail string) {
+		out = append(out, map[string]any{
+			"reason":   reason,
+			"detailTw": detail,
+			"skill":    mainID,
+		})
+	}
+	if !calc.Available || !calcLooksLive(calc) {
+		add("calcUnavailable", "視窗尚未回報有效計算（或全是 0）。請等 webpob_apply 後的新 calc，不要把全 0 說成真實數字。")
+	}
+	if !calc.Available || calc.DPS == 0 {
+		add("dpsZero", "主技能已設定但 DPS 為 0。請核對武器類型是否符合主技能、雙手武器是否重複寫進 Weapon 2、底材是否為真實 PoE2 物品，以及主動技能是否啟用。")
+	}
+	if twoHandedDuplicated(snap) {
+		add("twoHandedDuplicated", "主手是雙手武器，Weapon 2 不該再放同一把或另一件雙手武器。請卸下副手。")
+	}
+	if mainSkillDisabled(snap) {
+		add("skillDisabled", "主技能或主技能組被關掉，計算會是 0。請啟用。")
+	}
+	if !slotFilledNormalized(snap, "Weapon 1") {
+		add("missingWeapon", "主手是空的，攻擊技能 DPS 會是 0。請放真實 PoE2 底材。")
+	}
+	return out
+}
+
+func twoHandedDuplicated(snap Snapshot) bool {
+	if !weaponIsTwoHanded(snap) {
+		return false
+	}
+	return slotFilledNormalized(snap, "Weapon 2")
+}
+
+func mainSkillDisabled(snap Snapshot) bool {
+	idx := mainSkillGroupIndex(snap)
+	if idx < 0 || idx >= len(snap.Skills) {
+		return false
+	}
+	if snap.Skills[idx].Disabled {
+		return true
+	}
+	want := mainSkillID(snap)
+	for _, g := range snap.Skills[idx].Gems {
+		if g.SkillID == want && g.Disabled {
+			return true
+		}
+	}
+	return false
 }
 
 func compatibleSupports(skill *GemInfo, limit int) []map[string]any {

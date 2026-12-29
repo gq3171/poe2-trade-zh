@@ -1094,7 +1094,7 @@ func (s *MCPSession) toolReadDescription(args map[string]any) map[string]any {
 			if s.hub != nil {
 				calc = s.hub.liveCalc()
 			}
-			if hint := liveFeedbackHint(emptyCoreSlots(live), skillWarnings(live), calc); hint != "" {
+			if hint := liveFeedbackHint(emptyCoreSlots(live), skillWarnings(live), calc, calcWarnings(live, calc)); hint != "" {
 				out["hint"] = hint
 			}
 		}
@@ -1130,7 +1130,7 @@ func (s *MCPSession) toolJudgePair(args map[string]any) map[string]any {
 func (s *MCPSession) toolCalc() map[string]any {
 	calc := LiveCalc{}
 	if s != nil && s.hub != nil {
-		calc = s.hub.liveCalc()
+		calc = s.hub.waitFreshCalc(0)
 	}
 	out := liveCalcJSON(calc)
 	out["ok"] = true
@@ -1158,6 +1158,7 @@ func (s *MCPSession) toolApply() map[string]any {
 	if push := s.hub.beginRun("mcp", ChatNote, []Command{c}); push != nil {
 		push()
 	}
+	_ = s.hub.waitFreshCalc(0)
 	back := ParseSnapshot(xml)
 	return map[string]any{
 		"ok":        true,

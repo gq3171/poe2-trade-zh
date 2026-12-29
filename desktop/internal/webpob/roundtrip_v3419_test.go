@@ -553,6 +553,9 @@ func TestModelSystemPromptCoversOffenseDefenseAndFinishTree(t *testing.T) {
 		"compatibleSupports",
 		"四抗拉滿",
 		"填滿所有核心欄位",
+		"佣兵／傭兵就是 Mercenary",
+		"不要發明假底材",
+		"dpsZero",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("system prompt missing %q", want)

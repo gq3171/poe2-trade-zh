@@ -29,6 +29,8 @@ type Hub struct {
 	lastDPS        float64
 	lastDPSValid   bool
 	lastCalc       LiveCalc
+	lastCalcGen    int
+	calcWaiters    map[int][]chan LiveCalc
 	chat           []ChatMessage
 	reply          string
 	lastSnap       Snapshot
@@ -273,7 +275,6 @@ func (h *Hub) beginRun(source, note string, steps []Command) (push func()) {
 	h.running = len(steps) > 0
 	h.lastDPS = 0
 	h.lastDPSValid = false
-	h.lastCalc = LiveCalc{}
 	push = h.onPush
 	h.mu.Unlock()
 	return push
@@ -442,10 +443,11 @@ func (h *Hub) ReportLiveCalc(gen, seq int, calc LiveCalc) {
 	dps := calc.DPS
 	if h.source != "agent" {
 		if available {
-			h.lastDPS = dps
-			h.lastDPSValid = true
 			calc.Available = true
-			h.lastCalc = calc
+			waiters := h.storeLiveCalcLocked(calc)
+			h.mu.Unlock()
+			notifyCalcWaiters(waiters, calc)
+			return
 		}
 		h.mu.Unlock()
 		return
@@ -453,10 +455,11 @@ func (h *Hub) ReportLiveCalc(gen, seq int, calc LiveCalc) {
 	prev := h.lastDPS
 	prevOK := h.lastDPSValid
 	if available {
-		h.lastDPS = dps
-		h.lastDPSValid = true
 		calc.Available = true
-		h.lastCalc = calc
+		waiters := h.storeLiveCalcLocked(calc)
+		h.mu.Unlock()
+		notifyCalcWaiters(waiters, calc)
+		h.mu.Lock()
 	} else {
 		h.mu.Unlock()
 		return
@@ -551,6 +554,100 @@ func AgentSequence(live Snapshot, goal Goal) []Command {
 		seq++
 	}
 	return out
+}
+
+const defaultCalcWait = 8 * time.Second
+const simCalcWait = 80 * time.Millisecond
+
+func (h *Hub) storeLiveCalcLocked(calc LiveCalc) []chan LiveCalc {
+	h.lastDPS = calc.DPS
+	h.lastDPSValid = true
+	calc.Available = true
+	h.lastCalc = calc
+	h.lastCalcGen = h.generation
+	if h.calcWaiters == nil {
+		return nil
+	}
+	waiters := h.calcWaiters[h.generation]
+	delete(h.calcWaiters, h.generation)
+	return waiters
+}
+
+func notifyCalcWaiters(waiters []chan LiveCalc, calc LiveCalc) {
+	for _, ch := range waiters {
+		if ch == nil {
+			continue
+		}
+		select {
+		case ch <- calc:
+		default:
+		}
+	}
+}
+
+func calcLooksLive(c LiveCalc) bool {
+	if !c.Available {
+		return false
+	}
+	return c.DPS != 0 || c.Life != 0 || c.EnergyShield != 0 || c.EffectiveHP != 0 ||
+		c.Armour != 0 || c.Evasion != 0 || c.Block != 0 ||
+		c.FireRes != 0 || c.ColdRes != 0 || c.LightningRes != 0 || c.ChaosRes != 0
+}
+
+func (h *Hub) waitFreshCalc(timeout time.Duration) LiveCalc {
+	if h == nil {
+		return LiveCalc{}
+	}
+	h.mu.Lock()
+	gen := h.generation
+	if h.lastCalcGen == gen && calcLooksLive(h.lastCalc) {
+		c := h.lastCalc
+		h.mu.Unlock()
+		return c
+	}
+	pending := h.running && h.lastCalcGen != gen
+	if !pending {
+		c := h.lastCalc
+		h.mu.Unlock()
+		if calcLooksLive(c) {
+			return c
+		}
+		return LiveCalc{}
+	}
+	if timeout <= 0 {
+		timeout = defaultCalcWait
+		if h.windowApply != nil {
+			timeout = simCalcWait
+		}
+	}
+	ch := make(chan LiveCalc, 1)
+	if h.calcWaiters == nil {
+		h.calcWaiters = map[int][]chan LiveCalc{}
+	}
+	h.calcWaiters[gen] = append(h.calcWaiters[gen], ch)
+	fallback := h.lastCalc
+	h.mu.Unlock()
+
+	select {
+	case c := <-ch:
+		if calcLooksLive(c) {
+			return c
+		}
+	case <-time.After(timeout):
+	}
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.lastCalcGen == gen && calcLooksLive(h.lastCalc) {
+		return h.lastCalc
+	}
+	if calcLooksLive(h.lastCalc) {
+		return h.lastCalc
+	}
+	if calcLooksLive(fallback) {
+		return fallback
+	}
+	return LiveCalc{}
 }
 
 // AgentContinue continues from a live snapshot without repeating 「讀取目前配裝」.
