@@ -300,6 +300,36 @@ func chatFinishedCommand(snap Snapshot, goal Goal, reply string) Command {
 	return c
 }
 
+func finishedDetailTW(snap Snapshot, goal Goal, reply string, kind ChangeKind, followUp bool) string {
+	c := chatFinishedCommand(snap, goal, reply)
+	if kind == ChangeLocal {
+		return markLocal(c.DetailTW)
+	}
+	if kind == ChangeNewAttempt && followUp {
+		return markNewAttempt(c.DetailTW)
+	}
+	return c.DetailTW
+}
+
+// alignReplyToSnap officializes gem names and, if the speech still contradicts
+// the window or omits official support names, rewrites before the banner is pushed.
+func (h *Hub) alignReplyToSnap(ctx context.Context, model ai.ChatModel, settings ai.Settings, reply string, snap Snapshot) string {
+	reply = officializeGemNames(strings.TrimSpace(reply))
+	if !replyNeedsWindowRewrite(reply, snap) {
+		return reply
+	}
+	missing := replyNamesAbsentFromWindow(reply, snap)
+	fact := "本機配裝視窗實際持有：" + windowHeldTW(snap)
+	if len(missing) > 0 {
+		fact += " 你提到了視窗沒有的：" + strings.Join(missing, "、") + "。"
+	}
+	if unofficial := unofficialSupportClaims(reply, snap); len(unofficial) > 0 {
+		fact += " 你用了非正式名稱：" + strings.Join(unofficial, "、") + "，請改成視窗裡的官方繁中。"
+	}
+	fact += " 遊戲內技能與輔助名稱必須用官方繁中。保留你自己的判斷、原因和你改了什麼，只把名稱改成視窗裡的官方繁中，只改跟視窗不符的部分。不可說視窗還是起始配裝、原本那一套或沒有套用。"
+	return officializeGemNames(h.rewriteReplyToWindowFact(ctx, model, settings, reply, fact, snap))
+}
+
 // ChatResult is the JSON body for POST /api/webpob/chat.
 type ChatResult struct {
 	OK        bool          `json:"ok"`
@@ -396,13 +426,10 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 		}
 	}
 	if applied {
+		reply = h.alignReplyToSnap(ctx, model, settings, reply, snap)
 		c := chatFinishedCommand(snap, goal, reply)
 		c.XML = xml
-		if kind == ChangeLocal {
-			c.DetailTW = markLocal(c.DetailTW)
-		} else if kind == ChangeNewAttempt && followUp {
-			c.DetailTW = markNewAttempt(c.DetailTW)
-		}
+		c.DetailTW = finishedDetailTW(snap, goal, reply, kind, followUp)
 		nextGen, waiter, sim, timeout := h.prepareWindowWait(c.Seq)
 		if push := h.beginRun("mcp", ChatNote, []Command{c}); push != nil {
 			push()
@@ -427,14 +454,10 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 				reply = h.speakWindowTruth(ctx, model, settings, reply, fact)
 			} else {
 				applied = true
-				if !replyFitsWindow(reply, windowSnap) {
-					missing := replyNamesAbsentFromWindow(reply, windowSnap)
-					fact := "本機配裝視窗實際持有：" + windowHeldTW(windowSnap)
-					if len(missing) > 0 {
-						fact += " 你提到了視窗沒有的：" + strings.Join(missing, "、") + "。"
-					}
-					fact += " 不可說視窗還是起始配裝、原本那一套或沒有套用。保留你自己的判斷、原因和你改了什麼，只改跟視窗不符的部分。"
-					reply = h.rewriteReplyToWindowFact(ctx, model, settings, reply, fact, windowSnap)
+				aligned := h.alignReplyToSnap(ctx, model, settings, reply, windowSnap)
+				if aligned != reply {
+					reply = aligned
+					h.updateCommandDetail(c.Seq, finishedDetailTW(windowSnap, goal, reply, kind, followUp))
 				}
 			}
 		}

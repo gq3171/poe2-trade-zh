@@ -246,11 +246,15 @@ func slimToolOut(out map[string]any) map[string]any {
 	return slim
 }
 
+func replyNeedsWindowRewrite(reply string, snap Snapshot) bool {
+	return !replyFitsWindow(reply, snap) || len(unofficialSupportClaims(reply, snap)) > 0
+}
+
 func (h *Hub) rewriteReplyToWindowFact(ctx context.Context, model ai.ChatModel, settings ai.Settings, original, fact string, snap Snapshot) string {
 	original = strings.TrimSpace(original)
 	fact = strings.TrimSpace(fact)
 	held := windowHeldTW(snap)
-	if replyFitsWindow(original, snap) {
+	if !replyNeedsWindowRewrite(original, snap) {
 		return original
 	}
 	if fact == "" {
@@ -271,13 +275,15 @@ func (h *Hub) rewriteReplyToWindowFact(ctx context.Context, model ai.ChatModel, 
 		if out == "" {
 			break
 		}
-		if replyFitsWindow(out, snap) {
+		out = officializeGemNames(out)
+		if !replyNeedsWindowRewrite(out, snap) {
 			return out
 		}
 		candidate = out
 	}
 	if original != "" && !claimsStillOriginal(original) && !isNoJudgmentFallback(original) &&
-		len(replyNamesAbsentFromWindow(original, snap)) == 0 {
+		len(replyNamesAbsentFromWindow(original, snap)) == 0 &&
+		len(unofficialSupportClaims(original, snap)) == 0 {
 		return original
 	}
 	return held
@@ -286,7 +292,7 @@ func (h *Hub) rewriteReplyToWindowFact(ctx context.Context, model ai.ChatModel, 
 func (h *Hub) askRewriteFromWindow(ctx context.Context, model ai.ChatModel, settings ai.Settings, original, fact string) string {
 	turn, err := model.ChatTurn(ctx, settings, []ai.TurnMessage{
 		{Role: "system", Content: modelSystemPrompt},
-		{Role: "user", Content: "本機配裝視窗實際持有的內容：" + fact + "\n你剛才對玩家說：「" + original + "」。用你自己的判斷、原因和你改了什麼改寫給玩家，只拿掉或改掉跟視窗不符的部分。視窗裡有的輔助都要說到。不要改成固定短句，不要重開話題。"},
+		{Role: "user", Content: "本機配裝視窗實際持有的內容：" + fact + "\n你剛才對玩家說：「" + original + "」。用你自己的判斷、原因和你改了什麼改寫給玩家，技能與輔助名稱改成視窗裡的官方繁中，視窗裡有的輔助都要說到，只拿掉或改掉跟視窗不符的部分。不要改成固定短句，不要重開話題。"},
 	}, nil)
 	if err != nil || strings.TrimSpace(turn.Content) == "" {
 		return ""

@@ -164,6 +164,21 @@ func (h *Hub) Replace(steps []Command) {
 	h.beginRun("", "", steps)
 }
 
+func (h *Hub) updateCommandDetail(seq int, detail string) {
+	h.mu.Lock()
+	for i := range h.steps {
+		if h.steps[i].Seq == seq {
+			h.steps[i].DetailTW = detail
+			break
+		}
+	}
+	push := h.onPush
+	h.mu.Unlock()
+	if push != nil {
+		push()
+	}
+}
+
 func (h *Hub) beginRun(source, note string, steps []Command) (push func()) {
 	h.mu.Lock()
 	if h.cancel != nil {

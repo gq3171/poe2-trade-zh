@@ -13,6 +13,7 @@ import (
 type GemInfo struct {
 	ID         string
 	En         string
+	Zh         string
 	ZhTw       string
 	Cat        string
 	Tags       []string
@@ -39,6 +40,7 @@ type gemFile struct {
 type gemJSON struct {
 	ID       string   `json:"id"`
 	En       string   `json:"en"`
+	Zh       string   `json:"zh"`
 	ZhTw     string   `json:"zhTw"`
 	Cat      string   `json:"cat"`
 	Tags     []string `json:"tags"`
@@ -138,6 +140,7 @@ func setGemCatalog(raw []byte) error {
 		g := &GemInfo{
 			ID:        src.ID,
 			En:        src.En,
+			Zh:        src.Zh,
 			ZhTw:      src.ZhTw,
 			Cat:       src.Cat,
 			Kind:      kind,
@@ -154,6 +157,8 @@ func setGemCatalog(raw []byte) error {
 		out = append(out, g)
 		put(g.ID, g)
 		put(g.En, g)
+		put(g.Zh, g)
+		put(tradify(g.Zh), g)
 		put(g.ZhTw, g)
 		for _, alt := range g.AltIDs {
 			put(alt, g)

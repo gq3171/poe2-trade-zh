@@ -2,6 +2,7 @@ package webpob
 
 import (
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode"
@@ -36,6 +37,12 @@ func replyNamesAbsentFromWindow(reply string, snap Snapshot) []string {
 		}
 		if nameMentioned(reply, g.ZhTw) && !nameNegated(reply, g.ZhTw) && !windowHasGemInfo(snap, g) {
 			add(g.ZhTw)
+		}
+		if zh := strings.TrimSpace(g.Zh); zh != "" {
+			zh = tradify(zh)
+			if nameMentioned(reply, zh) && !nameNegated(reply, zh) && !windowHasGemInfo(snap, g) {
+				add(g.ZhTw)
+			}
 		}
 		if nameMentioned(reply, g.En) && !nameNegated(reply, g.En) && !windowHasGemInfo(snap, g) {
 			add(g.En)
@@ -143,7 +150,7 @@ func cjkNameMentionedIndependently(reply, name string) bool {
 		if g == nil {
 			continue
 		}
-		for _, longer := range []string{g.ZhTw, g.En} {
+		for _, longer := range []string{g.ZhTw, g.En, g.Zh, tradify(g.Zh)} {
 			if longer == "" || longer == name || !strings.Contains(longer, name) {
 				continue
 			}
@@ -228,6 +235,9 @@ func windowHasGemInfo(snap Snapshot, g *GemInfo) bool {
 			if g.ZhTw != "" && gem.NameSpec == g.ZhTw {
 				return true
 			}
+			if g.Zh != "" && (gem.NameSpec == g.Zh || gem.NameSpec == tradify(g.Zh)) {
+				return true
+			}
 		}
 	}
 	return false
@@ -281,6 +291,243 @@ func hasCJK(s string) bool {
 		}
 	}
 	return false
+}
+
+func officializeGemNames(reply string) string {
+	reply = strings.TrimSpace(reply)
+	if reply == "" {
+		return reply
+	}
+	type repl struct {
+		from  string
+		to    string
+		ascii bool
+	}
+	var rs []repl
+	seen := map[string]bool{}
+	add := func(from, to string, ascii bool) {
+		from = strings.TrimSpace(from)
+		to = strings.TrimSpace(to)
+		if from == "" || to == "" || from == to {
+			return
+		}
+		key := from + "\x00" + to
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		rs = append(rs, repl{from, to, ascii})
+	}
+	for _, g := range allGems() {
+		if g == nil {
+			continue
+		}
+		tw := strings.TrimSpace(g.ZhTw)
+		if tw == "" || !hasCJK(tw) {
+			continue
+		}
+		if g.En != "" {
+			add(g.En, tw, true)
+		}
+		if g.Zh != "" {
+			add(g.Zh, tw, false)
+			add(tradify(g.Zh), tw, false)
+		}
+		if alt := strings.ReplaceAll(tw, "迴", "回"); alt != tw {
+			add(alt, tw, false)
+		}
+	}
+	sort.Slice(rs, func(i, j int) bool {
+		if len(rs[i].from) != len(rs[j].from) {
+			return len(rs[i].from) > len(rs[j].from)
+		}
+		return rs[i].from < rs[j].from
+	})
+	var catalogCJK []string
+	seenCJK := map[string]bool{}
+	for _, g := range allGems() {
+		if g == nil {
+			continue
+		}
+		for _, n := range []string{g.ZhTw, g.Zh, tradify(g.Zh)} {
+			n = strings.TrimSpace(n)
+			if n == "" || !hasCJK(n) || seenCJK[n] {
+				continue
+			}
+			seenCJK[n] = true
+			catalogCJK = append(catalogCJK, n)
+		}
+	}
+	for _, r := range rs {
+		if r.ascii {
+			reply = replaceEnglishPhrase(reply, r.from, r.to)
+		} else {
+			reply = replaceIndependentCJK(reply, r.from, r.to, catalogCJK)
+		}
+	}
+	return reply
+}
+
+func replaceEnglishPhrase(s, from, to string) string {
+	if from == "" {
+		return s
+	}
+	low := strings.ToLower(s)
+	n := strings.ToLower(from)
+	var b strings.Builder
+	i := 0
+	for {
+		j := strings.Index(low[i:], n)
+		if j < 0 {
+			b.WriteString(s[i:])
+			return b.String()
+		}
+		j += i
+		beforeOK := j == 0 || !isWordChar(rune(low[j-1]))
+		after := j + len(n)
+		afterOK := after >= len(low) || !isWordChar(rune(low[after]))
+		if beforeOK && afterOK {
+			b.WriteString(s[i:j])
+			b.WriteString(to)
+			i = after
+			continue
+		}
+		b.WriteString(s[i : j+len(n)])
+		i = j + len(n)
+	}
+}
+
+func replaceIndependentCJK(s, from, to string, catalogCJK []string) string {
+	if from == "" || from == to {
+		return s
+	}
+	var b strings.Builder
+	i := 0
+	for {
+		j := strings.Index(s[i:], from)
+		if j < 0 {
+			b.WriteString(s[i:])
+			return b.String()
+		}
+		j += i
+		if cjkSpanInsideLongerName(s, j, j+len(from), catalogCJK) {
+			b.WriteString(s[i : j+len(from)])
+			i = j + len(from)
+			continue
+		}
+		b.WriteString(s[i:j])
+		b.WriteString(to)
+		i = j + len(from)
+	}
+}
+
+func cjkSpanInsideLongerName(s string, start, end int, catalogCJK []string) bool {
+	for _, longer := range catalogCJK {
+		if longer == "" || len(longer) <= end-start || !strings.Contains(longer, s[start:end]) {
+			continue
+		}
+		search := 0
+		for {
+			k := strings.Index(s[search:], longer)
+			if k < 0 {
+				break
+			}
+			k += search
+			if start >= k && end <= k+len(longer) {
+				return true
+			}
+			search = k + 1
+		}
+	}
+	return false
+}
+
+func unofficialSupportClaims(reply string, snap Snapshot) []string {
+	reply = tradify(strings.TrimSpace(reply))
+	if reply == "" {
+		return nil
+	}
+	have := windowNameBlob(snap)
+	official := map[string]bool{}
+	mainID := mainSkillID(snap)
+	skillTW := ""
+	if mainID != "" {
+		skillTW = gemNameTW(Gem{SkillID: mainID})
+	}
+	for _, n := range uniqueTW(windowSupportNamesTW(snap, mainID, skillTW)) {
+		official[n] = true
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, chunk := range supportListChunks(reply) {
+		if official[chunk] || LookupGem(chunk) != nil || skipClaimName(chunk) {
+			continue
+		}
+		if !looksLikeInventedGemName(chunk) {
+			continue
+		}
+		if windowOwnsName(have, snap, chunk) {
+			continue
+		}
+		if seen[chunk] {
+			continue
+		}
+		seen[chunk] = true
+		out = append(out, chunk)
+	}
+	return out
+}
+
+func supportListChunks(reply string) []string {
+	var out []string
+	for _, key := range []string{"輔助", "辅助", "支援"} {
+		start := 0
+		for {
+			idx := strings.Index(reply[start:], key)
+			if idx < 0 {
+				break
+			}
+			idx += start + len(key)
+			rest := reply[idx:]
+			end := len(rest)
+			for _, stop := range []string{"。", "！", "？", "；", "\n", "天賦", "装备", "裝備", "主技能", "其他", "角色"} {
+				if i := strings.Index(rest, stop); i >= 0 && i < end {
+					end = i
+				}
+			}
+			piece := strings.TrimSpace(rest[:end])
+			piece = strings.Trim(piece, "：: ")
+			for _, part := range strings.FieldsFunc(piece, func(r rune) bool {
+				return r == '、' || r == '，' || r == ',' || r == '和' || r == '與' || r == '/'
+			}) {
+				part = strings.TrimSpace(part)
+				part = strings.Trim(part, "「」『』\"'")
+				if part != "" {
+					out = append(out, part)
+				}
+			}
+			start = idx
+		}
+	}
+	return out
+}
+
+func looksLikeInventedGemName(name string) bool {
+	n := utf8.RuneCountInString(name)
+	if n < 2 || n > 12 {
+		return false
+	}
+	han := 0
+	for _, r := range name {
+		switch r {
+		case '的', '在', '都', '是', '了', '把', '這', '那', '我', '你', '不', '沒':
+			return false
+		}
+		if unicode.Is(unicode.Han, r) {
+			han++
+		}
+	}
+	return han >= 2
 }
 
 func gemNameTW(g Gem) string {

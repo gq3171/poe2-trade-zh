@@ -455,6 +455,104 @@ func TestHonestJudgmentKeptDespiteSnapshotDiff(t *testing.T) {
 	if res.Reply == NeedAISupportReply {
 		t.Fatal("must keep model communication, not the no-AI string")
 	}
+	pending := h.Pending(0)
+	if len(pending) == 0 {
+		t.Fatal("pending command missing")
+	}
+	if !strings.Contains(pending[0].DetailTW, judgment) {
+		t.Fatalf("window banner must carry the same judgment as chat, got %s", pending[0].DetailTW)
+	}
+}
+
+func TestOfficializeGemNamesMapsUnofficialAndHuiVariant(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	got := officializeGemNames("輔助法術回響、审慎施法、精准破坏、Lightning Penetration")
+	for _, want := range []string{"法術迴響", "細思施法", "精準破壞", "閃電穿透"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("officialize missing %s: %s", want, got)
+		}
+	}
+	for _, bad := range []string{"法術回響", "审慎施法", "精准破坏", "Lightning Penetration"} {
+		if strings.Contains(got, bad) {
+			t.Fatalf("officialize left %q in %s", bad, got)
+		}
+	}
+}
+
+func TestBannerMatchesOfficialChatReply(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	unofficial := "我認為該用女術者風暴編織者電球，輔助法術回響、深思熟慮施放、受控毀滅、閃電穿透。天賦仍是職業起點。角色等級99。"
+	official := "我認為該用女術者風暴編織者電球，輔助法術迴響、細思施法、精準破壞、閃電穿透。天賦仍是職業起點。角色等級99。"
+	h := NewHub()
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		blob := messageBlob(messages)
+		if strings.Contains(blob, "你剛才對玩家說") {
+			return ai.TurnResult{Content: official}, nil
+		}
+		if len(tools) > 0 && !alreadyCalled(messages, ToolNewBuild) {
+			w := siphoningWand()
+			return callTool(ToolNewBuild, map[string]any{
+				"class":      "Sorceress",
+				"ascendancy": "Stormweaver",
+				"skill":      "SparkPlayer",
+				"supports": []any{
+					"SupportSpellEchoPlayer",
+					"SupportConsideredCastingPlayer",
+					"SupportControlledDestructionPlayer",
+					"SupportLightningPenetrationPlayer",
+				},
+				"nodes":     intsAsAny(esManaPath),
+				"equipment": []any{map[string]any{"slot": w.Slot, "lines": w.Lines}},
+				"level":     99,
+			}), nil
+		}
+		return ai.TurnResult{Content: unofficial}, nil
+	}})
+	res := h.StartChat("帮我配个炸裂的BD吧，要求等级最高99级", "")
+	if !res.Done {
+		t.Fatalf("applied BD must mark done; reply=%q tools=%v", res.Reply, res.Tools)
+	}
+	if res.Reply == NeedAISupportReply {
+		t.Fatal("must keep model communication, not the no-AI string")
+	}
+	if strings.HasPrefix(res.Reply, "本機配裝視窗目前是") {
+		t.Fatalf("must keep the model's own judgment, not the canned window sentence: %s", res.Reply)
+	}
+	if !strings.Contains(res.Reply, "天賦仍是職業起點") {
+		t.Fatalf("must keep the model's judgment, got %s", res.Reply)
+	}
+	for _, want := range []string{"法術迴響", "細思施法", "精準破壞"} {
+		if !strings.Contains(res.Reply, want) {
+			t.Fatalf("chat missing official name %s: %s", want, res.Reply)
+		}
+	}
+	for _, bad := range []string{"法術回響", "深思熟慮", "受控毀滅"} {
+		if strings.Contains(res.Reply, bad) {
+			t.Fatalf("chat left unofficial name %q: %s", bad, res.Reply)
+		}
+	}
+	pending := h.Pending(0)
+	if len(pending) == 0 {
+		t.Fatal("GET /api/webpob/pending equivalent is empty")
+	}
+	detail := pending[0].DetailTW
+	if !strings.Contains(detail, res.Reply) {
+		t.Fatalf("window banner must show the same final reply as chat\nchat=%s\nbanner=%s", res.Reply, detail)
+	}
+	for _, want := range []string{"法術迴響", "細思施法", "精準破壞"} {
+		if !strings.Contains(detail, want) {
+			t.Fatalf("banner missing official name %s: %s", want, detail)
+		}
+	}
+	for _, bad := range []string{"法術回響", "深思熟慮", "受控毀滅"} {
+		if strings.Contains(detail, bad) {
+			t.Fatalf("banner left unofficial name %q: %s", bad, detail)
+		}
+	}
 }
 
 func TestWindowHeldTWListsMainSkillSupports(t *testing.T) {
