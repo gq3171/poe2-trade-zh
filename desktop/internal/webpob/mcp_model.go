@@ -38,7 +38,8 @@ const modelSystemPrompt = `你是專業的《流亡黯道 2》BD 研究大師，
 - webpob_import_build：用 XML 或 PoB 碼把一套既有配裝載入工作階段。必須傳 xml 或 code。匯入不可默默丟掉 config、珠寶、武器組點、寶石等級／品質、方案、筆記。
 - webpob_export_build：匯出目前配裝的 XML／PoB 碼，不改配裝。
 - webpob_edit_class：職業／昇華身分變化，等於新開一套。必須傳 class。只改名稱或武器組請用 edit_meta。
-- webpob_read_description / webpob_judge_pair / webpob_calc：讀敘述或本機計算，不改配裝。
+- webpob_read_description / webpob_judge_pair / webpob_calc：讀敘述或本機計算，不改配裝。kind=passive 或 kind=ascendancy 時會回 matches（notable／keystone／目前昇華優先）。不要對同一個小天賦 query 連查幾十次；拿到 nodeId 就用 webpob_edit_passives。
+- webpob_edit_passives：傳你選的目標節點（notable／昇華 notable）。本機會沿最短路徑從目前天賦樹連過去，像 WebPoB 點擊節點。不要只丟互不相連的小點 id。
 合成模擬與市集搜尋不是配裝狀態操作；比較頁是檢視，不要叫玩家比較方案。你可以讀 calc。
 工具若失敗會回 error，不可對玩家說已經改好。寫入視窗前會用 XML 欄位對欄位核對；套用後會等本機視窗 import/replace，再讀回視窗 store 裡實際持有的配裝。對不上或視窗沒回報，不可說已經改好。
 技能／裝備方案沒有 rename（WebPoB store 沒有這個動作）；天賦方案 rename 用 webpob_edit_tree_spec。符文、塗油寫在物品文本，用 webpob_edit_equipment。護符槽用 webpob_toggle_flask。盟友／幽魂用 webpob_add_granted_skill 與 webpob_edit_gem 的 minion。征服名望用 webpob_edit_node_override。

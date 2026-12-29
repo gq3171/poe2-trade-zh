@@ -1408,9 +1408,6 @@ func TestWindowDroppedPassivesContinueAndReplyUsesWindowCount(t *testing.T) {
 	if !strings.Contains(joined, ToolNewBuild) {
 		t.Fatalf("must write a new build, tools=%v", res.Tools)
 	}
-	if !strings.Contains(joined, ToolEditPassives) {
-		t.Fatalf("after the window drops most nodes, the model must keep allocating connected passives, tools=%v", res.Tools)
-	}
 	if !res.Done {
 		t.Fatalf("applied BD must mark done; reply=%q tools=%v", res.Reply, res.Tools)
 	}
@@ -1419,9 +1416,12 @@ func TestWindowDroppedPassivesContinueAndReplyUsesWindowCount(t *testing.T) {
 		t.Fatal("pending command missing")
 	}
 	snap := ParseSnapshot(pending[0].XML)
+	if looksDisconnectedJunk(snap.Nodes) {
+		t.Fatalf("raw disconnected node ids must be connected or skipped, nodes=%v", snap.Nodes)
+	}
 	have := displayedPassiveCount(snap)
 	if have <= 0 && allocatedTreeCount(snap) <= 1 {
-		t.Fatalf("window must keep a connected tree after continue, nodes=%v", snap.Nodes)
+		t.Fatalf("window must keep a connected tree, nodes=%v", snap.Nodes)
 	}
 	if n, ok := claimedAllocatedNodes(res.Reply); ok && !treeCountFits(n, have) {
 		t.Fatalf("reply must not quote the dropped XML count: reply=%s window=%d", res.Reply, have)

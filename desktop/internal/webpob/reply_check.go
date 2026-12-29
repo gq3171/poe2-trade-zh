@@ -950,13 +950,16 @@ func claimedAllocatedNodes(reply string) (int, bool) {
 	}
 	patterns := []string{
 		`已配置天賦\s*(\d{1,3})`,
+		`(\d{1,3})\s*/\s*(?:1[0-2]\d)\b`,
+		`目前(?:天賦)?[^\d]{0,16}(\d{1,3})\s*/`,
+		`目前天賦只配置了\s*(\d{1,3})`,
 		`這\s*(\d{1,3})\s*點`,
 		`保留了[^\d]{0,24}(\d{1,3})\s*(?:個)?點`,
 		`共\s*(\d{1,3})\s*個點`,
 		`共\s*(\d{1,3})\s*點`,
 		`(\d{1,3})\s*個(?:天賦)?點`,
 		`點了\s*(\d{1,3})`,
-		`配置了?\s*(\d{1,3})\s*個點`,
+		`配置了?\s*(\d{1,3})\s*(?:個)?點`,
 		`(?:天賦)?(?:已)?點\s*(\d{1,3})\s*點`,
 	}
 	for _, p := range patterns {
@@ -977,11 +980,7 @@ func treeCountFits(claimed, have int) bool {
 	if claimed <= 0 || have < 0 {
 		return true
 	}
-	d := claimed - have
-	if d < 0 {
-		d = -d
-	}
-	return d <= 2
+	return claimed == have
 }
 
 func claimsEquippedOffhand(reply string) bool {
@@ -1067,11 +1066,35 @@ func replyFactMismatches(reply string, snap Snapshot) []string {
 	return out
 }
 
+func alignDisplayedTreeCounts(reply string, snap Snapshot) string {
+	s := strings.TrimSpace(reply)
+	if s == "" {
+		return s
+	}
+	have := displayedPassiveCount(snap)
+	budget := displayedPassiveBudget(snap.Level)
+	want := strconv.Itoa(have)
+	if budget >= 40 {
+		reSlash := regexp.MustCompile(`(\d{1,3})\s*/\s*` + strconv.Itoa(budget) + `\b`)
+		s = reSlash.ReplaceAllString(s, want+"/"+strconv.Itoa(budget))
+	}
+	reConfigured := regexp.MustCompile(`(已配置天賦\s*)(\d{1,3})`)
+	s = reConfigured.ReplaceAllString(s, "${1}"+want)
+	reDian := regexp.MustCompile(`((?:目前)?(?:天賦)?(?:只)?配置了\s*)(\d{1,3})(\s*(?:個)?點)`)
+	s = reDian.ReplaceAllString(s, "${1}"+want+"${3}")
+	reZhe := regexp.MustCompile(`(這\s*)(\d{1,3})(\s*點)`)
+	s = reZhe.ReplaceAllString(s, "${1}"+want+"${3}")
+	reGong := regexp.MustCompile(`(共\s*)(\d{1,3})(\s*(?:個)?點)`)
+	s = reGong.ReplaceAllString(s, "${1}"+want+"${3}")
+	return s
+}
+
 func stripFalseTreeAndGearClaims(reply string, snap Snapshot) string {
 	s := strings.TrimSpace(reply)
 	if s == "" {
 		return s
 	}
+	s = alignDisplayedTreeCounts(s, snap)
 	if n, ok := claimedAllocatedNodes(s); ok && !treeCountFits(n, displayedPassiveCount(snap)) {
 		s = dropSentencesWithWrongTreeCount(s)
 	}

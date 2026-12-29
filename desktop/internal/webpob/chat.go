@@ -328,6 +328,7 @@ func finishedDetailTW(snap Snapshot, goal Goal, reply string, kind ChangeKind, f
 func (h *Hub) alignReplyToSnap(ctx context.Context, model ai.ChatModel, settings ai.Settings, reply string, snap Snapshot) string {
 	original := strings.TrimSpace(reply)
 	reply = tidyBrokenReplyPunct(officializeGemNames(original))
+	reply = alignDisplayedTreeCounts(reply, snap)
 	if !replyNeedsWindowRewrite(reply, snap) {
 		return tidyBrokenReplyPunct(reply)
 	}
@@ -358,7 +359,7 @@ func (h *Hub) alignReplyToSnap(ctx context.Context, model ai.ChatModel, settings
 			return tidyBrokenReplyPunct(officializeGemNames(stripped))
 		}
 	}
-	return tidyBrokenReplyPunct(out)
+	return tidyBrokenReplyPunct(alignDisplayedTreeCounts(out, snap))
 }
 
 // ChatResult is the JSON body for POST /api/webpob/chat.

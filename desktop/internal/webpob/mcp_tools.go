@@ -192,7 +192,7 @@ func (s *MCPSession) toolNewBuild(args map[string]any) map[string]any {
 		next.Level = n
 	}
 	if nodes := asInts(firstPresent(args, "nodes", "passives")); len(nodes) > 0 {
-		next = withNodes(next, nodes)
+		next = connectPassiveTargets(next, nodes)
 	}
 	next = replaceMainSkill(next, Gem{
 		NameSpec: skillName,
@@ -247,7 +247,7 @@ func assembleBuild(goal Goal) Snapshot {
 	out.Level = 90
 	out.Nodes = append([]int(nil), classStart(goal.ClassName)...)
 	if len(goal.Tree) > 0 {
-		out = withNodes(out, goal.Tree)
+		out = connectPassiveTargets(out, goal.Tree)
 	}
 	if goal.SkillID != "" {
 		out = replaceMainSkill(out, Gem{
@@ -293,17 +293,24 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 	out["kind"] = string(ChangeLocal)
 	out["part"] = string(partTree)
 	out["changed"] = !sameNodeSet(live.Nodes, next.Nodes)
+	out["allocatedPassives"] = displayedPassiveCount(next)
+	out["passiveBudget"] = displayedPassiveBudget(next.Level)
+	out["ascendancyUsed"] = displayedAscendancyCount(next)
 	return out
 }
 
-// applyChosenPassives changes only the tree. nodes (when non-empty) is the
-// allocation the model chose; add/remove are 指哪打哪 deltas. Class start
-// stays unless the model listed it in remove. Skills, items, and class are
-// left on the cloned snapshot.
+// applyChosenPassives changes only the tree. Target ids in nodes/add are
+// connected along the shortest path from the current tree (class start for
+// regular passives, ascendancy start for that ascendancy). Class start stays
+// unless the model listed it in remove.
 func applyChosenPassives(live Snapshot, set, add, remove []int) Snapshot {
 	out := cloneSnap(live)
 	if len(set) > 0 {
-		out.Nodes = append([]int(nil), set...)
+		out.Nodes = classStart(live.ClassName)
+		out = connectPassiveTargets(out, set)
+	}
+	if len(add) > 0 {
+		out = connectPassiveTargets(out, add)
 	}
 	out = withoutNodes(out, remove)
 	drop := make(map[int]bool, len(remove))
@@ -317,7 +324,7 @@ func applyChosenPassives(live Snapshot, set, add, remove []int) Snapshot {
 		}
 	}
 	out = withNodes(out, keepStart)
-	return withNodes(out, add)
+	return out
 }
 
 func (s *MCPSession) toolEditSkill(args map[string]any) map[string]any {
@@ -917,9 +924,58 @@ func (s *MCPSession) toolReadDescription(args map[string]any) map[string]any {
 	if query == "" {
 		query = strings.TrimSpace(asString(args["id"]))
 	}
+	kind := firstArg(args, "kind")
 	info := LookupDescribed(query)
 	if info == nil {
 		info = LookupGem(query)
+	}
+	treeKind := isTreeDescKind(kind) || (info != nil && (info.Kind == KindPassive || info.Kind == KindAscendancy))
+	if treeKind {
+		asc := ""
+		if s != nil {
+			asc = s.live().Ascendancy
+		}
+		searchKind := kind
+		if !isTreeDescKind(searchKind) && info != nil {
+			if info.Kind == KindAscendancy {
+				searchKind = "ascendancy"
+			} else {
+				searchKind = "passive"
+			}
+		}
+		matches := searchTreeMatches(query, searchKind, asc, maxPassiveMatches)
+		if info == nil && len(matches) > 0 {
+			info = matches[0]
+		}
+		if info == nil {
+			return map[string]any{"ok": false, "error": "not found", "query": query, "kind": kind}
+		}
+		out := map[string]any{
+			"ok":         true,
+			"operation":  OpInspect,
+			"id":         info.ID,
+			"en":         info.En,
+			"zhTw":       scrubForbidden(info.ZhTw),
+			"kind":       info.Kind,
+			"cat":        info.Cat,
+			"desc":       scrubForbidden(info.Desc),
+			"descZhTw":   scrubForbidden(info.DescZhTw),
+			"nodeId":     info.NodeID,
+			"slot":       info.Slot,
+			"ascendancy": info.Ascendancy,
+		}
+		recs := make([]map[string]any, 0, len(matches))
+		for _, g := range matches {
+			if rec := treeMatchRecord(g); rec != nil {
+				recs = append(recs, rec)
+			}
+		}
+		out["matches"] = recs
+		if n := s.noteDescQuery(searchKind, query); n > 1 {
+			out["repeated"] = true
+			out["note"] = "你已經查過這個 query。matches 已優先給 notable／keystone／目前昇華。請改用其中還沒點的 nodeId 呼叫 webpob_edit_passives，或改查不同 notable／昇華名稱，不要重複搜同一個小天賦。"
+		}
+		return out
 	}
 	if info == nil {
 		return map[string]any{"ok": false, "error": "not found", "query": query}

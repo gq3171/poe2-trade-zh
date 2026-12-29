@@ -100,6 +100,7 @@ type MCPSession struct {
 	future         []Snapshot
 	skipHistory    bool
 	failedSupports []string
+	descQueries    map[string]int
 }
 
 func (h *Hub) ensureMCP() *MCPSession {
@@ -148,7 +149,7 @@ func MCPTools() []map[string]any {
 			"ascendancy": map[string]any{"type": "string", "description": "Ascendancy you chose, e.g. Invoker."},
 			"skill":      map[string]any{"type": "string", "description": "Main skill id or official name you chose."},
 			"supports":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-			"nodes":      map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
+			"nodes":      map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Target node ids you chose. Each is allocated along the shortest path from the class start / current tree, like clicking a node in WebPoB."},
 			"equipment": map[string]any{
 				"type":        "array",
 				"description": "Items you chose: {slot, base, name, lines}.",
@@ -164,9 +165,9 @@ func MCPTools() []map[string]any {
 			},
 			"request": map[string]any{"type": "string", "description": "Optional player speech for notes. Not a recipe."},
 		}),
-		obj(ToolEditPassives, OpLocal, "Local operation: change only the passive tree. Use for 「天赋加点有点不对」 (指哪打哪). Pass nodes to set the allocation you chose, and/or add and remove to allocate or unallocate specific nodes (wrong points should be removed). Omitting the change returns an error. Skills, supports, equipment, and class stay.", map[string]any{
-			"nodes":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "The passive allocation you chose. Replaces the current tree (class start is kept unless you remove it)."},
-			"add":    map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Allocate these nodes."},
+		obj(ToolEditPassives, OpLocal, "Local operation: change only the passive tree. Use for 「天赋加点有点不对」 (指哪打哪). Pass target node ids (notables, keystones, ascendancy notables). Each target is allocated along the shortest path from the current tree — class start for regular passives, the current ascendancy start for ascendancy — like clicking a node in WebPoB. Pass nodes to retarget from class start, and/or add and remove. Omitting the change returns an error. Skills, supports, equipment, and class stay.", map[string]any{
+			"nodes":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Target node ids you chose. Connected from class start along shortest paths."},
+			"add":    map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Allocate these target nodes along the shortest path from the current tree."},
 			"remove": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Unallocate these nodes. Use when allocated passives are wrong."},
 		}),
 		obj(ToolEditSkill, OpLocal, "Local operation: set the main skill to the skill you pass. You must pass skill. Omitting it returns an error. Other skill groups stay.", map[string]any{
@@ -225,9 +226,9 @@ func MCPTools() []map[string]any {
 			"class":      map[string]any{"type": "string"},
 			"ascendancy": map[string]any{"type": "string"},
 		}),
-		obj(ToolReadDesc, OpInspect, "Inspect: read a skill, support, item, passive, ascendancy, or rune description. Does not edit the build.", map[string]any{
+		obj(ToolReadDesc, OpInspect, "Inspect: read a skill, support, item, passive, ascendancy, or rune description. For kind=passive or kind=ascendancy, also returns matches[] (up to 18) from the tree, prioritizing notables, keystones, and the current ascendancy. Repeat queries are marked so you should pick nodeIds from matches and call webpob_edit_passives instead of searching the same smalls again. Does not edit the build.", map[string]any{
 			"query": map[string]any{"type": "string"},
-			"kind":  map[string]any{"type": "string"},
+			"kind":  map[string]any{"type": "string", "description": "skill, support, passive, ascendancy, item, or rune."},
 		}),
 		obj(ToolJudgePair, OpInspect, "Inspect: judge whether two descriptions interact. Does not edit the build.", map[string]any{
 			"left":  map[string]any{"type": "string"},
@@ -496,6 +497,23 @@ func (s *MCPSession) supportWritePending() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return len(s.failedSupports) > 0
+}
+
+func (s *MCPSession) noteDescQuery(kind, query string) int {
+	if s == nil {
+		return 1
+	}
+	key := strings.ToLower(strings.TrimSpace(kind)) + "\x00" + strings.ToLower(strings.TrimSpace(query))
+	if strings.TrimSpace(query) == "" {
+		return 1
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.descQueries == nil {
+		s.descQueries = map[string]int{}
+	}
+	s.descQueries[key]++
+	return s.descQueries[key]
 }
 
 func marshalRPC(resp jsonRPCResponse) []byte {
