@@ -201,6 +201,9 @@ func skipAffixLine(line string) bool {
 	if s == "" || s == "--------" {
 		return true
 	}
+	if isExtraAffixSlotLine(s) {
+		return true
+	}
 	low := strings.ToLower(s)
 	if strings.HasPrefix(low, "rarity:") || strings.HasPrefix(low, "requires") ||
 		strings.HasPrefix(low, "sockets:") || strings.HasPrefix(low, "quality:") ||
@@ -227,8 +230,153 @@ func itemExplicitModLines(lines []string) []string {
 }
 
 func itemRarityIsUnique(lines []string) bool {
+	return itemRarityKind(lines) == "unique"
+}
+
+func itemRarityKind(lines []string) string {
 	rarity, _, _ := itemHeaderParts(lines)
-	return strings.EqualFold(strings.TrimSpace(rarity), "UNIQUE") || strings.EqualFold(rarity, "傳奇")
+	r := strings.ToLower(strings.TrimSpace(rarity))
+	switch {
+	case r == "unique" || r == "傳奇" || r == "传奇":
+		return "unique"
+	case r == "magic" || r == "魔法":
+		return "magic"
+	case r == "normal" || r == "普通":
+		return "normal"
+	default:
+		return "rare"
+	}
+}
+
+var extraAffixSlotRe = regexp.MustCompile(`(?i)([+\-]\d+)\s+(Prefix|Suffix)\s+Modifier allowed`)
+
+func isExtraAffixSlotLine(line string) bool {
+	return extraAffixSlotRe.MatchString(strings.TrimSpace(line))
+}
+
+func extraAffixSlotsFromText(text string) (prefixes, suffixes int) {
+	for _, m := range extraAffixSlotRe.FindAllStringSubmatch(text, -1) {
+		if len(m) < 3 {
+			continue
+		}
+		n, err := strconv.Atoi(m[1])
+		if err != nil {
+			continue
+		}
+		switch strings.ToLower(m[2]) {
+		case "prefix":
+			prefixes += n
+		case "suffix":
+			suffixes += n
+		}
+	}
+	return prefixes, suffixes
+}
+
+func affixCountLimits(it Item, base *ItemBase) (prefixes, suffixes int) {
+	switch itemRarityKind(it.Lines) {
+	case "unique":
+		return 99, 99
+	case "magic":
+		prefixes, suffixes = 1, 1
+	case "normal":
+		return 0, 0
+	default:
+		prefixes, suffixes = 3, 3
+	}
+	blob := strings.Join(it.Lines, "\n")
+	if base != nil && strings.TrimSpace(base.Implicit) != "" {
+		blob += "\n" + base.Implicit
+	}
+	dp, ds := extraAffixSlotsFromText(blob)
+	prefixes += dp
+	suffixes += ds
+	if prefixes < 0 {
+		prefixes = 0
+	}
+	if suffixes < 0 {
+		suffixes = 0
+	}
+	return prefixes, suffixes
+}
+
+func affixKindOnBase(line string, tags []string) string {
+	mods := matchItemMods(line)
+	fallback := ""
+	for _, m := range mods {
+		if m == nil {
+			continue
+		}
+		k := strings.ToUpper(strings.TrimSpace(m.Kind))
+		if k != "P" && k != "S" {
+			continue
+		}
+		if fallback == "" {
+			fallback = k
+		}
+		if modSpawnsOn(m, tags) {
+			return k
+		}
+	}
+	return fallback
+}
+
+func formatAffixNum(v float64) string {
+	if v == float64(int64(v)) {
+		return strconv.FormatInt(int64(v), 10)
+	}
+	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+func formatAffixUnion(union [][2]float64) string {
+	parts := make([]string, 0, len(union))
+	for _, u := range union {
+		if u[0] == u[1] {
+			parts = append(parts, formatAffixNum(u[0]))
+		} else {
+			parts = append(parts, "("+formatAffixNum(u[0])+"-"+formatAffixNum(u[1])+")")
+		}
+	}
+	return strings.Join(parts, " to ")
+}
+
+func affixLegalRangeOnBase(line string, tags []string) string {
+	tpl := affixTemplate(line)
+	mods := matchItemMods(line)
+	var union [][2]float64
+	for _, m := range mods {
+		if !modSpawnsOn(m, tags) {
+			continue
+		}
+		for _, stat := range append(append([]string(nil), m.Stats...), m.StatsTW...) {
+			if affixTemplate(stat) != tpl {
+				continue
+			}
+			ranges := extractAffixRanges(stat)
+			if len(ranges) == 0 {
+				continue
+			}
+			if len(union) == 0 {
+				union = append([][2]float64(nil), ranges...)
+				continue
+			}
+			if len(ranges) != len(union) {
+				continue
+			}
+			for i := range union {
+				if ranges[i][0] < union[i][0] {
+					union[i][0] = ranges[i][0]
+				}
+				if ranges[i][1] > union[i][1] {
+					union[i][1] = ranges[i][1]
+				}
+			}
+		}
+	}
+	if len(union) == 0 {
+		return ""
+	}
+	return formatAffixUnion(union)
 }
 
 func matchItemMods(line string) []*ItemMod {
@@ -361,25 +509,76 @@ func itemAffixWarningsFor(it Item) []map[string]any {
 	}
 	tags := itemSpawnTags(base)
 	var out []map[string]any
-	for _, line := range itemExplicitModLines(it.Lines) {
+	explicits := itemExplicitModLines(it.Lines)
+	for _, line := range explicits {
 		ok, matched, outOfRange := affixCanRollOnBaseDetail(line, tags)
 		if ok {
 			continue
 		}
-		detail := "詞綴「" + line + "」不能在 " + base.Name + " 上取得。"
+		legal := affixLegalRangeOnBase(line, tags)
+		detail := "詞綴「" + line + "」不能在 " + base.Name + " 上取得，不能寫入。"
 		if !matched {
-			detail = "詞綴「" + line + "」不在嵌入的 PoE2 詞綴資料裡，不能當成有效詞綴。"
+			detail = "詞綴「" + line + "」不在嵌入的 PoE2 詞綴資料裡，不能寫入。"
 		} else if outOfRange {
-			detail = "詞綴「" + line + "」的數值超出嵌入資料裡 " + base.Name + " 能骰出的層級範圍，不能當成有效詞綴。請改成該底材實際層級內的數值。"
+			detail = "詞綴「" + line + "」的數值超出嵌入資料裡 " + base.Name + " 能骰出的層級範圍，不能寫入。"
+			if legal != "" {
+				detail += "合法範圍：" + legal + "。"
+			} else {
+				detail += "請改成該底材實際層級內的數值。"
+			}
 		} else {
 			detail += "請改成這個底材能骰出的詞綴。"
 		}
-		out = append(out, map[string]any{
+		row := map[string]any{
 			"slot":     slot,
 			"base":     base.Name,
 			"line":     line,
 			"reason":   "unobtainableAffix",
 			"detailTw": detail,
+		}
+		if legal != "" {
+			row["legalRange"] = legal
+		}
+		out = append(out, row)
+	}
+	maxP, maxS := affixCountLimits(it, base)
+	nP, nS := 0, 0
+	for _, line := range explicits {
+		switch affixKindOnBase(line, tags) {
+		case "P":
+			nP++
+		case "S":
+			nS++
+		}
+	}
+	legalCount := strconv.Itoa(maxP) + " prefixes, " + strconv.Itoa(maxS) + " suffixes"
+	rarityTW := "稀有"
+	switch itemRarityKind(it.Lines) {
+	case "magic":
+		rarityTW = "魔法"
+	case "normal":
+		rarityTW = "普通"
+	}
+	if nP > maxP {
+		out = append(out, map[string]any{
+			"slot":       slot,
+			"base":       base.Name,
+			"reason":     "tooManyPrefixes",
+			"count":      nP,
+			"limit":      maxP,
+			"legalRange": legalCount,
+			"detailTw":   rarityTW + "裝備最多 " + strconv.Itoa(maxP) + " 個前綴與 " + strconv.Itoa(maxS) + " 個後綴（除非底材資料另有規定）。這件有 " + strconv.Itoa(nP) + " 個前綴，不能寫入。合法範圍：" + legalCount + "。",
+		})
+	}
+	if nS > maxS {
+		out = append(out, map[string]any{
+			"slot":       slot,
+			"base":       base.Name,
+			"reason":     "tooManySuffixes",
+			"count":      nS,
+			"limit":      maxS,
+			"legalRange": legalCount,
+			"detailTw":   rarityTW + "裝備最多 " + strconv.Itoa(maxP) + " 個前綴與 " + strconv.Itoa(maxS) + " 個後綴（除非底材資料另有規定）。這件有 " + strconv.Itoa(nS) + " 個後綴，不能寫入。合法範圍：" + legalCount + "。",
 		})
 	}
 	return out

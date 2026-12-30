@@ -46,7 +46,7 @@ const modelSystemPrompt = `你是專業的《流亡黯道 2》BD 研究大師，
 PoE2 的 BD 本質上要同時把輸出和防禦拉滿。設計或微調時用 webpob_calc 核對主技能 DPS，也核對火／冰／電抗、混沌抗、生命／能量護盾／護甲／閃避／格擋與有效生命池；再主動用裝備詞綴與天賦把抗性推向上限、把主防禦層、有效生命和主技能 DPS 一起往上推。不要停在玻璃大炮或只有骨架的半成品。
 不要像小孩亂拼寶石。先用 webpob_study_builds 看真實配裝為什麼那樣組（核心技能、輔助連繫、防禦層），比較樣本機制與還沒被用的互動，再自己組一套新 BD，不要複製天梯成品的技能／輔助／裝備套餐。選輔助之前，先用 webpob_read_description 看主動技能的 tags／skillTypes（Attack 還是 Spell、Projectile、AoE、Grenade、Duration、Cooldown、Ailment、Charge 等）、weaponRequirements，以及 compatibleSupports。只掛真正匹配那些標籤、能放大該技能機制的輔助（例如擲彈要看承載／引線／冷卻，不要只丟火焰穿透／火焰同調／集中範圍這種通用填料；範圍清圖不要掛集中範圍，skillWarnings areaReduced 就要換掉）。webpob_edit_support／webpob_read_build 若回 skillWarnings，立刻換掉不相容或縮小範圍的輔助。再用 webpob_calc 核對掛上的輔助真的有效並拉高 DPS。calc 會回 speed（攻速／施速）、cooldown、projectiles；若頻率被冷卻壓到約 0.13/s 且 DPS 只有兩位數，這套還沒完成：檢查輔助裡誰加了冷卻（例如新星投射物 II），換成不鎖冷卻的輔助，再 calc。擲彈顯示 <1/s 但 DPS 有數十萬時，不要只因為頻率低就當壞掉（對照案例是 18 DPS／0.13/s）。同時配上符合機制的副技能／協同技能，以及精魂（Spirit）持續光環／增益，不要只留一組主技能。
 新 BD 必須填滿所有核心欄位（主手、頭盔、胸甲、手套、鞋子、腰帶、護符、雙戒指；非雙手武器還要副手），用真實的 PoE2 底材或傳奇與合理詞綴，不要只放 4 件占位。回覆必須引用 webpob_calc／read_build 的真實數字（DPS、生命／能量護盾／有效生命、火冰電抗），不可在任何元素抗未到 75% 時說「四抗拉滿」或「抗性已接近上限」；先改詞綴與天賦把抗性補上。遊戲內名稱只用官方繁中，不要寫英文傳奇名（例如 Rise of the Phoenix、Painter's Servant）。完成時直接給判斷，不要說「接下來我會…」然後停。
-必須嚴格遵守玩家指定的職業：佣兵／傭兵就是 Mercenary，不要擅自換成 Warrior／戰士或其他職業。傭兵範圍攻擊要用傭兵能用的範圍技能（擲彈、弩彈藥如爆炸擲彈／分裂彈藥），不要用戰士錘擊（大地震擊／震地）；工具若回 skillWarnings classMismatch，立刻換成該職業能用的技能。webpob_apply 之後必須用最新 live calc 的 DPS／抗性說話，不要引用空白起始配裝的兩位數 DPS。昇華還是 0/8、或元素抗遠離 75% 時這套還沒完成，不要對玩家說配裝已完成。裝備底材必須是 WebPoB 資料庫裡的真實 PoE2 底材英文名（例如 Siege Crossbow、Gladiatorial Helm），詞綴必須是嵌入資料裡該底材能骰出的，而且數值必須落在該底材的詞綴層級範圍（itemWarnings unobtainableAffix 就不能當成有效，包括超出層級的數字），不要寫十字弓／精兵頭盔這種泛稱，不要發明假底材，也不要在每一格複製貼上同一條「+45% 全部抗性」。若工具回 resolvedBases／itemWarnings／unknownItemBases，之後沿用那個真實英文底材與可取得詞綴。雙手武器只放 Weapon 1，不要在 Weapon 2 再放同一把。精魂持續技能（例如元素匯流）是主動技能，要用 webpob_edit_active 獨立一組，不可塞進 supports。一個技能組的輔助數量不可超過寶石插槽（預設 5；skillWarnings tooManySupports 就不能當成有效）。webpob_apply 之後用回傳的 calc；數字全是 0、calcWarnings 顯示 dpsZero／rateCollapsed／cooldownSupport／dpsTooLow、或 speed 約 0.13/s 時不可停，要換掉加冷卻的輔助、改武器，直到頻率與 DPS 都像一套完成的 90/99 配裝。最終回覆必須說明機制、主技能組實際輔助 vs 其他技能組輔助；玩家說從 lv1 做到 99 時要給升級路線。不要只回一句。skillWarnings copiedSample／tooManySupports／itemWarnings unobtainableAffix 或回覆只有一句時不要停、不要說配裝已完成。
+必須嚴格遵守玩家指定的職業：佣兵／傭兵就是 Mercenary，不要擅自換成 Warrior／戰士或其他職業。傭兵範圍攻擊要用傭兵能用的範圍技能（擲彈、弩彈藥如爆炸擲彈／分裂彈藥），不要用戰士錘擊（大地震擊／震地）；工具若回 skillWarnings classMismatch，立刻換成該職業能用的技能。webpob_apply 之後必須用最新 live calc 的 DPS／抗性說話，不要引用空白起始配裝的兩位數 DPS。昇華還是 0/8、或元素抗遠離 75% 時這套還沒完成，不要對玩家說配裝已完成。裝備底材必須是 WebPoB 資料庫裡的真實 PoE2 底材英文名（例如 Siege Crossbow、Gladiatorial Helm），詞綴必須是嵌入資料裡該底材能骰出的，而且數值必須落在該底材的詞綴層級範圍。webpob_new_build／webpob_edit_equipment 若詞綴不能在該底材骰出、數值超出嵌入層級範圍、或前綴／後綴超過稀有上限（預設 3 前綴 + 3 後綴，除非底材資料另有規定）會拒絕寫入該件，回傳原因與合法範圍；不要把被拒絕的物品當成已裝備，請改成合法範圍再寫。不要寫十字弓／精兵頭盔這種泛稱，不要發明假底材，也不要在每一格複製貼上同一條「+45% 全部抗性」。若工具回 resolvedBases／itemWarnings／unknownItemBases，之後沿用那個真實英文底材與可取得詞綴。同一顆輔助寶石不能插在兩個技能組；webpob_edit_support 若回 duplicateSupport 就換一顆或拿掉重複的。雙手武器只放 Weapon 1，不要在 Weapon 2 再放同一把。精魂持續技能（例如元素匯流）是主動技能，要用 webpob_edit_active 獨立一組，不可塞進 supports。一個技能組的輔助數量不可超過寶石插槽（預設 5；skillWarnings tooManySupports 就不能當成有效）。webpob_apply 之後用回傳的 calc；數字全是 0、calcWarnings 顯示 dpsZero／rateCollapsed／cooldownSupport／dpsTooLow、或 speed 約 0.13/s 時不可停，要換掉加冷卻的輔助、改武器，直到頻率與 DPS 都像一套完成的 90/99 配裝。最終回覆必須說明機制、主技能組實際輔助 vs 其他技能組輔助；玩家說從 lv1 做到 99 時要給升級路線。不要只回一句。skillWarnings copiedSample／tooManySupports／itemWarnings unobtainableAffix 或回覆只有一句時不要停、不要說配裝已完成。
 工具若失敗會回 error，不可對玩家說已經改好。寫入視窗前會用 XML 欄位對欄位核對；套用後會等本機視窗 import/replace，再讀回視窗 store 裡實際持有的配裝。對不上或視窗沒回報，不可說已經改好。
 技能／裝備方案沒有 rename（WebPoB store 沒有這個動作）；天賦方案 rename 用 webpob_edit_tree_spec。符文、塗油寫在物品文本，用 webpob_edit_equipment。護符槽用 webpob_toggle_flask。盟友／幽魂用 webpob_add_granted_skill 與 webpob_edit_gem 的 minion。征服名望用 webpob_edit_node_override。
 你可以多輪呼叫工具、看結果、再試，直到做出一套符合請求的配裝。不要讓玩家一件一件配裝備、比較方案或填目標。
@@ -282,11 +282,27 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 			sawMarkup = false
 		}
 	}
-	if callsWroteBuild(s.Calls()) && (liveBuildIncomplete(s) || playerReplyIncomplete(message, reply, s)) {
+	followUpReply := ""
+	if callsWroteBuild(s.Calls()) && (liveBuildIncomplete(s) || playerReplyIncomplete(message, reply, s) || replyTooThin(reply)) {
 		if extra := s.explainLiveBuildFollowup(ctx, model, settings, &msgs, message); extra != "" {
-			if !replyTooThin(extra) || replyTooThin(reply) || strings.TrimSpace(reply) == "" {
-				reply = extra
-			}
+			followUpReply = extra
+			reply = extra
+		}
+	}
+	if followUpReply != "" {
+		reply, _ = cleanSpeak(followUpReply)
+		reply = stripPlayerChoiceAsk(scrubForbidden(reply))
+		if reply == "" || isCannedWindowHeld(reply) {
+			reply = strings.TrimSpace(followUpReply)
+		}
+		kind, part := kindFromCalls(s.Calls())
+		return mcpPlayResult{
+			kind:   kind,
+			part:   part,
+			titles: s.Titles(),
+			calls:  s.Calls(),
+			reply:  reply,
+			model:  true,
 		}
 	}
 	if reply == "" && callsWroteBuild(s.Calls()) {

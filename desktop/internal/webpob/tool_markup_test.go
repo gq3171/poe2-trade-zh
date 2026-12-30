@@ -161,8 +161,8 @@ func TestCrossbowWeapon1DoesNotDuplicateWeapon2(t *testing.T) {
 		"skill":      "ExplosiveGrenadePlayer",
 		"level":      99,
 		"equipment": []any{
-			map[string]any{"slot": "Weapon 1", "rarity": "Rare", "name": "圍城之弩", "base": "Siege Crossbow", "lines": []any{"增加 40% 攻擊速度"}},
-			map[string]any{"slot": "Weapon 2", "rarity": "Rare", "name": "圍城之弩", "base": "Siege Crossbow", "lines": []any{"增加 40% 攻擊速度"}},
+			map[string]any{"slot": "Weapon 1", "rarity": "Rare", "name": "圍城之弩", "base": "Siege Crossbow", "lines": []any{"增加 20% 攻擊速度"}},
+			map[string]any{"slot": "Weapon 2", "rarity": "Rare", "name": "圍城之弩", "base": "Siege Crossbow", "lines": []any{"增加 20% 攻擊速度"}},
 			map[string]any{"slot": "Helmet", "rarity": "Rare", "name": "鬥士之冠", "base": "Gladiatorial Helm"},
 			map[string]any{"slot": "Body Armour", "rarity": "Rare", "name": "瓦爾胸甲", "base": "Vaal Cuirass"},
 			map[string]any{"slot": "Gloves", "rarity": "Rare", "name": "黑鋼護手", "base": "Blacksteel Gauntlets"},

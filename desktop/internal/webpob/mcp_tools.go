@@ -555,6 +555,17 @@ func (s *MCPSession) toolEditSupport(args map[string]any) map[string]any {
 		if replaceFrom != "" {
 			next = dropSupportAt(next, idx, gemIDFromQuery(replaceFrom))
 		}
+		if supportSocketedInOtherGroup(next, g.SkillID, idx) && !supportAllowsDuplicate(info) {
+			name := displayNameTW(info)
+			return map[string]any{
+				"ok":        false,
+				"error":     "webpob_edit_support refused: " + name + " is already socketed on another skill group. PoE2 does not allow the same support gem on two groups unless gem data says otherwise.",
+				"reason":    "duplicateSupport",
+				"support":   g.SkillID,
+				"supportTw": name,
+				"detailTw":  "輔助「" + name + "」已經插在另一個技能組。PoE2 同一顆輔助寶石不能同時插在兩個技能組（除非資料允許重複）。這次沒有寫入。",
+			}
+		}
 		if !groupHasGem(next.Skills[idx], g.SkillID) {
 			next = appendSupportAt(next, idx, g)
 		}
@@ -644,6 +655,34 @@ func groupHasGem(grp SkillGroup, skillID string) bool {
 	}
 	for _, g := range grp.Gems {
 		if gemIDsEqual(g.SkillID, skillID) {
+			return true
+		}
+	}
+	return false
+}
+
+func supportAllowsDuplicate(info *GemInfo) bool {
+	if info == nil {
+		return false
+	}
+	for _, t := range info.Tags {
+		switch strings.ToLower(strings.TrimSpace(t)) {
+		case "allowduplicate", "allow_duplicate", "duplicateok":
+			return true
+		}
+	}
+	return false
+}
+
+func supportSocketedInOtherGroup(snap Snapshot, skillID string, except int) bool {
+	if skillID == "" {
+		return false
+	}
+	for i, grp := range snap.Skills {
+		if i == except {
+			continue
+		}
+		if groupHasGem(grp, skillID) {
 			return true
 		}
 	}
@@ -744,9 +783,34 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 		Skill: LookupGem(mainSkillID(live)),
 		Level: live.Level,
 	})
-	if len(fixed) > 0 {
-		it = fixed[0]
+	if len(fixed) == 0 {
+		out := toolFail("webpob_edit_equipment refused to write this item: an affix cannot exist on that base, a value is outside the embedded tier range, or prefix/suffix count exceeds the rarity limit.")
+		attachResolvedBases(out, resolved, itemWarns)
+		pick := map[string]any{}
+		for _, w := range itemWarns {
+			switch asString(w["reason"]) {
+			case "unobtainableAffix", "tooManyPrefixes", "tooManySuffixes":
+				pick = w
+			}
+			if len(pick) > 0 {
+				break
+			}
+		}
+		if len(pick) == 0 && len(itemWarns) > 0 {
+			pick = itemWarns[0]
+		}
+		if r := asString(pick["reason"]); r != "" {
+			out["reason"] = r
+		}
+		if lr := asString(pick["legalRange"]); lr != "" {
+			out["legalRange"] = lr
+		}
+		if d := asString(pick["detailTw"]); d != "" {
+			out["detailTw"] = d
+		}
+		return out
 	}
+	it = fixed[0]
 	next := upsertItem(live, it)
 	title := "裝備"
 	if len(it.Lines) >= 2 {

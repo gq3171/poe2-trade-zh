@@ -24,6 +24,7 @@ type ItemBase struct {
 	AttackSpeed  float64
 	CritChance   float64
 	TwoHanded    bool
+	Implicit     string
 }
 
 type BaseResolution struct {
@@ -55,6 +56,7 @@ type baseJSON struct {
 	RQ   []float64 `json:"rq"`
 	A    []float64 `json:"a"`
 	W    []any     `json:"w"`
+	I    string    `json:"i"`
 }
 
 type i18nBasesFile struct {
@@ -199,11 +201,12 @@ func setBaseCatalog(raw []byte, i18n map[string]string) error {
 			continue
 		}
 		b := &ItemBase{
-			Name: name,
-			Type: strings.TrimSpace(src.T),
-			Tags: append([]string(nil), src.G...),
-			Zh:   strings.TrimSpace(src.Zh),
-			ZhTw: strings.TrimSpace(src.ZhTw),
+			Name:     name,
+			Type:     strings.TrimSpace(src.T),
+			Tags:     append([]string(nil), src.G...),
+			Zh:       strings.TrimSpace(src.Zh),
+			ZhTw:     strings.TrimSpace(src.ZhTw),
+			Implicit: src.I,
 		}
 		if tw := strings.TrimSpace(i18n[name]); tw != "" {
 			b.ZhTw = tw
@@ -378,37 +381,41 @@ func resolveItemsForWrite(items []Item, hint baseHint) ([]Item, []map[string]any
 	var warns []map[string]any
 	for _, it := range items {
 		it, res := resolveItemBase(it, hint)
-		out = append(out, it)
-		if res == nil {
+		if res != nil {
+			row := map[string]any{
+				"slot":   res.Slot,
+				"from":   res.From,
+				"to":     res.To,
+				"reason": res.Reason,
+			}
+			if res.To != "" {
+				resolved = append(resolved, row)
+			}
+			if res.Reason == "auto" || res.Reason == "unknown" {
+				detail := "底材「" + res.From + "」不是 WebPoB 可計算的真實底材。"
+				if res.To != "" {
+					detail += "已改成 " + res.To + "，請之後沿用這個英文底材名。"
+				} else {
+					detail += "武器傷害／護甲會是 0。請改用真實 PoE2 底材。"
+				}
+				warns = append(warns, map[string]any{
+					"slot":     res.Slot,
+					"from":     res.From,
+					"to":       res.To,
+					"reason":   res.Reason,
+					"detailTw": detail,
+				})
+			}
+		}
+		issues := itemAffixWarningsFor(it)
+		if len(issues) > 0 {
+			for _, w := range issues {
+				w["written"] = false
+				warns = append(warns, w)
+			}
 			continue
 		}
-		row := map[string]any{
-			"slot":   res.Slot,
-			"from":   res.From,
-			"to":     res.To,
-			"reason": res.Reason,
-		}
-		if res.To != "" {
-			resolved = append(resolved, row)
-		}
-		if res.Reason == "auto" || res.Reason == "unknown" {
-			detail := "底材「" + res.From + "」不是 WebPoB 可計算的真實底材。"
-			if res.To != "" {
-				detail += "已改成 " + res.To + "，請之後沿用這個英文底材名。"
-			} else {
-				detail += "武器傷害／護甲會是 0。請改用真實 PoE2 底材。"
-			}
-			warns = append(warns, map[string]any{
-				"slot":     res.Slot,
-				"from":     res.From,
-				"to":       res.To,
-				"reason":   res.Reason,
-				"detailTw": detail,
-			})
-		}
-	}
-	for _, it := range out {
-		warns = append(warns, itemAffixWarningsFor(it)...)
+		out = append(out, it)
 	}
 	return out, resolved, warns
 }
@@ -690,6 +697,11 @@ func isItemModLine(s string) bool {
 	}
 	if strings.Contains(s, "增加") || strings.Contains(s, "附加") || strings.HasPrefix(s, "獲得") || strings.HasPrefix(s, "获得") {
 		return true
+	}
+	for _, p := range []string{"adds ", "added ", "increased ", "reduced ", "to maximum"} {
+		if strings.Contains(low, p) {
+			return true
+		}
 	}
 	return false
 }

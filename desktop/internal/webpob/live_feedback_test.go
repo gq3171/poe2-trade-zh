@@ -702,6 +702,11 @@ func TestImpossibleAffixWarnsAndIsNotValid(t *testing.T) {
 	if !lifeOK {
 		t.Fatalf("+80 life on helmet is obtainable, must not warn: %#v", out["itemWarnings"])
 	}
+	helm := slotItem(sess.live(), "Helmet")
+	blob := strings.Join(helm.Lines, "\n")
+	if itemSlotFilled(helm) && (strings.Contains(blob, "all Elemental") || strings.Contains(blob, "全元素")) {
+		t.Fatalf("illegal affix item must not be written: %q", blob)
+	}
 	if !liveBuildIncomplete(sess) {
 		t.Fatal("unobtainable affixes must not be treated as a finished valid item")
 	}
@@ -748,12 +753,129 @@ func TestOutOfRangeAffixValueWarns(t *testing.T) {
 		if !strings.Contains(detail, "範圍") && !strings.Contains(detail, "層級") {
 			t.Fatalf("out-of-range affix should mention range/tier: %#v", w)
 		}
+		lr := asString(w["legalRange"])
+		if !strings.Contains(lr, "179") || strings.Contains(lr, "200") {
+			t.Fatalf("out-of-range affix must return legalRange, got %#v", w)
+		}
 	}
 	if !found {
 		t.Fatalf("+200 life on helmet must warn unobtainableAffix for out-of-range value: %#v", out["itemWarnings"])
 	}
+	helm := slotItem(sess.live(), "Helmet")
+	if strings.Contains(strings.Join(helm.Lines, "\n"), "200") {
+		t.Fatalf("out-of-range item must not be written: %#v", helm.Lines)
+	}
 	if !liveBuildIncomplete(sess) {
 		t.Fatal("out-of-range affix must not be treated as valid")
+	}
+}
+
+func TestFourPrefixesRejected(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	out, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot":   "Weapon 1",
+		"base":   "Siege Crossbow",
+		"name":   "四前綴弩",
+		"rarity": "Rare",
+		"lines": []any{
+			"Adds 12 to 20 Fire Damage",
+			"Adds 10 to 18 Cold Damage",
+			"Adds 2 to 35 Lightning Damage",
+			"110% increased Grenade Damage",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("4 prefixes must be refused, got %#v", out)
+	}
+	found := false
+	for _, w := range asWarningMaps(out["itemWarnings"]) {
+		if asString(w["reason"]) == "tooManyPrefixes" {
+			found = true
+			lr := asString(w["legalRange"])
+			if !strings.Contains(lr, "3") {
+				t.Fatalf("4-prefix reject must return legal range, got %#v", w)
+			}
+		}
+	}
+	if !found && asString(out["reason"]) != "tooManyPrefixes" {
+		t.Fatalf("4 prefixes must reject with tooManyPrefixes: %#v", out)
+	}
+	lr := asString(out["legalRange"])
+	if lr != "" && !strings.Contains(lr, "3") {
+		t.Fatalf("legalRange must name the 3-prefix cap, got %q", lr)
+	}
+	it := slotItem(sess.live(), "Weapon 1")
+	blob := strings.Join(it.Lines, "\n")
+	if strings.Contains(blob, "increased Grenade Damage") || strings.Contains(blob, "Adds 12 to 20 Fire") {
+		t.Fatalf("illegal 4-prefix item must not be written: %q", blob)
+	}
+}
+
+func TestDuplicateSupportRejected(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	if _, err := sess.Call(ToolNewBuild, map[string]any{
+		"class":      "Mercenary",
+		"ascendancy": "Witchhunter",
+		"skill":      "Explosive Grenade",
+		"level":      99,
+		"supports":   []any{"Multishot II"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sess.Call(ToolEditActive, map[string]any{"skill": "Oil Grenade"}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := sess.Call(ToolEditSupport, map[string]any{
+		"support": "多重射擊 II",
+		"skill":   "Oil Grenade",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("duplicate support must be refused, got %#v", out)
+	}
+	if asString(out["reason"]) != "duplicateSupport" {
+		t.Fatalf("reason=%v detail=%v", out["reason"], out["detailTw"])
+	}
+	if !strings.Contains(asString(out["detailTw"]), "兩個技能組") && !strings.Contains(asString(out["error"]), "already socketed") {
+		t.Fatalf("reject must say the support is already on another group: %#v", out)
+	}
+	snap := sess.live()
+	oilHas, mainHas := false, false
+	for i, grp := range snap.Skills {
+		for _, g := range grp.Gems {
+			id := strings.ToLower(g.SkillID + " " + g.NameSpec)
+			if !strings.Contains(id, "multishot") && !strings.Contains(g.NameSpec, "多重") {
+				continue
+			}
+			if i == 0 {
+				mainHas = true
+			} else {
+				oilHas = true
+			}
+		}
+	}
+	if oilHas {
+		t.Fatal("duplicate Multishot II must not be written onto Oil Grenade")
+	}
+	if !mainHas {
+		t.Fatal("Explosive Grenade should keep its Multishot II")
 	}
 }
 

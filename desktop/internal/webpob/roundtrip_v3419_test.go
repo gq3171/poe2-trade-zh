@@ -9,7 +9,7 @@ import (
 
 func tenChineseGear() []any {
 	return []any{
-		map[string]any{"slot": "Weapon 1", "rarity": "Rare", "name": "電弧之觸", "base": "Siphoning Wand", "lines": []any{"增加 88% 法術傷害", "增加 52% 閃電傷害"}},
+		map[string]any{"slot": "Weapon 1", "rarity": "Rare", "name": "電弧之觸", "base": "Siphoning Wand", "lines": []any{"+110 to maximum Mana", "Gain 20% of Damage as Extra Lightning Damage"}},
 		map[string]any{"slot": "Offhand", "rarity": "Unique", "name": "風暴之心", "base": "Expert Crackling Focus", "lines": []any{"增加 90% 能量護盾"}},
 		map[string]any{"slot": "Helmet", "rarity": "Rare", "name": "雷鳴之冠", "base": "Expert Woven Tiara", "lines": []any{"+40% 閃電抗性", "+80 最大能量護盾"}},
 		map[string]any{"slot": "Body", "rarity": "Unique", "name": "雷雲法衣", "base": "Expert Spellslinger Robe", "lines": []any{"+50% 閃電抗性"}},
@@ -18,7 +18,7 @@ func tenChineseGear() []any {
 		map[string]any{"slot": "Amulet", "rarity": "Rare", "name": "風暴護符", "base": "Gold Amulet", "lines": []any{"+40% 冰冷抗性", "+80 最大生命"}},
 		map[string]any{"slot": "Ring 1", "rarity": "Rare", "name": "余燼戒指", "base": "Ruby Ring", "lines": []any{"+24% 火焰抗性", "+80 最大生命"}},
 		map[string]any{"slot": "ring2", "rarity": "Unique", "name": "靜電指環", "base": "Sapphire Ring", "lines": []any{"+40% 冰冷抗性"}},
-		map[string]any{"slot": "Belt", "rarity": "Rare", "name": "堅韌腰帶", "base": "Leather Belt", "lines": []any{"+30% 混沌抗性", "+40 最大生命"}},
+		map[string]any{"slot": "Belt", "rarity": "Rare", "name": "堅韌腰帶", "base": "Leather Belt", "lines": []any{"+25% 混沌抗性", "+40 最大生命"}},
 	}
 }
 

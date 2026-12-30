@@ -58,7 +58,7 @@ func rareWeapon(base, title string) Item {
 			"Item Level: 80",
 			"--------",
 			"+80 to Accuracy Rating",
-			"40% increased Damage",
+			"20% increased Attack Speed",
 		},
 	}
 }

@@ -34,10 +34,10 @@ func siphoningWand() Item {
 			"--------",
 			"Item Level: 80",
 			"--------",
-			"88% increased Spell Damage",
-			"52% increased Lightning Damage",
-			"22% increased Cast Speed",
 			"+110 to maximum Mana",
+			"Gain 20% of Damage as Extra Lightning Damage",
+			"+3 to Level of all Spell Skills",
+			"22% increased Cast Speed",
 			"+28 to Intelligence",
 		},
 	}

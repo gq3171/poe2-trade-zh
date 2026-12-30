@@ -454,6 +454,71 @@ func skillWarnings(snap Snapshot) []map[string]any {
 			"detailTw": displayNameTW(main) + " 只能給 " + strings.Join(main.Cls, "、") + " 用，不是 " + snap.ClassName + " 的技能。傭兵範圍攻擊請改用傭兵能用的範圍技能（擲彈、弩彈藥），不要用戰士錘擊（例如大地震擊／震地）。",
 		})
 	}
+	out = append(out, duplicateSupportWarnings(snap)...)
+	return out
+}
+
+func duplicateSupportWarnings(snap Snapshot) []map[string]any {
+	type loc struct {
+		id   string
+		tw   string
+		grps []string
+	}
+	order := make([]string, 0)
+	byID := map[string]*loc{}
+	for _, grp := range snap.Skills {
+		seen := map[string]bool{}
+		activeTW := ""
+		for _, g := range grp.Gems {
+			if !isSupportGem(g) {
+				if info := LookupGem(g.SkillID); info != nil {
+					activeTW = displayNameTW(info)
+				} else if g.NameSpec != "" {
+					activeTW = g.NameSpec
+				}
+				continue
+			}
+			id := g.SkillID
+			if id == "" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			info := LookupGem(id)
+			if supportAllowsDuplicate(info) {
+				continue
+			}
+			row, ok := byID[id]
+			if !ok {
+				tw := id
+				if info != nil {
+					tw = displayNameTW(info)
+				} else if g.NameSpec != "" {
+					tw = g.NameSpec
+				}
+				row = &loc{id: id, tw: tw}
+				byID[id] = row
+				order = append(order, id)
+			}
+			grpName := activeTW
+			if grpName == "" {
+				grpName = groupActiveID(grp)
+			}
+			row.grps = append(row.grps, grpName)
+		}
+	}
+	var out []map[string]any
+	for _, id := range order {
+		row := byID[id]
+		if len(row.grps) < 2 {
+			continue
+		}
+		out = append(out, map[string]any{
+			"support":   row.id,
+			"supportTw": row.tw,
+			"reason":    "duplicateSupport",
+			"detailTw":  "輔助「" + row.tw + "」插在多個技能組（" + strings.Join(row.grps, "、") + "）。PoE2 同一顆輔助寶石不能同時插在兩個技能組。請只留一組。",
+		})
+	}
 	return out
 }
 
@@ -886,6 +951,12 @@ func incompleteBuildNudge(s *MCPSession) string {
 					detail = "技能組輔助數量超過寶石插槽。"
 				}
 				parts = append(parts, detail+" 這套還沒完成，請拿掉多的輔助。")
+			case "duplicateSupport":
+				detail := asString(w["detailTw"])
+				if detail == "" {
+					detail = "同一顆輔助插在兩個技能組。"
+				}
+				parts = append(parts, detail+" 請拿掉重複的輔助。")
 			default:
 				sawSupport = true
 			}
