@@ -1320,7 +1320,16 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 		add("hitChanceLow", fmt.Sprintf("命中率只有 %.0f%%。這套還沒完成，請用命中詞綴／天賦／輔助把命中率拉到 90%% 以上。", calc.HitChance))
 	}
 	if unusedSpirit(snap, calc) {
-		add("unusedSpirit", "精魂完全沒花（沒有之捷／光環／持續精魂技能）。請用 webpob_edit_active 掛 Herald／精魂技能，不要留 100 精魂空著。")
+		if calc.Available && calc.Spirit > 0 {
+			add("unusedSpirit", fmt.Sprintf("精魂剩餘 %.0f/%.0f，完全沒花（沒有之捷／光環／持續精魂技能）。請用 webpob_edit_active 掛 Herald／精魂技能，不要留精魂空著。", calc.UnreservedSpirit, calc.Spirit))
+		} else {
+			add("unusedSpirit", "精魂完全沒花（沒有之捷／光環／持續精魂技能）。請用 webpob_edit_active 掛 Herald／精魂技能，不要留 100 精魂空著。")
+		}
+	} else if leftoverSpirit(snap, calc) {
+		add("leftoverSpirit", fmt.Sprintf("精魂剩餘 %.0f/%.0f，可再掛光環或精魂輔助技能。", calc.UnreservedSpirit, calc.Spirit))
+	}
+	for _, row := range endgameHeadroomLines(snap, calc) {
+		out = append(out, row)
 	}
 	for _, w := range mechanicConflictWarnings(snap, calc) {
 		out = append(out, w)
@@ -2115,13 +2124,21 @@ func (s *MCPSession) inspectWorkHint() string {
 func endgameWindowWorkHint(snap Snapshot, calc LiveCalc) string {
 	var parts []string
 	if endgameOutputLow(snap, calc) {
-		parts = append(parts, fmt.Sprintf("endgameOutputLow=true：目前 %d 級 DPS %.2f。這是視窗現在的輸出事實，不是做完的定義；不要因為高於更弱的戰役階段就停。請繼續改裝備／天賦／輔助把輸出和防禦層一起拉上去。", snap.Level, calc.DPS))
+		parts = append(parts, fmt.Sprintf("目前 %d 級 DPS %.2f。這是視窗現在的輸出事實，不是做完的定義；不要因為高於更弱的戰役階段就停。請繼續改裝備／天賦／輔助把輸出和防禦層一起拉上去。", snap.Level, calc.DPS))
 	}
 	if endgameDefenseThin(snap, calc) {
-		parts = append(parts, fmt.Sprintf("endgameDefenseThin=true：目前 %d 級防禦層偏薄（生命 %.0f、能量護盾 %.0f、護甲 %.0f、閃避 %.0f、格擋 %.0f、有效生命 %.0f）。DPS 達不達角色等級×100 不是完成定義；請繼續改裝備／天賦把能量護盾／格擋／護甲／閃避／生命拉起來。", snap.Level, calc.Life, calc.EnergyShield, calc.Armour, calc.Evasion, calc.Block, calc.EffectiveHP))
+		parts = append(parts, fmt.Sprintf("目前 %d 級防禦層偏薄（生命 %.0f、能量護盾 %.0f、護甲 %.0f、閃避 %.0f、格擋 %.0f、有效生命 %.0f）。DPS 達不達角色等級×100 不是完成定義；請繼續改裝備／天賦把能量護盾／格擋／護甲／閃避／生命拉起來。", snap.Level, calc.Life, calc.EnergyShield, calc.Armour, calc.Evasion, calc.Block, calc.EffectiveHP))
 	}
 	if endgameChaosOpen(snap, calc) {
-		parts = append(parts, fmt.Sprintf("resGaps.chaos：混沌抗 %.0f%%，未到 75%%。不可說無抗性缺口。", calc.ChaosRes))
+		parts = append(parts, fmt.Sprintf("混沌抗 %.0f%%，未到 75%%。不可說無抗性缺口。", calc.ChaosRes))
+	}
+	for _, row := range endgameHeadroomLines(snap, calc) {
+		if d := asString(row["detailTw"]); d != "" {
+			parts = append(parts, d)
+		}
+	}
+	if leftoverSpirit(snap, calc) {
+		parts = append(parts, fmt.Sprintf("精魂剩餘 %.0f/%.0f，可再掛光環或精魂輔助技能。", calc.UnreservedSpirit, calc.Spirit))
 	}
 	return strings.Join(parts, " ")
 }
@@ -2475,6 +2492,231 @@ func unusedSpirit(snap Snapshot, calc LiveCalc) bool {
 	return true
 }
 
+func leftoverSpirit(snap Snapshot, calc LiveCalc) bool {
+	if snap.Level < 90 || !calc.Available || unusedSpirit(snap, calc) {
+		return false
+	}
+	return calc.Spirit > 0 && calc.UnreservedSpirit >= 20
+}
+
+func emptyJewelSocketCount(snap Snapshot) int {
+	n := 0
+	for _, id := range allocatedJewelSocketIDs(snap) {
+		if snap.Jewels[id] == 0 {
+			n++
+		}
+	}
+	return n
+}
+
+func equippedUniqueCount(snap Snapshot) int {
+	n := 0
+	for _, it := range snap.Items {
+		if skipAffixSlot(it.Slot) || !itemSlotFilled(it) {
+			continue
+		}
+		if itemRarityIsUnique(it.Lines) {
+			n++
+		}
+	}
+	return n
+}
+
+func equippedFlaskCount(snap Snapshot) int {
+	n := 0
+	for _, it := range snap.Items {
+		if isFlaskOrCharmSlot(it.Slot) && itemSlotFilled(it) {
+			n++
+		}
+	}
+	return n
+}
+
+func equipmentSlotTW(slot string) string {
+	switch normalizeEquipmentSlot(slot) {
+	case "Weapon 1", "Weapon 2":
+		return "武器"
+	case "Helmet":
+		return "頭盔"
+	case "Body Armour":
+		return "胸甲"
+	case "Gloves":
+		return "手套"
+	case "Boots":
+		return "鞋子"
+	case "Belt":
+		return "腰帶"
+	case "Amulet":
+		return "護符"
+	case "Ring 1", "Ring 2":
+		return "戒指"
+	default:
+		s := strings.TrimSpace(slot)
+		if s == "" {
+			return "裝備"
+		}
+		return s
+	}
+}
+
+func itemPrefixSuffixCounts(it Item) (nP, nS, total int) {
+	explicits := itemExplicitModLines(it.Lines)
+	total = len(explicits)
+	var tags []string
+	if b := itemBaseOf(it); b != nil {
+		tags = b.Tags
+	}
+	for _, line := range explicits {
+		switch affixKindOnBase(line, tags) {
+		case "P":
+			nP++
+		case "S":
+			nS++
+		}
+	}
+	if nP+nS == 0 {
+		return 0, 0, total
+	}
+	return nP, nS, total
+}
+
+func blobHasAny(blob string, keys ...string) bool {
+	for _, k := range keys {
+		if strings.Contains(blob, k) {
+			return true
+		}
+	}
+	return false
+}
+
+func weaponMissingOffensiveTW(lines []string) []string {
+	blob := strings.ToLower(strings.Join(lines, "\n"))
+	var miss []string
+	if !blobHasAny(blob, "attack speed", "attacks per second", "攻速") {
+		miss = append(miss, "攻速")
+	}
+	if !blobHasAny(blob, "critical", "crit", "暴擊", "暴击") {
+		miss = append(miss, "暴擊")
+	}
+	if !blobHasAny(blob, "level of", "projectile skill", "attack skill", "技能等級", "技能等级") {
+		miss = append(miss, "技能等級")
+	}
+	return miss
+}
+
+func armourMissingDefenseTW(lines []string) []string {
+	blob := strings.ToLower(strings.Join(lines, "\n"))
+	var miss []string
+	if !blobHasAny(blob, "to armour", "to armor", "increased armour", "increased armor", "護甲", "护甲") {
+		miss = append(miss, "護甲")
+	}
+	if !blobHasAny(blob, "to evasion", "increased evasion", "閃避", "闪避") {
+		miss = append(miss, "閃避")
+	}
+	if !blobHasAny(blob, "maximum life", "to life", "生命") {
+		miss = append(miss, "生命")
+	}
+	return miss
+}
+
+func isArmourDefenseSlot(slot string) bool {
+	switch normalizeEquipmentSlot(slot) {
+	case "Helmet", "Body Armour", "Gloves", "Boots":
+		return true
+	}
+	return false
+}
+
+func isWeaponSlot(slot string) bool {
+	s := normalizeEquipmentSlot(slot)
+	return s == "Weapon 1" || s == "Weapon 2"
+}
+
+func endgameHeadroomLines(snap Snapshot, calc LiveCalc) []map[string]any {
+	if snap.Level < 90 {
+		return nil
+	}
+	var out []map[string]any
+	add := func(reason, detail string) {
+		if strings.TrimSpace(detail) == "" {
+			return
+		}
+		out = append(out, map[string]any{"reason": reason, "detailTw": detail})
+	}
+	var affixParts []string
+	var thinArmorSlots []string
+	for _, it := range snap.Items {
+		slot := normalizeEquipmentSlot(it.Slot)
+		if skipAffixSlot(slot) || !itemSlotFilled(it) {
+			continue
+		}
+		if itemRarityKind(it.Lines) != "rare" {
+			continue
+		}
+		nP, nS, total := itemPrefixSuffixCounts(it)
+		filled := nP + nS
+		if filled == 0 {
+			filled = total
+		}
+		maxP, maxS := affixCountLimits(it, itemBaseOf(it))
+		maxTotal := maxP + maxS
+		if maxTotal <= 0 {
+			maxTotal = 6
+		}
+		slotTW := equipmentSlotTW(slot)
+		if filled < 5 || nS < maxS && isWeaponSlot(slot) || filled < maxTotal && isWeaponSlot(slot) {
+			msg := fmt.Sprintf("%s僅 %d/%d 詞綴", slotTW, filled, maxTotal)
+			if isWeaponSlot(slot) {
+				if miss := weaponMissingOffensiveTW(it.Lines); len(miss) > 0 {
+					msg += "（缺少" + strings.Join(miss, "/") + "後綴）"
+				} else if nS == 0 {
+					msg += "（缺少攻速/暴擊/技能等級後綴）"
+				}
+			}
+			affixParts = append(affixParts, msg)
+		}
+		if isArmourDefenseSlot(slot) {
+			if miss := armourMissingDefenseTW(it.Lines); len(miss) > 0 {
+				thinArmorSlots = append(thinArmorSlots, slotTW)
+			}
+			if filled < 5 {
+				seen := false
+				for _, p := range affixParts {
+					if strings.HasPrefix(p, slotTW) {
+						seen = true
+						break
+					}
+				}
+				if !seen {
+					affixParts = append(affixParts, fmt.Sprintf("%s僅 %d/%d 詞綴", slotTW, filled, maxTotal))
+				}
+			}
+		}
+	}
+	if len(affixParts) > 0 {
+		detail := strings.Join(affixParts, "，") + "。終局稀有請一次寫滿 5–6 詞綴（武器 3 前綴+3 後綴），不要停在骨架。"
+		if calc.Available && calc.Armour+calc.Evasion < 2000 && len(thinArmorSlots) > 0 {
+			detail += "胸甲/頭盔/手套/鞋子防禦前綴不足。"
+		}
+		add("openAffixSlots", detail)
+	} else if calc.Available && calc.Armour+calc.Evasion < 2000 && len(thinArmorSlots) > 0 {
+		add("openAffixSlots", "胸甲/頭盔/手套/鞋子防禦前綴不足。請補本地護甲／閃避前綴與生命，再 calc。")
+	}
+	emptyJewels := emptyJewelSocketCount(snap)
+	if emptyJewels > 0 {
+		add("emptyJewelSockets", fmt.Sprintf("珠寶插槽尚有 %d 個空位。請用 webpob_socket_jewel 鑲入真實珠寶後再 calc。", emptyJewels))
+	} else if len(allocatedJewelSocketIDs(snap)) == 0 {
+		add("emptyJewelSockets", "還沒點珠寶孔、也沒鑲珠寶。請先 webpob_edit_passives 點上珠寶孔再用 webpob_socket_jewel 鑲入。")
+	}
+	if equippedUniqueCount(snap) == 0 {
+		add("uniquesUnexplored", "還沒試過任何傳奇，也還沒用 calculate 驗證技能對技能、異常狀態或球的倍率。請 webpob_study_builds／read_description 找能放大這套的傳奇與協同，寫入後再 calc 比較輸出與防禦。")
+	}
+	if equippedFlaskCount(snap) == 0 {
+		add("flasksMissing", "還沒配藥劑。請寫入生命／魔力／功能藥劑並用 webpob_toggle_flask 開啟計算。")
+	}
+	return out
+}
+
 func spiritSkillEquipped(snap Snapshot) bool {
 	for _, grp := range snap.Skills {
 		for _, g := range grp.Gems {
@@ -2512,6 +2754,8 @@ func unfinishedWindowWorkHint(snap Snapshot, calc LiveCalc) string {
 	var parts []string
 	if unusedSpirit(snap, calc) {
 		parts = append(parts, "精魂完全沒花。請 webpob_edit_active 掛之捷／光環／持續精魂技能，不要留 100 精魂空著。視窗橫幅若是「配裝尚未完成」就還不能對玩家說這套已完成。")
+	} else if leftoverSpirit(snap, calc) {
+		parts = append(parts, fmt.Sprintf("精魂剩餘 %.0f/%.0f，可再掛光環或精魂輔助技能。", calc.UnreservedSpirit, calc.Spirit))
 	}
 	if hitChanceLow(calc) {
 		parts = append(parts, fmt.Sprintf("命中率 %.0f%% 偏低。請用命中詞綴／天賦／輔助拉到 90%% 以上。", calc.HitChance))

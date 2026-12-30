@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/cloudwego/eino/schema"
 )
 
 func TestChatTurnSendsToolsAndParsesCalls(t *testing.T) {
@@ -512,14 +514,43 @@ func TestChatTurnUsesHigherMaxTokensWithTools(t *testing.T) {
 		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
 	}})
 	n, _ := withTools["max_tokens"].(float64)
-	if n < 4000 {
-		t.Fatalf("tool turns must have room for blueprint arguments, max_tokens=%v", withTools["max_tokens"])
+	if int(n) != ChatTurnMaxTokens {
+		t.Fatalf("tool turns must leave room for reasoning plus tool calls, max_tokens=%v want %d", withTools["max_tokens"], ChatTurnMaxTokens)
 	}
 	without := captureChatTurnBody(t, Settings{Provider: "custom", Model: "m"}, []TurnMessage{
 		{Role: "user", Content: "bd"},
 	}, nil)
 	speak, _ := without["max_tokens"].(float64)
-	if speak < 2000 {
-		t.Fatalf("speak turns must have room for a 1–99 explanation, max_tokens=%v", without["max_tokens"])
+	if int(speak) != SpeakMaxTokens {
+		t.Fatalf("speak turns must leave room for wrap-up after reasoning, max_tokens=%v want %d", without["max_tokens"], SpeakMaxTokens)
+	}
+}
+
+func TestToolCallingModelUsesReasoningMaxTokens(t *testing.T) {
+	var got json.RawMessage
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": "已讀目前配裝。"}}},
+		})
+	}))
+	defer srv.Close()
+	cm, err := ToolCallingModel(context.Background(), NewClient(), Settings{
+		Provider: "custom", BaseURL: srv.URL + "/v1", APIKey: "k", Model: "m",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cm.Generate(context.Background(), []*schema.Message{schema.UserMessage("bd")}); err != nil {
+		t.Fatal(err)
+	}
+	var req map[string]any
+	if err := json.Unmarshal(got, &req); err != nil {
+		t.Fatal(err)
+	}
+	n, _ := req["max_tokens"].(float64)
+	if int(n) != ChatTurnMaxTokens {
+		t.Fatalf("ReAct turns must leave room for reasoning plus tool calls, max_tokens=%v want %d", req["max_tokens"], ChatTurnMaxTokens)
 	}
 }

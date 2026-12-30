@@ -61,15 +61,24 @@ func (s Settings) Configured() bool {
 
 var _ ChatModel = (*Client)(nil)
 
+// ChatTurnMaxTokens is the completion budget for ReAct / tool-calling turns
+// on OpenAI-compatible endpoints. Reasoning-capable models spend this on
+// chain-of-thought first; 8192 was exhausted with empty content and no
+// tool calls.
+const ChatTurnMaxTokens = 16384
+
+// SpeakMaxTokens is the completion budget for wrap-up turns with tools off.
+const SpeakMaxTokens = 8192
+
 // ChatTurn sends the conversation and tool list through the Eino chat-model component.
 // The caller executes any tool calls and feeds results back in a later turn.
 func (c *Client) ChatTurn(ctx context.Context, s Settings, messages []TurnMessage, tools []ToolDef) (TurnResult, error) {
 	if c == nil {
 		return TurnResult{}, fmt.Errorf("no AI client")
 	}
-	maxTok := 4096
+	maxTok := SpeakMaxTokens
 	if len(tools) > 0 {
-		maxTok = 8192
+		maxTok = ChatTurnMaxTokens
 	}
 	return c.generateTurn(ctx, s, messages, tools, modelCallOpts{
 		maxTokens:   maxTok,

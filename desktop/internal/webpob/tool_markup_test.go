@@ -18,6 +18,19 @@ func TestStripHasLevelingRouteFlag(t *testing.T) {
 	}
 }
 
+func TestStripInternalNoteFlagsDropsCamelCaseDiagnostics(t *testing.T) {
+	raw := "目前 DPS 偏低。endgameOutputLow=true，endgameDefenseThin 防禦偏薄。"
+	got := stripInternalNoteFlags(raw)
+	for _, flag := range []string{"endgameOutputLow", "endgameDefenseThin"} {
+		if strings.Contains(got, flag) {
+			t.Fatalf("notes must drop %s, got %q", flag, got)
+		}
+	}
+	if !strings.Contains(got, "目前 DPS 偏低") || !strings.Contains(got, "防禦偏薄") {
+		t.Fatalf("must keep Traditional Chinese, got %q", got)
+	}
+}
+
 func TestStripInvokeMarkup(t *testing.T) {
 	raw := "30／55／80 三個過渡階段還沒重建抽查，這是我接下來要補的。\n<invoke name=\"webpob_set_route\">\n{\"stages\":[{\"level\":12}]}\n</invoke>"
 	if !containsToolMarkup(raw) {

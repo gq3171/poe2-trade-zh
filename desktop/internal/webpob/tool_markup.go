@@ -21,6 +21,8 @@ var (
 	reMultiSpace        = regexp.MustCompile(`[ \t]{2,}`)
 	reMultiBlank        = regexp.MustCompile(`\n{3,}`)
 	reInternalFlagEq    = regexp.MustCompile(`hasLevelingRoute\s*=\s*(true|false)`)
+	reInternalFlagName  = regexp.MustCompile(`\b(endgameOutputLow|endgameDefenseThin|endgameWeakerThanStage|unusedSpirit|hitChanceLow|hasLevelingRoute|calcStale|quoteTheseNumbers|resGaps|stageDPS|appliedWindow|treeFitsLevel|stageFitsLevel|campaignGear|slotsUnchangedFromStage|gearUnchangedFromStage|parkedOffEndgame|liveBuildIncomplete|emptySlots|unsetAttributeChoiceNodes|allocatedAttributeChoiceNodes|defenseLayers|openAffixSlots|leftoverSpirit|emptyJewelSockets|uniquesUnexplored|flasksMissing)\s*(=\s*(true|false))?\b`)
+	reCamelIdent        = regexp.MustCompile(`\b[a-z]+(?:[A-Z][a-zA-Z0-9]*)+\b`)
 )
 
 func containsToolMarkup(s string) bool {
@@ -117,10 +119,21 @@ func stripInternalFlags(s string) string {
 		return s
 	}
 	out := reInternalFlagEq.ReplaceAllString(s, "")
+	out = reInternalFlagName.ReplaceAllString(out, "")
 	out = strings.ReplaceAll(out, "hasLevelingRoute", "")
 	out = reMultiSpace.ReplaceAllString(out, " ")
 	out = strings.TrimSpace(out)
 	out = strings.TrimLeft(out, "。．，,;；")
+	return strings.TrimSpace(out)
+}
+
+func stripInternalNoteFlags(s string) string {
+	out := stripInternalFlags(s)
+	out = reCamelIdent.ReplaceAllString(out, "")
+	out = reMultiSpace.ReplaceAllString(out, " ")
+	out = strings.ReplaceAll(out, "  ", " ")
+	out = strings.TrimSpace(out)
+	out = strings.TrimLeft(out, "。．，,;；:= ")
 	return strings.TrimSpace(out)
 }
 

@@ -687,8 +687,8 @@ func TestAssembleRareWithoutNameKeepsPoBBaseLine(t *testing.T) {
 		t.Fatalf("load bases: %v", err)
 	}
 	weapon := assembleItemLines("RARE", "", "Siege Crossbow", []string{"Adds 8 to 12 Physical Damage"})
-	if len(weapon) < 3 || !strings.EqualFold(weapon[0], "Rarity: RARE") || weapon[1] != defaultRareItemName || weapon[2] != "Siege Crossbow" {
-		t.Fatalf("rare weapon without name must be Rarity + rare name + base, got %#v", weapon)
+	if len(weapon) < 3 || !strings.EqualFold(weapon[0], "Rarity: RARE") || weapon[1] != "鍛造十字弓" || weapon[2] != "Siege Crossbow" {
+		t.Fatalf("rare weapon without name must be Rarity + Traditional Chinese rare name + base, got %#v", weapon)
 	}
 	_, headers, _ := itemHeaderParts(weapon)
 	if len(headers) < 2 {
@@ -700,14 +700,14 @@ func TestAssembleRareWithoutNameKeepsPoBBaseLine(t *testing.T) {
 	}
 	same := assembleItemLines("Rare", "Siege Crossbow", "Siege Crossbow", nil)
 	_, sameH, _ := itemHeaderParts(same)
-	if len(sameH) < 2 || sameH[0] != defaultRareItemName || sameH[1] != "Siege Crossbow" {
-		t.Fatalf("name==base must still emit a distinct rare name line, got %#v", same)
+	if len(sameH) < 2 || sameH[0] != "鍛造十字弓" || sameH[1] != "Siege Crossbow" {
+		t.Fatalf("name==base must still emit a distinct Traditional Chinese rare name line, got %#v", same)
 	}
 
 	helm := assembleItemLines("rare", "", "Gladiatorial Helm", []string{"+70 to maximum Life"})
 	_, hh, _ := itemHeaderParts(helm)
-	if len(hh) < 2 || hh[1] != "Gladiatorial Helm" {
-		t.Fatalf("rare helm without name must keep the base line, got %#v", helm)
+	if len(hh) < 2 || hh[0] != "稀有頭盔" || hh[1] != "Gladiatorial Helm" {
+		t.Fatalf("rare helm without name must keep the Traditional Chinese rare name + base line, got %#v", helm)
 	}
 	hb := LookupItemBase(hh[1])
 	if hb == nil || hb.Armour <= 0 {
@@ -736,8 +736,13 @@ func TestAssembleRareWithoutNameKeepsPoBBaseLine(t *testing.T) {
 		got = it.Lines
 	}
 	_, liveH, _ := itemHeaderParts(got)
-	if len(liveH) < 2 || liveH[0] != defaultRareItemName || liveH[1] != "Siege Crossbow" {
-		t.Fatalf("written rare without name must keep rare name + base, got %#v", got)
+	if len(liveH) < 2 || liveH[0] != "鍛造十字弓" || liveH[1] != "Siege Crossbow" {
+		t.Fatalf("written rare without name must keep Traditional Chinese rare name + base, got %#v", got)
+	}
+	english := assembleItemLines("RARE", "Crafted Item", "Siege Crossbow", nil)
+	_, enH, _ := itemHeaderParts(english)
+	if len(enH) < 1 || enH[0] == "Crafted Item" || strings.Contains(strings.Join(english, "\n"), "Crafted Item") {
+		t.Fatalf("must never save English Crafted Item, got %#v", english)
 	}
 	liveBase := LookupItemBase(liveH[1])
 	if liveBase == nil || liveBase.WeaponMin+liveBase.WeaponMax <= 0 {

@@ -1189,6 +1189,12 @@ func TestModelSystemPromptCoversSlotsCalcAndSkillTags(t *testing.T) {
 		"只改天賦不算這個階段重建",
 		"legalRolled",
 		"寒霜雙子",
+		"5–6 詞綴",
+		"3 前綴+3 後綴",
+		"告訴我繼續",
+		"滿詞綴",
+		"圍城十字弓",
+		"稀有裝不要叫傳奇",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("system prompt missing %q", want)
@@ -3806,5 +3812,98 @@ func TestCalcFlagsWitheringDisintegrationWithCombustion(t *testing.T) {
 	blob := fmt.Sprintf("%v", warns)
 	if !strings.Contains(blob, "凋零崩解") || !strings.Contains(blob, "燃燒") {
 		t.Fatalf("must name 凋零崩解 and 燃燒, got %s", blob)
+	}
+}
+
+func TestCalcHeadroomSurfacesOpenAffixesSpiritJewelsAndUniques(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	const jewelSocket = 28544
+	snap := filledMercenarySnap()
+	snap.Level = 99
+	snap.Nodes = append(append([]int(nil), snap.Nodes...), jewelSocket)
+	snap.Jewels = map[int]int{}
+	snap.Skills = append(snap.Skills, SkillGroup{Gems: []Gem{
+		{SkillID: "HeraldOfAshPlayer", NameSpec: "Herald of Ash", Level: 20},
+	}})
+	snap.Items = []Item{
+		{Slot: "Weapon 1", Lines: assembleItemLines("RARE", "", "Siege Crossbow", []string{
+			"Adds 51 to 77 Physical Damage",
+			"Adds 67 to 102 Fire Damage",
+			"+55 to Dexterity",
+		})},
+		{Slot: "Helmet", Lines: assembleItemLines("RARE", "", "Gladiatorial Helm", []string{"+70 to maximum Life"})},
+		{Slot: "Body Armour", Lines: assembleItemLines("RARE", "", "Vaal Cuirass", []string{"+80 to maximum Life"})},
+		{Slot: "Gloves", Lines: assembleItemLines("RARE", "", "Blacksteel Gauntlets", []string{"+40 to maximum Life"})},
+		{Slot: "Boots", Lines: assembleItemLines("RARE", "", "Steeltoe Boots", []string{"+25% to Fire Resistance"})},
+		{Slot: "Amulet", Lines: assembleItemLines("RARE", "", "Gold Amulet", []string{"+80 to maximum Life"})},
+		{Slot: "Ring 1", Lines: assembleItemLines("RARE", "", "Ruby Ring", []string{"+24% to Fire Resistance"})},
+		{Slot: "Ring 2", Lines: assembleItemLines("RARE", "", "Sapphire Ring", []string{"+24% to Cold Resistance"})},
+		{Slot: "Belt", Lines: assembleItemLines("RARE", "", "Heavy Belt", []string{"+40 to maximum Life"})},
+	}
+	calc := LiveCalc{
+		Available: true, DPS: 3075.89, Speed: 0.25, Life: 2551, EnergyShield: 0,
+		EffectiveHP: 6348, Armour: 582, Evasion: 439, Block: 0,
+		FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 75,
+		Spirit: 100, UnreservedSpirit: 40, HitChance: 95,
+	}
+	if unusedSpirit(snap, calc) {
+		t.Fatal("Herald of Ash must count as a spirit skill")
+	}
+	if !leftoverSpirit(snap, calc) {
+		t.Fatal("40/100 leftover spirit must count as leftover")
+	}
+	warns := calcWarnings(snap, calc)
+	blob := fmt.Sprintf("%v", warns)
+	for _, bad := range []string{"endgameOutputLow=", "leftoverSpirit=", "openAffixSlots="} {
+		if strings.Contains(blob, bad) {
+			t.Fatalf("headroom Chinese must not leak camelCase flags, got %s", blob)
+		}
+	}
+	if !strings.Contains(blob, "武器僅 3/6 詞綴") || !strings.Contains(blob, "缺少攻速") {
+		t.Fatalf("must surface open weapon affix slots, got %s", blob)
+	}
+	if !strings.Contains(blob, "胸甲/頭盔/手套/鞋子防禦前綴不足") && !strings.Contains(blob, "頭盔僅") {
+		t.Fatalf("must surface thin armour prefixes, got %s", blob)
+	}
+	if !strings.Contains(blob, "精魂剩餘 40/100") {
+		t.Fatalf("must surface leftover spirit, got %s", blob)
+	}
+	if !strings.Contains(blob, "珠寶插槽尚有 1 個空位") {
+		t.Fatalf("must surface empty jewel socket, got %s", blob)
+	}
+	if !strings.Contains(blob, "還沒試過任何傳奇") {
+		t.Fatalf("must surface unexplored uniques/synergies, got %s", blob)
+	}
+	if !strings.Contains(blob, "還沒配藥劑") {
+		t.Fatalf("must surface missing flasks, got %s", blob)
+	}
+}
+
+func TestEditNotesStripsInternalDiagnosticFlags(t *testing.T) {
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(sparkLiveSnap())
+	out, err := sess.Call(ToolEditNotes, map[string]any{
+		"notes": "終局還弱。endgameOutputLow=true endgameDefenseThin leftoverSpirit 精魂還有剩。",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("edit_notes must succeed after stripping flags, got %#v", out)
+	}
+	got := sess.live().Notes
+	for _, flag := range []string{"endgameOutputLow", "endgameDefenseThin", "leftoverSpirit"} {
+		if strings.Contains(got, flag) {
+			t.Fatalf("notes must not keep %s, got %q", flag, got)
+		}
+	}
+	if !strings.Contains(got, "終局還弱") || !strings.Contains(got, "精魂還有剩") {
+		t.Fatalf("must keep Traditional Chinese notes, got %q", got)
 	}
 }

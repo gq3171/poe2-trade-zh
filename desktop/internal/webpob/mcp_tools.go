@@ -1553,12 +1553,14 @@ func (s *MCPSession) toolEditNotes(args map[string]any) map[string]any {
 	if notes == "" {
 		return toolFail("webpob_edit_notes requires notes you chose.")
 	}
+	clean := stripInternalNoteFlags(notes)
 	live := s.live()
 	next := cloneSnap(live)
 	if asBool(args["append"]) {
-		next = appendNote(next, notes)
+		next = appendNote(next, clean)
+		next.Notes = stripInternalNoteFlags(next.Notes)
 	} else {
-		next.Notes = notes
+		next.Notes = clean
 	}
 	s.setSnap(next)
 	s.noteTitle("筆記")
@@ -1567,7 +1569,10 @@ func (s *MCPSession) toolEditNotes(args map[string]any) map[string]any {
 	out["operation"] = OpLocal
 	out["kind"] = string(ChangeLocal)
 	out["notes"] = next.Notes
-	out["hint"] = "筆記已寫入，這不是給玩家的聊天回覆。請用官方繁中直接對玩家說明機制、玩法、輔助、防禦與你實際抽查過的 1–99。不要反覆 webpob_edit_notes；去 webpob_calc／webpob_apply，並對戰役階段 12／30／60 重建後 calc。"
+	out["hint"] = "筆記已寫入，這不是給玩家的聊天回覆。請用白話記錄目前 DPS／防禦與已抽查階段，並在終局與每個戰役階段最終 calc 後更新筆記。不要把內部欄位名寫進筆記。請用官方繁中直接對玩家說明機制、玩法、輔助、防禦與你實際抽查過的 1–99。不要反覆 webpob_edit_notes；去 webpob_calc／webpob_apply，並對戰役階段 12／30／60 重建後 calc。"
+	if clean != notes {
+		out["hint"] = asString(out["hint"]) + " 已去掉內部診斷欄位名。筆記只用白話繁中。"
+	}
 	if n := s.toolCallCount(ToolEditNotes); n >= 2 {
 		out["hint"] = asString(out["hint"]) + " 你已經寫過筆記。請停止 edit_notes／export，去把還沒抽查的戰役階段 calc／apply 做完。"
 	}
@@ -1835,7 +1840,7 @@ func (s *MCPSession) toolCalc() map[string]any {
 	} else if !stageOK {
 		out["hint"] = stageProblemsHintFor(s.stageSetupProblemsHere(live))
 	} else {
-		out["hint"] = "自己看這次 calc 的輸出和防禦層。還沒拉起來就繼續改裝備／天賦再 apply+calc。視窗橫幅若是「配裝尚未完成」就還不能對玩家說這套已完成。筆記不是給玩家的回覆。"
+		out["hint"] = "自己看這次 calc 的輸出和防禦層。還沒拉起來就繼續改裝備／天賦再 apply+calc。視窗橫幅若是「配裝尚未完成」就還不能對玩家說這套已完成。筆記不是給玩家的回覆。終局與戰役最終 calc 後用白話更新筆記，不要寫內部欄位名。"
 		if extra := unfinishedWindowWorkHint(live, calc); extra != "" {
 			out["hint"] = asString(out["hint"]) + " " + extra
 		}
@@ -2336,7 +2341,109 @@ func normalizeEquipmentSlot(slot string) string {
 	}
 }
 
-const defaultRareItemName = "Crafted Item"
+var itemTypeLabelTW = map[string]string{
+	"Helmet":         "頭盔",
+	"Body Armour":    "胸甲",
+	"Gloves":         "手套",
+	"Boots":          "鞋子",
+	"Belt":           "腰帶",
+	"Amulet":         "護符",
+	"Ring":           "戒指",
+	"Shield":         "盾",
+	"Focus":          "法器",
+	"Quiver":         "箭袋",
+	"Crossbow":       "十字弓",
+	"Bow":            "弓",
+	"Wand":           "法杖",
+	"Staff":          "長杖",
+	"Sceptre":        "權杖",
+	"Spear":          "長矛",
+	"Dagger":         "匕首",
+	"Claw":           "爪",
+	"Flail":          "連枷",
+	"One Hand Sword": "單手劍",
+	"Two Hand Sword": "雙手劍",
+	"One Hand Axe":   "單手斧",
+	"Two Hand Axe":   "雙手斧",
+	"One Hand Mace":  "單手錘",
+	"Two Hand Mace":  "雙手錘",
+	"Quarterstaff":   "長棍",
+	"Jewel":          "珠寶",
+}
+
+func isWeaponItemType(t string) bool {
+	switch t {
+	case "Crossbow", "Bow", "Wand", "Staff", "Sceptre", "Spear", "Dagger", "Claw", "Flail",
+		"One Hand Sword", "Two Hand Sword", "One Hand Axe", "Two Hand Axe",
+		"One Hand Mace", "Two Hand Mace", "Quarterstaff":
+		return true
+	}
+	low := strings.ToLower(t)
+	return strings.Contains(low, "weapon") || strings.Contains(low, "crossbow")
+}
+
+func craftedRareNameFromBaseString(base string) string {
+	low := strings.ToLower(strings.TrimSpace(base))
+	switch {
+	case strings.Contains(low, "crossbow"):
+		return "鍛造十字弓"
+	case strings.Contains(low, "bow"):
+		return "鍛造弓"
+	case strings.Contains(low, "wand"):
+		return "鍛造法杖"
+	case strings.Contains(low, "staff"):
+		return "鍛造長杖"
+	case strings.Contains(low, "helm"):
+		return "稀有頭盔"
+	case strings.Contains(low, "gauntlet"), strings.Contains(low, "glove"), strings.Contains(low, "mitt"):
+		return "稀有手套"
+	case strings.Contains(low, "greave"), strings.Contains(low, "boot"):
+		return "稀有鞋子"
+	case strings.Contains(low, "belt"):
+		return "稀有腰帶"
+	case strings.Contains(low, "ring"):
+		return "稀有戒指"
+	case strings.Contains(low, "amulet"):
+		return "稀有護符"
+	case strings.Contains(low, "shield"):
+		return "稀有盾"
+	case strings.Contains(low, "cuirass"), strings.Contains(low, "armour"), strings.Contains(low, "armor"),
+		strings.Contains(low, "robe"), strings.Contains(low, "vest"), strings.Contains(low, "garb"):
+		return "稀有胸甲"
+	default:
+		return "稀有物品"
+	}
+}
+
+func craftedRareNameTW(base string) string {
+	if b := LookupItemBase(base); b != nil {
+		tw := itemTypeLabelTW[b.Type]
+		if tw == "" {
+			tw = itemTypeLabelTW[strings.TrimSpace(b.Type)]
+		}
+		if tw != "" {
+			if isWeaponItemType(b.Type) {
+				return "鍛造" + tw
+			}
+			return "稀有" + tw
+		}
+	}
+	return craftedRareNameFromBaseString(base)
+}
+
+func looksLikeCraftedPlaceholder(name, base string) bool {
+	n := strings.TrimSpace(name)
+	if n == "" {
+		return true
+	}
+	if strings.EqualFold(n, "Crafted Item") || strings.EqualFold(n, "Rare Item") || strings.EqualFold(n, "Rare") {
+		return true
+	}
+	if base != "" && strings.EqualFold(n, base) {
+		return true
+	}
+	return false
+}
 
 func rarityIsRare(rarity string) bool {
 	r := strings.ToLower(strings.TrimSpace(rarity))
@@ -2368,8 +2475,8 @@ func assembleItemLines(rarity, name, base string, given []string) []string {
 	out := []string{"Rarity: " + rarity}
 	if rarityIsRare(rarity) {
 		rareName := name
-		if rareName == "" || (base != "" && strings.EqualFold(rareName, base)) {
-			rareName = defaultRareItemName
+		if looksLikeCraftedPlaceholder(rareName, base) {
+			rareName = craftedRareNameTW(base)
 		}
 		out = append(out, rareName)
 		if base != "" {
