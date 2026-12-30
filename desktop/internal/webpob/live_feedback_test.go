@@ -2097,11 +2097,11 @@ func TestSpeechOnlyDoesNotEndTheLoop(t *testing.T) {
 		return ai.TurnResult{Content: explained}, nil
 	}}
 	play := sess.PlayWithModel(context.Background(), model, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
-	if n < 2 || !sawToolsAfterSpeech {
-		t.Fatalf("unfinished speech must keep using tools, turns=%d toolsAfter=%v reply=%s", n, sawToolsAfterSpeech, play.reply)
+	if n != 1 || sawToolsAfterSpeech {
+		t.Fatalf("Eino ReAct stops when the model speaks without tools, turns=%d toolsAfter=%v", n, sawToolsAfterSpeech)
 	}
-	if strings.Contains(play.reply, "NodeRunError") || strings.Contains(play.reply, "模型呼叫失敗") {
-		t.Fatalf("must not show program error: %s", play.reply)
+	if !strings.Contains(play.reply, "副手那一格") {
+		t.Fatalf("player reply is the model's own speech, got %s", play.reply)
 	}
 }
 

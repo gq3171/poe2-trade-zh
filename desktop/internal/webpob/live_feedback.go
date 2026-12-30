@@ -1360,6 +1360,76 @@ func incompleteBuildNudge(s *MCPSession) string {
 	return strings.Join(parts, " ")
 }
 
+func (s *MCPSession) countCalls(name string) int {
+	n := 0
+	for _, c := range s.Calls() {
+		if c == name {
+			n++
+		}
+	}
+	return n
+}
+
+func shouldAttachInspectWork(name string) bool {
+	switch name {
+	case ToolReadDesc, ToolStudyBuilds, ToolSetBlueprint, ToolCalc, ToolReadBuild, ToolAuditBuild:
+		return true
+	}
+	return false
+}
+
+func (s *MCPSession) attachInspectWork(out map[string]any) {
+	if s == nil || out == nil {
+		return
+	}
+	if s.wroteNewPage() {
+		out["windowExists"] = true
+	}
+	out["descReads"] = s.countCalls(ToolReadDesc)
+	out["editLevelCalls"] = s.countCalls(ToolEditLevel)
+	out["hasLevelingRoute"] = s.hasLevelingRoute()
+	if _, ok := out["measuredLevels"]; !ok {
+		out["measuredLevels"] = s.measuredLevelList()
+	}
+	if work := s.inspectWorkHint(); work != "" {
+		prev := strings.TrimSpace(asString(out["hint"]))
+		if prev == "" {
+			out["hint"] = work
+		} else if !strings.Contains(prev, work) {
+			out["hint"] = prev + " " + work
+		}
+	}
+}
+
+func (s *MCPSession) inspectWorkHint() string {
+	if s == nil {
+		return ""
+	}
+	nDesc := s.countCalls(ToolReadDesc)
+	nStudy := s.countCalls(ToolStudyBuilds)
+	nLevel := s.countCalls(ToolEditLevel)
+	nRoute := s.countCalls(ToolSetRoute)
+	nCalc := s.countCalls(ToolCalc)
+	nNew := s.countCalls(ToolNewBuild)
+	wrote := s.wroteNewPage()
+	hasRoute := s.hasLevelingRoute()
+	needRoute := s.needsLevelingRoute()
+	var parts []string
+	if nDesc >= 4 && nNew == 0 && !wrote {
+		parts = append(parts, "已 webpob_read_description "+strconv.Itoa(nDesc)+" 次，這只是檢視。視窗還沒寫入 BD。請選定機制後 webpob_set_blueprint，再用 webpob_new_build 寫入（玩家要 lv1–99 就 level=99），不要再連讀同一批敘述。")
+	}
+	if wrote && needRoute && nRoute == 0 && !hasRoute {
+		parts = append(parts, "終局已在本機視窗。1–99 還沒 webpob_set_route（edit_level 次數="+strconv.Itoa(nLevel)+"）。再 study_builds／set_blueprint／read_description 不會抽查戰役階段。")
+	}
+	if wrote && hasRoute && nLevel == 0 {
+		parts = append(parts, "路線已寫入但還沒對列出的階段 webpob_edit_level 重建再 calc。")
+	}
+	if wrote && nCalc > 0 && nStudy > 0 && nLevel == 0 {
+		parts = append(parts, "已有 live 視窗與 calc。再研究樣本不是重做。請抽查 1–99，或對玩家用 skillGroups／items 括號內官方繁中說明機制、輔助、裝備與防禦數字。")
+	}
+	return strings.Join(parts, " ")
+}
+
 func appendChatHistory(msgs []ai.TurnMessage, history []ChatMessage) []ai.TurnMessage {
 	if len(history) == 0 {
 		return msgs

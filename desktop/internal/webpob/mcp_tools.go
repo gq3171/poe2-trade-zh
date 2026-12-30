@@ -1062,18 +1062,6 @@ func (s *MCPSession) toolEditLevel(args map[string]any) map[string]any {
 	if n > 100 {
 		n = 100
 	}
-	if live.Level > 0 && live.Level < 90 && n != live.Level && !stageFitsLevel(live) {
-		out := toolFail("webpob_edit_level refused: the current campaign stage is not rebuilt. stageFitsLevel is false, so this visit does not count. Rebuild tree/gems/gear for this level, apply, then change level.")
-		out["reason"] = "stageNotRebuilt"
-		out["level"] = live.Level
-		out["wantedLevel"] = n
-		out["stageFitsLevel"] = false
-		if probs := stageSetupProblems(live); len(probs) > 0 {
-			out["stageProblems"] = probs
-			out["hint"] = stageProblemsHint(live)
-		}
-		return out
-	}
 	next := cloneSnap(live)
 	next.Level = n
 	s.setSnap(next)
@@ -1273,6 +1261,15 @@ func (s *MCPSession) toolReadDescription(args map[string]any) map[string]any {
 			out["repeated"] = true
 			out["note"] = "你已經查過這個 query。matches 已優先給 notable／keystone／目前昇華。請改用其中還沒點的 nodeId 呼叫 webpob_edit_passives，或改查不同 notable／昇華名稱，不要重複搜同一個小天賦。"
 		}
+		if s != nil && s.wroteNewPage() {
+			out["windowExists"] = true
+			extra := "本機視窗已有配裝。再讀敘述不會寫入 1–99。請 webpob_set_route、webpob_edit_level 重建階段再 calc，或用 skillGroups／items 括號內官方繁中對玩家說明。"
+			if note := asString(out["note"]); note == "" {
+				out["note"] = extra
+			} else if !strings.Contains(note, extra) {
+				out["note"] = note + " " + extra
+			}
+		}
 		return out
 	}
 	if info == nil {
@@ -1299,9 +1296,9 @@ func (s *MCPSession) toolReadDescription(args map[string]any) map[string]any {
 			kindKey = "skill"
 		}
 	}
-	if n := s.noteDescQuery(kindKey, query); n > 2 {
+	if n := s.noteDescQuery(kindKey, query); n > 1 {
 		out["repeated"] = true
-		out["note"] = "你已經反覆查這個技能／輔助。請用 tags／skillTypes／compatibleSupports 選真正匹配的輔助，呼叫 webpob_edit_support，再用 webpob_calc 核對，不要連查同一顆寶石幾十次。"
+		out["note"] = "你已經查過這個技能／輔助。請用 tags／skillTypes／compatibleSupports 選真正匹配的輔助，呼叫 webpob_edit_support，再用 webpob_calc 核對，不要連查同一顆寶石幾十次。"
 		if s != nil {
 			live := s.live()
 			calc := LiveCalc{}
@@ -1311,6 +1308,15 @@ func (s *MCPSession) toolReadDescription(args map[string]any) map[string]any {
 			if hint := liveFeedbackHint(emptyCoreSlots(live), skillWarnings(live), calc, calcWarnings(live, calc), unknownItemBases(live)); hint != "" {
 				out["hint"] = hint
 			}
+		}
+	}
+	if s != nil && s.wroteNewPage() {
+		out["windowExists"] = true
+		extra := "本機視窗已有配裝。再讀敘述不會寫入 1–99，也不會重做技能。請 webpob_set_route、webpob_edit_level 重建階段再 calc，或用 skillGroups／items 括號內官方繁中對玩家說明。"
+		if note := asString(out["note"]); note == "" {
+			out["note"] = extra
+		} else if !strings.Contains(note, extra) {
+			out["note"] = note + " " + extra
 		}
 	}
 	return out
@@ -1374,6 +1380,16 @@ func (s *MCPSession) toolCalc() map[string]any {
 		out["hint"] = stageProblemsHint(live)
 	} else {
 		out["hint"] = "自己看這次 calc 的輸出和防禦。還沒拉起來就繼續改裝備／天賦再 apply+calc。筆記不是給玩家的回覆。"
+	}
+	if s != nil && s.needsLevelingRoute() && s.wroteNewPage() && !s.hasLevelingRoute() {
+		out["hasLevelingRoute"] = false
+		extra := "玩家要 1–99，但還沒 webpob_set_route。這次 calc 只是目前等級。請 set_route，再對戰役階段 webpob_edit_level 重建後 calc。"
+		prev := strings.TrimSpace(asString(out["hint"]))
+		if prev == "" {
+			out["hint"] = extra
+		} else if !strings.Contains(prev, extra) {
+			out["hint"] = prev + " " + extra
+		}
 	}
 	return out
 }
