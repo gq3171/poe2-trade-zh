@@ -7,6 +7,17 @@ import (
 	"poe2-price-checker/internal/ai"
 )
 
+func TestStripHasLevelingRouteFlag(t *testing.T) {
+	raw := "這套主技能是爆炸擲彈。hasLevelingRoute=false，1–99 路線我稍後再寫。"
+	got := stripInternalFlags(raw)
+	if strings.Contains(got, "hasLevelingRoute") {
+		t.Fatalf("must strip hasLevelingRoute, got %q", got)
+	}
+	if !strings.Contains(got, "爆炸擲彈") || !strings.Contains(got, "1–99 路線我稍後再寫") {
+		t.Fatalf("must keep the model's own sentence, got %q", got)
+	}
+}
+
 func TestStripInvokeMarkup(t *testing.T) {
 	raw := "30／55／80 三個過渡階段還沒重建抽查，這是我接下來要補的。\n<invoke name=\"webpob_set_route\">\n{\"stages\":[{\"level\":12}]}\n</invoke>"
 	if !containsToolMarkup(raw) {

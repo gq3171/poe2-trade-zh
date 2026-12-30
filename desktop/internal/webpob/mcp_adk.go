@@ -30,9 +30,9 @@ var afterCapMaxIterations = 12
 const leftoverUnfinishedAgents = 2
 
 // repeatedDeadWriteRetries is how many extra Generate calls may follow a
-// repeated webpob_edit_passives noop or identical refused equipment write
-// in the same ReAct turn. It is not a raise of einoMaxIterations and does
-// not refuse the first write.
+// repeated webpob_edit_passives noop, identical refused equipment write,
+// equipment no-op, or ABAB slot flip in the same ReAct turn. It is not a
+// raise of einoMaxIterations and does not refuse the first write.
 const repeatedDeadWriteRetries = 8
 
 // speakOnceMaxAttempts is how many ChatTurns wrap-up will ask the model to
@@ -328,7 +328,7 @@ func (m *unfinishedSpeechModel) deadWriteToolCall(tc schema.ToolCall) bool {
 	case ToolEditPassives:
 		return m.sess.repeatingPassiveNoopArgs(args)
 	case ToolEditEquipment:
-		return m.sess.repeatingRefusedEquipmentArgs(args)
+		return m.sess.repeatingDeadEquipmentArgs(args)
 	default:
 		return false
 	}
@@ -380,7 +380,14 @@ func (m *unfinishedSpeechModel) withDeadWriteResults(msg *schema.Message) []*sch
 		}
 		body := `{"ok":false,"noop":true,"progress":false,"repeated":true,"reason":"noop"}`
 		if strings.TrimSpace(tc.Function.Name) == ToolEditEquipment {
-			body = `{"ok":false,"progress":false,"repeated":true,"reason":"unobtainableAffix"}`
+			switch m.sess.deadEquipmentKind(parseSchemaToolArgs(tc)) {
+			case "unobtainableAffix":
+				body = `{"ok":false,"progress":false,"repeated":true,"reason":"unobtainableAffix"}`
+			case "oscillating":
+				body = `{"ok":false,"progress":false,"repeated":true,"oscillating":true,"reason":"oscillating"}`
+			default:
+				body = `{"ok":false,"noop":true,"progress":false,"repeated":true,"reason":"noop"}`
+			}
 		}
 		out = append(out, schema.ToolMessage(body, id, schema.WithToolName(tc.Function.Name)))
 	}
@@ -520,7 +527,7 @@ func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, setti
 	if sawMarkup && spokenText(reply) == "" {
 		reply = lastSpoken
 	}
-	reply = scrubForbidden(reply)
+	reply = stripInternalFlags(scrubForbidden(reply))
 	restored := false
 	if isMaxIterationsErr(runErr) {
 		extraRan := false
@@ -558,7 +565,7 @@ func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, setti
 		part:   part,
 		titles: s.Titles(),
 		calls:  s.Calls(),
-		reply:  reply,
+		reply:  stripInternalFlags(scrubForbidden(reply)),
 		model:  true,
 	}
 }
@@ -585,7 +592,7 @@ func (s *MCPSession) speakOnceAboutLiveWindow(ctx context.Context, model ai.Chat
 	if s.hasLevelingRoute() {
 		speak += " 並講實際抽查過的 1–99。"
 	} else if s.needsLevelingRoute() {
-		speak += " hasLevelingRoute=false。對玩家說明用目前視窗這一套。"
+		speak += " 1–99 路線還沒寫入。對玩家說明用目前視窗這一套，不要唸內部欄位名。"
 	}
 	live := s.live()
 	if compact := slimToolOut(compactBuild(live)); len(compact) > 0 {

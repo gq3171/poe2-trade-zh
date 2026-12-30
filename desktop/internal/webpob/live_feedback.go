@@ -1794,7 +1794,7 @@ func (s *MCPSession) missingRouteWorkNote() string {
 		return ""
 	}
 	nEquip := s.countCalls(ToolEditEquipment)
-	msg := "hasLevelingRoute=false。玩家要 1–99，請立刻 webpob_set_route 從終局往回寫階段（含 ≤20 與 ≥90），再對每個戰役階段 webpob_edit_level 把裝備（含武器／腰帶／護符／戒指）換成該等級底材後 apply。"
+	msg := "1–99 路線還沒寫入。玩家要 1–99，請立刻 webpob_set_route 從終局往回寫階段（含 ≤20 與 ≥90），再對每個戰役階段 webpob_edit_level 把裝備（含武器／腰帶／護符／戒指）換成該等級底材後 apply。"
 	if nEquip >= 8 {
 		msg += " 已 webpob_edit_equipment " + strconv.Itoa(nEquip) + " 次，再換終局裝備不是抽查。"
 	}
@@ -1841,7 +1841,7 @@ func (s *MCPSession) inspectWorkHint() string {
 		parts = append(parts, "已 webpob_edit_equipment "+strconv.Itoa(nEquip)+" 次。重複寫同一格不是進度（看 currentItem）。請 webpob_apply 再 webpob_calc，需要 1–99 就 webpob_set_route 再抽查，或改 emptySlots 其他欄。")
 	}
 	if wrote && nCalc > 0 && nStudy > 0 && nLevel == 0 && !hasRoute {
-		parts = append(parts, "已有 live 視窗與 calc。再研究樣本不是重做。hasLevelingRoute=false。請立刻 webpob_set_route 再對戰役階段 webpob_edit_level 抽查。")
+		parts = append(parts, "已有 live 視窗與 calc。再研究樣本不是重做。1–99 路線還沒寫入。請立刻 webpob_set_route 再對戰役階段 webpob_edit_level 抽查。")
 	}
 	if s.calcNeedsRefresh() {
 		parts = append(parts, "上次寫入後還沒 apply＋calc。不要引用上一次 apply 的 DPS／平均擊中／投射物。")

@@ -441,6 +441,160 @@ func TestRepeatedRefusedEquipmentLeavesBudgetForRoute(t *testing.T) {
 	}
 }
 
+func goldRingModArgs(slot, mod string) map[string]any {
+	return map[string]any{
+		"slot":   slot,
+		"base":   "Gold Ring",
+		"name":   "金戒指",
+		"rarity": "Rare",
+		"lines":  []any{mod},
+	}
+}
+
+func TestRepeatedEquipmentNoopLeavesBudgetForRoute(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	if einoMaxIterations != maxMCPTotalTurns {
+		t.Fatalf("must not raise MaxIterations, got %d want %d", einoMaxIterations, maxMCPTotalTurns)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	sess.markWrotePage()
+	explained := "這套主技能是爆炸擲彈。同一枚金戒指再寫一次沒有進度，我改寫 1–99 路線。"
+	args := goldRingModArgs("Ring 1", "+24% to Fire Resistance")
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if alreadyCalled(messages, ToolSetRoute) {
+			return ai.TurnResult{Content: explained}, nil
+		}
+		if len(tools) == 0 {
+			return ai.TurnResult{Content: explained}, nil
+		}
+		blob := messageBlob(messages)
+		if strings.Contains(blob, `"repeated":true`) || strings.Contains(blob, `"noop":true`) {
+			return callTool(ToolSetRoute, livePromptRouteArgs()), nil
+		}
+		return callTool(ToolEditEquipment, args), nil
+	}})
+	play := sess.PlayWithModel(context.Background(), h.AI, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if strings.Contains(play.reply, speakWithoutCanned) {
+		t.Fatalf("must not fill canned host text, got %s", play.reply)
+	}
+	nEquip := 0
+	sawRoute := false
+	for _, c := range sess.Calls() {
+		if c == "abortStuck" || c == "blockedWrites" || c == "unfinishedContinueNudge" || c == "stageNotRebuilt" {
+			t.Fatalf("must not reintroduce host gates, calls=%v", sess.Calls())
+		}
+		if c == ToolEditEquipment {
+			nEquip++
+		}
+		if c == ToolSetRoute {
+			sawRoute = true
+		}
+	}
+	if nEquip > 2 {
+		t.Fatalf("repeated equipment no-ops must not consume the ReAct loop, edit_equipment=%d calls=%v", nEquip, sess.Calls())
+	}
+	if !sawRoute {
+		t.Fatalf("after a repeated equipment no-op the model must still set_route, calls=%v", sess.Calls())
+	}
+}
+
+func TestEquipmentOscillationLeavesBudgetForRoute(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	if einoMaxIterations != maxMCPTotalTurns {
+		t.Fatalf("must not raise MaxIterations, got %d want %d", einoMaxIterations, maxMCPTotalTurns)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	sess.markWrotePage()
+	explained := "這套主技能是爆炸擲彈。戒指不要再在混沌抗與非混沌抗之間來回，我改寫 1–99 路線並補防禦。"
+	fire := goldRingModArgs("Ring 1", "+24% to Fire Resistance")
+	cold := goldRingModArgs("Ring 1", "+24% to Cold Resistance")
+	flip := 0
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if alreadyCalled(messages, ToolSetRoute) {
+			return ai.TurnResult{Content: explained}, nil
+		}
+		if len(tools) == 0 {
+			return ai.TurnResult{Content: explained}, nil
+		}
+		blob := messageBlob(messages)
+		if strings.Contains(blob, `"oscillating":true`) || strings.Contains(blob, `"repeated":true`) {
+			return callTool(ToolSetRoute, livePromptRouteArgs()), nil
+		}
+		flip++
+		if flip%2 == 1 {
+			return callTool(ToolEditEquipment, fire), nil
+		}
+		return callTool(ToolEditEquipment, cold), nil
+	}})
+	play := sess.PlayWithModel(context.Background(), h.AI, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if strings.Contains(play.reply, speakWithoutCanned) {
+		t.Fatalf("must not fill canned host text, got %s", play.reply)
+	}
+	nEquip := 0
+	sawRoute := false
+	for _, c := range sess.Calls() {
+		if c == "abortStuck" || c == "blockedWrites" || c == "unfinishedContinueNudge" || c == "stageNotRebuilt" {
+			t.Fatalf("must not reintroduce host gates, calls=%v", sess.Calls())
+		}
+		if c == ToolEditEquipment {
+			nEquip++
+		}
+		if c == ToolSetRoute {
+			sawRoute = true
+		}
+	}
+	if nEquip > 3 {
+		t.Fatalf("ring ABAB oscillation must not consume the ReAct loop, edit_equipment=%d calls=%v", nEquip, sess.Calls())
+	}
+	if !sawRoute {
+		t.Fatalf("after oscillating rings the model must still set_route, calls=%v", sess.Calls())
+	}
+}
+
+func TestPlayerReplyStripsHasLevelingRoute(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{Available: true, DPS: 13530.32, Life: 2666, FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 75})
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	sess.markWrotePage()
+	leaked := "這套主技能是爆炸擲彈。hasLevelingRoute=false，1–99 路線我稍後再寫，防禦也還要補。"
+	model := &scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		return ai.TurnResult{Content: leaked}, nil
+	}}
+	play := sess.PlayWithModel(context.Background(), model, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if strings.Contains(play.reply, "hasLevelingRoute") {
+		t.Fatalf("player reply must not leak hasLevelingRoute, got %s", play.reply)
+	}
+	if !strings.Contains(play.reply, "爆炸擲彈") {
+		t.Fatalf("must keep the model's own sentence, got %s", play.reply)
+	}
+	if strings.Contains(play.reply, speakWithoutCanned) {
+		t.Fatalf("must not replace the reply with host text, got %s", play.reply)
+	}
+}
+
 func TestCompactBuildUsesOfficialZhTw(t *testing.T) {
 	if err := LoadBaseCatalogFromDisk(); err != nil {
 		t.Fatalf("load bases: %v", err)
@@ -1327,7 +1481,10 @@ func TestMissingRouteFactsLeadEquipmentAndAfterCap(t *testing.T) {
 	sess.calls = calls
 	sess.mu.Unlock()
 	routeNote := sess.missingRouteWorkNote()
-	if !strings.Contains(routeNote, "hasLevelingRoute=false") || !strings.Contains(routeNote, "webpob_set_route") {
+	if strings.Contains(routeNote, "hasLevelingRoute") {
+		t.Fatalf("missing route note must not leak hasLevelingRoute, got %s", routeNote)
+	}
+	if !strings.Contains(routeNote, "1–99 路線還沒寫入") || !strings.Contains(routeNote, "webpob_set_route") {
 		t.Fatalf("missing route note must ask for set_route now, got %s", routeNote)
 	}
 	if !strings.Contains(routeNote, "16") {
@@ -1341,14 +1498,20 @@ func TestMissingRouteFactsLeadEquipmentAndAfterCap(t *testing.T) {
 		t.Fatalf("inspect facts must not offer explaining instead of set_route, got %s", hint)
 	}
 	note := sess.afterCapWorkNote()
-	if !strings.Contains(note, "hasLevelingRoute=false") || !strings.Contains(note, "webpob_set_route") {
+	if strings.Contains(note, "hasLevelingRoute") {
+		t.Fatalf("after-cap must not leak hasLevelingRoute, got %s", note)
+	}
+	if !strings.Contains(note, "1–99 路線還沒寫入") || !strings.Contains(note, "webpob_set_route") {
 		t.Fatalf("after-cap must lead with set_route while still in tools, got %s", note)
 	}
 	if !strings.Contains(note, "工具仍然可用") {
 		t.Fatalf("after-cap must keep tools available, got %s", note)
 	}
 	text := sess.runMCPTool(ToolEditEquipment, siegeCrossbowFireArgs(100, 180), "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
-	if !strings.Contains(text, "hasLevelingRoute=false") || !strings.Contains(text, "webpob_set_route") {
+	if strings.Contains(text, "hasLevelingRoute=false") || strings.Contains(text, "hasLevelingRoute=true") {
+		t.Fatalf("equipment notes must not leak hasLevelingRoute=false, got %s", text)
+	}
+	if !strings.Contains(text, "1–99 路線還沒寫入") || !strings.Contains(text, "webpob_set_route") {
 		t.Fatalf("equipment result must lead with missing route, got %s", text)
 	}
 	if strings.Contains(text, "abortStuck") || strings.Contains(text, "blockedWrites") {

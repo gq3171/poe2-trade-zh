@@ -939,7 +939,10 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 		attachResolvedBases(out, resolved, itemWarns)
 		return out
 	}
+	prev := itemWriteFingerprint(slotItem(live, it.Slot))
+	s.recordSlotWrite(it.Slot, prev)
 	s.noteWrittenItem(fp)
+	s.recordSlotWrite(it.Slot, fp)
 	next := upsertItem(live, it)
 	title := "裝備"
 	if n := itemCatalogBase(it); n != "" {

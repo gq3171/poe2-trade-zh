@@ -117,6 +117,7 @@ type MCPSession struct {
 	calcStale        bool
 	refusedItems     map[string]int
 	writtenItems     map[string]int
+	slotWriteFPs     map[string][]string
 	recentTrees      []string
 	recentPassiveOps []passiveOp
 	stageSnaps       map[int]Snapshot
@@ -612,6 +613,29 @@ func (s *MCPSession) noteWrittenItem(fp string) int {
 	return s.writtenItems[fp]
 }
 
+func (s *MCPSession) recordSlotWrite(slot, fp string) {
+	slot = normalizeEquipmentSlot(slot)
+	fp = strings.TrimSpace(fp)
+	if s == nil || slot == "" || fp == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.slotWriteFPs == nil {
+		s.slotWriteFPs = map[string][]string{}
+	}
+	hist := s.slotWriteFPs[slot]
+	if n := len(hist); n > 0 && hist[n-1] == fp {
+		return
+	}
+	hist = append(hist, fp)
+	const slotWriteLimit = 8
+	if len(hist) > slotWriteLimit {
+		hist = hist[len(hist)-slotWriteLimit:]
+	}
+	s.slotWriteFPs[slot] = hist
+}
+
 func nodeSetKey(nodes []int) string {
 	cp := append([]int(nil), nodes...)
 	sort.Ints(cp)
@@ -750,9 +774,9 @@ func (s *MCPSession) repeatingPassiveNoopArgs(args map[string]any) bool {
 	return s.treeKeySeen(nodeSetKey(next.Nodes))
 }
 
-func (s *MCPSession) repeatingRefusedEquipmentArgs(args map[string]any) bool {
-	if s == nil || args == nil {
-		return false
+func equipmentItemFromArgs(args map[string]any) Item {
+	if args == nil {
+		return Item{}
 	}
 	it := itemFromModel(args)
 	if it.Slot == "" || len(it.Lines) == 0 {
@@ -761,17 +785,57 @@ func (s *MCPSession) repeatingRefusedEquipmentArgs(args map[string]any) bool {
 			it = items[0]
 		}
 	}
+	return it
+}
+
+func (s *MCPSession) repeatingDeadEquipmentArgs(args map[string]any) bool {
+	return s.deadEquipmentKind(args) != ""
+}
+
+// deadEquipmentKind is a repeated refused write, an identical equipped no-op,
+// or ABAB flip-flopping the same slot between fingerprints already written.
+// The first Call of each unique write still runs; this only skips later Calls.
+func (s *MCPSession) deadEquipmentKind(args map[string]any) string {
+	if s == nil || args == nil {
+		return ""
+	}
+	it := equipmentItemFromArgs(args)
 	fp := itemWriteFingerprint(it)
 	if fp == "" {
-		return false
+		return ""
 	}
+	slot := normalizeEquipmentSlot(it.Slot)
+	currentFP := itemWriteFingerprint(slotItem(s.live(), slot))
 	s.mu.Lock()
-	n := 0
+	refused := 0
 	if s.refusedItems != nil {
-		n = s.refusedItems[fp]
+		refused = s.refusedItems[fp]
+	}
+	written := 0
+	if s.writtenItems != nil {
+		written = s.writtenItems[fp]
+	}
+	wroteProposed := false
+	wroteCurrent := false
+	for _, seen := range s.slotWriteFPs[slot] {
+		if seen == fp {
+			wroteProposed = true
+		}
+		if seen == currentFP {
+			wroteCurrent = true
+		}
 	}
 	s.mu.Unlock()
-	return n > 0
+	if refused > 0 {
+		return "unobtainableAffix"
+	}
+	if currentFP == fp && written > 0 {
+		return "noop"
+	}
+	if fp != currentFP && wroteProposed && wroteCurrent {
+		return "oscillating"
+	}
+	return ""
 }
 
 func (s *MCPSession) shrinkingPassiveOscillation(nextOp passiveOp, live, next Snapshot) bool {

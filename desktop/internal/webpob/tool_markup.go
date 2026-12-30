@@ -20,6 +20,7 @@ var (
 	reWebPoBBare        = regexp.MustCompile(`(?i)\bwebpob_[a-z0-9_]+\b`)
 	reMultiSpace        = regexp.MustCompile(`[ \t]{2,}`)
 	reMultiBlank        = regexp.MustCompile(`\n{3,}`)
+	reInternalFlagEq    = regexp.MustCompile(`hasLevelingRoute\s*=\s*(true|false)`)
 )
 
 func containsToolMarkup(s string) bool {
@@ -110,9 +111,22 @@ func playerTextTooThin(s string) bool {
 	return true
 }
 
+func stripInternalFlags(s string) string {
+	if s == "" {
+		return s
+	}
+	out := reInternalFlagEq.ReplaceAllString(s, "")
+	out = strings.ReplaceAll(out, "hasLevelingRoute", "")
+	out = reMultiSpace.ReplaceAllString(out, " ")
+	out = strings.TrimSpace(out)
+	out = strings.TrimLeft(out, "。．，,;；")
+	return strings.TrimSpace(out)
+}
+
 func cleanSpeak(raw string) (string, bool) {
 	marked := containsToolMarkup(raw)
 	out := strings.TrimSpace(stripToolMarkup(raw))
+	out = stripInternalFlags(out)
 	if marked && playerTextTooThin(out) {
 		out = ""
 	}
