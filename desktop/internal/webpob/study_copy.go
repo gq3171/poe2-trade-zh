@@ -109,14 +109,21 @@ func supportKeyOverlap(have, sample []string) int {
 }
 
 func packageCopiesSample(have, sample []string) bool {
-	if len(sample) < 3 {
+	return mostSupportsMatch(have, sample)
+}
+
+func mostSupportsMatch(have, sample []string) bool {
+	if len(sample) == 0 {
 		return false
 	}
 	n := supportKeyOverlap(have, sample)
-	if n >= 4 {
+	if n == 0 {
+		return false
+	}
+	if n >= 3 {
 		return true
 	}
-	return n >= 3 && n >= len(sample)-1
+	return n >= 2 && n*2 >= len(sample)
 }
 
 func skillMatchesSample(snap Snapshot, core string) bool {
@@ -137,27 +144,127 @@ func skillMatchesSample(snap Snapshot, core string) bool {
 	return studyNameMatch(id, core)
 }
 
+func allSupportKeys(snap Snapshot) []string {
+	var out []string
+	for _, grp := range snap.Skills {
+		for _, g := range grp.Gems {
+			if !isSupportGem(g) {
+				continue
+			}
+			key := gemMatchKey(g.SkillID)
+			if key == "" {
+				key = gemMatchKey(g.NameSpec)
+			}
+			if key != "" {
+				out = append(out, key)
+			}
+		}
+	}
+	return out
+}
+
+func snapHasNamedSkill(snap Snapshot, name string) bool {
+	want := gemMatchKey(name)
+	if want == "" {
+		return false
+	}
+	for _, grp := range snap.Skills {
+		for _, g := range grp.Gems {
+			if isSupportGem(g) {
+				continue
+			}
+			if gemMatchKey(g.SkillID) == want || gemMatchKey(g.NameSpec) == want {
+				return true
+			}
+			if studyNameMatch(g.SkillID, name) || studyNameMatch(g.NameSpec, name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func sampleSecondaryNames(sample map[string]any) []string {
+	core := asString(sample["coreSkill"])
+	coreKey := gemMatchKey(core)
+	var out []string
+	add := func(n string) {
+		n = strings.TrimSpace(n)
+		if n == "" || gemMatchKey(n) == coreKey {
+			return
+		}
+		out = append(out, n)
+	}
+	for _, n := range studyStringList(sample["otherSkills"]) {
+		add(n)
+	}
+	for _, row := range studyRows(sample["mainSkills"]) {
+		add(asString(row["skill"]))
+	}
+	return out
+}
+
+func sampleHasSecondaryOn(snap Snapshot, sample map[string]any) bool {
+	for _, n := range sampleSecondaryNames(sample) {
+		if snapHasNamedSkill(snap, n) {
+			return true
+		}
+	}
+	return false
+}
+
+func sampleSupportKeys(sample map[string]any) []string {
+	var names []string
+	names = append(names, studyStringList(sample["supportLinks"])...)
+	for k, v := range sample {
+		lk := strings.ToLower(k)
+		if lk == "supportlinks" {
+			continue
+		}
+		if strings.HasSuffix(lk, "supports") || strings.HasSuffix(lk, "supportlinks") {
+			names = append(names, studyStringList(v)...)
+		}
+	}
+	return supportKeysOf(names)
+}
+
+func packageCopiesSampleBuild(snap Snapshot, sample map[string]any) bool {
+	core := asString(sample["coreSkill"])
+	if !skillMatchesSample(snap, core) {
+		return false
+	}
+	sampleMain := supportKeysOf(studyStringList(sample["supportLinks"]))
+	sampleAll := sampleSupportKeys(sample)
+	haveMain := mainGroupSupportKeys(snap)
+	haveAll := allSupportKeys(snap)
+	if mostSupportsMatch(haveMain, sampleMain) || mostSupportsMatch(haveAll, sampleMain) {
+		return true
+	}
+	if !sampleHasSecondaryOn(snap, sample) {
+		return false
+	}
+	if supportKeyOverlap(haveAll, sampleMain) >= 3 || supportKeyOverlap(haveAll, sampleAll) >= 3 {
+		return true
+	}
+	return mostSupportsMatch(haveAll, sampleAll)
+}
+
 func copiedStudyWarnings(snap Snapshot, samples []map[string]any) []map[string]any {
 	if len(samples) == 0 {
 		return nil
 	}
-	have := mainGroupSupportKeys(snap)
 	var out []map[string]any
 	for _, sample := range samples {
+		if !packageCopiesSampleBuild(snap, sample) {
+			continue
+		}
 		core := asString(sample["coreSkill"])
-		if !skillMatchesSample(snap, core) {
-			continue
-		}
-		links := studyStringList(sample["supportLinks"])
-		if !packageCopiesSample(have, supportKeysOf(links)) {
-			continue
-		}
 		who := asString(sample["character"])
-		detail := "主技能與輔助套餐和樣本"
+		detail := "主技能、副技能與輔助套餐和樣本"
 		if who != "" {
 			detail += " " + who
 		}
-		detail += " 幾乎一樣。這是分析用參考，不是可複製的套餐。請改機制或換成不同的輔助組合（同一主技能可以留，但不能整組照抄）。"
+		detail += " 幾乎一樣（不必清單完全相同）。這是分析用參考，不是可複製的套餐。請改機制或換成不同的輔助／副技能組合（同一主技能可以留，但不能連副技能和多數輔助一起抄）。"
 		out = append(out, map[string]any{
 			"skill":     mainSkillID(snap),
 			"sample":    who,

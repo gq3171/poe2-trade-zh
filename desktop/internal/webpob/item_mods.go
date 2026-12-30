@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode"
@@ -242,16 +243,107 @@ func matchItemMods(line string) []*ItemMod {
 }
 
 func affixCanRollOnBase(line string, tags []string) (ok bool, matched bool) {
+	ok, matched, _ = affixCanRollOnBaseDetail(line, tags)
+	return ok, matched
+}
+
+func affixCanRollOnBaseDetail(line string, tags []string) (ok bool, matched bool, outOfRange bool) {
 	mods := matchItemMods(line)
 	if len(mods) == 0 {
-		return false, false
+		return false, false, false
 	}
+	tpl := affixTemplate(line)
+	spawned := false
 	for _, m := range mods {
-		if modSpawnsOn(m, tags) {
-			return true, true
+		if !modSpawnsOn(m, tags) {
+			continue
+		}
+		spawned = true
+		for _, stat := range append(append([]string(nil), m.Stats...), m.StatsTW...) {
+			if affixTemplate(stat) != tpl {
+				continue
+			}
+			if affixIntervalFits(line, stat) {
+				return true, true, false
+			}
+			outOfRange = true
 		}
 	}
-	return false, true
+	return false, spawned || len(mods) > 0, spawned && outOfRange
+}
+
+var affixRangePairRe = regexp.MustCompile(`\(?([+\-]?\d+(?:\.\d+)?)\s*[-–—~至到]+\s*([+\-]?\d+(?:\.\d+)?)\)?`)
+var affixOneNumRe = regexp.MustCompile(`[+\-]?\d+(?:\.\d+)?`)
+
+func extractAffixRanges(s string) [][2]float64 {
+	s = tradify(strings.TrimSpace(s))
+	if s == "" {
+		return nil
+	}
+	type span struct {
+		a, b float64
+		lo   int
+		hi   int
+	}
+	var pairs []span
+	covered := make([]bool, len(s))
+	for _, loc := range affixRangePairRe.FindAllStringSubmatchIndex(s, -1) {
+		if len(loc) < 6 {
+			continue
+		}
+		a, err1 := strconv.ParseFloat(s[loc[2]:loc[3]], 64)
+		b, err2 := strconv.ParseFloat(s[loc[4]:loc[5]], 64)
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		if a > b {
+			a, b = b, a
+		}
+		pairs = append(pairs, span{a: a, b: b, lo: loc[0], hi: loc[1]})
+		for i := loc[0]; i < loc[1] && i < len(covered); i++ {
+			covered[i] = true
+		}
+	}
+	var out [][2]float64
+	for _, p := range pairs {
+		out = append(out, [2]float64{p.a, p.b})
+	}
+	for _, loc := range affixOneNumRe.FindAllStringIndex(s, -1) {
+		skip := false
+		for i := loc[0]; i < loc[1] && i < len(covered); i++ {
+			if covered[i] {
+				skip = true
+				break
+			}
+		}
+		if skip {
+			continue
+		}
+		v, err := strconv.ParseFloat(s[loc[0]:loc[1]], 64)
+		if err != nil {
+			continue
+		}
+		out = append(out, [2]float64{v, v})
+	}
+	return out
+}
+
+func affixIntervalFits(written, catalog string) bool {
+	have := extractAffixRanges(written)
+	want := extractAffixRanges(catalog)
+	if len(want) == 0 {
+		return len(have) == 0
+	}
+	if len(have) != len(want) {
+		return false
+	}
+	const eps = 0.001
+	for i := range have {
+		if have[i][0] < want[i][0]-eps || have[i][1] > want[i][1]+eps {
+			return false
+		}
+	}
+	return true
 }
 
 func itemAffixWarningsFor(it Item) []map[string]any {
@@ -270,13 +362,15 @@ func itemAffixWarningsFor(it Item) []map[string]any {
 	tags := itemSpawnTags(base)
 	var out []map[string]any
 	for _, line := range itemExplicitModLines(it.Lines) {
-		ok, matched := affixCanRollOnBase(line, tags)
+		ok, matched, outOfRange := affixCanRollOnBaseDetail(line, tags)
 		if ok {
 			continue
 		}
 		detail := "詞綴「" + line + "」不能在 " + base.Name + " 上取得。"
 		if !matched {
 			detail = "詞綴「" + line + "」不在嵌入的 PoE2 詞綴資料裡，不能當成有效詞綴。"
+		} else if outOfRange {
+			detail = "詞綴「" + line + "」的數值超出嵌入資料裡 " + base.Name + " 能骰出的層級範圍，不能當成有效詞綴。請改成該底材實際層級內的數值。"
 		} else {
 			detail += "請改成這個底材能骰出的詞綴。"
 		}

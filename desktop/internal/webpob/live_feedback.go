@@ -12,6 +12,10 @@ const elementalResCap = 75.0
 const maxCompatibleSupports = 12
 const maxChatHistoryMsgs = 16
 
+// PoE2 skill gems have 5 support sockets. Embedded gem JSON has no socket
+// count, so 6 supports are invalid unless that data later names more.
+const defaultSkillSupportSlots = 5
+
 const followUpHistoryPreamble = "接續先前來回，不要用視窗快照帶過，不要用「本機配裝視窗目前是」開頭。玩家要你繼續或全部搞定時，必須真的呼叫工具把配裝做完，不可只複誦目前視窗。"
 
 const rejectCannedNudge = "不要用「本機配裝視窗目前是」這種視窗快照帶過。請接續先前對話，呼叫工具把還沒做完的欄位、輔助與抗性做完，或用你自己的判斷說明改了什麼。"
@@ -324,6 +328,12 @@ func liveFeedbackHint(empty []string, warns []map[string]any, calc LiveCalc, cwa
 					detail = "有輔助在縮小範圍技能的範圍。"
 				}
 				parts = append(parts, "skillWarnings areaReduced："+detail)
+			case "tooManySupports":
+				detail := asString(w["detailTw"])
+				if detail == "" {
+					detail = "技能組輔助數量超過寶石插槽。"
+				}
+				parts = append(parts, "skillWarnings tooManySupports："+detail)
 			default:
 				sawSupport = true
 			}
@@ -373,6 +383,17 @@ func skillWarnings(snap Snapshot) []map[string]any {
 		}
 		if active == nil {
 			continue
+		}
+		if n := groupSupportCount(grp); n > skillSupportSlotLimit(active) {
+			limit := skillSupportSlotLimit(active)
+			out = append(out, map[string]any{
+				"skill":    activeGem.SkillID,
+				"skillTw":  displayNameTW(active),
+				"count":    n,
+				"limit":    limit,
+				"reason":   "tooManySupports",
+				"detailTw": fmt.Sprintf("%s 這組掛了 %d 個輔助，超過技能寶石允許的 %d 個插槽。請拿掉多的輔助，不要把 6 連當成有效。", displayNameTW(active), n, limit),
+			})
 		}
 		for _, g := range grp.Gems {
 			if gemIDsEqual(g.SkillID, activeGem.SkillID) {
@@ -434,6 +455,23 @@ func skillWarnings(snap Snapshot) []map[string]any {
 		})
 	}
 	return out
+}
+
+func groupSupportCount(grp SkillGroup) int {
+	n := 0
+	for _, g := range grp.Gems {
+		if isSupportGem(g) {
+			n++
+		}
+	}
+	return n
+}
+
+func skillSupportSlotLimit(g *GemInfo) int {
+	if g == nil {
+		return defaultSkillSupportSlots
+	}
+	return defaultSkillSupportSlots
 }
 
 func skillIsArea(g *GemInfo) bool {
@@ -842,6 +880,12 @@ func incompleteBuildNudge(s *MCPSession) string {
 					detail = "有輔助在縮小範圍。"
 				}
 				parts = append(parts, detail)
+			case "tooManySupports":
+				detail := asString(w["detailTw"])
+				if detail == "" {
+					detail = "技能組輔助數量超過寶石插槽。"
+				}
+				parts = append(parts, detail+" 這套還沒完成，請拿掉多的輔助。")
 			default:
 				sawSupport = true
 			}

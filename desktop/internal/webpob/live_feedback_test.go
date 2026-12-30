@@ -707,6 +707,180 @@ func TestImpossibleAffixWarnsAndIsNotValid(t *testing.T) {
 	}
 }
 
+func TestOutOfRangeAffixValueWarns(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	out, err := sess.Call(ToolNewBuild, map[string]any{
+		"class":      "Mercenary",
+		"ascendancy": "Witchhunter",
+		"skill":      "Explosive Grenade",
+		"level":      99,
+		"equipment": []any{
+			map[string]any{
+				"slot": "Helmet",
+				"base": "Ancient Visor",
+				"name": "超量生命盔",
+				"lines": []any{
+					"+200 to maximum Life",
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, w := range asWarningMaps(out["itemWarnings"]) {
+		if asString(w["reason"]) != "unobtainableAffix" {
+			continue
+		}
+		if !strings.Contains(asString(w["line"]), "200") {
+			continue
+		}
+		found = true
+		detail := asString(w["detailTw"])
+		if !strings.Contains(detail, "範圍") && !strings.Contains(detail, "層級") {
+			t.Fatalf("out-of-range affix should mention range/tier: %#v", w)
+		}
+	}
+	if !found {
+		t.Fatalf("+200 life on helmet must warn unobtainableAffix for out-of-range value: %#v", out["itemWarnings"])
+	}
+	if !liveBuildIncomplete(sess) {
+		t.Fatal("out-of-range affix must not be treated as valid")
+	}
+}
+
+func TestTooManySupportsWarnsAndIsNotValid(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	out, err := sess.Call(ToolNewBuild, map[string]any{
+		"class":      "Mercenary",
+		"ascendancy": "Witchhunter",
+		"skill":      "Explosive Grenade",
+		"level":      99,
+		"supports": []any{
+			"Payload", "Short Fuse I", "Elemental Armament II",
+			"Fire Attunement", "Rageforged II", "Efficiency II",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, w := range asWarningMaps(out["skillWarnings"]) {
+		if asString(w["reason"]) == "tooManySupports" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("6 supports on Explosive Grenade must warn tooManySupports: %#v", out["skillWarnings"])
+	}
+	if !liveBuildIncomplete(sess) {
+		t.Fatal("too many supports must not be treated as valid")
+	}
+}
+
+func TestCopiedPackageWithSecondaryAndMostSupports(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	withStudyFetch(t, func(_ context.Context, rawURL string) (int, []byte, error) {
+		if strings.Contains(rawURL, "/api/protected") {
+			t.Fatalf("must not call protected API: %s", rawURL)
+		}
+		return 403, []byte(`<!doctype html><html><body>Just a moment... cf-mitigated: challenge</body></html>`), nil
+	})
+	h := NewHub()
+	sess := h.ensureMCP()
+	if _, err := sess.Call(ToolStudyBuilds, map[string]any{
+		"class":      "Mercenary",
+		"ascendancy": "Witchhunter",
+		"skill":      "Explosive Grenade",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sess.Call(ToolNewBuild, map[string]any{
+		"class":      "Mercenary",
+		"ascendancy": "Witchhunter",
+		"skill":      "Explosive Grenade",
+		"level":      99,
+		"supports": []any{
+			"Elemental Armament II", "Fire Attunement", "Rageforged II",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sess.Call(ToolEditActive, map[string]any{"skill": "Oil Grenade"}); err != nil {
+		t.Fatal(err)
+	}
+	read, err := sess.Call(ToolReadBuild, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, w := range asWarningMaps(read["skillWarnings"]) {
+		if asString(w["reason"]) == "copiedSample" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("Explosive Grenade + Oil Grenade + 3 sample supports must warn copiedSample: %#v", read["skillWarnings"])
+	}
+	if !liveBuildIncomplete(sess) {
+		t.Fatal("copied package must keep the loop going")
+	}
+	nudge := treeOrSupportNudge("帮我做一个从lv1到99都强势的范围攻击佣兵的BD", sess)
+	if !strings.Contains(nudge, "copiedSample") && !strings.Contains(nudge, "幾乎一樣") && !strings.Contains(nudge, "照抄") {
+		t.Fatalf("after a write, the continue nudge must still surface copiedSample, got %s", nudge)
+	}
+}
+
+func TestThinReplyTriggersExplainFollowupNotInventedText(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	const one = "這套爆炸擲彈可以打。"
+	const explained = "這套的機制是擲彈範圍爆發，主技能掛承載與長引線，燃油擲彈是副技能組。從 lv1 到 99 先用弩普攻過渡，中期換爆炸擲彈，後期補燃油與昇華。"
+	var sawExplainNudge bool
+	model := &scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		blob := messageBlob(messages)
+		if strings.Contains(blob, "剛才的回覆太短") || strings.Contains(blob, "沒把機制講清楚") {
+			sawExplainNudge = true
+			return ai.TurnResult{Content: explained}, nil
+		}
+		if alreadyCalled(messages, ToolReadBuild) {
+			return ai.TurnResult{Content: one}, nil
+		}
+		if len(tools) > 0 {
+			return callTool(ToolReadBuild, nil), nil
+		}
+		return ai.TurnResult{Content: one}, nil
+	}}
+	play := sess.PlayWithModel(context.Background(), model, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if !sawExplainNudge {
+		t.Fatal("one-sentence reply must trigger a follow-up that asks the model to explain, not invent the text in code")
+	}
+	if play.reply != explained {
+		t.Fatalf("follow-up must keep the model's own explanation, got %s", play.reply)
+	}
+	if strings.Contains(play.reply, "不要發明") {
+		t.Fatal("must not paste the follow-up instruction as the player reply")
+	}
+}
+
 func TestGrenadeHighDPSLowRateIsNotCollapsed(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)
@@ -776,6 +950,8 @@ func TestModelSystemPromptCoversSlotsCalcAndSkillTags(t *testing.T) {
 		"copiedSample",
 		"unobtainableAffix",
 		"areaReduced",
+		"tooManySupports",
+		"層級",
 		"升級路線",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
