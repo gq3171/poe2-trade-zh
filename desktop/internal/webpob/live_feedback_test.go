@@ -1175,6 +1175,10 @@ func TestModelSystemPromptCoversSlotsCalcAndSkillTags(t *testing.T) {
 		"stageDPS",
 		"endgameWeakerThanStage",
 		"endgameOutputLow",
+		"endgameDefenseThin",
+		"defenseLayers",
+		"gearUnchangedFromStage",
+		"只改天賦不算這個階段重建",
 		"寒霜雙子",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
@@ -2524,5 +2528,189 @@ func TestWeak99WindowStaysIncompleteWhenStrongerThanCampaign(t *testing.T) {
 	}
 	if title := h.finishedBannerTitle(sess.live(), play.reply); title != "配裝尚未完成" {
 		t.Fatalf("banner must not say 配裝已完成 for 828 DPS / 26%% chaos, got %s", title)
+	}
+}
+
+func midCampaignMercenarySnap(level int) Snapshot {
+	item := func(slot, name, base string) Item {
+		return Item{Slot: slot, Lines: []string{"Rarity: Rare", name, base}}
+	}
+	return Snapshot{
+		Name:       "流亡估價師配裝",
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Level:      level,
+		Nodes:      []int{100, 101, 102, 103, 104, 105, 106, 107},
+		Skills: []SkillGroup{{Gems: []Gem{
+			{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade", Level: 12},
+			{SkillID: "SupportRapidCastingPlayer", NameSpec: "Rapid Casting", Level: 12},
+		}}},
+		Items: []Item{
+			item("Weapon 1", "合金弩", "Alloy Crossbow"),
+			item("Helmet", "蒙面盔", "Cowled Helm"),
+			item("Body Armour", "鋼板甲", "Steel Plate"),
+			item("Gloves", "加固手套", "Bolstered Mitts"),
+			item("Boots", "修整脛甲", "Trimmed Greaves"),
+			item("Amulet", "月神護符", "Lunar Amulet"),
+			item("Ring 1", "紅玉戒指", "Ruby Ring"),
+			item("Ring 2", "藍玉戒指", "Sapphire Ring"),
+			item("Belt", "長腰帶", "Long Belt"),
+		},
+	}
+}
+
+func TestLv55KeepsLv30ArmourIsNotRebuilt(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	snap := midCampaignMercenarySnap(55)
+	left := campaignGearLeft(snap)
+	if len(left) == 0 {
+		t.Fatal("lv55 with lv30 armour must list leftover earlier-act bases")
+	}
+	if stageFitsLevel(snap) {
+		t.Fatal("lv55 with lv30 armour must not count as a rebuilt campaign stage")
+	}
+	at30 := midCampaignMercenarySnap(30)
+	if !stageFitsLevel(at30) {
+		t.Fatalf("lv30 with matching lv30 armour must still fit, problems=%v", stageSetupProblems(at30))
+	}
+}
+
+func TestCampaignStageKeepingEarlierGearIsNotMeasured(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{Available: true, DPS: 36.56, Life: 400})
+	sess := h.ensureMCP()
+	sess.setSnap(midCampaignMercenarySnap(30))
+	sess.markWrotePage()
+	sess.mu.Lock()
+	sess.wantRoute = true
+	sess.mu.Unlock()
+	if out := sess.toolSetRoute(livePromptRouteArgs()); !asBool(out["ok"]) {
+		t.Fatalf("route: %#v", out)
+	}
+	apply30, err := sess.Call(ToolApply, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(apply30["stageFitsLevel"]) {
+		t.Fatalf("lv30 with lv30 gear must measure, got %#v", apply30)
+	}
+	found30 := false
+	for _, lv := range sess.measuredLevelList() {
+		if lv == 30 {
+			found30 = true
+		}
+	}
+	if !found30 {
+		t.Fatalf("apply at 30 must record the stage, measured=%v", sess.measuredLevelList())
+	}
+	lv55, err := sess.Call(ToolEditLevel, map[string]any{"level": 55})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asString(lv55["reason"]) == "stageNotRebuilt" {
+		t.Fatalf("must not refuse edit_level with stageNotRebuilt, got %#v", lv55)
+	}
+	if asBool(lv55["ok"]) != true {
+		t.Fatalf("edit_level 55 must still apply, got %#v", lv55)
+	}
+	pass := sess.toolEditPassives(map[string]any{"add": intsAsAny([]int{108, 109})})
+	if asString(pass["reason"]) == "stageNotRebuilt" {
+		t.Fatalf("must not refuse passives with stageNotRebuilt, got %#v", pass)
+	}
+	h.ReportLiveCalc(0, 1, LiveCalc{Available: true, DPS: 246.53, Life: 800})
+	apply55, err := sess.Call(ToolApply, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(apply55["stageFitsLevel"]) {
+		t.Fatalf("apply at 55 with the lv30 set must not claim stageFitsLevel, got %#v", apply55)
+	}
+	if asInt(apply55["gearUnchangedFromStage"]) != 30 {
+		t.Fatalf("55 must flag gear still from stage 30, got %#v", apply55)
+	}
+	if !strings.Contains(asString(apply55["hint"]), "只改天賦") {
+		t.Fatalf("55 facts must say changing only passives is not a rebuild, got %s", apply55["hint"])
+	}
+	for _, lv := range sess.measuredLevelList() {
+		if lv == 55 {
+			t.Fatalf("55 with unchanged lv30 gear must not count as measured, got %v", sess.measuredLevelList())
+		}
+	}
+}
+
+func TestThinDefenseKeepsBannerUnfinishedWhenDPSHigh(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	calc := LiveCalc{
+		Available:    true,
+		DPS:          20000,
+		Speed:        0.2,
+		Life:         2204,
+		EnergyShield: 0,
+		Armour:       875,
+		Evasion:      346,
+		Block:        0,
+		EffectiveHP:  5360,
+		FireRes:      75,
+		ColdRes:      75,
+		LightningRes: 75,
+		ChaosRes:     75,
+	}
+	h.ReportLiveCalc(0, 1, calc)
+	sess := h.ensureMCP()
+	snap := liveRoute99ReadySnap(t)
+	sess.setSnap(snap)
+	if out := sess.toolSetBlueprint(validBlueprintArgs()); !asBool(out["ok"]) {
+		t.Fatalf("blueprint: %#v", out)
+	}
+	seedMeasuredRoute(t, sess, 20000)
+	if endgameOutputLow(snap, calc) {
+		t.Fatal("20000 DPS at 99 is above the level×100 fact floor; that floor must not be the usable definition")
+	}
+	if !endgameDefenseThin(snap, calc) {
+		t.Fatal("ES 0, block 0, armour 875, evasion 346, life 2204 must count as thin defense")
+	}
+	if !liveBuildIncomplete(sess) {
+		t.Fatalf("thin 99 defense must stay unfinished even when DPS is above the floor, leftover=%v weaker=%v", campaignGearLeft(snap), sess.endgameWeakerThanMeasuredStage())
+	}
+	apply, err := sess.Call(ToolApply, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	win, _ := apply["appliedWindow"].(map[string]any)
+	if win == nil {
+		t.Fatalf("apply must attach appliedWindow, got %#v", apply)
+	}
+	if !asBool(win["endgameDefenseThin"]) {
+		t.Fatalf("appliedWindow must flag endgameDefenseThin, got %#v", win)
+	}
+	if layers, _ := win["defenseLayers"].(map[string]any); asFloat(layers["energyShield"]) != 0 || asFloat(layers["block"]) != 0 {
+		t.Fatalf("defenseLayers must keep ES 0 and block 0, got %#v", win["defenseLayers"])
+	}
+	explained := "這套已經在視窗裡跑完了，我直接講結論。主技能爆炸擲彈，DPS 20000.00，生命 2204。"
+	model := &scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		return ai.TurnResult{Content: explained}, nil
+	}}
+	play := sess.PlayWithModel(context.Background(), model, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if play.reply != explained {
+		t.Fatalf("must keep the model's own reply, got %s", play.reply)
+	}
+	if title := h.finishedBannerTitle(sess.live(), play.reply); title != "配裝尚未完成" {
+		t.Fatalf("banner must stay unfinished when 99 defense is thin, got %s", title)
 	}
 }

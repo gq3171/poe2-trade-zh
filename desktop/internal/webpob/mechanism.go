@@ -611,8 +611,14 @@ func (s *MCPSession) appliedWindowJSON() map[string]any {
 	}
 	s.attachStageDPSFacts(out)
 	out["resGaps"] = windowResGaps(snap, calc)
+	if layers := endgameDefenseLayers(calc); len(layers) > 0 {
+		out["defenseLayers"] = layers
+	}
 	if endgameOutputLow(snap, calc) {
 		out["endgameOutputLow"] = true
+	}
+	if endgameDefenseThin(snap, calc) {
+		out["endgameDefenseThin"] = true
 	}
 	if _, tw := resolveClassName(snap.ClassName); tw != "" {
 		out["classTw"] = tw

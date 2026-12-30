@@ -223,7 +223,11 @@ func stageSetupProblems(snap Snapshot) []string {
 			if tw := strings.TrimSpace(base.ZhTw); tw != "" {
 				name = name + "（" + tw + "）"
 			}
-			problems = append(problems, fmt.Sprintf("%s 仍是戰役底材 %s，角色等級 %d 應換成接近該等級的底材", slot, name, lv))
+			kind := "戰役底材"
+			if base.Level > 16 {
+				kind = "較低等級底材"
+			}
+			problems = append(problems, fmt.Sprintf("%s 仍是%s %s（需求 %d），角色等級 %d 應換成接近該等級的底材，只改天賦不算重建", slot, kind, name, base.Level, lv))
 		}
 	}
 	return problems
@@ -234,11 +238,93 @@ func stageFitsLevel(snap Snapshot) bool {
 }
 
 func stageProblemsHint(snap Snapshot) string {
-	probs := stageSetupProblems(snap)
+	return stageProblemsHintFor(stageSetupProblems(snap))
+}
+
+func stageProblemsHintFor(probs []string) string {
 	if len(probs) == 0 {
 		return ""
 	}
-	return "這次不算 1–99 抽查：" + strings.Join(probs, "；") + "。不要只再 edit_level／apply 終局裝。請立刻 webpob_edit_passives 把天賦收到 passiveBudget、remove 超過這階段上限的昇華、webpob_edit_gem 把寶石降到角色等級、換成需求等級不超過角色的底材，再 apply。終局裝、20 等寶石、滿昇華留在 lv12 不是過渡配裝。"
+	return "這次不算 1–99 抽查：" + strings.Join(probs, "；") + "。不要只再 edit_level／apply 終局裝。請立刻 webpob_edit_passives 把天賦收到 passiveBudget、remove 超過這階段上限的昇華、webpob_edit_gem 把寶石降到角色等級、把裝備換成接近該等級的底材（只改天賦不算重建），再 apply。終局裝、20 等寶石、滿昇華留在 lv12 不是過渡配裝；上一階段那一套裝備留在更高戰役等級也不算重建。"
+}
+
+func equipmentSetFingerprint(snap Snapshot) string {
+	var parts []string
+	for _, it := range snap.Items {
+		slot := normalizeEquipmentSlot(it.Slot)
+		switch slot {
+		case "Helmet", "Body Armour", "Gloves", "Boots", "Weapon 1", "Weapon 2":
+		default:
+			continue
+		}
+		if !itemSlotFilled(it) {
+			continue
+		}
+		base := itemCatalogBase(it)
+		if base == "" {
+			base = itemDeclaredBase(it.Lines)
+		}
+		if base == "" {
+			base = itemRareName(it.Lines)
+		}
+		parts = append(parts, slot+":"+strings.ToLower(strings.TrimSpace(base)))
+	}
+	sort.Strings(parts)
+	return strings.Join(parts, "|")
+}
+
+func (s *MCPSession) gearUnchangedFromLevel(snap Snapshot) int {
+	if s == nil {
+		return 0
+	}
+	fp := equipmentSetFingerprint(snap)
+	if fp == "" {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	from := 0
+	for lv, prev := range s.stageSnaps {
+		if lv >= snap.Level {
+			continue
+		}
+		if equipmentSetFingerprint(prev) == fp && lv > from {
+			from = lv
+		}
+	}
+	return from
+}
+
+func (s *MCPSession) stageSetupProblemsHere(snap Snapshot) []string {
+	probs := stageSetupProblems(snap)
+	if s == nil {
+		return probs
+	}
+	if from := s.gearUnchangedFromLevel(snap); from > 0 {
+		probs = append(probs, fmt.Sprintf("裝備仍是 %d 級那一套，只改天賦不算這個階段重建", from))
+	}
+	return probs
+}
+
+func (s *MCPSession) stageFitsHere(snap Snapshot) bool {
+	if s == nil {
+		return stageFitsLevel(snap)
+	}
+	return len(s.stageSetupProblemsHere(snap)) == 0
+}
+
+func (s *MCPSession) attachStageFit(out map[string]any, snap Snapshot) {
+	if out == nil {
+		return
+	}
+	probs := s.stageSetupProblemsHere(snap)
+	out["stageFitsLevel"] = len(probs) == 0
+	if len(probs) > 0 {
+		out["stageProblems"] = probs
+	}
+	if from := s.gearUnchangedFromLevel(snap); from > 0 {
+		out["gearUnchangedFromStage"] = from
+	}
 }
 
 func typeBlocksOffhand(t string) bool {
@@ -351,6 +437,43 @@ func endgameOutputLow(snap Snapshot, calc LiveCalc) bool {
 
 func endgameChaosOpen(snap Snapshot, calc LiveCalc) bool {
 	return snap.Level >= 80 && calc.Available && calc.ChaosRes < elementalResCap
+}
+
+func endgameDefenseLayers(calc LiveCalc) map[string]any {
+	if !calc.Available {
+		return nil
+	}
+	return map[string]any{
+		"life":         calc.Life,
+		"energyShield": calc.EnergyShield,
+		"armour":       calc.Armour,
+		"evasion":      calc.Evasion,
+		"block":        calc.Block,
+		"effectiveHP":  calc.EffectiveHP,
+	}
+}
+
+func endgameDefenseThin(snap Snapshot, calc LiveCalc) bool {
+	if snap.Level < 90 || !calc.Available {
+		return false
+	}
+	layers := 0
+	if calc.EnergyShield >= 1 {
+		layers++
+	}
+	if calc.Block >= 1 {
+		layers++
+	}
+	if calc.Armour >= 1500 {
+		layers++
+	}
+	if calc.Evasion >= 1500 {
+		layers++
+	}
+	if calc.Life >= 3500 {
+		layers++
+	}
+	return layers == 0
 }
 
 func liveCalcJSON(c LiveCalc) map[string]any {
@@ -502,12 +625,20 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 		summary["itemWarnings"] = affix
 	}
 	out["treeFitsLevel"] = treeFitsLevel(snap)
-	out["stageFitsLevel"] = stageFitsLevel(snap)
-	if probs := stageSetupProblems(snap); len(probs) > 0 {
-		out["stageProblems"] = probs
+	probs := stageSetupProblems(snap)
+	if s != nil {
+		s.attachStageFit(out, snap)
+		probs = s.stageSetupProblemsHere(snap)
+	} else {
+		out["stageFitsLevel"] = stageFitsLevel(snap)
+		if len(probs) > 0 {
+			out["stageProblems"] = probs
+		}
+	}
+	if len(probs) > 0 {
 		summary["stageProblems"] = probs
 		if _, ok := out["hint"]; !ok {
-			out["hint"] = stageProblemsHint(snap)
+			out["hint"] = stageProblemsHintFor(probs)
 		}
 	}
 	if o := samplePackageOverlap(snap); o != "" {
@@ -602,8 +733,10 @@ func liveFeedbackHint(empty []string, warns []map[string]any, snap Snapshot, cal
 			parts = append(parts, "calcWarnings：主技能頻率被冷卻或輔助壓垮（常見約 0.13/s）。立刻換掉加冷卻的輔助（例如新星投射物 II），再 webpob_calc；兩位數 DPS 不是完成的 90/99 配裝。")
 		} else if calcWarningHas(cwarns, "dpsTooLow") {
 			parts = append(parts, "calcWarnings：90/99 級主技能 DPS 只有兩位數。這套還沒完成，請改輔助／武器／天賦後再 calc。")
+		} else if calcWarningHas(cwarns, "endgameDefenseThin") {
+			parts = append(parts, "calcWarnings：終局防禦層偏薄（能量護盾／格擋／護甲／閃避／生命）。DPS 達不達角色等級×100 不是做完的定義，請繼續改裝備／天賦把防禦層拉起來。")
 		} else if calcWarningHas(cwarns, "endgameOutputLow") {
-			parts = append(parts, "calcWarnings：終局 DPS 還是視窗上的低輸出，不是做完的 90/99。請繼續改裝備／天賦／輔助，不要因為高於更弱的戰役階段就停。")
+			parts = append(parts, "calcWarnings：終局 DPS 還是視窗上的低輸出。這是視窗事實，不是完成定義。請繼續改裝備／天賦／輔助把輸出和防禦層一起拉上去。")
 		} else if calcWarningHas(cwarns, "chaosResGap") {
 			parts = append(parts, "calcWarnings：混沌抗未到 75%。resGaps 有缺口，不可說無抗性缺口。")
 		} else if calcWarningHas(cwarns, "endgameWeakerThanStage") {
@@ -923,7 +1056,10 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 		add("dpsTooLow", fmt.Sprintf("角色已是 %d 級但主技能 DPS 只有 %.0f（兩位數）。這套還沒完成，不要停。", snap.Level, calc.DPS))
 	}
 	if endgameOutputLow(snap, calc) {
-		add("endgameOutputLow", fmt.Sprintf("目前 %d 級主技能 DPS %.2f。這是視窗現在的輸出，還是戰役量級，不是做完的 90/99 配裝。請繼續改裝備／天賦／輔助把輸出拉上去，不要因為高於更弱的戰役階段就停。", snap.Level, calc.DPS))
+		add("endgameOutputLow", fmt.Sprintf("目前 %d 級主技能 DPS %.2f。這是視窗現在的輸出事實，不是做完的定義。請繼續改裝備／天賦／輔助把輸出和防禦層一起拉上去，不要因為高於更弱的戰役階段就停。", snap.Level, calc.DPS))
+	}
+	if endgameDefenseThin(snap, calc) {
+		add("endgameDefenseThin", fmt.Sprintf("目前 %d 級防禦層偏薄：生命 %.0f、能量護盾 %.0f、護甲 %.0f、閃避 %.0f、格擋 %.0f、有效生命 %.0f。DPS 達不達角色等級×100 不是完成定義；能量護盾／格擋／護甲／閃避／生命也要拉。", snap.Level, calc.Life, calc.EnergyShield, calc.Armour, calc.Evasion, calc.Block, calc.EffectiveHP))
 	}
 	if endgameChaosOpen(snap, calc) {
 		add("chaosResGap", fmt.Sprintf("混沌抗只有 %.0f%%，未到 75%%。resGaps 有缺口，不可說無抗性缺口。", calc.ChaosRes))
@@ -1267,18 +1403,18 @@ func campaignLeftoverItem(snap Snapshot, it Item) (bool, *ItemBase) {
 	if baseLv == 0 {
 		baseLv = 1
 	}
-	if baseLv > 16 {
-		return false, nil
-	}
 	slot := normalizeEquipmentSlot(it.Slot)
 	jewellery := slot == "Amulet" || slot == "Belt" || slot == "Ring 1" || slot == "Ring 2"
-	if snap.Level >= 80 {
-		return true, b
-	}
 	if jewellery {
+		if snap.Level >= 80 && baseLv <= 16 {
+			return true, b
+		}
 		return false, nil
 	}
-	if snap.Level >= 25 && snap.Level < 90 {
+	if snap.Level >= 25 && baseLv <= 16 {
+		return true, b
+	}
+	if snap.Level >= 45 && snap.Level < 90 && baseLv > 0 && baseLv <= snap.Level-20 {
 		return true, b
 	}
 	return false, nil
@@ -1334,7 +1470,7 @@ func campaignGearHint(snap Snapshot) string {
 	if snap.Level >= 80 {
 		return "角色等級 " + strconv.Itoa(snap.Level) + " 仍穿戰役底材（" + strings.Join(parts, "、") + "）。先 webpob_edit_equipment 換成終局底材（含手套），suggestedBases 是該欄可穿的英文底材，items 視窗標籤含稀有名。不要把剩餘輪次花在升寶石或重寫同一件戰役底材上。"
 	}
-	return "角色等級 " + strconv.Itoa(snap.Level) + " 仍穿更低等的戰役底材（" + strings.Join(parts, "、") + "）。這個階段要把裝備換成接近該等級可穿的底材（suggestedBases），不要留 lv12 手套／鞋。這次不算重建抽查。"
+	return "角色等級 " + strconv.Itoa(snap.Level) + " 仍穿更低等的底材（" + strings.Join(parts, "、") + "）。這個階段要把裝備換成接近該等級可穿的底材（suggestedBases），不要只改天賦、不要留上一階段那一套。這次不算重建抽查。"
 }
 
 func liveBuildIncomplete(s *MCPSession) bool {
@@ -1389,6 +1525,9 @@ func liveBuildIncomplete(s *MCPSession) bool {
 		return true
 	}
 	if endgameOutputLow(snap, calc) || endgameChaosOpen(snap, calc) {
+		return true
+	}
+	if endgameDefenseThin(snap, calc) {
 		return true
 	}
 	return calc.Available && len(windowResGaps(snap, calc)) > 0
@@ -1593,7 +1732,10 @@ func (s *MCPSession) inspectWorkHint() string {
 func endgameWindowWorkHint(snap Snapshot, calc LiveCalc) string {
 	var parts []string
 	if endgameOutputLow(snap, calc) {
-		parts = append(parts, fmt.Sprintf("endgameOutputLow=true：目前 %d 級 DPS %.2f。這是視窗現在的輸出，還不是做完的終局數字；不要因為高於更弱的戰役階段就停。請繼續改裝備／天賦／輔助。", snap.Level, calc.DPS))
+		parts = append(parts, fmt.Sprintf("endgameOutputLow=true：目前 %d 級 DPS %.2f。這是視窗現在的輸出事實，不是做完的定義；不要因為高於更弱的戰役階段就停。請繼續改裝備／天賦／輔助把輸出和防禦層一起拉上去。", snap.Level, calc.DPS))
+	}
+	if endgameDefenseThin(snap, calc) {
+		parts = append(parts, fmt.Sprintf("endgameDefenseThin=true：目前 %d 級防禦層偏薄（生命 %.0f、能量護盾 %.0f、護甲 %.0f、閃避 %.0f、格擋 %.0f、有效生命 %.0f）。DPS 達不達角色等級×100 不是完成定義；請繼續改裝備／天賦把能量護盾／格擋／護甲／閃避／生命拉起來。", snap.Level, calc.Life, calc.EnergyShield, calc.Armour, calc.Evasion, calc.Block, calc.EffectiveHP))
 	}
 	if endgameChaosOpen(snap, calc) {
 		parts = append(parts, fmt.Sprintf("resGaps.chaos：混沌抗 %.0f%%，未到 75%%。不可說無抗性缺口。", calc.ChaosRes))

@@ -1183,15 +1183,14 @@ func (s *MCPSession) toolEditLevel(args map[string]any) map[string]any {
 	out["passiveBudget"] = budget
 	out["ascendancyUsed"] = asc
 	out["treeFitsLevel"] = have <= budget
-	out["stageFitsLevel"] = stageFitsLevel(next)
+	s.attachStageFit(out, next)
 	if restored {
 		out["hint"] = "已還原等級 " + strconv.Itoa(n) + " 上次存的天賦／昇華／寶石／裝備。99 不該留下戰役珠寶或戰役樹。這次呼叫沒有被擋住。"
 	} else if from != n {
-		out["hint"] = "這個等級還沒存檔。已把天賦／昇華／寶石收到等級 " + strconv.Itoa(n) + " 的上限。請換成該等級底材再 apply。回到終局會還原剛才存的 99 套。"
+		out["hint"] = "這個等級還沒存檔。已把天賦／昇華／寶石收到等級 " + strconv.Itoa(n) + " 的上限。請換成該等級底材再 apply。只改天賦不算這個階段重建。回到終局會還原剛才存的 99 套。"
 	}
-	if probs := stageSetupProblems(next); len(probs) > 0 {
-		out["stageProblems"] = probs
-		if extra := stageProblemsHint(next); extra != "" {
+	if probs := s.stageSetupProblemsHere(next); len(probs) > 0 {
+		if extra := stageProblemsHintFor(probs); extra != "" {
 			if asString(out["hint"]) != "" {
 				out["hint"] = asString(out["hint"]) + " " + extra
 			} else {
@@ -1475,7 +1474,7 @@ func (s *MCPSession) toolCalc() map[string]any {
 		live = s.live()
 	}
 	fits := treeFitsLevel(live)
-	stageOK := stageFitsLevel(live)
+	stageOK := s.stageFitsHere(live)
 	if s != nil && !stale && stageOK {
 		s.noteMeasuredStage(live.Level, calc.DPS)
 	}
@@ -1483,20 +1482,17 @@ func (s *MCPSession) toolCalc() map[string]any {
 	out["ok"] = true
 	out["operation"] = OpInspect
 	out["treeFitsLevel"] = fits
-	out["stageFitsLevel"] = stageOK
 	out["allocatedPassives"] = displayedPassiveCount(live)
 	out["passiveBudget"] = displayedPassiveBudget(live.Level)
-	if probs := stageSetupProblems(live); len(probs) > 0 {
-		out["stageProblems"] = probs
-	}
+	s.attachStageFit(out, live)
 	if stale {
 		out["stale"] = true
 		out["calcStale"] = true
 		out["hint"] = "這些數字是改裝備／天賦／等級之前視窗回報的，不是目前這一套。請先 webpob_apply 再 webpob_calc，不要把舊 DPS／生命當成已量完。"
 	} else if !stageOK {
-		out["hint"] = stageProblemsHint(live)
+		out["hint"] = stageProblemsHintFor(s.stageSetupProblemsHere(live))
 	} else {
-		out["hint"] = "自己看這次 calc 的輸出和防禦。還沒拉起來就繼續改裝備／天賦再 apply+calc。筆記不是給玩家的回覆。"
+		out["hint"] = "自己看這次 calc 的輸出和防禦層。還沒拉起來就繼續改裝備／天賦再 apply+calc。筆記不是給玩家的回覆。"
 	}
 	if s != nil && s.needsLevelingRoute() && s.wroteNewPage() && !s.hasLevelingRoute() {
 		out["hasLevelingRoute"] = false
@@ -1539,30 +1535,27 @@ func (s *MCPSession) toolApply() map[string]any {
 	}
 	back := ParseSnapshot(xml)
 	fits := treeFitsLevel(live)
-	stageOK := stageFitsLevel(live)
+	stageOK := s.stageFitsHere(live)
 	if stageOK {
 		s.noteMeasuredStage(live.Level, calc.DPS)
 	}
 	s.saveStageSnap(live.Level, live)
 	s.noteAppliedWindow(live, calc)
 	out := map[string]any{
-		"ok":             true,
-		"operation":      OpLocal,
-		"applied":        true,
-		"titleTw":        c.TitleTW,
-		"readBack":       slimToolOut(compactBuild(back)),
-		"calc":           liveWindowCalcJSON(live, calc),
-		"treeFitsLevel":  fits,
-		"stageFitsLevel": stageOK,
-		"level":          live.Level,
+		"ok":            true,
+		"operation":     OpLocal,
+		"applied":       true,
+		"titleTw":       c.TitleTW,
+		"readBack":      slimToolOut(compactBuild(back)),
+		"calc":          liveWindowCalcJSON(live, calc),
+		"treeFitsLevel": fits,
+		"level":         live.Level,
 	}
-	if probs := stageSetupProblems(live); len(probs) > 0 {
-		out["stageProblems"] = probs
-	}
+	s.attachStageFit(out, live)
 	if !stageOK {
-		out["hint"] = stageProblemsHint(live)
+		out["hint"] = stageProblemsHintFor(s.stageSetupProblemsHere(live))
 	} else {
-		out["hint"] = "這次 apply 已帶目前視窗 calc，這個等級算抽查過。自己看輸出和防禦。還沒拉起來就繼續改再 apply。量完改回終局。筆記不是給玩家的回覆。"
+		out["hint"] = "這次 apply 已帶目前視窗 calc，這個等級算抽查過。自己看輸出和防禦層。還沒拉起來就繼續改再 apply。量完改回終局。筆記不是給玩家的回覆。"
 	}
 	return out
 }

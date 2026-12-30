@@ -455,6 +455,27 @@ func TestLv30KeepsLv12GlovesIsNotRebuilt(t *testing.T) {
 	}
 }
 
+func TestLv55KeepsLv30GlovesIsNotRebuilt(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	snap := Snapshot{
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Level:      55,
+		Items: []Item{
+			{Slot: "Gloves", Lines: []string{"Rarity: Rare", "Bolstered Mitts"}},
+		},
+	}
+	if stageFitsLevel(snap) {
+		t.Fatal("lv55 with lv30 gloves must not count as a rebuilt campaign stage")
+	}
+	left := campaignGearLeft(snap)
+	if len(left) == 0 {
+		t.Fatal("lv55 must list leftover lv30 gloves")
+	}
+}
+
 func TestWriteAfterApplyMarksCalcNotQuotable(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)
