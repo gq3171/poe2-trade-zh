@@ -15,6 +15,7 @@ type GemInfo struct {
 	Zh         string
 	ZhTw       string
 	Cat        string
+	Tier       int
 	Tags       []string
 	Stypes     []string
 	ReqTypes   []string
@@ -43,6 +44,7 @@ type gemJSON struct {
 	Zh       string   `json:"zh"`
 	ZhTw     string   `json:"zhTw"`
 	Cat      string   `json:"cat"`
+	Tier     int      `json:"tier"`
 	Tags     []string `json:"tags"`
 	Stypes   []string `json:"stypes"`
 	ReqTypes []string `json:"reqTypes"`
@@ -120,6 +122,7 @@ func setGemCatalog(raw []byte) error {
 			Zh:        src.Zh,
 			ZhTw:      src.ZhTw,
 			Cat:       src.Cat,
+			Tier:      src.Tier,
 			Kind:      kind,
 			Tags:      append([]string(nil), src.Tags...),
 			Stypes:    append([]string(nil), src.Stypes...),

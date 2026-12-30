@@ -681,3 +681,45 @@ func TestEditEquipmentRefusesGenericRing(t *testing.T) {
 		t.Fatalf("suggestedBases must list real ring bases, got %s", suggest)
 	}
 }
+
+func TestEditSkillRefusesOverTierOilGrenadeAt20(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	snap.Level = 20
+	sess.setSnap(snap)
+	out, err := sess.Call(ToolEditSkill, map[string]any{"skill": "Oil Grenade"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("Oil Grenade tier 9 at character 20 must be refused, got %#v", out)
+	}
+	if asString(out["reason"]) != "gemTierTooHigh" {
+		t.Fatalf("reason=%v", out["reason"])
+	}
+	if asInt(out["unlockLevel"]) != gemUnlockCharacterLevel(9) {
+		t.Fatalf("unlockLevel=%v want %d", out["unlockLevel"], gemUnlockCharacterLevel(9))
+	}
+}
+
+func TestEditActiveAllowsOilGrenadeAt40(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	snap.Level = 40
+	sess.setSnap(snap)
+	out, err := sess.Call(ToolEditActive, map[string]any{"skill": "Oil Grenade"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("Oil Grenade at character 40 must be allowed, got %#v", out)
+	}
+}

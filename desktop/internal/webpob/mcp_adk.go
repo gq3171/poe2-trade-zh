@@ -68,7 +68,73 @@ func webpobGenModelInput(_ context.Context, instruction string, input *adk.Agent
 	if input != nil {
 		msgs = append(msgs, input.Messages...)
 	}
-	return msgs, nil
+	return compactAgentMessages(msgs), nil
+}
+
+const recentToolResultsKeep = 8
+
+func compactAgentMessages(msgs []*schema.Message) []*schema.Message {
+	if len(msgs) == 0 {
+		return msgs
+	}
+	toolIdx := make([]int, 0, len(msgs))
+	for i, m := range msgs {
+		if m != nil && m.Role == schema.Tool {
+			toolIdx = append(toolIdx, i)
+		}
+	}
+	keepFrom := 0
+	if n := len(toolIdx); n > recentToolResultsKeep {
+		keepFrom = toolIdx[n-recentToolResultsKeep]
+	}
+	out := make([]*schema.Message, 0, len(msgs))
+	for i, m := range msgs {
+		if m == nil {
+			continue
+		}
+		cp := *m
+		cp.ReasoningContent = ""
+		if cp.Role == schema.Tool && i < keepFrom {
+			cp.Content = summarizeToolResult(cp.ToolName, m.Content)
+		}
+		out = append(out, &cp)
+	}
+	return out
+}
+
+func summarizeToolResult(name, content string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = "tool"
+	}
+	raw := strings.TrimSpace(content)
+	if raw == "" {
+		return name + " （較早一次結果已精簡）"
+	}
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(raw), &obj); err != nil {
+		line := strings.ReplaceAll(raw, "\n", " ")
+		if len([]rune(line)) > 80 {
+			line = string([]rune(line)[:80]) + "…"
+		}
+		return name + " " + line + " （較早一次結果已精簡）"
+	}
+	parts := []string{name}
+	if _, ok := obj["ok"]; ok {
+		parts = append(parts, "ok="+strconv.FormatBool(asBool(obj["ok"])))
+	}
+	if lv := asInt(obj["level"]); lv > 0 {
+		parts = append(parts, "level="+strconv.Itoa(lv))
+	} else if lv := asInt(obj["liveLevel"]); lv > 0 {
+		parts = append(parts, "level="+strconv.Itoa(lv))
+	}
+	if r := asString(obj["reason"]); r != "" {
+		parts = append(parts, r)
+	}
+	if slot := asString(obj["slot"]); slot != "" {
+		parts = append(parts, slot)
+	}
+	return strings.Join(parts, " ") + " （較早一次結果已精簡）"
 }
 
 func chatHistoryToSchema(history []ChatMessage) []*schema.Message {

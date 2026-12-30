@@ -3,6 +3,7 @@ package webpob
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -22,10 +23,10 @@ func mercenaryGrenadeSnap() Snapshot {
 			{SkillID: "SupportRapidCastingPlayer", NameSpec: "Rapid Casting"},
 		}}},
 		Items: []Item{
-			{Slot: "Weapon 1", Lines: []string{"Rarity: Rare", "爆炸擲彈弩", "Crossbow"}},
-			{Slot: "Helmet", Lines: []string{"Rarity: Rare", "傭兵頭盔"}},
-			{Slot: "Body Armour", Lines: []string{"Rarity: Rare", "傭兵胸甲"}},
-			{Slot: "Gloves", Lines: []string{"Rarity: Rare", "傭兵手套"}},
+			{Slot: "Weapon 1", Lines: []string{"Rarity: Rare", "爆炸擲彈弩", "Crossbow", "+20 to maximum Life"}},
+			{Slot: "Helmet", Lines: []string{"Rarity: Rare", "傭兵頭盔", "+20 to maximum Life"}},
+			{Slot: "Body Armour", Lines: []string{"Rarity: Rare", "傭兵胸甲", "+20 to maximum Life"}},
+			{Slot: "Gloves", Lines: []string{"Rarity: Rare", "傭兵手套", "+20 to maximum Life"}},
 		},
 	}
 }
@@ -1421,6 +1422,9 @@ func TestUnmeasuredRouteAndStaleCalcKeepLoop(t *testing.T) {
 			lines = append(lines, ln)
 		}
 		wearable.Items[i].Lines = append([]string{"Requires Level 1"}, lines...)
+		if normalizeEquipmentSlot(wearable.Items[i].Slot) == "Weapon 1" && blankEquippedItem(wearable.Items[i]) {
+			wearable.Items[i].Lines = append(wearable.Items[i].Lines, "Adds 8 to 12 Physical Damage")
+		}
 	}
 	for displayedPassiveCount(wearable) < 50 {
 		wearable.Nodes = append(wearable.Nodes, 8000+len(wearable.Nodes))
@@ -2418,7 +2422,7 @@ func liveRoute99ReadySnap(t *testing.T) Snapshot {
 		lines = append(lines, mods...)
 		return Item{Slot: slot, Lines: lines}
 	}
-	nodes := make([]int, 100)
+	nodes := make([]int, 123)
 	for i := range nodes {
 		nodes[i] = 4000 + i
 	}
@@ -2442,7 +2446,7 @@ func liveRoute99ReadySnap(t *testing.T) Snapshot {
 			}},
 		},
 		Items: []Item{
-			item("Weapon 1", "破城弩", "Siege Crossbow"),
+			item("Weapon 1", "破城弩", "Siege Crossbow", "18% increased Attack Speed"),
 			item("Helmet", "鬥士之冠", "Gladiatorial Helm", "+70 to maximum Life"),
 			item("Body Armour", "瓦爾胸甲", "Vaal Cuirass", "+80 to maximum Life"),
 			item("Gloves", "黑鋼護手", "Blacksteel Gauntlets", "+40 to maximum Life"),
@@ -2733,7 +2737,7 @@ func TestWeak99WindowStaysIncompleteWhenStrongerThanCampaign(t *testing.T) {
 
 func midCampaignMercenarySnap(level int) Snapshot {
 	item := func(slot, name, base string) Item {
-		return Item{Slot: slot, Lines: []string{"Rarity: Rare", name, base}}
+		return Item{Slot: slot, Lines: []string{"Rarity: Rare", name, base, "+20 to maximum Life"}}
 	}
 	gemLv := maxWearableGemLevel(level)
 	nodes := make([]int, 28)
@@ -3198,5 +3202,118 @@ func TestLifeEightyIsWearableAtFortyFive(t *testing.T) {
 	}
 	if !asBool(out["ok"]) {
 		t.Fatalf("+80 life is catalog ilvl 38, wearable at 45, got %#v", out)
+	}
+}
+
+func TestWebPoBChatTimeoutIsTwentyMinutes(t *testing.T) {
+	if webpobChatTimeout != 20*time.Minute {
+		t.Fatalf("webpobChatTimeout=%s want 20m", webpobChatTimeout)
+	}
+}
+
+func TestBlankRareIsCampaignStageProblem(t *testing.T) {
+	blank := Item{Slot: "Helmet", Lines: []string{"Rarity: Rare", "破舊兜帽", "Shabby Hood"}}
+	if !blankEquippedItem(blank) {
+		t.Fatal("rare with 0 explicit affixes must be blank")
+	}
+	rolled := Item{Slot: "Helmet", Lines: []string{"Rarity: Rare", "破舊兜帽", "Shabby Hood", "+20 to maximum Life"}}
+	if blankEquippedItem(rolled) {
+		t.Fatal("rare with a life affix must not be blank")
+	}
+	nodes := make([]int, 20)
+	for i := range nodes {
+		nodes[i] = 100 + i
+	}
+	snap := Snapshot{
+		ClassName: "Mercenary",
+		Level:     20,
+		Nodes:     nodes,
+		Skills: []SkillGroup{{Gems: []Gem{
+			{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade", Level: 5},
+		}}},
+		Items: []Item{blank},
+	}
+	probs := stageSetupProblems(snap)
+	found := false
+	for _, p := range probs {
+		if strings.Contains(p, "空白裝備") || strings.Contains(p, "沒有詞綴") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("campaign blank rare must be a stage problem, got %v", probs)
+	}
+}
+
+func TestGemLevelTooLowIsStageProblemAtForty(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	wear := maxWearableGemLevel(40)
+	snap := Snapshot{
+		ClassName: "Mercenary",
+		Level:     40,
+		Skills: []SkillGroup{{Gems: []Gem{
+			{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade", Level: 5},
+		}}},
+	}
+	probs := stageSetupProblems(snap)
+	found := false
+	for _, p := range probs {
+		if strings.Contains(p, "寶石等級 5") && strings.Contains(p, strconv.Itoa(wear)) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("gem 5 at character 40 (wearable %d) must be a stage problem, got %v", wear, probs)
+	}
+}
+
+func TestOilGrenadeAtTwentyIsOverTierStageProblem(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	snap := Snapshot{
+		ClassName: "Mercenary",
+		Level:     20,
+		Skills: []SkillGroup{{Gems: []Gem{
+			{SkillID: "OilGrenadePlayer", NameSpec: "Oil Grenade", Level: 5},
+		}}},
+	}
+	names := overTierSkillNames(snap)
+	if len(names) == 0 {
+		t.Fatal("Oil Grenade tier 9 at character 20 must be over-tier")
+	}
+}
+
+func TestSevenStageRouteWarnsButDoesNotRefuse(t *testing.T) {
+	h := NewHub()
+	sess := h.ensureMCP()
+	out := sess.toolSetRoute(map[string]any{
+		"stages": []any{
+			map[string]any{"level": 1, "plan": "起步"},
+			map[string]any{"level": 20, "plan": "戰役"},
+			map[string]any{"level": 40, "plan": "戰役"},
+			map[string]any{"level": 60, "plan": "戰役"},
+			map[string]any{"level": 75, "plan": "地圖"},
+			map[string]any{"level": 90, "plan": "終局前"},
+			map[string]any{"level": 99, "plan": "終局"},
+		},
+	})
+	if !asBool(out["ok"]) {
+		t.Fatalf("7 stages must still be accepted, got %#v", out)
+	}
+	if !asBool(out["tooManyStages"]) {
+		t.Fatalf("7 stages must warn tooManyStages, got %#v", out)
+	}
+	if !strings.Contains(asString(out["hint"]), "4 個關鍵里程碑") {
+		t.Fatalf("hint must guide 4 milestones, got %s", out["hint"])
+	}
+	three := sess.toolSetRoute(validRouteArgs())
+	if !asBool(three["ok"]) {
+		t.Fatalf("3 stages must still be accepted, got %#v", three)
+	}
+	if asBool(three["tooManyStages"]) {
+		t.Fatalf("3 stages must not warn tooManyStages, got %#v", three)
 	}
 }

@@ -217,6 +217,85 @@ func maxWearableGemLevel(charLevel int) int {
 	return max
 }
 
+func gemUnlockCharacterLevel(tier int) int {
+	if tier <= 1 {
+		return 1
+	}
+	return 1 + (tier-1)*4
+}
+
+func skillGemUnlockTooHigh(info *GemInfo, charLevel int) bool {
+	if info == nil || charLevel < 1 {
+		return false
+	}
+	if strings.EqualFold(info.Cat, "support") || info.Kind == KindSupport {
+		return false
+	}
+	if info.Tier < 2 {
+		return false
+	}
+	return gemUnlockCharacterLevel(info.Tier) > charLevel
+}
+
+func lookupSkillGem(g Gem) *GemInfo {
+	info := LookupGem(g.SkillID)
+	if info == nil {
+		info = LookupGem(g.NameSpec)
+	}
+	return info
+}
+
+func overTierSkillNames(snap Snapshot) []string {
+	lv := snap.Level
+	if lv < 1 {
+		lv = 1
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, grp := range snap.Skills {
+		for _, g := range grp.Gems {
+			if isSupportGem(g) || g.Disabled {
+				continue
+			}
+			info := lookupSkillGem(g)
+			if !skillGemUnlockTooHigh(info, lv) {
+				continue
+			}
+			label := gemNameTW(g)
+			if label == "" && info != nil {
+				label = strings.TrimSpace(info.ZhTw)
+			}
+			if label == "" {
+				label = strings.TrimSpace(g.NameSpec)
+			}
+			if label == "" {
+				label = strings.TrimSpace(g.SkillID)
+			}
+			need := gemUnlockCharacterLevel(info.Tier)
+			line := fmt.Sprintf("技能 %s 是寶石階層 %d（約需角色等級 %d），目前只有 %d", label, info.Tier, need, lv)
+			if seen[line] {
+				continue
+			}
+			seen[line] = true
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+func blankEquippedItem(it Item) bool {
+	if !itemSlotFilled(it) || skipAffixSlot(normalizeEquipmentSlot(it.Slot)) {
+		return false
+	}
+	if itemRarityIsUnique(it.Lines) {
+		return false
+	}
+	if itemRarityKind(it.Lines) == "normal" {
+		return false
+	}
+	return len(itemExplicitModLines(it.Lines)) == 0
+}
+
 func stageSetupProblems(snap Snapshot) []string {
 	lv := snap.Level
 	if lv < 1 {
@@ -233,6 +312,12 @@ func stageSetupProblems(snap Snapshot) []string {
 	}
 	if gem := highestGemLevel(snap); gem > maxWearableGemLevel(lv) {
 		problems = append(problems, fmt.Sprintf("寶石等級 %d 超過角色等級 %d 能裝備的上限 %d（需求等級 %d）", gem, lv, maxWearableGemLevel(lv), gemRequiredCharacterLevel(gem)))
+	}
+	if wear := maxWearableGemLevel(lv); lv >= 20 && highestGemLevel(snap) > 0 && highestGemLevel(snap) < wear-2 {
+		problems = append(problems, fmt.Sprintf("寶石等級 %d 遠低於角色等級 %d 能裝備的上限 %d，請 webpob_edit_gem 升到接近 %d", highestGemLevel(snap), lv, wear, wear))
+	}
+	for _, name := range overTierSkillNames(snap) {
+		problems = append(problems, name)
 	}
 	if lv >= 20 && treeShortOfLevel("", snap) {
 		problems = append(problems, fmt.Sprintf("已配置天賦 %d/%d 遠少於這等級預算，請 webpob_edit_passives 把這階段的點點完", displayedPassiveCount(snap), displayedPassiveBudget(lv)))
@@ -260,6 +345,10 @@ func stageSetupProblems(snap Snapshot) []string {
 		}
 		if need := itemHighestAffixItemLevel(it); need > lv {
 			problems = append(problems, fmt.Sprintf("%s 有詞綴需要物品等級 %d，角色只有 %d", slot, need, lv))
+			continue
+		}
+		if blankEquippedItem(it) {
+			problems = append(problems, fmt.Sprintf("%s 沒有詞綴（空白裝備），請寫入該等級能骰的生命／抗性／傷害詞綴", slot))
 			continue
 		}
 		if leftover, base := campaignLeftoverItem(snap, it); leftover {
@@ -1233,6 +1322,25 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 	if under := underlinkedSkillGroups(snap); len(under) > 0 {
 		add("underlinkedSupports", "副技能輔助還沒掛滿："+strings.Join(under, "、")+"。請用 webpob_edit_support 把符合機制的輔助補到該組。")
 	}
+	if wear := maxWearableGemLevel(snap.Level); snap.Level >= 20 && highestGemLevel(snap) > 0 && highestGemLevel(snap) < wear-2 {
+		add("gemLevelTooLow", fmt.Sprintf("寶石等級 %d 遠低於角色等級 %d 能裝備的上限 %d。請 webpob_edit_gem 升到接近 %d。", highestGemLevel(snap), snap.Level, wear, wear))
+	}
+	var blank []string
+	for _, it := range snap.Items {
+		if blankEquippedItem(it) {
+			slot := normalizeEquipmentSlot(it.Slot)
+			if slot == "" {
+				slot = it.Slot
+			}
+			blank = append(blank, slot)
+		}
+	}
+	if len(blank) > 0 {
+		add("blankItems", "空白裝備（0 詞綴）："+strings.Join(blank, "、")+"。戰役階段也要寫入該等級能骰的生命／抗性／傷害詞綴，不要只放底材。")
+	}
+	if over := overTierSkillNames(snap); len(over) > 0 {
+		add("gemTierTooHigh", strings.Join(over, "；")+"。請換成目前角色能解鎖的技能。")
+	}
 	return out
 }
 
@@ -1709,6 +1817,9 @@ func liveBuildIncomplete(s *MCPSession) bool {
 		return true
 	}
 	if len(underlinkedSkillGroups(snap)) > 0 {
+		return true
+	}
+	if snap.Level >= 90 && unspentPassiveCount(snap) >= 5 {
 		return true
 	}
 	return calc.Available && len(windowResGaps(snap, calc)) > 0

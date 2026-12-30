@@ -171,6 +171,29 @@ func toolFail(msg string) map[string]any {
 	return map[string]any{"ok": false, "error": msg}
 }
 
+func gemUnlockRefuse(info *GemInfo, charLevel int) map[string]any {
+	if !skillGemUnlockTooHigh(info, charLevel) {
+		return nil
+	}
+	need := gemUnlockCharacterLevel(info.Tier)
+	label := strings.TrimSpace(info.ZhTw)
+	if label == "" {
+		label = strings.TrimSpace(info.En)
+	}
+	if label == "" {
+		label = info.ID
+	}
+	out := toolFail(fmt.Sprintf("webpob refused: %s is gem tier %d (needs character level %d), current character is %d.", label, info.Tier, need, charLevel))
+	out["reason"] = "gemTierTooHigh"
+	out["skill"] = info.ID
+	out["skillTw"] = label
+	out["gemTier"] = info.Tier
+	out["unlockLevel"] = need
+	out["characterLevel"] = charLevel
+	out["hint"] = fmt.Sprintf("技能「%s」是寶石階層 %d，約需角色等級 %d，目前只有 %d。戰役階段請用較低階技能（例如爆炸擲彈），回到 99 再換燃油擲彈這類高階技能。", label, info.Tier, need, charLevel)
+	return out
+}
+
 func (s *MCPSession) toolNewBuild(args map[string]any) map[string]any {
 	class, classTW := resolveClassName(firstArg(args, "class", "className"))
 	if class == "" {
@@ -203,6 +226,9 @@ func (s *MCPSession) toolNewBuild(args map[string]any) map[string]any {
 		next.Level = n
 	} else if want := s.requestedLevel(); want > 0 {
 		next.Level = want
+	}
+	if refused := gemUnlockRefuse(info, next.Level); refused != nil {
+		return refused
 	}
 	if nodes := asInts(firstPresent(args, "nodes", "passives")); len(nodes) > 0 {
 		next = connectPassiveTargets(next, nodes)
@@ -486,6 +512,9 @@ func (s *MCPSession) toolEditSkill(args map[string]any) map[string]any {
 	if info == nil {
 		return toolFail("webpob_edit_skill requires skill you chose (id or official name).")
 	}
+	if refused := gemUnlockRefuse(info, live.Level); refused != nil {
+		return refused
+	}
 	gem := Gem{
 		NameSpec: info.En,
 		SkillID:  playerSkillID(info),
@@ -540,6 +569,9 @@ func (s *MCPSession) toolEditActive(args map[string]any) map[string]any {
 	gem, info := chosenActiveGem(query)
 	if info == nil || gem.SkillID == "" {
 		return toolFail("webpob_edit_active requires skill you chose (id or official name).")
+	}
+	if refused := gemUnlockRefuse(info, live.Level); refused != nil {
+		return refused
 	}
 	if isSupportGem(gem) {
 		return toolFail("webpob_edit_active is for active skills, not supports. Use webpob_edit_support.")
@@ -1243,6 +1275,7 @@ func (s *MCPSession) toolEditLevel(args map[string]any) map[string]any {
 		n = 100
 	}
 	from := live.Level
+	leftIncompleteEndgame := from >= 90 && n < 90 && liveBuildIncomplete(s)
 	s.saveStageSnap(from, live)
 	var next Snapshot
 	restored := false
@@ -1279,6 +1312,14 @@ func (s *MCPSession) toolEditLevel(args map[string]any) map[string]any {
 		out["hint"] = "已還原等級 " + strconv.Itoa(n) + " 上次存的天賦／昇華／寶石／裝備。99 不該留下戰役珠寶或戰役樹。這次呼叫沒有被擋住。"
 	} else if from != n {
 		out["hint"] = "這個等級還沒存檔。已把天賦／昇華／寶石收到等級 " + strconv.Itoa(n) + " 的上限。請換成該等級底材再 apply。只改天賦不算這個階段重建。回到終局會還原剛才存的 99 套。"
+	}
+	if leftIncompleteEndgame {
+		extra := "終局還未完成（視窗橫幅仍是「配裝尚未完成」）。先把 99 的抗性、生命／有效生命、天賦與精魂補完再抽查戰役，或戰役抽查後必須 webpob_edit_level 99 還原再把終局做完。"
+		if asString(out["hint"]) != "" {
+			out["hint"] = asString(out["hint"]) + " " + extra
+		} else {
+			out["hint"] = extra
+		}
 	}
 	if probs := s.stageSetupProblemsHere(next); len(probs) > 0 {
 		if extra := stageProblemsHintFor(probs); extra != "" {

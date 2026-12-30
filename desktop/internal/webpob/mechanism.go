@@ -240,14 +240,23 @@ func (s *MCPSession) toolSetRoute(args map[string]any) map[string]any {
 			levels = append(levels, strconv.Itoa(lv))
 		}
 	}
-	return map[string]any{
+	hint := "1–99 路線已記錄。請對每個階段（" + strings.Join(levels, "／") + "）先 webpob_edit_level，再把天賦、昇華、寶石等級與裝備都改成那等級能用的（stageFitsLevel 必須 true），webpob_apply。終局裝、20 等寶石、滿昇華留在 lv12 不算抽查。量完把等級改回終局。對玩家說明這條路線時根據你實際抽查過的計算寫。筆記不是給玩家的回覆。"
+	if len(levels) > 4 {
+		hint += " 階段太多（" + strconv.Itoa(len(levels)) + " 個）。請改成 4 個關鍵里程碑例如 12／30／60／99，每個階段把天賦、詞綴、寶石做完，不要拆成 7 級。"
+	}
+	out := map[string]any{
 		"ok":           true,
 		"operation":    OpInspect,
 		"tool":         ToolSetRoute,
 		"route":        route,
 		"receivedKeys": rec["keys"],
-		"hint":         "1–99 路線已記錄。請對每個階段（" + strings.Join(levels, "／") + "）先 webpob_edit_level，再把天賦、昇華、寶石等級與裝備都改成那等級能用的（stageFitsLevel 必須 true），webpob_apply。終局裝、20 等寶石、滿昇華留在 lv12 不算抽查。量完把等級改回終局。對玩家說明這條路線時根據你實際抽查過的計算寫。筆記不是給玩家的回覆。",
+		"hint":         hint,
 	}
+	if len(levels) > 4 {
+		out["tooManyStages"] = true
+		out["preferStages"] = []int{12, 30, 60, 99}
+	}
+	return out
 }
 
 func (s *MCPSession) toolAuditBuild() map[string]any {

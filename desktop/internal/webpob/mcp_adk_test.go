@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cloudwego/eino/schema"
+
 	"poe2-price-checker/internal/ai"
 )
 
@@ -1547,5 +1549,56 @@ func TestContinueDroppedTreeUsesEinoADK(t *testing.T) {
 	}
 	if strings.Contains(fn, "model.ChatTurn") {
 		t.Fatal("continueDroppedTree must not keep a separate ChatTurn loop")
+	}
+}
+
+func TestCompactAgentMessagesSummarizesOldToolResults(t *testing.T) {
+	msgs := []*schema.Message{schema.SystemMessage("sys")}
+	for i := 0; i < 12; i++ {
+		payload := fmt.Sprintf(`{"ok":true,"level":%d,"xml":"%s"}`, i+1, strings.Repeat("X", 400))
+		msgs = append(msgs, &schema.Message{
+			Role:             schema.Tool,
+			ToolName:         "webpob_read_build",
+			Content:          payload,
+			ReasoningContent: "secret chain of thought",
+		})
+	}
+	got := compactAgentMessages(msgs)
+	if len(got) != len(msgs) {
+		t.Fatalf("len=%d want %d", len(got), len(msgs))
+	}
+	summarized := 0
+	full := 0
+	for _, m := range got {
+		if m.ReasoningContent != "" {
+			t.Fatal("ReasoningContent must be stripped so CoT does not bloat later prompts")
+		}
+		if m.Role != schema.Tool {
+			continue
+		}
+		if strings.Contains(m.Content, "較早一次結果已精簡") {
+			summarized++
+			if strings.Contains(m.Content, strings.Repeat("X", 400)) {
+				t.Fatal("stale tool xml dump must not stay in the prompt")
+			}
+			continue
+		}
+		full++
+	}
+	if summarized != 12-recentToolResultsKeep {
+		t.Fatalf("summarized=%d want %d", summarized, 12-recentToolResultsKeep)
+	}
+	if full != recentToolResultsKeep {
+		t.Fatalf("full recent tool results=%d want %d", full, recentToolResultsKeep)
+	}
+	slim := slimToolOut(map[string]any{"ok": true, "xml": "<PathOfBuilding/>", "nodes": []int{1, 2}, "samples": []string{"huge"}})
+	if _, ok := slim["xml"]; ok {
+		t.Fatal("slimToolOut must drop xml")
+	}
+	if _, ok := slim["nodes"]; ok {
+		t.Fatal("slimToolOut must drop nodes")
+	}
+	if _, ok := slim["samples"]; ok {
+		t.Fatal("slimToolOut must drop samples")
 	}
 }

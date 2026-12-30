@@ -506,3 +506,44 @@ func TestSelectModsVendorTrash(t *testing.T) {
 		t.Fatalf("expected vendorTrash select result, got %+v", res)
 	}
 }
+
+func TestBuildEndpointAllowsPrivateAndTailscaleHTTP(t *testing.T) {
+	allowed := []string{
+		"http://localhost:8080/v1",
+		"http://127.0.0.1:8080/v1",
+		"http://100.80.0.8:8080/v1",
+		"http://10.0.0.5:8080/v1",
+		"http://192.168.1.10:8080/v1",
+		"http://172.16.0.2:8080/v1",
+		"http://home-ai.ts.net/v1",
+		"http://box.local/v1",
+		"http://nas.lan/v1",
+		"http://ai.internal/v1",
+		"http://[fd12:3456::1]:8080/v1",
+		"http://[fe80::1]:8080/v1",
+	}
+	for _, u := range allowed {
+		if _, err := buildEndpoint(u); err != nil {
+			t.Fatalf("private/intranet http %s must be allowed, got %v", u, err)
+		}
+	}
+	if _, err := buildEndpoint("http://api.openai.com/v1"); err == nil {
+		t.Fatal("public internet http:// must be rejected")
+	} else if !strings.Contains(err.Error(), "https://") {
+		t.Fatalf("public http:// error must mention https://, got %v", err)
+	}
+}
+
+func TestTailscaleHTTPDoesNotRequireAPIKey(t *testing.T) {
+	err := validateSettings(Settings{
+		Provider: "openai",
+		BaseURL:  "http://100.80.0.8:8080/v1",
+		Model:    "qwen4-35b-a3b-iq4r",
+	})
+	if err != nil {
+		t.Fatalf("intranet Tailscale HTTP must not require an API key, got %v", err)
+	}
+	if !isLocalEndpoint("openai", "http://100.80.0.8:8080/v1") {
+		t.Fatal("100.80.0.8 must count as a local/private endpoint")
+	}
+}

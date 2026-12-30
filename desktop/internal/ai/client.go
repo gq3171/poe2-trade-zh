@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -423,15 +424,47 @@ func isLocalEndpoint(provider, baseURL string) bool {
 	if strings.EqualFold(strings.TrimSpace(provider), "ollama") {
 		return true
 	}
-	low := strings.ToLower(strings.TrimSpace(baseURL))
-	return strings.HasPrefix(low, "http://127.0.0.1") ||
-		strings.HasPrefix(low, "http://localhost") ||
-		strings.HasPrefix(low, "http://[::1]")
+	parsed, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil {
+		return false
+	}
+	if !strings.EqualFold(parsed.Scheme, "http") {
+		return false
+	}
+	return isPrivateOrLocalHostname(parsed.Hostname())
 }
 
 func isLoopbackHostname(host string) bool {
 	h := strings.ToLower(strings.TrimSpace(host))
+	h = strings.Trim(h, "[]")
 	return h == "localhost" || h == "127.0.0.1" || h == "::1"
+}
+
+func isPrivateOrLocalHostname(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	h = strings.Trim(h, "[]")
+	if h == "" {
+		return false
+	}
+	if isLoopbackHostname(h) {
+		return true
+	}
+	for _, suf := range []string{".local", ".ts.net", ".lan", ".internal"} {
+		if strings.HasSuffix(h, suf) {
+			return true
+		}
+	}
+	ip := net.ParseIP(h)
+	if ip == nil {
+		return false
+	}
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() {
+		return true
+	}
+	if ip4 := ip.To4(); ip4 != nil && ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127 {
+		return true
+	}
+	return false
 }
 
 func buildEndpoint(baseURL string) (string, error) {
@@ -447,8 +480,8 @@ func buildEndpoint(baseURL string) (string, error) {
 	if scheme != "http" && scheme != "https" {
 		return "", errors.New("Base URL 必須以 http:// 或 https:// 開頭")
 	}
-	if scheme == "http" && !isLoopbackHostname(parsed.Hostname()) {
-		return "", errors.New("基於憑證安全，非本機 AI 服務必須使用 https://（僅 localhost / 127.0.0.1 / ::1 允許 http://）")
+	if scheme == "http" && !isPrivateOrLocalHostname(parsed.Hostname()) {
+		return "", errors.New("基於憑證安全，非本機 AI 服務必須使用 https://（僅 localhost / 區網 / Tailscale 允許 http://）")
 	}
 	u = strings.TrimRight(u, "/")
 	if strings.HasSuffix(strings.ToLower(u), "/chat/completions") {
