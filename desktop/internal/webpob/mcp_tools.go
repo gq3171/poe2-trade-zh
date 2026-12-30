@@ -804,18 +804,18 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 		Level: live.Level,
 	})
 	if len(fixed) == 0 {
-		out := toolFail("webpob_edit_equipment refused to write this item: an affix cannot exist on that base, a value is outside the embedded tier range, prefix/suffix count exceeds the rarity limit, or two explicits share the same mod group.")
+		out := toolFail("webpob_edit_equipment refused to write this item: an affix cannot exist on that base, a value is outside the embedded tier range, the line is still a catalog (lo-hi) range instead of a rolled value, prefix/suffix count exceeds the rarity limit, or two explicits share the same mod group.")
 		n := s.noteRefusedItem(itemWriteFingerprint(it))
 		if n > 1 {
 			out["repeated"] = true
 			out["repeatCount"] = n
-			out["hint"] = "這件物品剛才已經被拒絕 " + strconv.Itoa(n) + " 次，不要用同一組詞綴再寫。請把數值改成 legalRange 列出的某一層（每個數字必須落在同一層），或先填 emptySlots 裡的其他空欄。"
+			out["hint"] = "這件物品剛才已經被拒絕 " + strconv.Itoa(n) + " 次，不要用同一組詞綴再寫。請把數值改成 legalRange 列出的某一層裡的單一骰值（不要寫 +(60-79) 這種層級範圍），或先填 emptySlots 裡的其他空欄、點天賦、webpob_calc。"
 		}
 		attachResolvedBases(out, resolved, itemWarns)
 		pick := map[string]any{}
 		for _, w := range itemWarns {
 			switch asString(w["reason"]) {
-			case "unobtainableAffix", "tooManyPrefixes", "tooManySuffixes", "duplicateModGroup":
+			case "unobtainableAffix", "unrolledAffix", "tooManyPrefixes", "tooManySuffixes", "duplicateModGroup":
 				pick = w
 			}
 			if len(pick) > 0 {
@@ -841,6 +841,25 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 		return out
 	}
 	it = fixed[0]
+	fp := itemWriteFingerprint(it)
+	if itemWriteFingerprint(slotItem(live, it.Slot)) == fp && fp != "" {
+		n := s.noteWrittenItem(fp)
+		out := compactBuild(live)
+		out["ok"] = true
+		out["noop"] = true
+		out["unchanged"] = true
+		out["operation"] = OpLocal
+		out["kind"] = string(ChangeLocal)
+		out["part"] = string(partItem)
+		attachResolvedBases(out, resolved, itemWarns)
+		if n > 1 {
+			out["repeated"] = true
+			out["repeatCount"] = n
+			out["hint"] = "這格已經是這件裝備，不要再寫同一件。請改天賦／昇華、補機制副技能與精魂、webpob_calc、webpob_set_route 與 webpob_edit_level 抽查 1–99，或改其他欄位的詞綴。"
+		}
+		return out
+	}
+	s.noteWrittenItem(fp)
 	next := upsertItem(live, it)
 	title := "裝備"
 	if len(it.Lines) >= 2 {
@@ -1254,6 +1273,7 @@ func (s *MCPSession) toolJudgePair(args map[string]any) map[string]any {
 }
 
 func (s *MCPSession) toolCalc() map[string]any {
+	stale := s != nil && s.calcNeedsRefresh()
 	calc := LiveCalc{}
 	if s != nil && s.hub != nil {
 		calc = s.hub.waitFreshCalc(0)
@@ -1264,6 +1284,11 @@ func (s *MCPSession) toolCalc() map[string]any {
 	out := liveCalcJSON(calc)
 	out["ok"] = true
 	out["operation"] = OpInspect
+	if stale {
+		out["stale"] = true
+		out["calcStale"] = true
+		out["hint"] = "這些數字是改裝備／天賦／等級之前視窗回報的，不是目前這一套。請先 webpob_apply 再 webpob_calc，不要把舊 DPS／生命當成已量完。"
+	}
 	return out
 }
 

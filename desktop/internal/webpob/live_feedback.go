@@ -260,7 +260,12 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 	if s != nil && s.hub != nil {
 		calc = s.hub.liveCalc()
 	}
-	out["calc"] = liveCalcJSON(calc)
+	calcJSON := liveCalcJSON(calc)
+	if s != nil && s.calcNeedsRefresh() {
+		calcJSON["stale"] = true
+		out["calcStale"] = true
+	}
+	out["calc"] = calcJSON
 	if s != nil {
 		s.mu.Lock()
 		prev := s.lastCalc
@@ -907,7 +912,7 @@ func liveBuildIncomplete(s *MCPSession) bool {
 	if len(itemAffixWarnings(snap)) > 0 {
 		return true
 	}
-	if treeIsOnlyClassStart(snap) && snap.Level >= 20 {
+	if treeShortOfLevel("", snap) && snap.Level >= 20 {
 		return true
 	}
 	if snap.Level >= 60 && displayedAscendancyCount(snap) == 0 {
@@ -989,7 +994,18 @@ func incompleteBuildNudge(s *MCPSession) string {
 		if sawDup {
 			parts = append(parts, "itemWarnings duplicateModGroup：同一詞綴家族不能在同一件上疊兩條。請只留一條該家族詞綴再寫。")
 		} else {
-			parts = append(parts, "itemWarnings unobtainableAffix：有詞綴不能在該底材上骰出。請改成嵌入 PoE2 詞綴資料裡這個底材能出現的詞綴，不要發明詞綴。")
+			sawRange := false
+			for _, w := range affix {
+				if asString(w["reason"]) == "unrolledAffix" {
+					sawRange = true
+					break
+				}
+			}
+			if sawRange {
+				parts = append(parts, "itemWarnings unrolledAffix：詞綴還是層級範圍，不是骰出的成品。請寫單一數值，不要寫 +(60-79) 或 Adds (93-119) to (142-182)。")
+			} else {
+				parts = append(parts, "itemWarnings unobtainableAffix：有詞綴不能在該底材上骰出。請改成嵌入 PoE2 詞綴資料裡這個底材能出現的詞綴，不要發明詞綴。")
+			}
 		}
 	}
 	calc := sessionCalc(s)
@@ -1004,6 +1020,9 @@ func incompleteBuildNudge(s *MCPSession) string {
 	}
 	if treeIsOnlyClassStart(snap) {
 		parts = append(parts, allocateTreeNudge)
+	} else if treeShortOfLevel("", snap) {
+		parts = append(parts, allocateTreeNudgeFor(snap, ""))
+		parts = append(parts, "點 notable 前記 webpob_read_description；若該點 stats 減少主技能傷害就不要點或立刻 remove。")
 	}
 	if s.wroteNewPage() && !s.hasMechanismPlan() && s.hub != nil && len(s.hub.studySamples()) > 0 {
 		parts = append(parts, "還沒寫機制藍圖。請先 webpob_set_blueprint：比較兩個以上方向、說明與樣本的差異、填 coverage（damage_delivery／clear／boss／defense／sustain／spirit），再組裝備與技能。")
@@ -1015,7 +1034,7 @@ func incompleteBuildNudge(s *MCPSession) string {
 		parts = append(parts, "1–99 路線已寫入但還沒在過渡等級 webpob_edit_level 加 webpob_calc。請抽查一個 ≤75 的階段，再改回終局。")
 	}
 	if s.calcNeedsRefresh() {
-		parts = append(parts, "改過裝備／技能／天賦／等級後還沒 webpob_calc。請立刻 calc，用這次計算同時看主技能 DPS 與生命／護甲／抗性／有效生命，再一次改一件。不要停在骨架。")
+		parts = append(parts, "改過裝備／技能／天賦／等級後還沒用目前這一套 webpob_calc。視窗裡舊的 DPS／生命不能當成這次量測。請先 webpob_apply 再 webpob_calc，同時看主技能 DPS 與生命／護甲／抗性／有效生命，再一次改一件。不要停在骨架。")
 	}
 	parts = append(parts, "選輔助前先看主動技能的 tags／skillTypes 與 compatibleSupports，並用 webpob_calc 核對有掛上。一次改一件，輸出和防禦一起拉，自己根據 live calc 判斷還要不要繼續。同時配上符合機制的副技能與精魂（Spirit）持續增益。不要整組複製樣本技能套餐。對玩家說明時技能／輔助／昇華／物品必須和視窗一致。")
 	return strings.Join(parts, " ")

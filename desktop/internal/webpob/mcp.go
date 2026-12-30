@@ -115,6 +115,7 @@ type MCPSession struct {
 	measuredLevels []int
 	calcStale      bool
 	refusedItems   map[string]int
+	writtenItems   map[string]int
 }
 
 func (h *Hub) ensureMCP() *MCPSession {
@@ -210,7 +211,7 @@ func MCPTools() []map[string]any {
 			"remove":  map[string]any{"type": "boolean"},
 			"replace": map[string]any{"type": "string", "description": "Existing support on that group to swap out."},
 		}),
-		obj(ToolEditEquipment, OpLocal, "Local operation: put the item you named into one slot, or remove the item in a slot. Put requires the item (slot plus base/name/lines). Chinese or generic bases (十字弓, 精兵頭盔) are mapped to a real WebPoB base and returned as resolvedBases. Affixes must be obtainable on that base in the embedded PoE2 mod data. Spawn checks use ordered wk (first matching tag wins, including 0): ranged weapons cannot roll 20%+ local attack speed; str_armour cannot roll Armour and Evasion %. If an affix cannot exist on that base, a value is outside the embedded tier range, prefix/suffix count exceeds the rarity limit (rare: 3 prefixes and 3 suffixes unless the item data says otherwise), or two explicits share the same mod group (json g), the item is not written; the result returns the reason (unobtainableAffix / tooManyPrefixes / tooManySuffixes / duplicateModGroup), legalRange, and spawnTag when a zero weight excluded it. After any equipment change, webpob_calc and look at both DPS and life / resists / armour / eHP. remove=true requires slot. Omitting the target returns an error.", map[string]any{
+		obj(ToolEditEquipment, OpLocal, "Local operation: put the item you named into one slot, or remove the item in a slot. Put requires the item (slot plus base/name/lines). Chinese or generic bases (十字弓, 精兵頭盔) are mapped to a real WebPoB base and returned as resolvedBases. Affixes must be obtainable on that base in the embedded PoE2 mod data. Spawn checks use ordered wk (first matching tag wins, including 0): ranged weapons cannot roll 20%+ local attack speed; str_armour cannot roll Armour and Evasion %. Write rolled values (Adds 100 to 180 Fire Damage, +72 to maximum Life), not catalog ranges such as +(60-79) or Adds (93-119) to (142-182). If an affix cannot exist on that base, a value is outside the embedded tier range, the line is still a catalog (lo-hi) range (unrolledAffix), prefix/suffix count exceeds the rarity limit (rare: 3 prefixes and 3 suffixes unless the item data says otherwise), or two explicits share the same mod group (json g), the item is not written; the result returns the reason (unobtainableAffix / unrolledAffix / tooManyPrefixes / tooManySuffixes / duplicateModGroup), legalRange, and spawnTag when a zero weight excluded it. Writing the same item already in that slot returns ok with noop/repeated — do not rewrite it; change the tree, other slots, calc, or the 1–99 route. After any real equipment change, webpob_apply then webpob_calc and look at both DPS and life / resists / armour / eHP. remove=true requires slot. Omitting the target returns an error.", map[string]any{
 			"slot":   map[string]any{"type": "string"},
 			"base":   map[string]any{"type": "string"},
 			"name":   map[string]any{"type": "string"},
@@ -310,7 +311,7 @@ func MCPTools() []map[string]any {
 			"notes": map[string]any{"type": "string"},
 		}, []string{"stages"}),
 		obj(ToolAuditBuild, OpInspect, "Inspect: audit the current session for empty slots, resistance gaps, skill/item warnings (including duplicateModGroup), unknown bases, config inputs, whether calc is stale after the last gear/skill/tree/level edit, unmeasured route stages, and what the blueprint still marks unverified. After any gear or skill change, call this or webpob_calc and judge the live DPS, life, resists, armour, and eHP yourself. Does not edit the build.", nil),
-		obj(ToolCalc, OpInspect, "Inspect: read the last local WebPoB calculation when the window has reported one (dps, speed, cooldown, projectiles, life, energyShield, effectiveHP, fire/cold/lightning/chaos res, armour, evasion, block, resGaps, emptySlots). Equipped items whose base is not in WebPoB's catalog are listed as unknownItemBases (those contribute 0 weapon damage / 0 armour). rateCollapsed fires when speed is collapsed (~0.13/s) together with very low DPS — not on a grenade that shows <1/s but hundreds of thousands of DPS. A cooldown-adding support still warns via cooldownSupport. Does not edit the build.", nil),
+		obj(ToolCalc, OpInspect, "Inspect: read the last local WebPoB calculation when the window has reported one (dps, speed, cooldown, projectiles, life, energyShield, effectiveHP, fire/cold/lightning/chaos res, armour, evasion, block, resGaps, emptySlots). If you changed gear/tree/level since the last apply, the result is marked stale/calcStale: those numbers are from before the edit, not the current session. Call webpob_apply then webpob_calc; do not treat starter DPS/life as the live build. Equipped items whose base is not in WebPoB's catalog are listed as unknownItemBases (those contribute 0 weapon damage / 0 armour). rateCollapsed fires when speed is collapsed (~0.13/s) together with very low DPS — not on a grenade that shows <1/s but hundreds of thousands of DPS. A cooldown-adding support still warns via cooldownSupport. Does not edit the build.", nil),
 		obj(ToolApply, OpLocal, "Show the current session build in the local WebPoB window as one finished XML snapshot. Transport is a full XML; that is not a global redo. Fails if the XML would drop stored fields (field-by-field read-back). Chat waits for the window store export after import. Reports unknownItemBases if an equipped item's base is not a real WebPoB type.", nil),
 		obj(ToolUndo, OpLocal, "Undo the last build-changing MCP edit in this session (WebPoB store undo). Does not change inspect-only reads.", nil),
 		obj(ToolRedo, OpLocal, "Redo the last undone build-changing MCP edit in this session (WebPoB store redo).", nil),
@@ -545,9 +546,12 @@ func (s *MCPSession) Call(name string, args map[string]any) (map[string]any, err
 		}
 	}
 	if asBool(out["ok"]) {
-		if name == ToolCalc {
+		switch {
+		case name == ToolCalc && !asBool(out["stale"]):
 			s.markCalcFresh()
-		} else if toolDirtiesCalc(name) {
+		case name == ToolApply:
+			s.markCalcFresh()
+		case toolDirtiesCalc(name) && !asBool(out["noop"]):
 			s.markBuildDirty()
 		}
 	}
@@ -573,6 +577,20 @@ func (s *MCPSession) noteRefusedItem(fp string) int {
 	}
 	s.refusedItems[fp]++
 	return s.refusedItems[fp]
+}
+
+func (s *MCPSession) noteWrittenItem(fp string) int {
+	fp = strings.TrimSpace(fp)
+	if s == nil || fp == "" {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.writtenItems == nil {
+		s.writtenItems = map[string]int{}
+	}
+	s.writtenItems[fp]++
+	return s.writtenItems[fp]
 }
 
 func toolDirtiesCalc(name string) bool {

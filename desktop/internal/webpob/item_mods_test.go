@@ -269,3 +269,99 @@ func TestAddedFireMustFitOneCrossbowTier(t *testing.T) {
 		t.Fatalf("Adds 100 to 180 Fire Damage should fit TwoHand9, got %#v", ok)
 	}
 }
+
+func TestCatalogRangeAffixRefused(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	out, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot":   "Weapon 1",
+		"base":   "Siege Crossbow",
+		"name":   "層級範圍弩",
+		"rarity": "Rare",
+		"lines": []any{
+			"Adds (93-119) to (142-182) Fire Damage",
+			"Adds 20 to 35 Physical Damage",
+			"18% increased Attack Speed",
+			"+25 to Dexterity",
+			"+30 to Strength",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("catalog-range fire line must be refused, got %#v", out)
+	}
+	if asString(out["reason"]) != "unrolledAffix" {
+		t.Fatalf("reason=%v detail=%v", out["reason"], out["detailTw"])
+	}
+	life, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot":   "Body Armour",
+		"base":   "Vaal Cuirass",
+		"name":   "層級生命甲",
+		"rarity": "Rare",
+		"lines":  []any{"+(60-79) to maximum Life", "80% increased Armour"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(life["ok"]) {
+		t.Fatalf("+(60-79) life must be refused, got %#v", life)
+	}
+	if asString(life["reason"]) != "unrolledAffix" {
+		t.Fatalf("life reason=%v detail=%v", life["reason"], life["detailTw"])
+	}
+}
+
+func TestIdenticalEquippedItemIsNoop(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	args := siegeCrossbowFireArgs(100, 180)
+	first, err := sess.Call(ToolEditEquipment, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(first["ok"]) {
+		t.Fatalf("first legal write must succeed, got %#v", first)
+	}
+	if asBool(first["noop"]) || asBool(first["repeated"]) {
+		t.Fatalf("first write must not be a no-op, got %#v", first)
+	}
+	sess.markWrotePage()
+	if !sess.calcNeedsRefresh() {
+		t.Fatal("first equipment write must dirty calc")
+	}
+	second, err := sess.Call(ToolEditEquipment, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(second["ok"]) || !asBool(second["noop"]) || !asBool(second["repeated"]) {
+		t.Fatalf("identical equipped item must be ok+noop+repeated, got %#v", second)
+	}
+	if !sess.calcNeedsRefresh() {
+		t.Fatal("no-op rewrite must not clear the stale calc flag")
+	}
+	third, err := sess.Call(ToolEditEquipment, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(third["noop"]) || asInt(third["repeatCount"]) < 3 {
+		t.Fatalf("third identical write must stay a counted no-op, got %#v", third)
+	}
+}

@@ -161,8 +161,8 @@ func TestRewriteThatRepeatsAbsentNamesIsNotShown(t *testing.T) {
 	if strings.Contains(res.Reply, "{") || strings.Contains(res.Reply, "SparkPlayer") || strings.Contains(res.Reply, "Stormweaver") {
 		t.Fatalf("fallback must not show JSON or English ids: %s", res.Reply)
 	}
-	if !strings.Contains(res.Reply, "電球") && !strings.Contains(res.Reply, "風暴編織者") {
-		t.Fatalf("fallback must use official Traditional Chinese window names: %s", res.Reply)
+	if strings.HasPrefix(strings.TrimSpace(res.Reply), "視窗已套用") || isCannedWindowHeld(res.Reply) {
+		t.Fatalf("fallback must not be the canned window snapshot: %s", res.Reply)
 	}
 	t.Logf("fallback: %s", res.Reply)
 }
@@ -819,13 +819,8 @@ func TestChatDoesNotReportModelFailAfterWindowWrite(t *testing.T) {
 	if strings.Contains(res.Reply, "模型呼叫失敗") || strings.Contains(res.Reply, "HTTP 500") {
 		t.Fatalf("must not tell the player the model failed after the window updated: %s", res.Reply)
 	}
-	if isCannedWindowHeld(res.Reply) {
-		t.Fatalf("must not fall back to canned windowHeldTW: %s", res.Reply)
-	}
-	for _, want := range []string{"風暴編織者", "電球", "99"} {
-		if !strings.Contains(res.Reply, want) {
-			t.Fatalf("must say what the window holds, missing %s: %s", want, res.Reply)
-		}
+	if isCannedWindowHeld(res.Reply) || isSnapshotOneLiner(res.Reply) || strings.HasPrefix(strings.TrimSpace(res.Reply), "視窗已套用") {
+		t.Fatalf("must not fall back to canned window snapshot: %s", res.Reply)
 	}
 }
 

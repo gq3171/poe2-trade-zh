@@ -508,19 +508,15 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 		kind = classifyChange(prevSnap, snap)
 	}
 	reply, _ := cleanSpeak(play.reply)
-	if reply == "" || isCannedWindowHeld(reply) || (containsToolMarkup(play.reply) && playerTextTooThin(reply)) {
-		if !isPlaceholderStart(snap) {
-			reply = windowHeldAfterApply(snap)
-		} else {
-			reply = speakWithoutCanned
-		}
+	if reply == "" || isCannedWindowHeld(reply) || isSnapshotOneLiner(reply) || (containsToolMarkup(play.reply) && playerTextTooThin(reply)) {
+		reply = speakWithoutCanned
 	}
 	reply = scrubForbidden(reply)
 	reply, _ = cleanSpeak(reply)
 
 	applied := !isPlaceholderStart(snap)
 	if applied && strings.Contains(reply, "模型呼叫失敗") {
-		reply = windowHeldAfterApply(snap)
+		reply = speakWithoutCanned
 	}
 	xml := ""
 	windowSnap := Snapshot{}

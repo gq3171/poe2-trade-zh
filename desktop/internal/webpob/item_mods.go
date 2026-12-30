@@ -558,6 +558,11 @@ func affixSpawnExclusion(line string, tags []string) (tag string, weight int, hi
 
 var affixRangePairRe = regexp.MustCompile(`\(?([+\-]?\d+(?:\.\d+)?)\s*[-–—~至到]+\s*([+\-]?\d+(?:\.\d+)?)\)?`)
 var affixOneNumRe = regexp.MustCompile(`[+\-]?\d+(?:\.\d+)?`)
+var affixCatalogRangeRe = regexp.MustCompile(`\(\s*[+\-]?\d+(?:\.\d+)?\s*[-–—~至到]+\s*[+\-]?\d+(?:\.\d+)?\s*\)`)
+
+func affixLineIsCatalogRange(line string) bool {
+	return affixCatalogRangeRe.MatchString(tradify(strings.TrimSpace(line)))
+}
 
 func extractAffixRanges(s string) [][2]float64 {
 	s = tradify(strings.TrimSpace(s))
@@ -647,6 +652,29 @@ func itemAffixWarningsFor(it Item) []map[string]any {
 	var out []map[string]any
 	explicits := itemExplicitModLines(it.Lines)
 	for _, line := range explicits {
+		if affixLineIsCatalogRange(line) {
+			tiers := affixLegalTiersOnBase(line, tags)
+			legal := strings.Join(tiers, "; ")
+			detail := "詞綴「" + line + "」還是詞綴層級範圍，不是骰出的成品數值，不能寫入。請寫單一數值，例如 +72 to maximum Life 或 Adds 100 to 180 Fire Damage，不要寫 +(60-79) 或 Adds (93-119) to (142-182)。"
+			if legal != "" {
+				detail += "可骰層級：" + legal + "。"
+			}
+			row := map[string]any{
+				"slot":     slot,
+				"base":     base.Name,
+				"line":     line,
+				"reason":   "unrolledAffix",
+				"detailTw": detail,
+			}
+			if legal != "" {
+				row["legalRange"] = legal
+			}
+			if len(tiers) > 0 {
+				row["legalTiers"] = append([]string(nil), tiers...)
+			}
+			out = append(out, row)
+			continue
+		}
 		ok, matched, outOfRange := affixCanRollOnBaseDetail(line, tags)
 		if ok {
 			continue

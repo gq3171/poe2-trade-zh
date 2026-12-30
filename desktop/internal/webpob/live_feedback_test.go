@@ -1159,6 +1159,10 @@ func TestModelSystemPromptCoversSlotsCalcAndSkillTags(t *testing.T) {
 		"duplicateModGroup",
 		"legalRange",
 		"repeated",
+		"unrolledAffix",
+		"noop",
+		"calcStale",
+		"webpob_apply",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("system prompt missing %q", want)
@@ -1432,5 +1436,73 @@ func TestUnmeasuredRouteAndStaleCalcKeepLoop(t *testing.T) {
 	}
 	if !liveBuildIncomplete(sess) {
 		t.Fatal("stale calc after gear must keep the loop going")
+	}
+}
+
+func TestStaleCalcDoesNotMarkFresh(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{
+		Available: true,
+		DPS:       29.79,
+		Life:      65,
+	})
+	sess := h.ensureMCP()
+	sess.setSnap(filledMercenarySnap())
+	sess.markWrotePage()
+	sess.markBuildDirty()
+	out, err := sess.Call(ToolCalc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["stale"]) && !asBool(out["calcStale"]) {
+		t.Fatalf("calc after gear edits must report stale starter numbers, got %#v", out)
+	}
+	if !sess.calcNeedsRefresh() {
+		t.Fatal("stale calc must not mark the session fresh")
+	}
+	if asFloat(out["dps"]) != 29.79 {
+		t.Fatalf("stale payload may still echo the last window report, got dps=%v", out["dps"])
+	}
+}
+
+func TestShortTreeKeepsLoop(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{
+		Available:    true,
+		DPS:          1504.76,
+		Life:         2093,
+		Armour:       1149,
+		Evasion:      428,
+		FireRes:      75,
+		ColdRes:      75,
+		LightningRes: 70,
+		EffectiveHP:  4815,
+	})
+	sess := h.ensureMCP()
+	sess.setSnap(filledMercenarySnap())
+	sess.markWrotePage()
+	if out := sess.toolSetBlueprint(validBlueprintArgs()); !asBool(out["ok"]) {
+		t.Fatalf("blueprint: %#v", out)
+	}
+	if displayedPassiveCount(sess.live()) >= displayedPassiveBudget(99)*3/4 {
+		t.Fatalf("fixture must be a short tree, have=%d", displayedPassiveCount(sess.live()))
+	}
+	if !liveBuildIncomplete(sess) {
+		t.Fatal("37-ish / 123 tree must keep the loop going")
+	}
+	nudge := incompleteBuildNudge(sess)
+	if !strings.Contains(nudge, "已配置天賦") {
+		t.Fatalf("nudge must ask to keep allocating the tree, got %s", nudge)
 	}
 }
