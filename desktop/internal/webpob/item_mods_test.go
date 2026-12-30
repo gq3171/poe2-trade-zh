@@ -528,3 +528,64 @@ func TestNumberlessAttackSpeedAffixRefused(t *testing.T) {
 		t.Fatalf("must name the numberless line, got %#v", out)
 	}
 }
+
+func TestSiegeCrossbowThreePrefixThreeSuffixWrites(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	siege := LookupItemBase("Siege Crossbow")
+	if siege == nil {
+		t.Fatal("Siege Crossbow")
+	}
+	tags := itemSpawnTags(siege)
+	ok, matched := affixCanRollOnBase("61% increased Critical Strike Chance", tags)
+	if !ok || !matched {
+		t.Fatalf("PoE1 Critical Strike Chance must match PoE2 Critical Hit Chance on crossbows, ok=%v matched=%v", ok, matched)
+	}
+	ok, matched = affixCanRollOnBase("18% increased Attack Speed", tags)
+	if !ok || !matched {
+		t.Fatalf("18%% attack speed must spawn on crossbow, ok=%v matched=%v", ok, matched)
+	}
+	sfx := legalRolledSuffixesOnBaseAtLevel(siege, "", 4, 99)
+	if len(sfx) == 0 {
+		t.Fatal("crossbow suffix examples must not be empty")
+	}
+	joined := strings.Join(sfx, " ")
+	if !strings.Contains(strings.ToLower(joined), "attack speed") &&
+		!strings.Contains(strings.ToLower(joined), "critical") &&
+		!strings.Contains(strings.ToLower(joined), "projectile") {
+		t.Fatalf("suffix examples must include attack speed / crit / projectile, got %v", sfx)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	out, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot":   "Weapon 1",
+		"base":   "Siege Crossbow",
+		"name":   "滿詞圍城弩",
+		"rarity": "Rare",
+		"lines": []any{
+			"Adds 100 to 180 Fire Damage",
+			"Adds 20 to 35 Physical Damage",
+			"Adds 8 to 240 Lightning Damage",
+			"18% increased Attack Speed",
+			"61% increased Critical Strike Chance",
+			"+24% to Critical Damage Bonus",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("3 prefix + 3 suffix siege crossbow must write, got %#v", out)
+	}
+	it := slotItem(sess.live(), "Weapon 1")
+	nP, nS, _ := itemPrefixSuffixCounts(it)
+	if nP != 3 || nS != 3 {
+		t.Fatalf("want 3 prefixes and 3 suffixes, got %dP %dS lines=%v", nP, nS, it.Lines)
+	}
+}

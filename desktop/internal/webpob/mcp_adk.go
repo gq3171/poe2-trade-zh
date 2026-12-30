@@ -428,6 +428,7 @@ func (m *unfinishedSpeechModel) Generate(ctx context.Context, input []*schema.Me
 	if err != nil || msg == nil {
 		return msg, err
 	}
+	msg = stripDegenerateSpeech(msg)
 	if len(msg.ToolCalls) > 0 {
 		return msg, err
 	}
@@ -445,6 +446,7 @@ func (m *unfinishedSpeechModel) Generate(ctx context.Context, input []*schema.Me
 		if rerr != nil || retry == nil {
 			return m.stripInvokeContent(first), err
 		}
+		retry = stripDegenerateSpeech(retry)
 		if len(retry.ToolCalls) > 0 {
 			return retry, nil
 		}
@@ -679,6 +681,9 @@ func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, setti
 		if marked {
 			sawMarkup = true
 		}
+		if len(msg.ToolCalls) == 0 && isDegenerateLengthReply(content, messageFinishReason(msg)) {
+			content = ""
+		}
 		if spokenText(content) != "" {
 			lastSpoken = content
 			if len(msg.ToolCalls) == 0 {
@@ -702,14 +707,17 @@ func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, setti
 			err:    err,
 		}
 	}
-	if spokenText(reply) == "" {
+	if spokenText(reply) == "" && !isDegenerateLengthReply(lastSpoken, "") {
 		reply = lastSpoken
 	}
 	reply, marked := cleanSpeak(reply)
 	if marked {
 		sawMarkup = true
 	}
-	if sawMarkup && spokenText(reply) == "" {
+	if isDegenerateLengthReply(reply, "") {
+		reply = ""
+	}
+	if sawMarkup && spokenText(reply) == "" && !isDegenerateLengthReply(lastSpoken, "") {
 		reply = lastSpoken
 	}
 	reply = stripInternalFlags(scrubForbidden(reply))
@@ -825,6 +833,9 @@ func (s *MCPSession) speakOnceAboutLiveWindow(ctx context.Context, model ai.Chat
 		out, _ := cleanSpeak(turn.Content)
 		out = scrubForbidden(out)
 		if containsToolMarkup(out) {
+			continue
+		}
+		if isDegenerateLengthReply(out, turn.FinishReason) {
 			continue
 		}
 		if spokenText(out) != "" {

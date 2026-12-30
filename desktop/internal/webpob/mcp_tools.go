@@ -1744,6 +1744,19 @@ func (s *MCPSession) toolReadDescription(args map[string]any) map[string]any {
 		"nodeId":    info.NodeID,
 		"slot":      info.Slot,
 	}
+	if info.Kind == KindItem && isGenericFlaskName(query) {
+		lv := 99
+		if s != nil {
+			if n := s.live().Level; n > 0 {
+				lv = n
+			}
+		}
+		rows := suggestWearableBases(baseHint{Slot: info.Slot, From: query, Level: lv}, 8)
+		if len(rows) > 0 {
+			out["suggestedBases"] = rows
+			out["note"] = "這是泛稱，不是可寫入底材。請改用 suggestedBases 裡的真實藥劑／符咒底材，slot 用 Flask 1／Flask 2／Charm 1。"
+		}
+	}
 	decorateSkillDescription(out, info)
 	kindKey := kind
 	if kindKey == "" {
@@ -2336,6 +2349,12 @@ func normalizeEquipmentSlot(slot string) string {
 		return "Ring 1"
 	case "ring2", "ring 2", "戒指2", "戒指 2":
 		return "Ring 2"
+	case "flask", "flask1", "flask 1", "life flask", "藥劑", "药剂", "生命藥劑", "生命药剂":
+		return "Flask 1"
+	case "flask2", "flask 2", "mana flask", "魔力藥劑", "魔力药剂":
+		return "Flask 2"
+	case "charm", "charm1", "charm 1", "符咒":
+		return "Charm 1"
 	default:
 		return s
 	}
@@ -2369,6 +2388,9 @@ var itemTypeLabelTW = map[string]string{
 	"Two Hand Mace":  "雙手錘",
 	"Quarterstaff":   "長棍",
 	"Jewel":          "珠寶",
+	"Life Flask":     "生命藥劑",
+	"Mana Flask":     "魔力藥劑",
+	"Charm":          "符咒",
 }
 
 func isWeaponItemType(t string) bool {

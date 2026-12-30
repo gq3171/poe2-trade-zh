@@ -265,11 +265,16 @@ func schemaToTurnResult(msg *schema.Message, fallbackModel string, extra *extraS
 			ExtraContent: ex,
 		})
 	}
+	reason := ""
+	if msg.ResponseMeta != nil {
+		reason = strings.TrimSpace(msg.ResponseMeta.FinishReason)
+	}
 	return TurnResult{
 		Content:          schemaMessageText(msg),
 		ToolCalls:        calls,
 		Model:            fallbackModel,
 		ReasoningContent: msg.ReasoningContent,
+		FinishReason:     reason,
 	}
 }
 
@@ -359,6 +364,9 @@ func (m *chatTurnAdapter) Generate(ctx context.Context, input []*schema.Message,
 		Role:             schema.Assistant,
 		Content:          turn.Content,
 		ReasoningContent: turn.ReasoningContent,
+	}
+	if fr := strings.TrimSpace(turn.FinishReason); fr != "" {
+		msg.ResponseMeta = &schema.ResponseMeta{FinishReason: fr}
 	}
 	if len(turn.ToolCalls) > 0 {
 		msg.ToolCalls = make([]schema.ToolCall, 0, len(turn.ToolCalls))

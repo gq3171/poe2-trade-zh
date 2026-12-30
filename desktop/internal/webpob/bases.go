@@ -105,6 +105,8 @@ var genericTypeAliases = []struct {
 	{typ: "Sceptre", needles: []string{"sceptre", "scepter", "權杖", "权杖"}},
 	{typ: "Quiver", needles: []string{"quiver", "箭袋"}},
 	{typ: "Jewel", needles: []string{"jewel", "珠寶", "珠宝"}},
+	{typ: "Life Flask", needles: []string{"life flask", "生命藥劑", "生命药剂"}},
+	{typ: "Mana Flask", needles: []string{"mana flask", "魔力藥劑", "魔力药剂"}},
 }
 
 var slotDefaultType = map[string]string{
@@ -117,6 +119,9 @@ var slotDefaultType = map[string]string{
 	"Ring 1":      "Ring",
 	"Ring 2":      "Ring",
 	"Weapon 2":    "Focus",
+	"Flask 1":     "Life Flask",
+	"Flask 2":     "Mana Flask",
+	"Charm 1":     "Charm",
 }
 
 var classWeaponType = map[string]string{
@@ -156,7 +161,14 @@ func LoadBaseCatalogFS(root fs.FS) error {
 	if tw, err := fs.ReadFile(root, "data/poe2-i18n-zh-TW.json"); err == nil {
 		_ = json.Unmarshal(tw, &i18n)
 	}
-	return setBaseCatalog(raw, i18n.Bases)
+	if err := setBaseCatalog(raw, i18n.Bases); err != nil {
+		return err
+	}
+	meta, err := fs.ReadFile(root, "data/poe2-metadata-index.json")
+	if err != nil {
+		return nil
+	}
+	return mergeFlaskBasesFromMetadata(meta, i18n.Bases)
 }
 
 func LoadBaseCatalogFromDisk() error {
@@ -515,9 +527,23 @@ func isGenericJewelleryName(s string) bool {
 	return false
 }
 
+func isGenericFlaskName(s string) bool {
+	raw := tradify(strings.TrimSpace(s))
+	if raw == "" {
+		return false
+	}
+	switch strings.ToLower(raw) {
+	case "life flask", "mana flask", "flask",
+		"藥劑", "药剂", "生命藥劑", "生命药剂", "魔力藥劑", "魔力药剂",
+		"charm", "符咒":
+		return true
+	}
+	return false
+}
+
 func resolveBaseName(from string, hint baseHint) (string, string) {
 	from = strings.TrimSpace(from)
-	if isGenericJewelleryName(from) {
+	if isGenericJewelleryName(from) || isGenericFlaskName(from) {
 		return "", "unknown"
 	}
 	if from == "" {
@@ -719,6 +745,10 @@ func baseFitsSlot(b *ItemBase, slot string) bool {
 		return strings.EqualFold(t, "Amulet")
 	case "Ring 1", "Ring 2":
 		return strings.EqualFold(t, "Ring")
+	case "Flask 1", "Flask 2":
+		return strings.EqualFold(t, "Life Flask") || strings.EqualFold(t, "Mana Flask")
+	case "Charm 1":
+		return strings.EqualFold(t, "Charm")
 	case "Weapon 1":
 		return isMainHandType(t)
 	case "Weapon 2":
@@ -1052,4 +1082,122 @@ func unknownItemBases(snap Snapshot) []map[string]any {
 		})
 	}
 	return out
+}
+
+type metadataIndexFile struct {
+	Bases map[string]string `json:"bases"`
+}
+
+func mergeFlaskBasesFromMetadata(meta []byte, i18n map[string]string) error {
+	if len(meta) == 0 {
+		return nil
+	}
+	var file metadataIndexFile
+	if err := json.Unmarshal(meta, &file); err != nil {
+		return err
+	}
+	if len(file.Bases) == 0 {
+		return nil
+	}
+	baseMu.Lock()
+	defer baseMu.Unlock()
+	if baseByKey == nil {
+		baseByKey = map[string]*ItemBase{}
+	}
+	put := func(key string, b *ItemBase) {
+		key = strings.ToLower(strings.TrimSpace(key))
+		if key == "" || b == nil {
+			return
+		}
+		if _, ok := baseByKey[key]; !ok {
+			baseByKey[key] = b
+		}
+		tw := tradify(key)
+		if tw != key {
+			if _, ok := baseByKey[tw]; !ok {
+				baseByKey[tw] = b
+			}
+		}
+	}
+	for id, name := range file.Bases {
+		id = strings.TrimSpace(id)
+		name = strings.TrimSpace(name)
+		if name == "" || !strings.Contains(strings.ToLower(id), "flasks/") {
+			continue
+		}
+		if strings.Contains(strings.ToLower(id), "unique") {
+			continue
+		}
+		typ, tags := flaskTypeAndTags(name, id)
+		if typ == "" {
+			continue
+		}
+		if existing := baseByKey[strings.ToLower(name)]; existing != nil {
+			continue
+		}
+		b := &ItemBase{
+			Name:  name,
+			Type:  typ,
+			Tags:  tags,
+			Level: flaskReqLevel(name),
+		}
+		if tw := strings.TrimSpace(i18n[name]); tw != "" {
+			b.ZhTw = tw
+		}
+		baseCatalog = append(baseCatalog, b)
+		put(b.Name, b)
+		put(b.ZhTw, b)
+	}
+	return nil
+}
+
+func flaskTypeAndTags(name, id string) (typ string, tags []string) {
+	blob := strings.ToLower(name + " " + id)
+	switch {
+	case strings.Contains(blob, "charm"):
+		return "Charm", []string{"flask", "utility_flask"}
+	case strings.Contains(blob, "mana flask") || strings.Contains(blob, "flaskmana"):
+		return "Mana Flask", []string{"flask", "mana_flask"}
+	case strings.Contains(blob, "life flask") || strings.Contains(blob, "flasklife"):
+		return "Life Flask", []string{"flask", "life_flask"}
+	default:
+		return "", nil
+	}
+}
+
+func flaskReqLevel(name string) int {
+	low := strings.ToLower(name)
+	switch {
+	case strings.Contains(low, "lesser"):
+		return 1
+	case strings.Contains(low, "medium"):
+		return 4
+	case strings.Contains(low, "greater"):
+		return 10
+	case strings.Contains(low, "grand"):
+		return 16
+	case strings.Contains(low, "giant"):
+		return 26
+	case strings.Contains(low, "colossal"):
+		return 40
+	case strings.Contains(low, "gargantuan"):
+		return 50
+	case strings.Contains(low, "transcendent"):
+		return 60
+	case strings.Contains(low, "ultimate"):
+		return 70
+	default:
+		return 1
+	}
+}
+
+func flaskSlotForType(typ string) string {
+	switch strings.TrimSpace(typ) {
+	case "Mana Flask":
+		return "Flask 2"
+	case "Charm":
+		return "Charm 1"
+	default:
+		return "Flask 1"
+	}
 }

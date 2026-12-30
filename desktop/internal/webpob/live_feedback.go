@@ -366,6 +366,14 @@ func stageSetupProblems(snap Snapshot) []string {
 			problems = append(problems, fmt.Sprintf("%s 仍是%s %s（需求 %d），角色等級 %d 應換成接近該等級的底材，只改天賦不算重建", slot, kind, name, base.Level, lv))
 		}
 	}
+	for _, w := range unmetAttributeWarnings(snap, LiveCalc{}) {
+		switch asString(w["reason"]) {
+		case "unmetStrength", "unmetDexterity", "unmetIntelligence":
+			if d := strings.TrimSpace(asString(w["detailTw"])); d != "" {
+				problems = append(problems, d)
+			}
+		}
+	}
 	return problems
 }
 
@@ -520,6 +528,23 @@ func (s *MCPSession) stageSetupProblemsHere(snap Snapshot) []string {
 	probs := stageSetupProblems(snap)
 	if s == nil {
 		return probs
+	}
+	if calc := sessionCalc(s); calc.Available {
+		seen := map[string]bool{}
+		for _, p := range probs {
+			seen[p] = true
+		}
+		for _, w := range unmetAttributeWarnings(snap, calc) {
+			switch asString(w["reason"]) {
+			case "unmetStrength", "unmetDexterity", "unmetIntelligence":
+				d := strings.TrimSpace(asString(w["detailTw"]))
+				if d == "" || seen[d] {
+					continue
+				}
+				probs = append(probs, d)
+				seen[d] = true
+			}
+		}
 	}
 	if from := s.gearUnchangedFromLevel(snap); from > 0 {
 		probs = append(probs, fmt.Sprintf("裝備仍是 %d 級那一套，只改天賦不算這個階段重建", from))
@@ -1326,7 +1351,7 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 			add("unusedSpirit", "精魂完全沒花（沒有之捷／光環／持續精魂技能）。請用 webpob_edit_active 掛 Herald／精魂技能，不要留 100 精魂空著。")
 		}
 	} else if leftoverSpirit(snap, calc) {
-		add("leftoverSpirit", fmt.Sprintf("精魂剩餘 %.0f/%.0f，可再掛光環或精魂輔助技能。", calc.UnreservedSpirit, calc.Spirit))
+		add("leftoverSpirit", fmt.Sprintf("精魂剩餘 %.0f/%.0f。請 webpob_edit_active 再掛冰霜之捷／閃電之捷／風魔舞者（先 read_description 看精魂消耗）再 calc。", calc.UnreservedSpirit, calc.Spirit))
 	}
 	for _, row := range endgameHeadroomLines(snap, calc) {
 		out = append(out, row)
@@ -2522,6 +2547,48 @@ func equippedUniqueCount(snap Snapshot) int {
 	return n
 }
 
+func uniqueExamplesForWeapon(snap Snapshot, limit int) string {
+	if limit <= 0 {
+		limit = 4
+	}
+	typ := ""
+	if it := slotItem(snap, "Weapon 1"); itemSlotFilled(it) {
+		if b := itemBaseOf(it); b != nil {
+			typ = b.Type
+		}
+	}
+	if typ == "" {
+		typ = classWeaponType[snap.ClassName]
+	}
+	if typ == "" {
+		return ""
+	}
+	var names []string
+	seen := map[string]bool{}
+	for _, u := range allUniques() {
+		if u == nil {
+			continue
+		}
+		b := LookupItemBase(u.Base)
+		if b == nil || !strings.EqualFold(b.Type, typ) {
+			continue
+		}
+		name := strings.TrimSpace(u.ZhTw)
+		if name == "" {
+			name = strings.TrimSpace(u.En)
+		}
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		names = append(names, name)
+		if len(names) >= limit {
+			break
+		}
+	}
+	return strings.Join(names, "／")
+}
+
 func equippedFlaskCount(snap Snapshot) int {
 	n := 0
 	for _, it := range snap.Items {
@@ -2550,6 +2617,10 @@ func equipmentSlotTW(slot string) string {
 		return "護符"
 	case "Ring 1", "Ring 2":
 		return "戒指"
+	case "Flask 1", "Flask 2":
+		return "藥劑"
+	case "Charm 1":
+		return "符咒"
 	default:
 		s := strings.TrimSpace(slot)
 		if s == "" {
@@ -2672,6 +2743,11 @@ func endgameHeadroomLines(snap Snapshot, calc LiveCalc) []map[string]any {
 				} else if nS == 0 {
 					msg += "（缺少攻速/暴擊/技能等級後綴）"
 				}
+				if nS < maxS {
+					if sfx := legalRolledSuffixesOnBaseAtLevel(itemBaseOf(it), "", 4, snap.Level); len(sfx) > 0 {
+						msg += "。可寫後綴例如：" + strings.Join(sfx, "；") + "（遠程本地攻速最高 19%，不要寫 20%+）"
+					}
+				}
 			}
 			affixParts = append(affixParts, msg)
 		}
@@ -2704,15 +2780,20 @@ func endgameHeadroomLines(snap Snapshot, calc LiveCalc) []map[string]any {
 	}
 	emptyJewels := emptyJewelSocketCount(snap)
 	if emptyJewels > 0 {
-		add("emptyJewelSockets", fmt.Sprintf("珠寶插槽尚有 %d 個空位。請用 webpob_socket_jewel 鑲入真實珠寶後再 calc。", emptyJewels))
+		add("emptyJewelSockets", fmt.Sprintf("珠寶插槽尚有 %d 個空位。請用 webpob_socket_jewel 鑲入真實珠寶（Ruby／Emerald／Sapphire／Diamond Jewel）後再 calc。", emptyJewels))
 	} else if len(allocatedJewelSocketIDs(snap)) == 0 {
-		add("emptyJewelSockets", "還沒點珠寶孔、也沒鑲珠寶。請先 webpob_edit_passives 點上珠寶孔再用 webpob_socket_jewel 鑲入。")
+		add("emptyJewelSockets", "還沒點珠寶孔、也沒鑲珠寶。請 webpob_read_description kind=passive query=Jewel Socket，把回傳的 nodeId 用 webpob_edit_passives add 點上，再用 webpob_socket_jewel 鑲 Ruby／Emerald／Sapphire／Diamond Jewel。")
 	}
 	if equippedUniqueCount(snap) == 0 {
-		add("uniquesUnexplored", "還沒試過任何傳奇，也還沒用 calculate 驗證技能對技能、異常狀態或球的倍率。請 webpob_study_builds／read_description 找能放大這套的傳奇與協同，寫入後再 calc 比較輸出與防禦。")
+		uniq := uniqueExamplesForWeapon(snap, 4)
+		detail := "還沒試過任何傳奇，也還沒用 calculate 驗證技能對技能、異常狀態或球的倍率。請 webpob_study_builds／read_description 找能放大這套的傳奇與協同，寫入後再 calc 比較輸出與防禦。"
+		if uniq != "" {
+			detail = "還沒試過任何傳奇。這套主手可查 " + uniq + "；精魂可查冰霜之捷／閃電之捷／風魔舞者。請 webpob_study_builds／read_description 後寫入再 calc 比較輸出與防禦。"
+		}
+		add("uniquesUnexplored", detail)
 	}
 	if equippedFlaskCount(snap) == 0 {
-		add("flasksMissing", "還沒配藥劑。請寫入生命／魔力／功能藥劑並用 webpob_toggle_flask 開啟計算。")
+		add("flasksMissing", "還沒配藥劑。請 webpob_edit_equipment 寫入 slot=Flask 1 的 Ultimate Life Flask（戰役用 Lesser／Medium／Greater Life Flask）、slot=Flask 2 的 Ultimate Mana Flask、slot=Charm 1 的 Staunching Charm 或 Thawing Charm；泛稱 Life Flask 會回 suggestedBases。寫入後 webpob_toggle_flask。")
 	}
 	return out
 }
@@ -2755,7 +2836,7 @@ func unfinishedWindowWorkHint(snap Snapshot, calc LiveCalc) string {
 	if unusedSpirit(snap, calc) {
 		parts = append(parts, "精魂完全沒花。請 webpob_edit_active 掛之捷／光環／持續精魂技能，不要留 100 精魂空著。視窗橫幅若是「配裝尚未完成」就還不能對玩家說這套已完成。")
 	} else if leftoverSpirit(snap, calc) {
-		parts = append(parts, fmt.Sprintf("精魂剩餘 %.0f/%.0f，可再掛光環或精魂輔助技能。", calc.UnreservedSpirit, calc.Spirit))
+		parts = append(parts, fmt.Sprintf("精魂剩餘 %.0f/%.0f。請 webpob_edit_active 再掛冰霜之捷／閃電之捷／風魔舞者（先 read_description 看精魂消耗）再 calc。", calc.UnreservedSpirit, calc.Spirit))
 	}
 	if hitChanceLow(calc) {
 		parts = append(parts, fmt.Sprintf("命中率 %.0f%% 偏低。請用命中詞綴／天賦／輔助拉到 90%% 以上。", calc.HitChance))

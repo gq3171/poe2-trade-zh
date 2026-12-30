@@ -15,6 +15,7 @@ const (
 	KindPassive    = "passive"
 	KindAscendancy = "ascendancy"
 	KindRune       = "rune"
+	KindItem       = "item"
 )
 
 type uniqueFile struct {
@@ -356,8 +357,11 @@ func uniqueItemClass(slot string) string {
 	}
 }
 
-// LookupDescribed finds a skill, unique, passive, ascendancy, rune, or affix by id or name.
+// LookupDescribed finds a skill, unique, passive, ascendancy, rune, affix, or item base by id or name.
 func LookupDescribed(idOrName string) *GemInfo {
+	if g := lookupItemOrFlaskDescription(idOrName); g != nil {
+		return g
+	}
 	if g := LookupGem(idOrName); g != nil {
 		return g
 	}
@@ -372,6 +376,83 @@ func LookupDescribed(idOrName string) *GemInfo {
 		return nil
 	}
 	return contentByKey[key]
+}
+
+func lookupItemOrFlaskDescription(idOrName string) *GemInfo {
+	q := strings.TrimSpace(idOrName)
+	if q == "" {
+		return nil
+	}
+	if b := LookupItemBase(q); b != nil {
+		return itemBaseDescribed(b)
+	}
+	if isGenericFlaskName(q) {
+		return flaskFamilyDescribed(q)
+	}
+	return nil
+}
+
+func itemBaseDescribed(b *ItemBase) *GemInfo {
+	if b == nil {
+		return nil
+	}
+	slot := b.Type
+	desc := "裝備底材「" + b.Name + "」（" + b.Type + "）。請用 webpob_edit_equipment 寫入對應欄位。"
+	switch strings.ToLower(strings.TrimSpace(b.Type)) {
+	case "life flask", "mana flask":
+		slot = flaskSlotForType(b.Type)
+		desc = "藥劑底材「" + b.Name + "」（" + b.Type + "）。請 webpob_edit_equipment slot=" + slot + " 寫入此底材，再用 webpob_toggle_flask 開啟計算。"
+	case "charm":
+		slot = "Charm 1"
+		desc = "符咒底材「" + b.Name + "」。請 webpob_edit_equipment slot=Charm 1 寫入，再用 webpob_toggle_flask 開啟計算。"
+	}
+	zh := strings.TrimSpace(b.ZhTw)
+	if zh == "" {
+		zh = b.Name
+	}
+	return &GemInfo{
+		ID:       b.Name,
+		En:       b.Name,
+		ZhTw:     zh,
+		Kind:     KindItem,
+		Cat:      "item",
+		Slot:     slot,
+		Base:     b.Name,
+		Desc:     desc,
+		DescZhTw: desc,
+	}
+}
+
+func flaskFamilyDescribed(query string) *GemInfo {
+	typ := genericItemType(query)
+	if typ == "" {
+		low := strings.ToLower(tradify(query))
+		switch {
+		case strings.Contains(low, "mana") || strings.Contains(low, "魔力"):
+			typ = "Mana Flask"
+		case strings.Contains(low, "charm") || strings.Contains(low, "符咒"):
+			typ = "Charm"
+		default:
+			typ = "Life Flask"
+		}
+	}
+	slot := flaskSlotForType(typ)
+	rows := suggestWearableBases(baseHint{Slot: slot, From: query, Level: 99}, 8)
+	names := suggestedBaseNames(rows)
+	if names == "" {
+		names = "Lesser Life Flask、Ultimate Life Flask、Lesser Mana Flask、Ultimate Mana Flask"
+	}
+	desc := "「" + query + "」是泛稱，不是可寫入的底材。請改用真實藥劑／符咒底材，例如 " + names + "。slot 用 Flask 1／Flask 2／Charm 1。"
+	return &GemInfo{
+		ID:       query,
+		En:       query,
+		ZhTw:     query,
+		Kind:     KindItem,
+		Cat:      "item",
+		Slot:     slot,
+		Desc:     desc,
+		DescZhTw: desc,
+	}
 }
 
 func allUniques() []*GemInfo {

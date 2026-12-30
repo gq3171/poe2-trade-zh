@@ -1195,6 +1195,9 @@ func TestModelSystemPromptCoversSlotsCalcAndSkillTags(t *testing.T) {
 		"滿詞綴",
 		"圍城十字弓",
 		"稀有裝不要叫傳奇",
+		"Ultimate Life Flask",
+		"Flask 1",
+		"19%",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("system prompt missing %q", want)
@@ -1436,6 +1439,14 @@ func TestUnmeasuredRouteAndStaleCalcKeepLoop(t *testing.T) {
 			wearable.Items[i].Lines = append(wearable.Items[i].Lines, "Adds 8 to 12 Physical Damage")
 		}
 	}
+	strIDs := make([]int, 16)
+	dexIDs := make([]int, 16)
+	for i := range strIDs {
+		strIDs[i] = 9100 + i
+		dexIDs[i] = 9200 + i
+	}
+	wearable.AttrStr = strIDs
+	wearable.AttrDex = dexIDs
 	for displayedPassiveCount(wearable) < 50 {
 		wearable.Nodes = append(wearable.Nodes, 8000+len(wearable.Nodes))
 	}
@@ -2760,6 +2771,8 @@ func midCampaignMercenarySnap(level int) Snapshot {
 		Ascendancy: "Witchhunter",
 		Level:      level,
 		Nodes:      nodes,
+		AttrStr:    []int{9001, 9002, 9003, 9004, 9005, 9006, 9007},
+		AttrDex:    []int{9011, 9012, 9013, 9014},
 		Skills: []SkillGroup{{Gems: []Gem{
 			{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade", Level: gemLv},
 			{SkillID: "SupportRapidCastingPlayer", NameSpec: "Rapid Casting", Level: gemLv},
@@ -3881,6 +3894,43 @@ func TestCalcHeadroomSurfacesOpenAffixesSpiritJewelsAndUniques(t *testing.T) {
 	}
 	if !strings.Contains(blob, "還沒配藥劑") {
 		t.Fatalf("must surface missing flasks, got %s", blob)
+	}
+	if !strings.Contains(blob, "Flask 1") || !strings.Contains(blob, "Ultimate Life Flask") {
+		t.Fatalf("flask diagnostic must name Flask 1 and a real flask base, got %s", blob)
+	}
+	if !strings.Contains(blob, "可寫後綴例如") {
+		t.Fatalf("weapon missing suffixes must include concrete suffix templates, got %s", blob)
+	}
+	if !strings.Contains(blob, "19%") {
+		t.Fatalf("must warn that ranged local attack speed caps at 19%%, got %s", blob)
+	}
+}
+
+func TestStageSetupCatchesUnmetWeaponAttributes(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	nodes := make([]int, 28)
+	for i := range nodes {
+		nodes[i] = 100 + i
+	}
+	snap := Snapshot{
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Level:      30,
+		Nodes:      nodes,
+		Skills:     []SkillGroup{{Gems: []Gem{{SkillID: "ExplosiveGrenadePlayer", Level: maxWearableGemLevel(30)}}}},
+		Items: []Item{{
+			Slot:  "Weapon 1",
+			Lines: []string{"Rarity: Rare", "合金弩", "Alloy Crossbow", "+20 to maximum Life"},
+		}},
+	}
+	blob := strings.Join(stageSetupProblems(snap), " ")
+	if !strings.Contains(blob, "敏捷不足") && !strings.Contains(blob, "力量不足") {
+		t.Fatalf("lv30 Alloy Crossbow with mercenary base attrs must be a stage problem, got %v", stageSetupProblems(snap))
+	}
+	if stageFitsLevel(snap) {
+		t.Fatal("unmet Alloy Crossbow attributes must fail stageFitsLevel")
 	}
 }
 

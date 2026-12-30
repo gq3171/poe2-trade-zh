@@ -2403,3 +2403,37 @@ func TestSameTurnDeadWriteRetriesCapAtTwo(t *testing.T) {
 		t.Fatalf("must return edit_equipment so ADK executes ok=false, got %#v", got.ToolCalls)
 	}
 }
+
+func TestDegenerateLengthReplyIsNotDeliveredToPlayer(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	prev := einoMaxIterations
+	einoMaxIterations = 4
+	defer func() { einoMaxIterations = prev }()
+	loop := strings.Repeat("找不到藥劑底材，無法寫入生命藥劑。", 900)
+	summary := "這套傭兵目前生命 2995、護甲 2448、閃避 2236，四抗已蓋滿。"
+	h := NewHub()
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if len(tools) == 0 {
+			return ai.TurnResult{Content: summary}, nil
+		}
+		if !alreadyCalled(messages, ToolReadBuild) {
+			return callTool(ToolReadBuild, nil), nil
+		}
+		return ai.TurnResult{Content: loop, FinishReason: "length"}, nil
+	}})
+	res := h.StartChat("帮我做一个从lv1到99都强势的范围攻击佣兵的BD", "")
+	if strings.Contains(res.Reply, "找不到藥劑底材") {
+		t.Fatalf("must not deliver the repetition loop to the player, len=%d", len([]rune(res.Reply)))
+	}
+	if strings.Contains(res.Reply, speakWithoutCanned) {
+		t.Fatalf("must not substitute canned fallback: %s", res.Reply)
+	}
+	if !strings.Contains(res.Reply, "2995") && !strings.Contains(res.Reply, "傭兵") {
+		t.Fatalf("must recover to a tools-off live summary, got %s", res.Reply)
+	}
+}

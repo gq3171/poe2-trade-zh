@@ -52,6 +52,7 @@ type TurnResult struct {
 	ToolCalls        []CalledTool
 	Model            string
 	ReasoningContent string
+	FinishReason     string
 }
 
 // Configured reports whether these settings are enough to invoke an LLM.

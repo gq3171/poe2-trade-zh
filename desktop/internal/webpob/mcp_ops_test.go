@@ -682,6 +682,81 @@ func TestEditEquipmentRefusesGenericRing(t *testing.T) {
 	}
 }
 
+func TestEditEquipmentFlaskBasesFromMetadata(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	if LookupItemBase("Ultimate Life Flask") == nil || LookupItemBase("Lesser Mana Flask") == nil {
+		t.Fatal("metadata flask names must be in the item catalog")
+	}
+	if LookupItemBase("Life Flask") != nil {
+		t.Fatal("generic Life Flask must not be a catalog base")
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(sparkLiveSnap())
+	okOut, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot":   "Flask 1",
+		"base":   "Ultimate Life Flask",
+		"rarity": "Magic",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(okOut["ok"]) {
+		t.Fatalf("Ultimate Life Flask on Flask 1 must write, got %#v", okOut)
+	}
+	got := slotItem(sess.live(), "Flask 1")
+	blob := strings.Join(got.Lines, "\n")
+	if !strings.Contains(blob, "Ultimate Life Flask") {
+		t.Fatalf("flask slot must keep the catalog base, got %q", blob)
+	}
+	bad, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot": "Flask 1",
+		"base": "Life Flask",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(bad["ok"]) {
+		t.Fatalf("generic Life Flask must be refused, got %#v", bad)
+	}
+	if asString(bad["reason"]) != "unknownBase" {
+		t.Fatalf("reason=%v", bad["reason"])
+	}
+	suggest := fmt.Sprint(bad["suggestedBases"])
+	if !strings.Contains(suggest, "Life Flask") || strings.Contains(suggest, "Life Bounty") {
+		t.Fatalf("suggestedBases must list real life flasks, got %s", suggest)
+	}
+	desc, err := sess.Call(ToolReadDesc, map[string]any{"query": "Life Flask"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(desc["ok"]) {
+		t.Fatalf("read_description Life Flask must resolve, got %#v", desc)
+	}
+	descBlob := fmt.Sprintf("%v", desc)
+	if strings.Contains(descBlob, "Life Bounty") || strings.Contains(asString(desc["en"]), "Life Bounty") {
+		t.Fatalf("Life Flask must not resolve to the Life Bounty support, got %#v", desc)
+	}
+	if asString(desc["kind"]) != KindItem {
+		t.Fatalf("kind=%v want item", desc["kind"])
+	}
+	if !strings.Contains(descBlob, "Ultimate Life Flask") && !strings.Contains(fmt.Sprint(desc["suggestedBases"]), "Life Flask") {
+		t.Fatalf("description must name real flask bases, got %#v", desc)
+	}
+	exact, err := sess.Call(ToolReadDesc, map[string]any{"query": "Ultimate Life Flask"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asString(exact["en"]) != "Ultimate Life Flask" || asString(exact["kind"]) != KindItem {
+		t.Fatalf("exact flask base description, got %#v", exact)
+	}
+}
+
 func TestAssembleRareWithoutNameKeepsPoBBaseLine(t *testing.T) {
 	if err := LoadBaseCatalogFromDisk(); err != nil {
 		t.Fatalf("load bases: %v", err)

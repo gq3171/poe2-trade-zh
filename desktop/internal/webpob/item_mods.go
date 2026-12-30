@@ -163,6 +163,10 @@ func affixTemplate(s string) string {
 	s = strings.ToLower(s)
 	s = strings.ReplaceAll(s, "％", "%")
 	s = strings.ReplaceAll(s, "+", "")
+	s = strings.ReplaceAll(s, "critical strike chance", "critical hit chance")
+	s = strings.ReplaceAll(s, "critical strike multiplier", "critical damage bonus")
+	s = strings.ReplaceAll(s, "crit strike chance", "critical hit chance")
+	s = strings.ReplaceAll(s, "to level of projectile skills", "to level of all projectile skills")
 	s = affixNumRe.ReplaceAllString(s, "#")
 	var b strings.Builder
 	for _, r := range s {
@@ -171,7 +175,11 @@ func affixTemplate(s string) string {
 		}
 		b.WriteRune(r)
 	}
-	return b.String()
+	t := b.String()
+	t = strings.ReplaceAll(t, "criticalstrikechance", "criticalhitchance")
+	t = strings.ReplaceAll(t, "criticalstrikemultiplier", "criticaldamagebonus")
+	t = strings.ReplaceAll(t, "levelofprojectileskills", "levelofallprojectileskills")
+	return t
 }
 
 func itemSpawnTags(base *ItemBase) []string {
@@ -537,7 +545,8 @@ func affixRoleBucket(rolled string) string {
 	case strings.Contains(t, "firedamage"), strings.Contains(t, "colddamage"), strings.Contains(t, "lightningdamage"),
 		strings.Contains(t, "physicaldamage"), strings.Contains(t, "chaosdamage"), strings.Contains(t, "increaseddamage"),
 		strings.Contains(t, "attackspeed"), strings.Contains(t, "castspeed"), strings.Contains(t, "criticalstrikemultiplier"),
-		strings.Contains(t, "criticalstrikechance"), strings.Contains(t, "accuracy"):
+		strings.Contains(t, "criticalstrikechance"), strings.Contains(t, "criticalhitchance"),
+		strings.Contains(t, "criticaldamagebonus"), strings.Contains(t, "accuracy"):
 		return "damage"
 	case strings.Contains(t, "maximumlife"), strings.Contains(t, "maximumenergyshield"), strings.Contains(t, "toarmour"),
 		strings.Contains(t, "toevasion"), strings.Contains(t, "increasedarmour"), strings.Contains(t, "increasedevasion"),
@@ -568,7 +577,15 @@ func legalRolledAffixesOnBase(base *ItemBase, refusedLine string, limit int) []s
 	return legalRolledAffixesOnBaseAtLevel(base, refusedLine, limit, 0)
 }
 
+func legalRolledSuffixesOnBaseAtLevel(base *ItemBase, refusedLine string, limit, charLevel int) []string {
+	return legalRolledAffixesOnBaseAtLevelKind(base, refusedLine, limit, charLevel, "S")
+}
+
 func legalRolledAffixesOnBaseAtLevel(base *ItemBase, refusedLine string, limit, charLevel int) []string {
+	return legalRolledAffixesOnBaseAtLevelKind(base, refusedLine, limit, charLevel, "")
+}
+
+func legalRolledAffixesOnBaseAtLevelKind(base *ItemBase, refusedLine string, limit, charLevel int, wantKind string) []string {
 	if base == nil || limit <= 0 {
 		return nil
 	}
@@ -594,6 +611,9 @@ func legalRolledAffixesOnBaseAtLevel(base *ItemBase, refusedLine string, limit, 
 		}
 		k := strings.ToUpper(strings.TrimSpace(m.Kind))
 		if k != "P" && k != "S" {
+			continue
+		}
+		if wantKind != "" && k != strings.ToUpper(wantKind) {
 			continue
 		}
 		if charLevel > 0 && m.Level > charLevel {
@@ -1176,6 +1196,12 @@ func itemAffixWarningsForLevel(it Item, charLevel int) []map[string]any {
 		alts := legalRolledAffixesOnBaseAtLevel(base, line, 8, charLevel)
 		if len(alts) > 0 {
 			detail += "此底材可寫入的高層傷害／防禦／抗性成品詞綴例如：" + strings.Join(alts, "；") + "。終局稀有請寫滿 3 前綴 + 3 後綴。"
+		}
+		if isWeaponItemType(base.Type) {
+			sfx := legalRolledSuffixesOnBaseAtLevel(base, "", 4, charLevel)
+			if len(sfx) > 0 {
+				detail += "此底材可寫後綴例如：" + strings.Join(sfx, "；") + "（遠程本地攻速最高 19%，不要寫 20%+）。"
+			}
 		}
 		row := map[string]any{
 			"slot":     slot,

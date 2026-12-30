@@ -193,7 +193,9 @@ func gemNameAliases(g *GemInfo) []string {
 		}
 		add(core)
 		if spaced := camelToSpaced(core); spaced != core {
-			add(spaced)
+			if !isGenericFlaskName(spaced) && !strings.Contains(strings.ToLower(spaced), "flask") {
+				add(spaced)
+			}
 		}
 	}
 	return out

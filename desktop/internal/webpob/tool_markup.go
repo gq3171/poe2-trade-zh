@@ -205,5 +205,8 @@ func (s *MCPSession) finalCleanSummary(ctx context.Context, model ai.ChatModel, 
 	if out == "" || isCannedWindowHeld(out) || containsToolMarkup(out) {
 		return ""
 	}
+	if isDegenerateLengthReply(out, turn.FinishReason) {
+		return ""
+	}
 	return out
 }
