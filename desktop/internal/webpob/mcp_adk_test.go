@@ -125,6 +125,74 @@ func TestMaxIterationsUnfinishedKeepsTools(t *testing.T) {
 	}
 }
 
+func TestPassiveOscillationLeavesBudgetForRoute(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	if afterCapMaxIterations != 12 {
+		t.Fatalf("afterCapMaxIterations must stay 12, got %d", afterCapMaxIterations)
+	}
+	if einoMaxIterations != maxMCPTotalTurns {
+		t.Fatalf("must not raise MaxIterations, got %d want %d", einoMaxIterations, maxMCPTotalTurns)
+	}
+
+	h := NewHub()
+	h.UseHonestWindow()
+	sess := h.ensureMCP()
+	live := mercenaryGrenadeSnap()
+	live.Nodes = append([]int(nil), mercenaryProjectile...)
+	sess.setSnap(live)
+	sess.markWrotePage()
+	sess.recordPassiveOp(passiveOp{add: []int{11311}})
+	sess.recordPassiveOp(passiveOp{remove: []int{97}})
+	sess.recordPassiveOp(passiveOp{add: []int{11311}})
+	before := displayedPassiveCount(sess.live())
+	explained := "冰抗和混沌抗還沒補，最後一點天賦也還沒點。1–99 路線我寫進視窗了，戰役階段還要抽查。"
+	flip := 0
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if alreadyCalled(messages, ToolSetRoute) {
+			return ai.TurnResult{Content: explained}, nil
+		}
+		if len(tools) == 0 {
+			return ai.TurnResult{Content: explained}, nil
+		}
+		blob := messageBlob(messages)
+		if strings.Contains(blob, `"oscillating":true`) || strings.Contains(blob, `"repeated":true`) {
+			return callTool(ToolSetRoute, livePromptRouteArgs()), nil
+		}
+		flip++
+		if flip%2 == 1 {
+			return callTool(ToolEditPassives, map[string]any{"add": intsAsAny([]int{11311})}), nil
+		}
+		return callTool(ToolEditPassives, map[string]any{"remove": intsAsAny([]int{97})}), nil
+	}})
+	play := sess.PlayWithModel(context.Background(), h.AI, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if play.reply != explained {
+		t.Fatalf("must keep the model's own later-work reply, got %s", play.reply)
+	}
+	if displayedPassiveCount(sess.live()) < before {
+		t.Fatalf("oscillation must not strip talents, have %d start %d", displayedPassiveCount(sess.live()), before)
+	}
+	sawRoute := false
+	for _, c := range sess.Calls() {
+		if c == "abortStuck" || c == "blockedWrites" || c == "unfinishedContinueNudge" || c == "stageNotRebuilt" {
+			t.Fatalf("must not reintroduce host gates, calls=%v", sess.Calls())
+		}
+		if c == ToolSetRoute {
+			sawRoute = true
+		}
+	}
+	if !sawRoute {
+		t.Fatalf("after oscillating passives the model must still be able to set_route, calls=%v", sess.Calls())
+	}
+	if !sess.hasLevelingRoute() {
+		t.Fatal("set_route must have written the 1-99 route")
+	}
+}
+
 func TestCompactBuildUsesOfficialZhTw(t *testing.T) {
 	if err := LoadBaseCatalogFromDisk(); err != nil {
 		t.Fatalf("load bases: %v", err)

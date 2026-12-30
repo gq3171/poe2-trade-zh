@@ -118,10 +118,20 @@ type MCPSession struct {
 	refusedItems     map[string]int
 	writtenItems     map[string]int
 	recentTrees      []string
+	recentPassiveOps []passiveOp
 	stageSnaps       map[int]Snapshot
 	appliedSnap      Snapshot
 	appliedCalc      LiveCalc
 	hasAppliedWindow bool
+}
+
+// passiveOp is one webpob_edit_passives attempt. Add 11366 then remove 14934
+// can yield a new node-set each time (shortest-path reconnect), so an exact
+// tree fingerprint never repeats; the add/remove ids still oscillate.
+type passiveOp struct {
+	add    []int
+	remove []int
+	set    []int
 }
 
 func (h *Hub) ensureMCP() *MCPSession {
@@ -641,9 +651,70 @@ func (s *MCPSession) rememberTreeKey(key string) {
 		}
 	}
 	s.recentTrees = append(s.recentTrees, key)
-	if len(s.recentTrees) > 8 {
-		s.recentTrees = s.recentTrees[len(s.recentTrees)-8:]
+	const recentTreeKeyLimit = 64
+	if len(s.recentTrees) > recentTreeKeyLimit {
+		s.recentTrees = s.recentTrees[len(s.recentTrees)-recentTreeKeyLimit:]
 	}
+}
+
+func (o passiveOp) kind() string {
+	hasSet := nodeSetKey(o.set) != ""
+	hasAdd := nodeSetKey(o.add) != ""
+	hasRem := nodeSetKey(o.remove) != ""
+	switch {
+	case hasSet:
+		return "set"
+	case hasAdd && !hasRem:
+		return "add"
+	case hasRem && !hasAdd:
+		return "remove"
+	case hasAdd && hasRem:
+		return "mix"
+	default:
+		return ""
+	}
+}
+
+func (o passiveOp) sameTargets(other passiveOp) bool {
+	return nodeSetKey(o.add) == nodeSetKey(other.add) &&
+		nodeSetKey(o.remove) == nodeSetKey(other.remove) &&
+		nodeSetKey(o.set) == nodeSetKey(other.set)
+}
+
+func (s *MCPSession) recordPassiveOp(op passiveOp) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.recentPassiveOps = append(s.recentPassiveOps, op)
+	const recentPassiveOpLimit = 16
+	if len(s.recentPassiveOps) > recentPassiveOpLimit {
+		s.recentPassiveOps = s.recentPassiveOps[len(s.recentPassiveOps)-recentPassiveOpLimit:]
+	}
+}
+
+// shrinkingPassiveOscillation is add X / remove Y ping-pong that would drop
+// allocated passives after that remove (or mix) has already been used. The
+// write is still a Call; it is not applied, like an identical equipment write.
+func (s *MCPSession) shrinkingPassiveOscillation(nextOp passiveOp, live, next Snapshot) bool {
+	if s == nil {
+		return false
+	}
+	if displayedPassiveCount(next) >= displayedPassiveCount(live) {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.recentPassiveOps) < 1 {
+		return false
+	}
+	for _, old := range s.recentPassiveOps {
+		if old.sameTargets(nextOp) {
+			return true
+		}
+	}
+	return false
 }
 
 func toolDirtiesCalc(name string) bool {

@@ -22,6 +22,12 @@ var einoMaxIterations = maxMCPTotalTurns
 // of einoMaxIterations.
 var afterCapMaxIterations = 12
 
+// speakOnceMaxToolTurns is the wrap-up ChatTurn budget after the main ReAct
+// and afterCap both ran out of iterations. It is not a raise of
+// einoMaxIterations or afterCapMaxIterations. speakOnce used to pass nil
+// tools ("工具輪次已結束"), so the model could only list later work.
+const speakOnceMaxToolTurns = 8
+
 const afterCapUnfinishedNudge = "工具輪次已到上限，但本機配裝尚未完成。工具仍然可用。請立刻 webpob_apply 再 webpob_calc，用 webpob_set_route 寫 1–99 並對每個戰役階段 webpob_edit_level 重建再 calc，同時改詞綴把抗性與輸出／防禦拉上去。不要再寫同一件已裝備物品（progress=false／noop 不是進度；看 currentItem）。對玩家說明時用目前視窗 items 標籤（含稀有名）與 ascendancyTw，不要引用對話裡更早一次終局 apply 的數字，不要只唸底材官方譯名。"
 
 func isMaxIterationsErr(err error) bool {
@@ -383,7 +389,10 @@ func (s *MCPSession) speakOnceAboutLiveWindow(ctx context.Context, model ai.Chat
 	if strings.TrimSpace(message) != "" {
 		msgs = append(msgs, ai.TurnMessage{Role: "user", Content: message})
 	}
-	speak := "工具輪次已結束。請用官方繁中對玩家說明目前本機視窗最後一次寫入後這一套：裝備名稱用目前 items 視窗標籤（含稀有名），空欄用 emptySlots，天賦／昇華用已配置數字。不要套固定模板。"
+	speak := "請用官方繁中對玩家說明目前本機視窗最後一次寫入後這一套：裝備名稱用目前 items 視窗標籤（含稀有名），空欄用 emptySlots，天賦／昇華用已配置數字。不要套固定模板。"
+	if liveBuildIncomplete(s) {
+		speak += " 工具仍然可用。"
+	}
 	if s.hasLevelingRoute() {
 		speak += " 並講實際抽查過的 1–99。"
 	} else if s.needsLevelingRoute() {
@@ -412,6 +421,32 @@ func (s *MCPSession) speakOnceAboutLiveWindow(ctx context.Context, model ai.Chat
 		}
 	}
 	msgs = append(msgs, ai.TurnMessage{Role: "user", Content: speak})
+	tools := mcpToolDefs()
+	if !liveBuildIncomplete(s) {
+		tools = nil
+	}
+	for step := 0; step < speakOnceMaxToolTurns; step++ {
+		turn, err := model.ChatTurn(ctx, settings, msgs, tools)
+		if err != nil {
+			return ""
+		}
+		if len(turn.ToolCalls) == 0 {
+			out, _ := cleanSpeak(turn.Content)
+			return scrubForbidden(out)
+		}
+		msgs = append(msgs, ai.TurnMessage{Role: "assistant", Content: turn.Content, ToolCalls: turn.ToolCalls})
+		for _, tc := range turn.ToolCalls {
+			id := strings.TrimSpace(tc.ID)
+			if id == "" {
+				id = "call_" + tc.Name
+			}
+			text := s.runMCPTool(tc.Name, tc.Arguments, message)
+			msgs = append(msgs, ai.TurnMessage{Role: "tool", ToolCallID: id, Content: text})
+		}
+		if !liveBuildIncomplete(s) {
+			tools = nil
+		}
+	}
 	turn, err := model.ChatTurn(ctx, settings, msgs, nil)
 	if err != nil {
 		return ""

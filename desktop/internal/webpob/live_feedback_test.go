@@ -2212,6 +2212,48 @@ func TestEditPassivesReturningToEarlierTreeIsRepeated(t *testing.T) {
 	}
 }
 
+func TestPassiveAddRemoveOscillationDoesNotStripTree(t *testing.T) {
+	h := NewHub()
+	sess := h.ensureMCP()
+	live := mercenaryGrenadeSnap()
+	live.Nodes = append([]int(nil), mercenaryProjectile...)
+	sess.setSnap(live)
+	before := displayedPassiveCount(sess.live())
+	beforeNodes := append([]int(nil), sess.live().Nodes...)
+	sess.recordPassiveOp(passiveOp{add: []int{11311}})
+	sess.recordPassiveOp(passiveOp{remove: []int{97}})
+	sess.recordPassiveOp(passiveOp{add: []int{11311}})
+	out := sess.toolEditPassives(map[string]any{"remove": intsAsAny([]int{97})})
+	if !asBool(out["ok"]) {
+		// Call() still records the tool; this helper is the write path.
+	}
+	if !asBool(out["noop"]) || !asBool(out["repeated"]) || !asBool(out["oscillating"]) {
+		t.Fatalf("oscillating remove must be a progress=false noop, got %#v", out)
+	}
+	if asBool(out["progress"]) {
+		t.Fatalf("oscillation must not count as progress, got %#v", out)
+	}
+	if displayedPassiveCount(sess.live()) != before || !sameNodeSet(sess.live().Nodes, beforeNodes) {
+		t.Fatalf("must not strip the tree, have %d nodes=%v want %d %v",
+			displayedPassiveCount(sess.live()), sess.live().Nodes, before, beforeNodes)
+	}
+
+	written, err := sess.Call(ToolEditPassives, map[string]any{"remove": []any{97}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(written["noop"]) || !asBool(written["repeated"]) {
+		t.Fatalf("repeat oscillating Call must still invoke the tool as a noop, got %#v", written)
+	}
+	if displayedPassiveCount(sess.live()) != before {
+		t.Fatalf("Call must not apply the reverse, allocated=%d", displayedPassiveCount(sess.live()))
+	}
+	names := sess.Calls()
+	if len(names) == 0 || names[len(names)-1] != ToolEditPassives {
+		t.Fatalf("oscillation must still Call webpob_edit_passives, calls=%v", names)
+	}
+}
+
 func livePromptRouteArgs() map[string]any {
 	return map[string]any{
 		"stages": []any{

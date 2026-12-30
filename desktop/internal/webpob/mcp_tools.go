@@ -317,12 +317,13 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 	if len(setNodes) == 0 && len(addNodes) == 0 && len(removeNodes) == 0 {
 		return toolFail("webpob_edit_passives requires the nodes you chose (nodes, add, and/or remove). Omitting the change is not a recipe tree.")
 	}
+	op := passiveOp{add: addNodes, remove: removeNodes, set: setNodes}
 	next := applyChosenPassives(live, setNodes, addNodes, removeNodes)
 	changed := !sameNodeSet(live.Nodes, next.Nodes)
 	if !changed && (len(setNodes)+len(addNodes)) > 0 && treeIsOnlyClassStart(next) {
 		return toolFail("webpob_edit_passives: those node ids did not connect from the current tree. Use nodeIds from webpob_read_description matches (kind=passive or ascendancy) that path from the currently allocated nodes.")
 	}
-	passiveRepeat := func(hint string) map[string]any {
+	passiveRepeat := func(hint string, oscillating bool) map[string]any {
 		out := map[string]any{
 			"ok":                false,
 			"operation":         OpLocal,
@@ -338,15 +339,23 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 			"passiveBudget":     displayedPassiveBudget(live.Level),
 			"ascendancyUsed":    displayedAscendancyCount(live),
 		}
+		if oscillating {
+			out["oscillating"] = true
+		}
 		return out
 	}
+	oscillating := s.shrinkingPassiveOscillation(op, live, next)
+	s.recordPassiveOp(op)
 	if !changed {
-		return passiveRepeat("天賦沒有變。不要來回 add/remove 同一個 nodeId。請改查其他 notable、點昇華、webpob_apply 再 webpob_calc，或 webpob_set_route／edit_level。")
+		return passiveRepeat("天賦沒有變。不要來回 add/remove 同一個 nodeId。請改查其他 notable、點昇華、webpob_apply 再 webpob_calc，或 webpob_set_route／edit_level。", false)
+	}
+	if oscillating {
+		return passiveRepeat("這次 add/remove 會和剛才同一個 nodeId 來回並把已配置天賦拆掉。沒有寫入。請改點其他 notable、昇華、webpob_apply 再 calc、webpob_set_route／edit_level。", true)
 	}
 	nextKey := nodeSetKey(next.Nodes)
 	s.rememberTreeKey(nodeSetKey(live.Nodes))
 	if s.treeKeySeen(nextKey) {
-		return passiveRepeat("這次 add/remove 會回到剛才已經走過的天賦。不要在兩個 nodeId 之間來回。請改點其他 notable、昇華、webpob_apply 再 calc、webpob_set_route／edit_level。")
+		return passiveRepeat("這次 add/remove 會回到剛才已經走過的天賦。不要在兩個 nodeId 之間來回。請改點其他 notable、昇華、webpob_apply 再 calc、webpob_set_route／edit_level。", true)
 	}
 	s.rememberTreeKey(nextKey)
 	s.setSnap(next)
