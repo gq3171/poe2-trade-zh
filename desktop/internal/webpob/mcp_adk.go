@@ -526,7 +526,7 @@ func (m *unfinishedSpeechModel) withDeadWriteResults(msg *schema.Message) []*sch
 		args := parseSchemaToolArgs(tc)
 		if stored := m.sess.lastFailedToolJSON(name, args); stored != "" {
 			body = stored
-		} else if lookupToolConsecutiveRetry(name) {
+		} else if consecutiveRetryTool(name) {
 			if stored := m.sess.lastFailedToolJSONByName(name); stored != "" {
 				body = stored
 			}

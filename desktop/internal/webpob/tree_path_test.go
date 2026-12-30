@@ -281,3 +281,73 @@ func TestAlignReplyEightOver8ToWindowFour(t *testing.T) {
 		t.Fatalf("aligned reply must report window 4, got %d: %s", n, stripped)
 	}
 }
+
+func TestEditPassivesRejectsOtherAscendancy(t *testing.T) {
+	h := NewHub()
+	sess := h.ensureMCP()
+	live := Snapshot{
+		Name:       "流亡估價師配裝",
+		Level:      99,
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Nodes:      []int{50986, 7120},
+	}
+	sess.setSnap(live)
+	const tactician = 15044
+	out := sess.toolEditPassives(map[string]any{"add": []int{tactician}})
+	if asBool(out["ok"]) {
+		t.Fatalf("other-ascendancy nodes must be refused, got %v", out)
+	}
+	if asString(out["reason"]) != "wrongAscendancy" {
+		t.Fatalf("reason=%q want wrongAscendancy, out=%v", out["reason"], out)
+	}
+	if !strings.Contains(asString(out["error"]), "another ascendancy") {
+		t.Fatalf("error must name another ascendancy, got %v", out["error"])
+	}
+	if !strings.Contains(asString(out["detailTw"]), "Tactician") {
+		t.Fatalf("detail must name Tactician, got %v", out["detailTw"])
+	}
+	got := sess.live()
+	if hasNode(got, tactician) {
+		t.Fatalf("refused Tactician node must not be written, nodes=%v", got.Nodes)
+	}
+}
+
+func TestEditPassivesAcceptsCurrentAscendancy(t *testing.T) {
+	h := NewHub()
+	sess := h.ensureMCP()
+	live := Snapshot{
+		Name:       "流亡估價師配裝",
+		Level:      99,
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Nodes:      []int{50986, 7120},
+	}
+	sess.setSnap(live)
+	const witchhunter = 3704
+	out := sess.toolEditPassives(map[string]any{"add": []int{witchhunter}})
+	if !asBool(out["ok"]) {
+		t.Fatalf("current ascendancy notable must be accepted, got %v", out)
+	}
+	if !hasNode(sess.live(), witchhunter) {
+		t.Fatalf("Witchhunter notable %d must be allocated, nodes=%v", witchhunter, sess.live().Nodes)
+	}
+}
+
+func TestApplyChosenPassivesDropsForeignAscendancy(t *testing.T) {
+	const tactician = 15044
+	live := Snapshot{
+		Name:       "流亡估價師配裝",
+		Level:      99,
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Nodes:      []int{50986, 7120, tactician},
+	}
+	next := applyChosenPassives(live, nil, []int{3704}, nil)
+	if hasNode(next, tactician) {
+		t.Fatalf("keptAsc must drop Tactician after Witchhunter is selected, nodes=%v", next.Nodes)
+	}
+	if !hasNode(next, 3704) {
+		t.Fatalf("Witchhunter notable must still allocate, nodes=%v", next.Nodes)
+	}
+}

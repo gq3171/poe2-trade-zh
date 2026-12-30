@@ -1827,6 +1827,64 @@ func TestConsecutiveFailedReadDescLeavesBudgetForBuild(t *testing.T) {
 	}
 }
 
+func TestConsecutiveFailedEditSupportLeavesBudgetForApply(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if einoMaxIterations != maxMCPTotalTurns {
+		t.Fatalf("must not raise MaxIterations, got %d want %d", einoMaxIterations, maxMCPTotalTurns)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	sess.markWrotePage()
+	explained := "輔助名稱不對，我改用 compatibleSupports 再 apply。"
+	guesses := []string{"Ballista IV", "Ballista V", "Ballista VI", "Ballista VII", "Ballista VIII", "Ballista IX", "Ballista X", "Ballista XI", "Ballista XII", "Ballista XIII"}
+	nQuery := 0
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if alreadyCalled(messages, ToolApply) {
+			return ai.TurnResult{Content: explained}, nil
+		}
+		if len(tools) == 0 {
+			return ai.TurnResult{Content: explained}, nil
+		}
+		blob := messageBlob(messages)
+		if strings.Contains(blob, `"repeated":true`) || strings.Contains(blob, "consecutiveFailedTool") {
+			return callTool(ToolApply, map[string]any{}), nil
+		}
+		q := guesses[0]
+		if nQuery < len(guesses) {
+			q = guesses[nQuery]
+		}
+		nQuery++
+		return callTool(ToolEditSupport, map[string]any{"skill": "Explosive Grenade", "support": q}), nil
+	}})
+	play := sess.PlayWithModel(context.Background(), h.AI, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if strings.Contains(play.reply, speakWithoutCanned) {
+		t.Fatalf("must not fill canned host text, got %s", play.reply)
+	}
+	nSupport := 0
+	sawApply := false
+	for _, c := range sess.Calls() {
+		if c == "abortStuck" || c == "blockedWrites" || c == "unfinishedContinueNudge" || c == "stageNotRebuilt" {
+			t.Fatalf("must not reintroduce host gates, calls=%v", sess.Calls())
+		}
+		if c == ToolEditSupport {
+			nSupport++
+		}
+		if c == ToolApply {
+			sawApply = true
+		}
+	}
+	if nSupport > consecutiveFailedToolLimit+1 {
+		t.Fatalf("consecutive failed edit_support must not enumerate roman numerals, edit_support=%d calls=%v", nSupport, sess.Calls())
+	}
+	if !sawApply {
+		t.Fatalf("after 3 consecutive failed edit_support the model must still apply, calls=%v", sess.Calls())
+	}
+}
+
 func TestCorrectiveEquipmentWriteNotBlockedByLookupConsecutiveRetry(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)

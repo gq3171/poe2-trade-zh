@@ -3370,6 +3370,50 @@ func TestUnmetItemAttributesSurfaceInCalc(t *testing.T) {
 	}
 }
 
+func TestUnmetAttributesUseCalculatedTotalNotClassBase(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{Available: true, DPS: 906, Life: 1800, Str: 86, Dex: 44, Int: 20})
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	snap.AttrStr = nil
+	snap.Items = []Item{{
+		Slot:  "Weapon 1",
+		Lines: assembleItemLines("RARE", "Crafted Item", "Siege Crossbow", []string{"Adds 8 to 12 Physical Damage"}),
+	}}
+	sess.setSnap(snap)
+	out := sess.toolCalc()
+	blob := fmt.Sprintf("%v", out["calcWarnings"])
+	if strings.Contains(blob, "目前 11") {
+		t.Fatalf("must not report class-base Strength 11 when calc.Str is 86, got %s", blob)
+	}
+	if !strings.Contains(blob, "力量不足（目前 86，需求 89）") {
+		t.Fatalf("must name calculated strength 86, got %s", blob)
+	}
+	warn := unmetAttributeStatusLine(snap, LiveCalc{Str: 86, Dex: 44, Int: 20})
+	if strings.Contains(warn, "目前 11") || !strings.Contains(warn, "目前 86") {
+		t.Fatalf("banner must use calculated Strength 86, got %s", warn)
+	}
+}
+
+func TestEstimatedAttributesCountAllocatedTravelDefaults(t *testing.T) {
+	snap := Snapshot{
+		ClassName: "Mercenary",
+		Level:     99,
+		Nodes:     []int{1207, 2847, 3446},
+	}
+	str, dex, intel := characterAttributes(snap, LiveCalc{})
+	if str != 11+15 {
+		t.Fatalf("empty calc must still count allocated strength travel nodes, got str=%d dex=%d int=%d", str, dex, intel)
+	}
+}
+
 func TestSupportAttributeLimitSurfaceInCalc(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)

@@ -150,6 +150,40 @@ func nodeIsAscendancy(id int) bool {
 	return ok && n.asc != ""
 }
 
+func nodeForeignAscendancy(id int, current string) bool {
+	n, ok := treeNode(id)
+	if !ok || n.asc == "" {
+		return false
+	}
+	current = strings.TrimSpace(current)
+	if current == "" {
+		return false
+	}
+	return !strings.EqualFold(n.asc, current)
+}
+
+type foreignAscNode struct {
+	ID  int
+	Asc string
+}
+
+func foreignAscendancyRequested(current string, groups ...[]int) []foreignAscNode {
+	seen := map[int]bool{}
+	var out []foreignAscNode
+	for _, ids := range groups {
+		for _, id := range ids {
+			if id == 0 || seen[id] || !nodeForeignAscendancy(id, current) {
+				continue
+			}
+			seen[id] = true
+			n, _ := treeNode(id)
+			out = append(out, foreignAscNode{ID: id, Asc: n.asc})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
 func nodeIsFreeAscendancyStart(id int) bool {
 	n, ok := treeNode(id)
 	if !ok || n.asc == "" {

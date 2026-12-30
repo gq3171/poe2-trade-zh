@@ -343,6 +343,9 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 	if len(setNodes) == 0 && len(addNodes) == 0 && len(removeNodes) == 0 {
 		return toolFail("webpob_edit_passives requires the nodes you chose (nodes, add, and/or remove). Omitting the change is not a recipe tree.")
 	}
+	if foreign := foreignAscendancyRequested(live.Ascendancy, setNodes, addNodes); len(foreign) > 0 {
+		return wrongAscendancyFail(live, foreign)
+	}
 	op := passiveOp{add: addNodes, remove: removeNodes, set: setNodes}
 	next := applyChosenPassives(live, setNodes, addNodes, removeNodes)
 	changed := !sameNodeSet(live.Nodes, next.Nodes)
@@ -409,6 +412,15 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 func applyChosenPassives(live Snapshot, set, add, remove []int) Snapshot {
 	ensureTreeIndex()
 	out := cloneSnap(live)
+	if live.Ascendancy != "" {
+		var foreign []int
+		for _, id := range out.Nodes {
+			if nodeForeignAscendancy(id, live.Ascendancy) {
+				foreign = append(foreign, id)
+			}
+		}
+		out = withoutNodes(out, foreign)
+	}
 	drop := make(map[int]bool, len(remove))
 	for _, id := range remove {
 		drop[id] = true
@@ -483,9 +495,40 @@ func ascendancyIDsExcept(snap Snapshot, drop map[int]bool) []int {
 		if !nodeIsAscendancy(id) {
 			continue
 		}
+		if nodeForeignAscendancy(id, snap.Ascendancy) {
+			continue
+		}
 		seen[id] = true
 		out = append(out, id)
 	}
+	return out
+}
+
+func wrongAscendancyFail(live Snapshot, foreign []foreignAscNode) map[string]any {
+	ids := make([]int, 0, len(foreign))
+	names := make([]string, 0, len(foreign))
+	seenName := map[string]bool{}
+	for _, n := range foreign {
+		ids = append(ids, n.ID)
+		if n.Asc == "" || seenName[n.Asc] {
+			continue
+		}
+		seenName[n.Asc] = true
+		names = append(names, n.Asc)
+	}
+	label := strings.Join(names, "、")
+	if label == "" {
+		label = "another ascendancy"
+	}
+	out := toolFail("webpob_edit_passives refused: node ids belong to another ascendancy (" + label + "). PoB ignores those nodes.")
+	out["reason"] = "wrongAscendancy"
+	out["foreignNodes"] = ids
+	out["foreignAscendancy"] = names
+	out["currentAscendancy"] = live.Ascendancy
+	out["detailTw"] = "這些天賦屬於其他昇華（" + label + "），目前是 " + live.Ascendancy + "。PoB 不會點上，沒有寫入。請只點目前昇華的節點，或改做主天賦／webpob_apply／webpob_calc。"
+	out["allocatedPassives"] = displayedPassiveCount(live)
+	out["passiveBudget"] = displayedPassiveBudget(live.Level)
+	out["ascendancyUsed"] = displayedAscendancyCount(live)
 	return out
 }
 

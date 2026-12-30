@@ -35,13 +35,36 @@ func liveAttributesReported(calc LiveCalc) bool {
 }
 
 func characterAttributes(snap Snapshot, calc LiveCalc) (str, dex, intel int) {
-	if calc.Str > 0 || calc.Dex > 0 || calc.Int > 0 {
+	if liveAttributesReported(calc) {
 		return calc.Str, calc.Dex, calc.Int
 	}
+	return estimatedCharacterAttributes(snap)
+}
+
+func estimatedCharacterAttributes(snap Snapshot) (str, dex, intel int) {
 	str, dex, intel = classBaseAttributes(snap.ClassName)
+	assigned := map[int]bool{}
 	str += 5 * len(snap.AttrStr)
 	dex += 5 * len(snap.AttrDex)
 	intel += 5 * len(snap.AttrInt)
+	for _, id := range snap.AttrStr {
+		assigned[id] = true
+	}
+	for _, id := range snap.AttrDex {
+		assigned[id] = true
+	}
+	for _, id := range snap.AttrInt {
+		assigned[id] = true
+	}
+	for _, id := range snap.Nodes {
+		if id == 0 || assigned[id] {
+			continue
+		}
+		ds, dd, di := nodeDefaultAttributeBonus(id)
+		str += ds
+		dex += dd
+		intel += di
+	}
 	for _, it := range snap.Items {
 		s, d, i := itemFlatAttributes(it.Lines)
 		str += s
@@ -49,6 +72,24 @@ func characterAttributes(snap Snapshot, calc LiveCalc) (str, dex, intel int) {
 		intel += i
 	}
 	return str, dex, intel
+}
+
+func nodeDefaultAttributeBonus(id int) (str, dex, intel int) {
+	n, ok := treeNode(id)
+	if !ok || n.asc != "" {
+		return 0, 0, 0
+	}
+	sid := strings.ToLower(strings.TrimSpace(n.sid))
+	switch {
+	case strings.HasPrefix(sid, "strength"):
+		return 5, 0, 0
+	case strings.HasPrefix(sid, "dexterity"):
+		return 0, 5, 0
+	case strings.HasPrefix(sid, "intelligence"):
+		return 0, 0, 5
+	default:
+		return 0, 0, 0
+	}
 }
 
 func itemFlatAttributes(lines []string) (str, dex, intel int) {

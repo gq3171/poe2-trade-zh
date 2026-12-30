@@ -130,6 +130,7 @@ type MCPSession struct {
 	failedToolOrder      []string
 	failedToolStreakName string
 	failedToolStreak     int
+	failedToolLastReason string
 }
 
 // passiveOp is one webpob_edit_passives attempt. Add 11366 then remove 14934
@@ -215,7 +216,7 @@ func MCPTools() []map[string]any {
 			"level":   map[string]any{"type": "integer", "description": "Character level. If the player asked for 99 (including 从lv1到99 / 從 lv1 做到 99), pass 99; do not stop at the default 90."},
 			"request": map[string]any{"type": "string", "description": "Optional player speech for notes. Not a recipe."},
 		}),
-		obj(ToolEditPassives, OpLocal, "Local operation: change only the passive tree. Use for 「天赋加点有点不对」 (指哪打哪). Pass target node ids (notables, keystones, ascendancy notables). Each target is allocated along the shortest path from the current tree — class start for regular passives, the current ascendancy start for ascendancy — like clicking a node in WebPoB. Main-tree (123) and ascendancy (8) budgets are separate: nodes retargets the main tree from class start and keeps allocated ascendancy unless those ids are in remove or ascendancy changes; ascendancy-only nodes keep the main tree. Pass nodes and/or add and remove. Omitting the change returns an error. Skills, supports, equipment, and class stay.", map[string]any{
+		obj(ToolEditPassives, OpLocal, "Local operation: change only the passive tree. Use for 「天赋加点有点不对」 (指哪打哪). Pass target node ids (notables, keystones, ascendancy notables). Each target is allocated along the shortest path from the current tree — class start for regular passives, the current ascendancy start for ascendancy — like clicking a node in WebPoB. Nodes exclusive to another ascendancy are refused (wrongAscendancy); PoB ignores those ids, so do not spend points on them. Main-tree (123) and ascendancy (8) budgets are separate: nodes retargets the main tree from class start and keeps allocated ascendancy unless those ids are in remove or ascendancy changes; ascendancy-only nodes keep the main tree. Pass nodes and/or add and remove. Omitting the change returns an error. Skills, supports, equipment, and class stay.", map[string]any{
 			"nodes":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Main-tree target node ids you chose. Connected from class start along shortest paths. Existing ascendancy stays unless listed in remove."},
 			"add":    map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Allocate these target nodes along the shortest path from the current tree."},
 			"remove": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Unallocate these nodes. Use when allocated passives are wrong."},
@@ -840,12 +841,20 @@ func (s *MCPSession) noteFailedToolCall(name string, args, out map[string]any) {
 	if s.failedToolLastByName == nil {
 		s.failedToolLastByName = map[string]string{}
 	}
-	if s.failedToolStreakName == name {
+	reason := ""
+	if out != nil {
+		reason = asString(out["reason"])
+	}
+	if name == ToolEditSupport && !supportGuessFailure(reason) {
+		s.failedToolStreakName = ""
+		s.failedToolStreak = 0
+	} else if s.failedToolStreakName == name {
 		s.failedToolStreak++
 	} else {
 		s.failedToolStreakName = name
 		s.failedToolStreak = 1
 	}
+	s.failedToolLastReason = reason
 	s.failedToolCounts[fp]++
 	s.failedToolOrder = append(s.failedToolOrder, fp)
 	const keep = 24
@@ -895,15 +904,23 @@ func (s *MCPSession) noteFailedToolCall(name string, args, out map[string]any) {
 		"tool":     name,
 		"hint":     "同一個工具已連續失敗 3 次以上（參數即使不同也算）。請停止再呼叫這個工具，改用其他有效動作：用 closestMatches／已知真實名稱 webpob_new_build／webpob_edit_support／webpob_set_route 建立或更新配裝，不要再枚舉不存在的名稱。",
 	}
+	if name == ToolEditSupport {
+		consec["hint"] = "同一個工具已連續失敗 3 次以上（輔助名稱即使不同也算）。請直接從 compatibleSupports 選真實輔助名稱，或改做 webpob_apply／webpob_calc／webpob_edit_passives／webpob_edit_equipment，不要再枚舉不存在的羅馬數字名稱。"
+	}
 	if out != nil {
 		if matches := out["closestMatches"]; matches != nil {
 			consec["closestMatches"] = matches
 		}
+		if comps := out["compatibleSupports"]; comps != nil {
+			consec["compatibleSupports"] = comps
+		}
 		if maxTier := asString(out["maxTier"]); maxTier != "" {
 			consec["maxTier"] = maxTier
 		}
-		if h := asString(out["hint"]); h != "" {
-			consec["hint"] = h + " 同一個工具已連續失敗 3 次以上。請停止再呼叫這個工具，改做其他有效動作。"
+		if name != ToolEditSupport {
+			if h := asString(out["hint"]); h != "" {
+				consec["hint"] = h + " 同一個工具已連續失敗 3 次以上。請停止再呼叫這個工具，改做其他有效動作。"
+			}
 		}
 	}
 	craw, _ := json.Marshal(consec)
@@ -918,6 +935,7 @@ func (s *MCPSession) clearFailedToolStreak() {
 	defer s.mu.Unlock()
 	s.failedToolStreakName = ""
 	s.failedToolStreak = 0
+	s.failedToolLastReason = ""
 }
 
 func (s *MCPSession) repeatingFailedToolArgs(name string, args map[string]any) bool {
@@ -930,19 +948,31 @@ func (s *MCPSession) repeatingFailedToolArgs(name string, args map[string]any) b
 	if s.failedToolCounts[fp] > 0 {
 		return true
 	}
-	if lookupToolConsecutiveRetry(name) && s.failedToolStreak >= consecutiveFailedToolLimit && s.failedToolStreakName == name {
-		return true
+	if consecutiveRetryTool(name) && s.failedToolStreak >= consecutiveFailedToolLimit && s.failedToolStreakName == name {
+		if name != ToolEditSupport || supportGuessFailure(s.failedToolLastReason) {
+			return true
+		}
 	}
 	return failedToolABAB(s.failedToolOrder, fp)
 }
 
-// lookupToolConsecutiveRetry is the 3+ consecutive failures (even with
-// different arguments) interceptor. It applies only to read-only lookup /
-// search tools. Write tools such as edit_equipment must still Execute a
-// fresh corrective call with a new valid base or affix.
-func lookupToolConsecutiveRetry(name string) bool {
+// consecutiveRetryTool is the 3+ consecutive failures (even with different
+// arguments) interceptor. Lookup/search tools and edit_support unknown /
+// not-a-support guesses are included so Roman-numeral enumeration cannot
+// exhaust MaxIterations. edit_equipment must still Execute a fresh
+// corrective call with a new valid base or affix.
+func consecutiveRetryTool(name string) bool {
 	switch strings.TrimSpace(name) {
-	case ToolReadDesc, ToolJudgePair, ToolStudyBuilds:
+	case ToolReadDesc, ToolJudgePair, ToolStudyBuilds, ToolEditSupport:
+		return true
+	default:
+		return false
+	}
+}
+
+func supportGuessFailure(reason string) bool {
+	switch strings.TrimSpace(reason) {
+	case "unknownSupport", "notASupport":
 		return true
 	default:
 		return false
