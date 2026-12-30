@@ -2,7 +2,6 @@ package webpob
 
 import (
 	"encoding/json"
-	"fmt"
 	"strconv"
 	"strings"
 )
@@ -200,14 +199,10 @@ func (s *MCPSession) toolSetBlueprint(args map[string]any) map[string]any {
 		"tool":          ToolSetBlueprint,
 		"blueprint":     bp,
 		"accepted":      true,
-		"hint":          "機制藍圖已記錄。現在才開始組技能／天賦／裝備。一次改一件，接著 webpob_calc 同時看輸出與防禦。不要從天梯共識當起點，也不要整組複製樣本。",
+		"hint":          "機制藍圖已記錄。現在才開始組技能／天賦／裝備。一次改一件，接著 webpob_calc 同時看輸出與防禦。不要從天梯共識當起點，也不要整組複製樣本。對玩家說明時根據本機視窗實際裝備的技能／輔助／昇華寫，不要把藍圖裡沒裝備的技能講成已裝備。",
 		"importable":    false,
 		"needBlueprint": false,
 		"receivedKeys":  rec["keys"],
-	}
-	if conflict := defensePlanConflict(bp, s.live()); conflict != "" {
-		out["defenseMismatch"] = conflict
-		out["hint"] = asString(out["hint"]) + " " + conflict
 	}
 	return out
 }
@@ -250,7 +245,7 @@ func (s *MCPSession) toolSetRoute(args map[string]any) map[string]any {
 		"tool":         ToolSetRoute,
 		"route":        route,
 		"receivedKeys": rec["keys"],
-		"hint":         "1–99 路線已記錄。請對每個階段（" + strings.Join(levels, "／") + "）呼叫 webpob_edit_level 再 webpob_calc，量完把等級改回終局。玩家回覆會用官方繁中講這條路線。",
+		"hint":         "1–99 路線已記錄。請對每個階段（" + strings.Join(levels, "／") + "）呼叫 webpob_edit_level 再 webpob_calc，量完把等級改回終局。對玩家說明這條路線時根據你實際抽查過的計算寫。",
 	}
 }
 
@@ -292,23 +287,12 @@ func (s *MCPSession) toolAuditBuild() map[string]any {
 	if len(cwarns) > 0 {
 		out["calcWarnings"] = cwarns
 	}
-	if defenseLooksWeak(snap, calc) {
-		out["weakDefense"] = true
-	}
-	if offenceLooksWeak(snap, calc) {
-		out["weakOffense"] = true
-	}
 	if s != nil {
-		s.mu.Lock()
-		bp := s.blueprint
-		s.mu.Unlock()
-		if conflict := defensePlanConflict(bp, snap); conflict != "" {
-			out["defenseMismatch"] = conflict
-		}
 		out["measuredLevels"] = s.measuredLevelList()
 		out["routeMeasured"] = s.routeStagesMeasured()
+		out["calcStale"] = s.calcNeedsRefresh()
 	}
-	out["hint"] = "核對雙重計算、未賺到的 config、以及輸出／防禦各自來自哪些部件。改完傷害裝備後必須再看生命／抗性／有效生命。90 級以上生命池不到 2800、純護甲胸護甲不到 1500、或 DPS 只有幾千，這套還沒完成。數字以 webpob_calc 為準。"
+	out["hint"] = "核對空欄、詞綴／技能警告、抗性缺口、改裝後是否已 calc、以及 1–99 階段是否已 edit_level 加 calc。數字以 webpob_calc 為準；自己判斷輸出與防禦還要不要再拉，一次改一件再量。"
 	return out
 }
 
@@ -408,284 +392,34 @@ func (s *MCPSession) routeStagesMeasured() bool {
 	return false
 }
 
-func bodyItemBase(snap Snapshot) *ItemBase {
-	return itemBaseOf(slotItem(snap, "Body Armour"))
+func (s *MCPSession) markBuildDirty() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.calcStale = true
+	s.mu.Unlock()
 }
 
-func bodyIsPureArmour(snap Snapshot) bool {
-	b := bodyItemBase(snap)
-	if b == nil {
+func (s *MCPSession) markCalcFresh() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.calcStale = false
+	s.mu.Unlock()
+}
+
+func (s *MCPSession) calcNeedsRefresh() bool {
+	if s == nil {
 		return false
 	}
-	if hasBaseTag(b, "str_armour") && !hasBaseTag(b, "dex_armour") && !hasBaseTag(b, "int_armour") {
-		return true
-	}
-	return b.Armour > 0 && b.Evasion == 0 && b.EnergyShield == 0
-}
-
-func defensePlanConflict(bp map[string]any, snap Snapshot) string {
-	if bp == nil || !bodyIsPureArmour(snap) {
-		return ""
-	}
-	cov := asAnyMap(firstPresent(bp, "coverage", "answers"))
-	text := strings.ToLower(asString(cov["defense"]) + " " + asString(bp["explanation"]) + " " + asString(bp["defense"]))
-	text = tradify(text)
-	hybrid := strings.Contains(text, "hybrid") ||
-		strings.Contains(text, "混合") ||
-		strings.Contains(text, "armour and evasion") ||
-		strings.Contains(text, "armor and evasion") ||
-		strings.Contains(text, "護甲和閃避") ||
-		strings.Contains(text, "護甲／閃避") ||
-		strings.Contains(text, "護甲/閃避") ||
-		(strings.Contains(text, "閃避") && (strings.Contains(text, "護甲") || strings.Contains(text, "armour") || strings.Contains(text, "armor")))
-	if !hybrid {
-		return ""
-	}
-	name := "純護甲胸甲"
-	if b := bodyItemBase(snap); b != nil {
-		if tw := strings.TrimSpace(b.ZhTw); tw != "" {
-			name = tw
-		} else if b.Name != "" {
-			name = b.Name
-		}
-	}
-	return "胸甲是純護甲底材（" + name + "／str_armour），防禦敘述寫護甲／閃避混合會對不上。請改胸甲或改藍圖 defense。"
-}
-
-func defenseLooksWeak(snap Snapshot, calc LiveCalc) bool {
-	if !calc.Available || snap.Level < 90 {
-		return false
-	}
-	pool := calc.Life + calc.EnergyShield
-	if calc.EffectiveHP > pool {
-		pool = calc.EffectiveHP
-	}
-	if pool > 0 && pool < 2800 {
-		return true
-	}
-	if bodyIsPureArmour(snap) && calc.Armour > 0 && calc.Armour < 1500 {
-		return true
-	}
-	return false
-}
-
-func offenceLooksWeak(snap Snapshot, calc LiveCalc) bool {
-	if !calc.Available || snap.Level < 90 {
-		return false
-	}
-	return calc.DPS > 0 && calc.DPS < 20000
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.wrotePage && s.calcStale
 }
 
 func isSnapshotOneLiner(reply string) bool {
 	s := strings.TrimSpace(reply)
 	return strings.HasPrefix(s, "本機配裝視窗目前是") || strings.HasPrefix(s, "視窗已套用")
-}
-
-func playerReplyHasToolFacts(reply string, s *MCPSession) bool {
-	if s == nil {
-		return false
-	}
-	reply = tradify(strings.TrimSpace(reply))
-	if reply == "" {
-		return false
-	}
-	s.mu.Lock()
-	bp := s.blueprint
-	route := s.route
-	s.mu.Unlock()
-	expl := tradify(strings.TrimSpace(asString(bp["explanation"])))
-	if expl != "" && !strings.Contains(reply, expl) {
-		return false
-	}
-	if s.needsLevelingRoute() {
-		found := false
-		for _, st := range routeStages(route) {
-			plan := tradify(strings.TrimSpace(asString(firstPresent(st, "plan", "notes", "skill"))))
-			if plan != "" && strings.Contains(reply, plan) {
-				found = true
-				break
-			}
-			if lv := asInt(st["level"]); lv > 0 && lv <= 20 && strings.Contains(reply, strconv.Itoa(lv)) {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return false
-		}
-	}
-	return expl != ""
-}
-
-func composePlayerBrief(s *MCPSession) string {
-	if s == nil || !s.wroteNewPage() {
-		return ""
-	}
-	s.mu.Lock()
-	bp := s.blueprint
-	route := s.route
-	s.mu.Unlock()
-	if !mechanismPlanComplete(bp) {
-		return ""
-	}
-	snap := s.live()
-	calc := sessionCalc(s)
-	var b strings.Builder
-	write := func(s string) {
-		s = strings.TrimSpace(tradify(s))
-		if s == "" {
-			return
-		}
-		b.WriteString(s)
-		if !strings.HasSuffix(s, "。") && !strings.HasSuffix(s, "：") {
-			b.WriteString("。")
-		}
-	}
-	write("機制：" + asString(bp["explanation"]))
-	write("這套與樣本的差異：" + asString(bp["chosenVsSamples"]))
-	write("尚未被用的互動：" + asString(bp["unusedInteraction"]))
-	if rot := asString(bp["rotation"]); rot != "" {
-		write("玩法：" + rot)
-	}
-	cov := asAnyMap(bp["coverage"])
-	if v := asString(cov["damage_delivery"]); v != "" {
-		write("傷害投送：" + v)
-	}
-	if v := asString(cov["clear"]); v != "" {
-		write("清圖：" + v)
-	}
-	if v := asString(cov["boss"]); v != "" {
-		write("Boss：" + v)
-	}
-	if v := asString(cov["defense"]); v != "" {
-		write("防禦構想：" + v)
-	}
-	if v := asString(cov["sustain"]); v != "" {
-		write("續航：" + v)
-	}
-	if v := asString(cov["spirit"]); v != "" {
-		write("精魂：" + v)
-	}
-	if conflict := defensePlanConflict(bp, snap); conflict != "" {
-		write(conflict)
-	}
-
-	mainID := mainSkillID(snap)
-	skillTW := gemNameTW(Gem{SkillID: mainID})
-	if skillTW != "" {
-		write("主技能：" + skillTW)
-	}
-	if supports := uniqueTW(windowSupportNamesTW(snap, mainID, skillTW)); len(supports) > 0 {
-		write("主技能輔助：" + strings.Join(supports, "、"))
-	}
-	var other []string
-	for i, grp := range snap.Skills {
-		if i == mainSkillGroupIndex(snap) {
-			continue
-		}
-		for _, g := range grp.Gems {
-			if isSupportGem(g) {
-				continue
-			}
-			if n := gemNameTW(g); n != "" {
-				other = append(other, n)
-			}
-		}
-	}
-	other = uniqueTW(other)
-	if len(other) > 0 {
-		write("其他技能：" + strings.Join(other, "、"))
-	}
-
-	if calc.Available {
-		write(fmt.Sprintf("計算：DPS %.0f，生命 %.0f，能量護盾 %.0f，有效生命 %.0f，護甲 %.0f，閃避 %.0f，格擋 %.0f，火抗 %.0f，冰抗 %.0f，電抗 %.0f，混沌抗 %.0f",
-			calc.DPS, calc.Life, calc.EnergyShield, calc.EffectiveHP, calc.Armour, calc.Evasion, calc.Block,
-			calc.FireRes, calc.ColdRes, calc.LightningRes, calc.ChaosRes))
-	}
-	if defenseLooksWeak(snap, calc) || offenceLooksWeak(snap, calc) {
-		write("輸出或防禦還太弱，這套還沒完成，請繼續改裝備／天賦並 webpob_calc")
-	}
-
-	for _, it := range snap.Items {
-		if !itemSlotFilled(it) {
-			continue
-		}
-		slot := normalizeEquipmentSlot(it.Slot)
-		name := itemDisplayTW(it)
-		if name == "" {
-			name = itemIdentity(it)
-		}
-		mods := itemModLinesTW(it)
-		line := slot + "：" + tradify(name)
-		if mods != "" {
-			line += "，詞綴 " + mods
-		}
-		write(line)
-	}
-
-	if s.needsLevelingRoute() && levelingRouteComplete(route) {
-		write("1 到 99 升級路線（從終局往回）")
-		for _, st := range routeStages(route) {
-			lv := asInt(st["level"])
-			plan := strings.TrimSpace(asString(firstPresent(st, "plan", "notes", "skill")))
-			if lv <= 0 || plan == "" {
-				continue
-			}
-			measured := ""
-			for _, m := range s.measuredLevelList() {
-				if m == lv {
-					measured = "（已抽查計算）"
-					break
-				}
-			}
-			write(fmt.Sprintf("%d 級：%s%s", lv, tradify(plan), measured))
-		}
-		if !s.routeStagesMeasured() {
-			write("過渡等級還沒用 webpob_edit_level 加 webpob_calc 抽查，路線尚未量完")
-		}
-	}
-
-	if un := asStrings(bp["unverified"]); len(un) > 0 {
-		write("尚未驗證：" + strings.Join(un, "、"))
-	}
-	out := strings.TrimSpace(b.String())
-	s.mu.Lock()
-	s.playerBrief = out
-	s.mu.Unlock()
-	return out
-}
-
-func itemModLinesTW(it Item) string {
-	var mods []string
-	for _, line := range it.Lines {
-		line = strings.TrimSpace(line)
-		if line == "" || line == "--------" || strings.HasPrefix(line, "Rarity:") ||
-			strings.HasPrefix(line, "Quality:") || strings.HasPrefix(line, "Requirements:") ||
-			strings.HasPrefix(line, "Item Level:") || strings.HasPrefix(line, "Level:") {
-			continue
-		}
-		if strings.Contains(line, "%") || strings.Contains(line, "+") || strings.Contains(line, "increased") ||
-			strings.Contains(line, "to ") || strings.Contains(line, "增加") || strings.Contains(line, "抗性") {
-			mods = append(mods, tradify(line))
-		}
-		if len(mods) >= 6 {
-			break
-		}
-	}
-	return strings.Join(mods, "、")
-}
-
-func deliverPlayerReply(s *MCPSession, reply string) string {
-	brief := composePlayerBrief(s)
-	reply = strings.TrimSpace(reply)
-	if brief == "" {
-		return reply
-	}
-	if reply == "" || isSnapshotOneLiner(reply) || isNoJudgmentFallback(reply) || playerTextTooThin(reply) {
-		return brief
-	}
-	if playerReplyHasToolFacts(reply, s) {
-		return reply
-	}
-	return strings.TrimSpace(reply + "\n\n" + brief)
 }

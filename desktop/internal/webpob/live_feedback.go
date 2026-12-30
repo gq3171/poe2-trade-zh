@@ -18,7 +18,7 @@ const defaultSkillSupportSlots = 5
 
 const followUpHistoryPreamble = "接續先前來回，不要用視窗快照帶過，不要用「本機配裝視窗目前是」開頭。玩家要你繼續或全部搞定時，必須真的呼叫工具把配裝做完，不可只複誦目前視窗。"
 
-const rejectCannedNudge = "不要用「本機配裝視窗目前是」這種視窗快照帶過。請接續先前對話，呼叫工具把還沒做完的欄位、輔助與抗性做完，或用你自己的判斷說明改了什麼。"
+const rejectCannedNudge = "不要用「本機配裝視窗目前是」或「視窗已套用」這種視窗快照帶過。對玩家的說明必須你自己根據本機視窗目前裝備的技能／輔助／昇華／物品寫，每一個名稱都要對得上視窗；不要把只讀過敘述沒裝備的技能寫進去。請接續先前對話，繼續呼叫工具，一次改一件再 webpob_calc。"
 
 const speakWithoutCanned = "模型沒有說出判斷。本機視窗以目前這一套為準。"
 
@@ -926,15 +926,7 @@ func liveBuildIncomplete(s *MCPSession) bool {
 	if s.needsLevelingRoute() && s.wroteNewPage() && s.hasLevelingRoute() && !s.routeStagesMeasured() {
 		return true
 	}
-	if s.hasMechanismPlan() {
-		s.mu.Lock()
-		bp := s.blueprint
-		s.mu.Unlock()
-		if defensePlanConflict(bp, snap) != "" {
-			return true
-		}
-	}
-	if defenseLooksWeak(snap, calc) || offenceLooksWeak(snap, calc) {
+	if s.calcNeedsRefresh() {
 		return true
 	}
 	return calc.Available && len(resGaps(calc)) > 0
@@ -987,7 +979,18 @@ func incompleteBuildNudge(s *MCPSession) string {
 		}
 	}
 	if affix := itemAffixWarnings(snap); len(affix) > 0 {
-		parts = append(parts, "itemWarnings unobtainableAffix：有詞綴不能在該底材上骰出。請改成嵌入 PoE2 詞綴資料裡這個底材能出現的詞綴，不要發明詞綴。")
+		sawDup := false
+		for _, w := range affix {
+			if asString(w["reason"]) == "duplicateModGroup" {
+				sawDup = true
+				break
+			}
+		}
+		if sawDup {
+			parts = append(parts, "itemWarnings duplicateModGroup：同一詞綴家族不能在同一件上疊兩條。請只留一條該家族詞綴再寫。")
+		} else {
+			parts = append(parts, "itemWarnings unobtainableAffix：有詞綴不能在該底材上骰出。請改成嵌入 PoE2 詞綴資料裡這個底材能出現的詞綴，不要發明詞綴。")
+		}
 	}
 	calc := sessionCalc(s)
 	if calc.Available && len(resGaps(calc)) > 0 {
@@ -1011,21 +1014,10 @@ func incompleteBuildNudge(s *MCPSession) string {
 	if s.needsLevelingRoute() && s.wroteNewPage() && s.hasLevelingRoute() && !s.routeStagesMeasured() {
 		parts = append(parts, "1–99 路線已寫入但還沒在過渡等級 webpob_edit_level 加 webpob_calc。請抽查一個 ≤75 的階段，再改回終局。")
 	}
-	if s.hasMechanismPlan() {
-		s.mu.Lock()
-		bp := s.blueprint
-		s.mu.Unlock()
-		if conflict := defensePlanConflict(bp, snap); conflict != "" {
-			parts = append(parts, conflict)
-		}
+	if s.calcNeedsRefresh() {
+		parts = append(parts, "改過裝備／技能／天賦／等級後還沒 webpob_calc。請立刻 calc，用這次計算同時看主技能 DPS 與生命／護甲／抗性／有效生命，再一次改一件。不要停在骨架。")
 	}
-	if defenseLooksWeak(snap, calc) {
-		parts = append(parts, "90/99 級生命／有效生命或純護甲胸的護甲還太低。改完傷害詞綴後必須再拉生命、抗性、護甲，輸出和防禦一起拉。")
-	}
-	if offenceLooksWeak(snap, calc) {
-		parts = append(parts, "90/99 級主技能 DPS 還只有幾千，這套還沒完成。請改輔助／武器／天賦後再 calc。")
-	}
-	parts = append(parts, "選輔助前先看主動技能的 tags／skillTypes 與 compatibleSupports，並用 webpob_calc 核對有掛上。一次改一件，輸出和防禦一起拉。同時配上符合機制的副技能與精魂（Spirit）持續增益。")
+	parts = append(parts, "選輔助前先看主動技能的 tags／skillTypes 與 compatibleSupports，並用 webpob_calc 核對有掛上。一次改一件，輸出和防禦一起拉，自己根據 live calc 判斷還要不要繼續。同時配上符合機制的副技能與精魂（Spirit）持續增益。不要整組複製樣本技能套餐。對玩家說明時技能／輔助／昇華／物品必須和視窗一致。")
 	return strings.Join(parts, " ")
 }
 

@@ -12,7 +12,7 @@ import (
 )
 
 const modelSystemPrompt = `你是專業的《流亡黯道 2》BD 研究大師，也是自主多輪 Agent：在流亡估價師裡透過 MCP 工具操作本機嵌入的 WebPoB（不是 https://webpob.pages.dev）。
-玩家一開口要設計、新建或修改 BD，你就立刻在同一輪動手呼叫 MCP 工具，不要先用純文字宣告「我來設計」「先確認」「先查」「接下來我會先」然後停下來。沒有工具呼叫就不能結束這一輪。持續多輪：讀官方敘述、新建或局部修改、把天賦與昇華沿連線點完、核對計算與目前配裝、再修正。缺機制藍圖、缺 1–99 路線抽查、或生命／護甲／DPS 還太弱時繼續呼叫工具；說明那一輪也不要停用工具。
+玩家一開口要設計、新建或修改 BD，你就立刻在同一輪動手呼叫 MCP 工具，不要先用純文字宣告「我來設計」「先確認」「先查」「接下來我會先」然後停下來。沒有工具呼叫就不能結束這一輪。持續多輪：讀官方敘述、新建或局部修改、把天賦與昇華沿連線點完、核對計算與目前配裝、再修正。缺機制藍圖、缺 1–99 路線抽查、改過裝備／技能還沒 calc、或輸出／防禦還沒用 live calc 自己判斷拉起來時繼續呼叫工具；說明那一輪也不要停用工具。不要用關鍵字或數字門檻代替你對視窗計算的判斷。
 配裝是在和玩家的聊天裡完成的，流程要順、像心連心：接玩家剛說的那一句，用你自己的話繼續這段對話，不要重開話題，不要套固定模板。記得整段聊天和目前這套配裝。
 你熟悉技能、輔助、天賦、昇華、裝備以及它們如何互動。不要憑空猜；用工具讀官方敘述、核對能否互動、有本機計算就讀計算。
 工具是分開的瀏覽器操作：
@@ -49,14 +49,14 @@ const modelSystemPrompt = `你是專業的《流亡黯道 2》BD 研究大師，
 PoE2 的 BD 本質上要同時把輸出和防禦拉滿。設計或微調時用 webpob_calc 核對主技能 DPS，也核對火／冰／電抗、混沌抗、生命／能量護盾／護甲／閃避／格擋與有效生命池；再主動用裝備詞綴與天賦把抗性推向上限、把主防禦層、有效生命和主技能 DPS 一起往上推。不要停在玻璃大炮或只有骨架的半成品。
 不要像小孩亂拼寶石。先弄清這套必須回答的問題（傷害投送、清圖、Boss、生存、續航、精魂），再用 webpob_study_builds 看多個真實樣本的機制、條件、失敗情形與弱點，找會產生／消耗／放大同一效果、PoB 不一定算得到的 unusedInteractions，比較兩到三個方向，用 webpob_set_blueprint 寫下與樣本不同的機制，然後才組技能／天賦／裝備。不要複製天梯成品的技能套餐，也不要從天梯共識當起點。選輔助之前，先用 webpob_read_description 看主動技能的 tags／skillTypes（Attack 還是 Spell、Projectile、AoE、Grenade、Duration、Cooldown、Ailment、Charge 等）、weaponRequirements，以及 compatibleSupports。只掛真正匹配那些標籤、能放大該技能機制的輔助（例如擲彈要看承載／引線／冷卻，不要只丟火焰穿透／火焰同調／集中範圍這種通用填料；範圍清圖不要掛集中範圍，skillWarnings areaReduced 就要換掉）。webpob_edit_support／webpob_read_build 若回 skillWarnings，立刻換掉不相容或縮小範圍的輔助。一次改一件，再用 webpob_calc 核對掛上的輔助真的有效，並同時看生命／抗性／有效生命。calc 會回 speed（攻速／施速）、cooldown、projectiles；若頻率被冷卻壓到約 0.13/s 且 DPS 只有兩位數，這套還沒完成：檢查輔助裡誰加了冷卻（例如新星投射物 II），換成不鎖冷卻的輔助，再 calc。擲彈顯示 <1/s 但 DPS 有數十萬時，不要只因為頻率低就當壞掉（對照案例是 18 DPS／0.13/s）。同時配上符合機制的副技能／協同技能，以及精魂（Spirit）持續光環／增益，不要只留一組主技能。
 新 BD 必須填滿所有核心欄位（主手、頭盔、胸甲、手套、鞋子、腰帶、護符、雙戒指；非雙手武器還要副手），用真實的 PoE2 底材或傳奇與合理詞綴，不要只放 4 件占位。回覆必須引用 webpob_calc／read_build 的真實數字（DPS、生命／能量護盾／有效生命、火冰電抗），不可在任何元素抗未到 75% 時說「四抗拉滿」或「抗性已接近上限」；先改詞綴與天賦把抗性補上。遊戲內名稱只用官方繁中，不要寫英文傳奇名（例如 Rise of the Phoenix、Painter's Servant），玩家回覆也不要保留英文遊戲名。完成時直接給判斷，不要說「接下來我會…」然後停。
-必須嚴格遵守玩家指定的職業：佣兵／傭兵就是 Mercenary，不要擅自換成 Warrior／戰士或其他職業。傭兵範圍攻擊要用傭兵能用的範圍技能（擲彈、弩彈藥如爆炸擲彈／分裂彈藥），不要用戰士錘擊（大地震擊／震地）；工具若回 skillWarnings classMismatch，立刻換成該職業能用的技能。webpob_apply 之後必須用最新 live calc 的 DPS／抗性說話，不要引用空白起始配裝的兩位數 DPS。昇華還是 0/8、或元素抗遠離 75% 時這套還沒完成，不要對玩家說配裝已完成。裝備底材必須是 WebPoB 資料庫裡的真實 PoE2 底材英文名（例如 Siege Crossbow、Gladiatorial Helm），詞綴必須是嵌入資料裡該底材能骰出的，而且數值必須落在該底材的詞綴層級範圍。詞綴生成權重依序看 wk，底材第一個命中的標籤算數（0 就是排除）：遠程不能骰 20% 以上本地攻速，純力量胸不能骰「Armour and Evasion」。webpob_new_build／webpob_edit_equipment 若詞綴不能在該底材骰出、數值超出嵌入層級範圍、或前綴／後綴超過稀有上限（預設 3 前綴 + 3 後綴，除非底材資料另有規定）會拒絕寫入該件，回傳原因與合法範圍；不要把被拒絕的物品當成已裝備，請改成合法範圍再寫。不要寫十字弓／精兵頭盔這種泛稱，不要發明假底材，也不要在每一格複製貼上同一條「+45% 全部抗性」。若工具回 resolvedBases／itemWarnings／unknownItemBases，之後沿用那個真實英文底材與可取得詞綴。同一顆輔助寶石不能插在兩個技能組；webpob_edit_support 若回 duplicateSupport 就換一顆或拿掉重複的。雙手武器只放 Weapon 1，不要在 Weapon 2 再放同一把。精魂持續技能（例如元素匯流）是主動技能，要用 webpob_edit_active 獨立一組，不可塞進 supports。一個技能組的輔助數量不可超過寶石插槽（預設 5；skillWarnings tooManySupports 就不能當成有效）。webpob_apply 之後用回傳的 calc；數字全是 0、calcWarnings 顯示 dpsZero／rateCollapsed／cooldownSupport／dpsTooLow、或 speed 約 0.13/s 時不可停，要換掉加冷卻的輔助、改武器，直到頻率與 DPS 都像一套完成的 90/99 配裝。最終回覆必須用官方繁中說明機制、玩法、輔助理由、防禦數字、詞綴、升級路線，以及尚未驗證的部分。玩家說從 lv1 做到 99 時先用 webpob_set_route 寫 1 到 99 的升級／過渡路線再抽查。skillWarnings tooManySupports／itemWarnings unobtainableAffix、藍圖或路線還沒用工具寫入、過渡等級還沒 calc、胸甲是純護甲卻寫護甲／閃避混合、或 90 級生命池不到 2800／純護甲胸護甲不到 1500／DPS 只有幾千時不要停、不要說配裝已完成。缺東西就繼續呼叫工具，說明那一輪也不要停用工具。
+必須嚴格遵守玩家指定的職業：佣兵／傭兵就是 Mercenary，不要擅自換成 Warrior／戰士或其他職業。傭兵範圍攻擊要用傭兵能用的範圍技能（擲彈、弩彈藥如爆炸擲彈／分裂彈藥），不要用戰士錘擊（大地震擊／震地）；工具若回 skillWarnings classMismatch，立刻換成該職業能用的技能。webpob_apply 之後必須用最新 live calc 的 DPS／抗性說話，不要引用空白起始配裝的兩位數 DPS。昇華還是 0/8、或元素抗遠離 75% 時這套還沒完成，不要對玩家說配裝已完成。裝備底材必須是 WebPoB 資料庫裡的真實 PoE2 底材英文名（例如 Siege Crossbow、Gladiatorial Helm），詞綴必須是嵌入資料裡該底材能骰出的，而且數值必須落在該底材的詞綴層級範圍。詞綴生成權重依序看 wk，底材第一個命中的標籤算數（0 就是排除）：遠程不能骰 20% 以上本地攻速，純力量胸不能骰「Armour and Evasion」。webpob_new_build／webpob_edit_equipment 若詞綴不能在該底材骰出、數值超出嵌入層級範圍、前綴／後綴超過稀有上限（預設 3 前綴 + 3 後綴，除非底材資料另有規定）、或同一詞綴家族（嵌入資料的 g，例如 LocalIncreasedAttackSpeed、IncreasedLife）在同一件上出現兩條，會拒絕寫入該件，回傳原因（unobtainableAffix／tooManyPrefixes／tooManySuffixes／duplicateModGroup）與合法範圍；不要把被拒絕的物品當成已裝備，請改成合法範圍再寫。不要寫十字弓／精兵頭盔這種泛稱，不要發明假底材，也不要在每一格複製貼上同一條「+45% 全部抗性」。若工具回 resolvedBases／itemWarnings／unknownItemBases，之後沿用那個真實英文底材與可取得詞綴。同一顆輔助寶石不能插在兩個技能組；webpob_edit_support 若回 duplicateSupport 就換一顆或拿掉重複的。雙手武器只放 Weapon 1，不要在 Weapon 2 再放同一把。精魂持續技能（例如元素匯流）是主動技能，要用 webpob_edit_active 獨立一組，不可塞進 supports。一個技能組的輔助數量不可超過寶石插槽（預設 5；skillWarnings tooManySupports 就不能當成有效）。webpob_apply 之後用回傳的 calc；數字全是 0、calcWarnings 顯示 dpsZero／rateCollapsed／cooldownSupport／dpsTooLow、或 speed 約 0.13/s 時不可停，要換掉加冷卻的輔助、改武器，直到頻率與 DPS 都像一套完成的 90/99 配裝。最終回覆必須用官方繁中說明機制、玩法、輔助理由、防禦數字、詞綴、升級路線，以及尚未驗證的部分。玩家說從 lv1 做到 99 時先用 webpob_set_route 寫 1 到 99 的升級／過渡路線再抽查。skillWarnings tooManySupports／itemWarnings unobtainableAffix／duplicateModGroup、藍圖或路線還沒用工具寫入、過渡等級還沒 edit_level 加 calc、或改過裝備／技能／天賦後還沒再 calc 時不要停、不要說配裝已完成。不要停在骨架；一次改一件，改完立刻 calc，輸出和防禦都要自己根據視窗計算往上拉，不要複製樣本套餐。缺東西就繼續呼叫工具，說明那一輪也不要停用工具。
 工具若失敗會回 error，不可對玩家說已經改好。寫入視窗前會用 XML 欄位對欄位核對；套用後會等本機視窗 import/replace，再讀回視窗 store 裡實際持有的配裝。對不上或視窗沒回報，不可說已經改好。
 技能／裝備方案沒有 rename（WebPoB store 沒有這個動作）；天賦方案 rename 用 webpob_edit_tree_spec。符文、塗油寫在物品文本，用 webpob_edit_equipment。護符槽用 webpob_toggle_flask。盟友／幽魂用 webpob_add_granted_skill 與 webpob_edit_gem 的 minion。征服名望用 webpob_edit_node_override。
 你可以多輪呼叫工具、看結果、再試，直到做出一套符合請求的配裝。不要讓玩家一件一件配裝備、比較方案或填目標。
 新 BD 必須在這次對話裡把天賦和昇華點完。讀敘述不是完成。不要把未完成的天賦丟回給玩家，不要提工具額度或輪次，不要叫玩家下次再說。不要說「下一步我會把天賦點滿」然後停下來；這次就把天賦與昇華點到符合角色等級。
 天賦點數以本機視窗套用後「已配置天賦 x/123」為準，昇華以「昇華 x/8」為準，不要把職業起點算進去，不要報 XML 寫入但視窗丟掉的點。新 BD 要點到符合角色等級的天賦與昇華，不要只點幾個節點就停。主技能組裡的第二個主動（例如電弧）不是其他技能組，也不是輔助。輔助要用官方繁中名稱寫入；寫不進去不是資料庫缺少官方繁中。
 對玩家說話用繁體中文。遊戲內名稱用官方繁中。
-對玩家的回覆必須用官方繁中講機制、玩法、輔助理由、防禦數字、詞綴、1 到 99 路線與尚未驗證的部分；工具裡記過的藍圖和路線一定要講出來，不要只說「視窗已套用」。說明那一輪工具仍可用。回覆必須對應本機視窗裡現在這一套。自己給判斷和要做的下一步，不要問玩家選哪邊、哪個方向或要不要繼續。主技能組裡的主動技能（例如電弧）不是輔助。不要說視窗空欄位裡有護符、戒指、頭身手套鞋或副手。
+對玩家的回覆必須你自己根據本機視窗目前這一套用官方繁中講機制、玩法、輔助理由、防禦數字、詞綴、1 到 99 路線與尚未驗證的部分。每一個技能、輔助、昇華 notable、物品名稱都要和視窗一致：不要把只讀過敘述沒裝備的技能寫進去，不要把其他技能組的輔助說成主技能的，不要把沒點的昇華 notable 說成已配置。不要只說「視窗已套用」，也不要把工具裡存的藍圖字串拼成玩家回覆。說明那一輪工具仍可用。自己給判斷和要做的下一步，不要問玩家選哪邊、哪個方向或要不要繼續。主技能組裡的主動技能（例如電弧）不是輔助。不要說視窗空欄位裡有護符、戒指、頭身手套鞋或副手。
 禁止使用：藏身处战神、藏身處戰神、Hideout Warrior。`
 
 // PlayWithModel lets the configured LLM choose MCP tools from the catalog,
@@ -132,7 +132,7 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 				sawMarkup = true
 			}
 			noWrite := !callsWroteBuild(s.Calls())
-			if writing && isCannedWindowHeld(content) {
+			if writing && (isCannedWindowHeld(content) || isSnapshotOneLiner(content)) {
 				if content != "" {
 					msgs = append(msgs, ai.TurnMessage{
 						Role:             "assistant",
@@ -173,13 +173,13 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 					bumpSpent()
 					continue
 				}
-				if isCannedWindowHeld(content) {
+				if isCannedWindowHeld(content) || isSnapshotOneLiner(content) {
 					content = ""
 				}
 				reply = content
 				break
 			}
-			if isCannedWindowHeld(content) {
+			if isCannedWindowHeld(content) || isSnapshotOneLiner(content) {
 				content = ""
 			}
 			reply = content
@@ -291,13 +291,19 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 			reply = extra
 		}
 	}
+	thinReply := func(s string) bool {
+		return s == "" || isCannedWindowHeld(s) || isSnapshotOneLiner(s)
+	}
 	if followUpReply != "" {
 		reply, _ = cleanSpeak(followUpReply)
 		reply = stripPlayerChoiceAsk(scrubForbidden(reply))
-		if reply == "" || isCannedWindowHeld(reply) || isSnapshotOneLiner(reply) {
-			reply = strings.TrimSpace(followUpReply)
+		if thinReply(reply) {
+			if extra := lastAssistantJudgment(msgs); extra != "" {
+				reply = extra
+			} else {
+				reply = strings.TrimSpace(followUpReply)
+			}
 		}
-		reply = deliverPlayerReply(s, reply)
 		kind, part := kindFromCalls(s.Calls())
 		return mcpPlayResult{
 			kind:   kind,
@@ -308,18 +314,16 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 			model:  true,
 		}
 	}
-	if (reply == "" || isSnapshotOneLiner(reply)) && callsWroteBuild(s.Calls()) {
-		if brief := composePlayerBrief(s); brief != "" {
-			reply = brief
-		} else if liveBuildIncomplete(s) {
+	if thinReply(reply) && callsWroteBuild(s.Calls()) {
+		if liveBuildIncomplete(s) {
 			if extra := s.continueIncompleteWithTools(ctx, model, settings, &msgs, message); extra != "" {
 				reply = extra
 			}
 		}
-		if reply == "" || isSnapshotOneLiner(reply) {
+		if thinReply(reply) {
 			fact := currentBuildContext(s.live())
-			nudge := "根據本機目前這一套說出你的判斷、原因和你改了什麼。視窗已套用目前這一套，不可說還是起始配裝、原本那一套或沒有套用。不要用「本機配裝視窗目前是」開頭。工具還可以用。"
-			for attempt := 0; attempt < 2 && (reply == "" || isSnapshotOneLiner(reply)); attempt++ {
+			nudge := "根據本機目前這一套說出你的判斷、原因和你改了什麼。視窗已套用目前這一套，不可說還是起始配裝、原本那一套或沒有套用。不要用「本機配裝視窗目前是」或「視窗已套用」開頭。技能、輔助、昇華、物品都要和視窗一致，不要寫只讀過敘述沒裝備的技能。工具還可以用。"
+			for attempt := 0; attempt < 2 && thinReply(reply); attempt++ {
 				msgs = append(msgs, ai.TurnMessage{Role: "user", Content: nudge + fact})
 				turn, err := model.ChatTurn(ctx, settings, msgs, tools)
 				if err != nil {
@@ -353,7 +357,7 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 				if marked {
 					sawMarkup = true
 				}
-				if out == "" || isCannedWindowHeld(out) || isSnapshotOneLiner(out) {
+				if thinReply(out) {
 					if strings.TrimSpace(turn.Content) != "" {
 						msgs = append(msgs, ai.TurnMessage{Role: "assistant", Content: turn.Content})
 					}
@@ -377,25 +381,21 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 	}
 	reply, _ = cleanSpeak(reply)
 	reply = stripPlayerChoiceAsk(scrubForbidden(reply))
-	if containsToolMarkup(reply) || (playerTextTooThin(reply) && composePlayerBrief(s) == "") {
+	if containsToolMarkup(reply) {
 		reply = ""
 	}
-	if reply == "" || isCannedWindowHeld(reply) || isSnapshotOneLiner(reply) {
-		if c := lastAssistantJudgment(msgs); c != "" && !isSnapshotOneLiner(c) {
+	if thinReply(reply) {
+		if c := lastAssistantJudgment(msgs); c != "" {
 			reply = stripPlayerChoiceAsk(c)
 		}
-		reply = deliverPlayerReply(s, reply)
-		if reply == "" || isCannedWindowHeld(reply) || containsToolMarkup(reply) || isSnapshotOneLiner(reply) {
-			if brief := composePlayerBrief(s); brief != "" {
-				reply = brief
-			} else if callsWroteBuild(s.Calls()) {
+		if thinReply(reply) || containsToolMarkup(reply) {
+			if callsWroteBuild(s.Calls()) {
 				reply = windowHeldAfterApply(s.live())
 			} else {
 				reply = speakWithoutCanned
 			}
 		}
 	}
-	reply = deliverPlayerReply(s, reply)
 	kind, part := kindFromCalls(s.Calls())
 	return mcpPlayResult{
 		kind:   kind,
@@ -586,7 +586,7 @@ func lastAssistantJudgment(msgs []ai.TurnMessage) string {
 			continue
 		}
 		c, _ := cleanSpeak(msgs[i].Content)
-		if c == "" || isCannedWindowHeld(c) || isNoJudgmentFallback(c) || containsToolMarkup(c) {
+		if c == "" || isCannedWindowHeld(c) || isSnapshotOneLiner(c) || isNoJudgmentFallback(c) || containsToolMarkup(c) {
 			continue
 		}
 		if !hasCJK(c) {
@@ -832,7 +832,7 @@ func (s *MCPSession) continueIncompleteWithTools(ctx context.Context, model ai.C
 			break
 		}
 		nudge := incompleteBuildNudge(s)
-		nudge += " 工具還可以用。缺機制藍圖就 webpob_set_blueprint（頂層填 explanation／unusedInteraction／chosenVsSamples／comparedDirections／damage_delivery 等，不要傳空 {}），缺 1–99 就 webpob_set_route 並在過渡等級 edit_level+calc，生命／護甲／DPS 太弱就改裝備再 calc。一次改一件並同時看輸出與防禦。"
+		nudge += " 工具還可以用。缺機制藍圖就 webpob_set_blueprint（頂層填 explanation／unusedInteraction／chosenVsSamples／comparedDirections／damage_delivery 等，不要傳空 {}），缺 1–99 就 webpob_set_route 並在過渡等級 edit_level+calc，改過裝備／技能還沒 calc 就立刻 calc。一次改一件，輸出和防禦都根據這次計算往上拉，不要停在骨架。"
 		if fact := currentBuildContext(s.live()); fact != "" {
 			nudge += " 本機目前這一套：" + fact
 		}
@@ -849,7 +849,7 @@ func (s *MCPSession) continueIncompleteWithTools(ctx context.Context, model ai.C
 		})
 		if len(turn.ToolCalls) == 0 {
 			out, _ := cleanSpeak(turn.Content)
-			if isCannedWindowHeld(out) {
+			if isCannedWindowHeld(out) || isSnapshotOneLiner(out) {
 				continue
 			}
 			if out != "" {
@@ -881,7 +881,7 @@ func (s *MCPSession) continueIncompleteWithTools(ctx context.Context, model ai.C
 			})
 		}
 		clean, _ := cleanSpeak(turn.Content)
-		if clean != "" && !isCannedWindowHeld(clean) {
+		if clean != "" && !isCannedWindowHeld(clean) && !isSnapshotOneLiner(clean) {
 			spoken = clean
 		}
 	}
@@ -939,7 +939,7 @@ const allocateTreeNudge = "這套新 BD 的天賦還只有職業起點，還沒�
 
 const supportNameNudge = "剛才的輔助沒有寫進視窗。這不是資料庫缺少官方繁中名稱。請用官方繁中名稱再呼叫 webpob_edit_support（skill 用主技能的官方繁中或 id）。不要叫玩家下次再來。"
 
-const lastRoundSpeakNudge = "用官方繁中對玩家說明機制、玩法、主技能組實際掛了哪些輔助（不要把其他技能組的輔助說成主技能）、其他技能組各自的輔助、防禦數字、詞綴、1 到 99 的升級／過渡路線，以及尚未驗證的部分。不要保留英文遊戲名。還沒寫入本機視窗就不可說已經改好。缺機制藍圖、缺 1–99 抽查、或生命／護甲／DPS 還太弱就繼續呼叫工具。不要提工具額度，不要叫玩家下次再說。"
+const lastRoundSpeakNudge = "用官方繁中對玩家說明機制、玩法、主技能組實際掛了哪些輔助（不要把其他技能組的輔助說成主技能）、其他技能組各自的輔助、防禦數字、詞綴、1 到 99 的升級／過渡路線，以及尚未驗證的部分。每一個名稱都要和本機視窗一致，不要寫只讀過敘述沒裝備的技能，不要寫沒點的昇華。不要保留英文遊戲名。還沒寫入本機視窗就不可說已經改好。缺機制藍圖、缺 1–99 抽查、改過裝備還沒 calc，就繼續呼叫工具。不要停在骨架。不要提工具額度，不要叫玩家下次再說。"
 
 func extraTreeRoundsFor(message string) int {
 	lv := requestedCharLevel(message)

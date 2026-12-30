@@ -791,12 +791,12 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 		Level: live.Level,
 	})
 	if len(fixed) == 0 {
-		out := toolFail("webpob_edit_equipment refused to write this item: an affix cannot exist on that base, a value is outside the embedded tier range, or prefix/suffix count exceeds the rarity limit.")
+		out := toolFail("webpob_edit_equipment refused to write this item: an affix cannot exist on that base, a value is outside the embedded tier range, prefix/suffix count exceeds the rarity limit, or two explicits share the same mod group.")
 		attachResolvedBases(out, resolved, itemWarns)
 		pick := map[string]any{}
 		for _, w := range itemWarns {
 			switch asString(w["reason"]) {
-			case "unobtainableAffix", "tooManyPrefixes", "tooManySuffixes":
+			case "unobtainableAffix", "tooManyPrefixes", "tooManySuffixes", "duplicateModGroup":
 				pick = w
 			}
 			if len(pick) > 0 {

@@ -22,6 +22,7 @@ type ItemMod struct {
 	ID         string
 	Affix      string
 	Kind       string
+	Group      string
 	Stats      []string
 	StatsTW    []string
 	Weights    map[string]int
@@ -74,6 +75,7 @@ type itemModJSON struct {
 	ID  string          `json:"id"`
 	A   string          `json:"a"`
 	T   string          `json:"t"`
+	G   string          `json:"g"`
 	S   []string        `json:"s"`
 	Stw []string        `json:"stw"`
 	W   map[string]int  `json:"w"`
@@ -133,6 +135,7 @@ func setItemModCatalog(raw []byte) error {
 			ID:         src.ID,
 			Affix:      src.A,
 			Kind:       src.T,
+			Group:      strings.TrimSpace(src.G),
 			Stats:      append([]string(nil), src.S...),
 			StatsTW:    append([]string(nil), src.Stw...),
 			Weights:    src.W,
@@ -717,7 +720,53 @@ func itemAffixWarningsFor(it Item) []map[string]any {
 			"detailTw":   rarityTW + "裝備最多 " + strconv.Itoa(maxP) + " 個前綴與 " + strconv.Itoa(maxS) + " 個後綴（除非底材資料另有規定）。這件有 " + strconv.Itoa(nS) + " 個後綴，不能寫入。合法範圍：" + legalCount + "。",
 		})
 	}
+	seenGroup := map[string]string{}
+	for _, line := range explicits {
+		g := affixGroupOnBase(line, tags)
+		if g == "" {
+			continue
+		}
+		if prev, ok := seenGroup[g]; ok {
+			out = append(out, map[string]any{
+				"slot":       slot,
+				"base":       base.Name,
+				"reason":     "duplicateModGroup",
+				"group":      g,
+				"line":       line,
+				"otherLine":  prev,
+				"legalRange": "one affix from group " + g,
+				"detailTw":   "同一詞綴家族 " + g + " 不能在同一件上出現兩次（「" + prev + "」與「" + line + "」）。不能寫入，請只留一條該家族詞綴。",
+			})
+			continue
+		}
+		seenGroup[g] = line
+	}
 	return out
+}
+
+func affixGroupOnBase(line string, tags []string) string {
+	mods := matchItemMods(line)
+	fallback := ""
+	for _, m := range mods {
+		if m == nil {
+			continue
+		}
+		g := strings.TrimSpace(m.Group)
+		if g == "" {
+			continue
+		}
+		if fallback == "" {
+			fallback = g
+		}
+		if !modSpawnsOn(m, tags) {
+			continue
+		}
+		if modStatCoversLine(m, line) {
+			return g
+		}
+		fallback = g
+	}
+	return fallback
 }
 
 func itemAffixWarnings(snap Snapshot) []map[string]any {

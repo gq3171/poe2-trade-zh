@@ -1156,7 +1156,7 @@ func TestModelSystemPromptCoversSlotsCalcAndSkillTags(t *testing.T) {
 		"升級路線",
 		"webpob_set_blueprint",
 		"webpob_set_route",
-		"2800",
+		"duplicateModGroup",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("system prompt missing %q", want)
@@ -1240,7 +1240,13 @@ func TestFlattenedBlueprintCoverageAccepted(t *testing.T) {
 	}
 }
 
-func TestOneLinerIsReplacedByMechanismAndRoute(t *testing.T) {
+func flashGrenadeBlueprintArgs() map[string]any {
+	args := validBlueprintArgs()
+	args["explanation"] = "三顆擲彈輪換：爆炸擲彈、燃油擲彈、閃光擲彈打破壞者。"
+	return args
+}
+
+func TestOneLinerIsNotReplacedByStoredBlueprint(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)
 	}
@@ -1248,28 +1254,40 @@ func TestOneLinerIsReplacedByMechanismAndRoute(t *testing.T) {
 	sess := h.ensureMCP()
 	sess.setSnap(mercenaryGrenadeSnap())
 	sess.markWrotePage()
+	const fromWindow = "這套主技能是爆炸擲彈，輔助疾速施放。1 級用十字弓過渡，99 級用爆炸擲彈。"
+	var sawToolsAfterOneLiner bool
 	model := &scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		blob := messageBlob(messages)
 		if !alreadyCalled(messages, ToolSetBlueprint) {
-			return callTool(ToolSetBlueprint, validBlueprintArgs()), nil
+			return callTool(ToolSetBlueprint, flashGrenadeBlueprintArgs()), nil
 		}
 		if !alreadyCalled(messages, ToolSetRoute) {
 			return callTool(ToolSetRoute, validRouteArgs()), nil
+		}
+		if strings.Contains(blob, "視窗已套用") || strings.Contains(blob, "不要用「本機配裝視窗目前是」") {
+			if len(tools) > 0 {
+				sawToolsAfterOneLiner = true
+			}
+			return ai.TurnResult{Content: fromWindow}, nil
 		}
 		return ai.TurnResult{Content: "視窗已套用傭兵、女巫獵人，角色等級99，主技能爆炸擲彈。"}, nil
 	}}
 	play := sess.PlayWithModel(context.Background(), model, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
 	if strings.HasPrefix(strings.TrimSpace(play.reply), "視窗已套用") {
-		t.Fatalf("one-liner must be replaced with the tool-backed brief, got %s", play.reply)
+		t.Fatalf("one-liner must not be the player reply, got %s", play.reply)
 	}
-	if !strings.Contains(play.reply, "承載") {
-		t.Fatalf("brief must include the mechanism, got %s", play.reply)
+	if strings.Contains(play.reply, "閃光擲彈") {
+		t.Fatalf("must not concatenate stored blueprint (閃光擲彈 was never equipped): %s", play.reply)
 	}
-	if !strings.Contains(play.reply, "1 級") && !strings.Contains(play.reply, "十字弓") {
-		t.Fatalf("brief must include the 1–99 route, got %s", play.reply)
+	if !strings.Contains(play.reply, "爆炸擲彈") {
+		t.Fatalf("agent must write from the live window, got %s", play.reply)
+	}
+	if !sawToolsAfterOneLiner {
+		t.Fatal("tools must stay available after a window-snapshot one-liner")
 	}
 }
 
-func TestWeakDefenseAndHybridBodyKeepLoopAndBanner(t *testing.T) {
+func TestHybridKeywordDoesNotKeepLoop(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)
 	}
@@ -1284,8 +1302,6 @@ func TestWeakDefenseAndHybridBodyKeepLoopAndBanner(t *testing.T) {
 		Life:         1944,
 		Armour:       761,
 		Evasion:      514,
-		Block:        0,
-		ChaosRes:     25,
 		FireRes:      75,
 		ColdRes:      75,
 		LightningRes: 75,
@@ -1294,14 +1310,47 @@ func TestWeakDefenseAndHybridBodyKeepLoopAndBanner(t *testing.T) {
 	sess := h.ensureMCP()
 	sess.setSnap(filledMercenarySnap())
 	sess.markWrotePage()
-	sess.mu.Lock()
-	sess.wantRoute = true
-	sess.mu.Unlock()
 	if out := sess.toolSetBlueprint(hybridDefenseBlueprint()); !asBool(out["ok"]) {
 		t.Fatalf("blueprint: %#v", out)
 	}
-	if asString(outDefenseMismatch(sess)) == "" && asString(sess.toolAuditBuild()["defenseMismatch"]) == "" {
-		t.Fatal("Vaal Cuirass vs hybrid defense must be a fact mismatch")
+	audit := sess.toolAuditBuild()
+	if asString(audit["defenseMismatch"]) != "" {
+		t.Fatalf("keyword 混合／閃避 must not drive the loop: %#v", audit["defenseMismatch"])
+	}
+	nudge := incompleteBuildNudge(sess)
+	if strings.Contains(nudge, "混合會對不上") || strings.Contains(nudge, "2800") {
+		t.Fatalf("nudge must not keyword-scan hybrid defense: %s", nudge)
+	}
+}
+
+func TestUnmeasuredRouteAndStaleCalcKeepLoop(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{
+		Available:    true,
+		DPS:          856,
+		Life:         2012,
+		Armour:       1203,
+		Evasion:      288,
+		FireRes:      75,
+		ColdRes:      75,
+		LightningRes: 75,
+		EffectiveHP:  4679,
+	})
+	sess := h.ensureMCP()
+	sess.setSnap(filledMercenarySnap())
+	sess.markWrotePage()
+	sess.mu.Lock()
+	sess.wantRoute = true
+	sess.mu.Unlock()
+	if out := sess.toolSetBlueprint(validBlueprintArgs()); !asBool(out["ok"]) {
+		t.Fatalf("blueprint: %#v", out)
 	}
 	if out := sess.toolSetRoute(validRouteArgs()); !asBool(out["ok"]) {
 		t.Fatalf("route: %#v", out)
@@ -1310,14 +1359,10 @@ func TestWeakDefenseAndHybridBodyKeepLoopAndBanner(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !liveBuildIncomplete(sess) {
-		t.Fatal("5382 DPS / 1944 life / 761 armour at 99, unmeasured route, and hybrid-on-str_armour must keep the loop going")
+		t.Fatal("unmeasured 1–99 stages must keep the loop going")
 	}
 	if title := h.finishedBannerTitle(sess.live(), "視窗已套用傭兵、女巫獵人，角色等級99，主技能爆炸擲彈。"); title != "配裝尚未完成" {
-		t.Fatalf("banner must stay unfinished, got %s", title)
-	}
-	nudge := incompleteBuildNudge(sess)
-	if !strings.Contains(nudge, "生命") && !strings.Contains(nudge, "DPS") && !strings.Contains(nudge, "護甲") {
-		t.Fatalf("nudge must tell the agent to raise offense and defense, got %s", nudge)
+		t.Fatalf("banner must stay unfinished while route is unmeasured, got %s", title)
 	}
 	if sess.routeStagesMeasured() {
 		t.Fatal("calc at 99 must not count as measuring a campaign/mid stage")
@@ -1325,20 +1370,32 @@ func TestWeakDefenseAndHybridBodyKeepLoopAndBanner(t *testing.T) {
 	if _, err := sess.Call(ToolEditLevel, map[string]any{"level": 45}); err != nil {
 		t.Fatal(err)
 	}
+	if !sess.calcNeedsRefresh() {
+		t.Fatal("edit_level without a following calc must mark calc stale")
+	}
+	nudge := incompleteBuildNudge(sess)
+	if !strings.Contains(nudge, "webpob_calc") {
+		t.Fatalf("nudge must ask for calc after the edit, got %s", nudge)
+	}
 	if _, err := sess.Call(ToolCalc, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !sess.routeStagesMeasured() {
 		t.Fatalf("calc at route stage 45 must count as measured, got %v", sess.measuredLevelList())
 	}
-}
-
-func outDefenseMismatch(s *MCPSession) string {
-	if s == nil {
-		return ""
+	if _, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot":   "Helmet",
+		"base":   "Gladiatorial Helm",
+		"name":   "生命盔",
+		"rarity": "Rare",
+		"lines":  []any{"+70 to maximum Life"},
+	}); err != nil {
+		t.Fatal(err)
 	}
-	s.mu.Lock()
-	bp := s.blueprint
-	s.mu.Unlock()
-	return defensePlanConflict(bp, s.live())
+	if !sess.calcNeedsRefresh() {
+		t.Fatal("equipment edit after calc must mark calc stale")
+	}
+	if !liveBuildIncomplete(sess) {
+		t.Fatal("stale calc after gear must keep the loop going")
+	}
 }

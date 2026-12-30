@@ -26,6 +26,9 @@ func TestOrderedSpawnWeightsKeepZeroExclusions(t *testing.T) {
 	if as6.WeightKeys[0].Tag != "ranged" || as6.WeightKeys[0].Weight != 0 {
 		t.Fatalf("first wk must be ranged=0, got %#v", as6.WeightKeys)
 	}
+	if as6.Group != "LocalIncreasedAttackSpeed" {
+		t.Fatalf("mod group g must load, got %q", as6.Group)
+	}
 	if modSpawnsOn(as6, []string{"ranged", "weapon", "crossbow"}) {
 		t.Fatal("ranged=0 must win over later weapon=1")
 	}
@@ -130,3 +133,73 @@ func TestStrArmourArmourAndEvasion105Refused(t *testing.T) {
 	}
 }
 
+func TestDuplicateAttackSpeedGroupRefused(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	out, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot":   "Weapon 1",
+		"base":   "Siege Crossbow",
+		"name":   "雙攻速弩",
+		"rarity": "Rare",
+		"lines":  []any{"增加 19% 攻擊速度", "增加 15% 攻擊速度"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("two LocalIncreasedAttackSpeed lines must be refused, got %#v", out)
+	}
+	if asString(out["reason"]) != "duplicateModGroup" {
+		t.Fatalf("reason=%v detail=%v", out["reason"], out["detailTw"])
+	}
+	if !strings.Contains(asString(out["detailTw"]), "LocalIncreasedAttackSpeed") {
+		t.Fatalf("detail must name the group: %v", out["detailTw"])
+	}
+	it := slotItem(sess.live(), "Weapon 1")
+	blob := strings.Join(it.Lines, "\n")
+	if strings.Contains(blob, "19%") && strings.Contains(blob, "15%") {
+		t.Fatalf("same-group attack speed must not be written: %q", blob)
+	}
+}
+
+func TestDuplicateLifeGroupRefused(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	out, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot":   "Body Armour",
+		"base":   "Vaal Cuirass",
+		"name":   "雙生命胸",
+		"rarity": "Rare",
+		"lines":  []any{"+120 最大生命", "+50 最大生命"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("two IncreasedLife lines must be refused, got %#v", out)
+	}
+	if asString(out["reason"]) != "duplicateModGroup" {
+		t.Fatalf("reason=%v detail=%v", out["reason"], out["detailTw"])
+	}
+	it := slotItem(sess.live(), "Body Armour")
+	blob := strings.Join(it.Lines, "\n")
+	if strings.Contains(blob, "+120") && strings.Contains(blob, "+50") {
+		t.Fatalf("same-group life must not be written: %q", blob)
+	}
+}

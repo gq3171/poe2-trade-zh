@@ -113,7 +113,7 @@ type MCPSession struct {
 	lastCalc       LiveCalc
 	callTrace      []map[string]any
 	measuredLevels []int
-	playerBrief    string
+	calcStale      bool
 }
 
 func (h *Hub) ensureMCP() *MCPSession {
@@ -168,7 +168,7 @@ func MCPTools() []map[string]any {
 	return []map[string]any{
 		obj(ToolRefreshBuild, OpRefresh, "Refresh: reload the current local WebPoB build. Like refreshing a browser page. Does not create a new BD and does not replace the current one.", nil),
 		obj(ToolReadBuild, OpRefresh, "Reread the current build (class, skills, supports, tree, equipment, emptySlots, skillWarnings, live calc/resGaps). Like looking at the open page. Does not replace it. Same family as refresh, not new-page.", nil),
-		obj(ToolNewBuild, OpNewPage, "New page: create a new complete BD you chose. Call webpob_set_blueprint first with a mechanism that differs from studied samples. Use for 「我想做一套炸裂的bd」. You must pass class and skill (and optionally ascendancy, supports, nodes, equipment, level). If the player asked for level 99 (including 从lv1到99), pass level=99; do not stop at the default 90. The skill must be usable by that class: Mercenary area damage is grenades/crossbow ammo, not Warrior slams such as Sunder/大地震擊. Equipment bases must be real WebPoB item types; affixes must exist in embedded PoE2 mod data for that base. Spawn checks walk ordered generation weights (wk), first matching tag wins, including weight 0 exclusions: 20%+ local attack speed cannot spawn on ranged (ranged=0 before weapon=1); hybrid Armour and Evasion cannot spawn on str_armour (str_armour=0 before body_armour=1). An affix that cannot exist on that base, a value outside the embedded tier range, or prefix/suffix count over the rarity limit (rare: 3 prefixes and 3 suffixes unless the item data says otherwise) is refused: the item is not written, and the result includes the reason plus legalRange (and spawnTag when a zero weight excluded it). Chinese or generic names (十字弓, 精兵頭盔) are mapped to a real base and returned as resolvedBases. skillWarnings classMismatch means pick another skill. skillWarnings tooManySupports means the group has more supports than the gem's sockets. skillWarnings areaReduced means a support shrinks area on an area skill. The same support gem cannot be socketed in two skill groups unless gem data allows it (duplicateSupport). Change one thing, then webpob_calc, and raise offense and defense together. Do not send only player speech. Missing fields return an error so you can choose. This is a new build, not a local modification.", map[string]any{
+		obj(ToolNewBuild, OpNewPage, "New page: create a new complete BD you chose. Call webpob_set_blueprint first with a mechanism that differs from studied samples. Use for 「我想做一套炸裂的bd」. You must pass class and skill (and optionally ascendancy, supports, nodes, equipment, level). If the player asked for level 99 (including 从lv1到99), pass level=99; do not stop at the default 90. The skill must be usable by that class: Mercenary area damage is grenades/crossbow ammo, not Warrior slams such as Sunder/大地震擊. Equipment bases must be real WebPoB item types; affixes must exist in embedded PoE2 mod data for that base. Spawn checks walk ordered generation weights (wk), first matching tag wins, including weight 0 exclusions: 20%+ local attack speed cannot spawn on ranged (ranged=0 before weapon=1); hybrid Armour and Evasion cannot spawn on str_armour (str_armour=0 before body_armour=1). An affix that cannot exist on that base, a value outside the embedded tier range, prefix/suffix count over the rarity limit (rare: 3 prefixes and 3 suffixes unless the item data says otherwise), or two explicits from the same mod group (embedded json g, e.g. two LocalIncreasedAttackSpeed or two IncreasedLife) is refused: the item is not written, and the result includes the reason plus legalRange (and spawnTag when a zero weight excluded it). Chinese or generic names (十字弓, 精兵頭盔) are mapped to a real base and returned as resolvedBases. skillWarnings classMismatch means pick another skill. skillWarnings tooManySupports means the group has more supports than the gem's sockets. skillWarnings areaReduced means a support shrinks area on an area skill. The same support gem cannot be socketed in two skill groups unless gem data allows it (duplicateSupport). Change one thing, then webpob_calc, and raise offense and defense together. Do not send only player speech. Missing fields return an error so you can choose. This is a new build, not a local modification.", map[string]any{
 			"class":      map[string]any{"type": "string", "description": "Class you chose, e.g. Monk or 僧侶."},
 			"ascendancy": map[string]any{"type": "string", "description": "Ascendancy you chose, e.g. Invoker."},
 			"skill":      map[string]any{"type": "string", "description": "Main skill id or official name you chose."},
@@ -209,7 +209,7 @@ func MCPTools() []map[string]any {
 			"remove":  map[string]any{"type": "boolean"},
 			"replace": map[string]any{"type": "string", "description": "Existing support on that group to swap out."},
 		}),
-		obj(ToolEditEquipment, OpLocal, "Local operation: put the item you named into one slot, or remove the item in a slot. Put requires the item (slot plus base/name/lines). Chinese or generic bases (十字弓, 精兵頭盔) are mapped to a real WebPoB base and returned as resolvedBases. Affixes must be obtainable on that base in the embedded PoE2 mod data. Spawn checks use ordered wk (first matching tag wins, including 0): ranged weapons cannot roll 20%+ local attack speed; str_armour cannot roll Armour and Evasion %. If an affix cannot exist on that base, a value is outside the embedded tier range, or prefix/suffix count exceeds the rarity limit (rare: 3 prefixes and 3 suffixes unless the item data says otherwise), the item is not written; the result returns the reason, legalRange, and spawnTag when a zero weight excluded it. After a damage affix change, webpob_calc / webpob_audit_build and recheck life, resists, eHP. remove=true requires slot. Omitting the target returns an error.", map[string]any{
+		obj(ToolEditEquipment, OpLocal, "Local operation: put the item you named into one slot, or remove the item in a slot. Put requires the item (slot plus base/name/lines). Chinese or generic bases (十字弓, 精兵頭盔) are mapped to a real WebPoB base and returned as resolvedBases. Affixes must be obtainable on that base in the embedded PoE2 mod data. Spawn checks use ordered wk (first matching tag wins, including 0): ranged weapons cannot roll 20%+ local attack speed; str_armour cannot roll Armour and Evasion %. If an affix cannot exist on that base, a value is outside the embedded tier range, prefix/suffix count exceeds the rarity limit (rare: 3 prefixes and 3 suffixes unless the item data says otherwise), or two explicits share the same mod group (json g), the item is not written; the result returns the reason (unobtainableAffix / tooManyPrefixes / tooManySuffixes / duplicateModGroup), legalRange, and spawnTag when a zero weight excluded it. After any equipment change, webpob_calc and look at both DPS and life / resists / armour / eHP. remove=true requires slot. Omitting the target returns an error.", map[string]any{
 			"slot":   map[string]any{"type": "string"},
 			"base":   map[string]any{"type": "string"},
 			"name":   map[string]any{"type": "string"},
@@ -308,7 +308,7 @@ func MCPTools() []map[string]any {
 			},
 			"notes": map[string]any{"type": "string"},
 		}, []string{"stages"}),
-		obj(ToolAuditBuild, OpInspect, "Inspect: audit the current session for empty slots, resistance gaps, skill/item warnings, unknown bases, config inputs, weak life/armour/DPS at 90+, defense plan vs body base, unmeasured route stages, and what the blueprint still marks unverified. After a damage gear change, call this or webpob_calc and recheck life / resists / eHP. Does not edit the build.", nil),
+		obj(ToolAuditBuild, OpInspect, "Inspect: audit the current session for empty slots, resistance gaps, skill/item warnings (including duplicateModGroup), unknown bases, config inputs, whether calc is stale after the last gear/skill/tree/level edit, unmeasured route stages, and what the blueprint still marks unverified. After any gear or skill change, call this or webpob_calc and judge the live DPS, life, resists, armour, and eHP yourself. Does not edit the build.", nil),
 		obj(ToolCalc, OpInspect, "Inspect: read the last local WebPoB calculation when the window has reported one (dps, speed, cooldown, projectiles, life, energyShield, effectiveHP, fire/cold/lightning/chaos res, armour, evasion, block, resGaps, emptySlots). Equipped items whose base is not in WebPoB's catalog are listed as unknownItemBases (those contribute 0 weapon damage / 0 armour). rateCollapsed fires when speed is collapsed (~0.13/s) together with very low DPS — not on a grenade that shows <1/s but hundreds of thousands of DPS. A cooldown-adding support still warns via cooldownSupport. Does not edit the build.", nil),
 		obj(ToolApply, OpLocal, "Show the current session build in the local WebPoB window as one finished XML snapshot. Transport is a full XML; that is not a global redo. Fails if the XML would drop stored fields (field-by-field read-back). Chat waits for the window store export after import. Reports unknownItemBases if an equipped item's base is not a real WebPoB type.", nil),
 		obj(ToolUndo, OpLocal, "Undo the last build-changing MCP edit in this session (WebPoB store undo). Does not change inspect-only reads.", nil),
@@ -543,6 +543,13 @@ func (s *MCPSession) Call(name string, args map[string]any) (map[string]any, err
 			out["receivedRaw"] = rec["raw"]
 		}
 	}
+	if asBool(out["ok"]) {
+		if name == ToolCalc {
+			s.markCalcFresh()
+		} else if toolDirtiesCalc(name) {
+			s.markBuildDirty()
+		}
+	}
 	if asBool(out["ok"]) && shouldDecorateLiveFeedback(name) {
 		live := s.live()
 		s.attachLiveFeedback(out, live)
@@ -551,6 +558,21 @@ func (s *MCPSession) Call(name string, args map[string]any) (map[string]any, err
 		}
 	}
 	return out, nil
+}
+
+func toolDirtiesCalc(name string) bool {
+	switch name {
+	case ToolNewBuild, ToolEditPassives, ToolEditSkill, ToolEditActive, ToolEditSupport,
+		ToolEditEquipment, ToolEditGem, ToolEditLevel, ToolImportBuild, ToolEditClass,
+		ToolUndo, ToolRedo, ToolEditMeta, ToolResetPassives, ToolEditAttribute,
+		ToolEditMastery, ToolEditNodeOverride, ToolSocketJewel, ToolEditTreeSpec,
+		ToolEditWeaponSetNodes, ToolSetMainSkillGroup, ToolToggleSkillGroup,
+		ToolUpdateSkillGroup, ToolAddGrantedSkill, ToolEditSkillSet, ToolToggleFlask,
+		ToolEditItemSet, ToolEditConfig:
+		return true
+	default:
+		return false
+	}
 }
 
 func argumentRecord(args map[string]any) map[string]any {
