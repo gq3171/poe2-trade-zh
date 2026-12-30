@@ -153,17 +153,28 @@ func recordedStudyAnalysis() map[string]any {
 		"captured": recordedStudyCaptured,
 		"source":   "cached poe.ninja observations from " + recordedStudyCaptured,
 		"why":      "三個公開頁觀察說明同一昇華可以走完全不同的機制：擲彈範圍爆發、凍結後碎裂連擊、近戰旋風斬＋招架。研究是為了理解這些互動，不是為了複製其中一套。",
+		"mechanisms": []string{
+			"Zensaki_CoW：Explosive Grenade 範圍爆發；Oil Grenade／Incendiary Shot 點燃清圖；Zealous Inquisition 擊殺追加爆炸。主技能輔助是元素武裝／火焰同調／怒氣，不是多重射擊。",
+			"Botiaraaaa：Permafrost Bolts 先凍結，Fragmentation Rounds 消耗凍結爆炸。這是兩段連擊，不是把傷害堆在單一技能。",
+			"GuoBaoQing：Cyclone 近戰雙持＋招架＋鋼鐵反射。女巫獵人可以完全不是弩。",
+		},
 		"supportsHelp": []string{
 			"Elemental Armament II、Fire Attunement、Rageforged II、Enraged I、Efficiency II 放大 Explosive Grenade 的元素／怒氣／消耗。",
 			"Ice Bite II、Cold Attunement、Freeze、Ricochet II 服務 Permafrost Bolts 的凍結。",
 			"Parry 與 Iron Reflexes 服務 GuoBaoQing 的近戰層。",
 		},
 		"supportsHurt": []string{
-			"Nova Projectiles 會加冷卻／少傷害，不要當成主技能必掛。",
+			"Nova Projectiles 會加冷卻／少傷害，不要當成主技能必掛。多重射擊 II 在 Zensaki 是 Oil Grenade 副技能組，不是 Explosive Grenade 主技能輔助。",
 			"Concentrated Area 縮小範圍，清圖時通常傷害機制。",
 			"真正壞掉的頻率是 0.13/s 配兩位數 DPS，不是擲彈 0.2/s 配數十萬 DPS。",
 		},
-		"differences": "Zensaki_CoW：Explosive Grenade 範圍爆發（417k／0.2/s）＋ Oil Grenade／Incendiary Shot 點燃清圖＋ Zealous Inquisition 擊殺爆炸。Botiaraaaa：Permafrost Bolts 凍結，Fragmentation Rounds 消耗凍結，是連擊不是單技能疊傷；頁面 DPS 可能偏低。GuoBaoQing：Cyclone 301k／5.2/s，近戰雙持＋招架＋鋼鐵反射，不是十字弓。",
-		"instruction": "這些是 " + recordedStudyCaptured + " 的公開頁觀察，不是即時抓取，沒有 PoB 碼或 XML。不要 import、不要複製這些角色。理解機制後請自己組一套新 BD，用 webpob_read_description 與 webpob_calc 核對攻速／冷卻／DPS。",
+		"differences": "Zensaki_CoW：Explosive Grenade 範圍爆發（417k／0.2/s）＋ Oil Grenade／Incendiary Shot 點燃清圖＋ Zealous Inquisition 擊殺爆炸。Botiaraaaa：Permafrost Bolts 凍結，Fragmentation Rounds 消耗凍結，是連擊不是單技能疊傷；頁面 DPS 可能偏低。GuoBaoQing：Cyclone 301k／5.2/s，近戰雙持＋招架＋鋼鐵反射，不是十字弓。三套主技能、輔助、防禦層都不一樣。",
+		"unusedInteractions": []string{
+			"凍結→碎裂消耗這段連擊，擲彈爆發樣本沒有用。",
+			"近戰旋風斬＋招架＋鋼鐵反射證明佣兵／女巫獵人不是只能做弩擲彈。",
+			"擊殺爆炸（Zealous Inquisition）和燃油擲彈點燃是可以拆開重組的機制，不必連同 Explosive Grenade 的五連輔助一起抄。",
+			"集中範圍縮小範圍；範圍清圖不該把縮小範圍掛在主清圖技能上。",
+		},
+		"instruction": "這些是 " + recordedStudyCaptured + " 的公開頁觀察，只是分析用參考，不是可匯入成品，沒有 PoB 碼或 XML。不要 import。不要把其中一個樣本的主技能＋輔助＋裝備套餐整組複製當成新 BD。同一主技能可以留，但輔助組合與機制互動必須自己組。理解差異與還沒被用的互動後，用 webpob_read_description 與 webpob_calc 核對。",
 	}
 }

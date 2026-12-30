@@ -320,11 +320,45 @@ func chatBannerTitle(snap Snapshot, reply string) string {
 	return "配裝已完成"
 }
 
+func (h *Hub) finishedBannerTitle(snap Snapshot, reply string) string {
+	if buildNotReadyToAnnounceDone(snap, reply) {
+		return "配裝尚未完成"
+	}
+	if askedLevelingRoute(h.playerSpeech()) && !replyHasLevelingRoute(reply) {
+		return "配裝尚未完成"
+	}
+	if len(copiedStudyWarnings(snap, h.studySamples())) > 0 {
+		return "配裝尚未完成"
+	}
+	return "配裝已完成"
+}
+
+func (h *Hub) playerSpeech() string {
+	if h == nil {
+		return ""
+	}
+	h.mu.Lock()
+	mcp := h.mcp
+	h.mu.Unlock()
+	if mcp == nil {
+		return ""
+	}
+	mcp.mu.Lock()
+	defer mcp.mu.Unlock()
+	if len(mcp.users) == 0 {
+		return ""
+	}
+	return mcp.users[len(mcp.users)-1]
+}
+
 func buildNotReadyToAnnounceDone(snap Snapshot, reply string) bool {
 	if snap.Level >= 20 && displayedAscendancyCount(snap) == 0 {
 		return true
 	}
-	return replyLooksUnfinished(reply)
+	if replyLooksUnfinished(reply) || replyTooThin(reply) {
+		return true
+	}
+	return false
 }
 
 func replyLooksUnfinished(reply string) bool {
@@ -335,6 +369,28 @@ func replyLooksUnfinished(reply string) bool {
 		}
 	}
 	return false
+}
+
+func replyTooThin(reply string) bool {
+	s := strings.TrimSpace(tradify(reply))
+	if s == "" {
+		return true
+	}
+	return sentenceCount(s) <= 1
+}
+
+func sentenceCount(s string) int {
+	n := 0
+	for _, r := range s {
+		switch r {
+		case '。', '！', '？', '.', '!', '?', '\n':
+			n++
+		}
+	}
+	if n == 0 && strings.TrimSpace(s) != "" {
+		return 1
+	}
+	return n
 }
 
 func finishedDetailTW(snap Snapshot, goal Goal, reply string, kind ChangeKind, followUp bool) string {
@@ -548,7 +604,7 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 				calc := h.waitFreshCalc(0)
 				reply = alignReplyToLatestCalc(reply, calc)
 				reply = tidyBrokenReplyPunct(scrubForbidden(reply))
-				h.updateCommandBanner(cmd.Seq, chatBannerTitle(windowSnap, reply), finishedDetailTW(windowSnap, goal, reply, kind, followUp))
+				h.updateCommandBanner(cmd.Seq, h.finishedBannerTitle(windowSnap, reply), finishedDetailTW(windowSnap, goal, reply, kind, followUp))
 			}
 		}
 	} else {

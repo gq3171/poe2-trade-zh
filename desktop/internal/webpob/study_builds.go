@@ -142,6 +142,7 @@ func (s *MCPSession) toolStudyBuilds(args map[string]any) map[string]any {
 		cached := cloneAnyMap(ent.out)
 		studyMu.Unlock()
 		cached["cached"] = true
+		s.rememberStudyFrom(cached)
 		return cached
 	}
 	studyMu.Unlock()
@@ -159,7 +160,7 @@ func (s *MCPSession) toolStudyBuilds(args map[string]any) map[string]any {
 			"playstyle":  playstyle,
 			"text":       direction,
 		},
-		"hint": "這不是可匯入的成品，也沒有 PoB 碼。理解機制後請自己組一套新 BD，用 webpob_read_description 與 webpob_calc 核對攻速／冷卻／DPS。不要呼叫 webpob_import_build 套樣本。",
+		"hint": "這不是可匯入的成品，也沒有 PoB 碼。樣本只是分析用參考，結果 BD 的技能／輔助／裝備套餐不要整組複製其中一個。理解機制後請自己組一套新 BD，用 webpob_read_description 與 webpob_calc 核對攻速／冷卻／DPS。不要呼叫 webpob_import_build 套樣本。",
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), studyFetchTimeout+studyRenderTimeout+2*time.Second)
@@ -244,14 +245,19 @@ func (s *MCPSession) toolStudyBuilds(args map[string]any) map[string]any {
 				reason = "poe.ninja 公開頁沒有配裝列表。"
 			}
 		}
-		return studyUnavailableResult(out, key, class, ascend, skill, playstyle, direction, reason, lastStat)
+		cleaned := studyUnavailableResult(out, key, class, ascend, skill, playstyle, direction, reason, lastStat)
+		s.rememberStudyFrom(cleaned)
+		return cleaned
 	}
 
 	out["reachable"] = true
 	if len(samples) > 0 {
 		out["samples"] = samples
+		out["analysis"] = studyAnalysisFromSamples(samples)
 	}
-	return cacheStudy(key, stripImportableCodes(out).(map[string]any))
+	cleaned := cacheStudy(key, stripImportableCodes(out).(map[string]any))
+	s.rememberStudyFrom(cleaned)
+	return cleaned
 }
 
 func studyUnavailableResult(out map[string]any, key, class, ascend, skill, playstyle, direction, reason string, status int) map[string]any {
@@ -264,7 +270,7 @@ func studyUnavailableResult(out map[string]any, key, class, ascend, skill, plays
 		out["samples"] = rec
 		out["analysis"] = recordedStudyAnalysis()
 		out["error"] = strings.TrimSpace(reason) + fmt.Sprintf("以下是 %s 記錄的公開頁觀察，不是即時抓取。沒有 PoB 碼，不要 import 或複製這些角色。理解機制後請自己組一套新 BD。", recordedStudyCaptured)
-		out["hint"] = "這不是可匯入的成品，也沒有 PoB 碼。三個 Witchhunter 樣本機制不同，不要整套複製其中一個。用 webpob_read_description 與 webpob_calc 自己組新 BD。"
+		out["hint"] = "這不是可匯入的成品，也沒有 PoB 碼。三個 Witchhunter 樣本機制不同，不要整套複製其中一個的技能／輔助／裝備套餐。用 webpob_read_description 與 webpob_calc 自己組新 BD。"
 		return cacheStudy(key, stripImportableCodes(out).(map[string]any))
 	}
 	out["error"] = strings.TrimSpace(reason) + "觀察快取沒有符合這個研究方向的樣本。不要發明其他職業的天梯樣本。請用內嵌寶石敘述繼續設計新 BD。內嵌敘述不是 poe.ninja 樣本。"
@@ -645,6 +651,54 @@ func supportMechanicNote(sup, skill *GemInfo) string {
 		return displayNameTW(sup) + " 匹配 " + displayNameTW(skill) + " 的 tags／skillTypes。"
 	}
 	return displayNameTW(sup)
+}
+
+func studyAnalysisFromSamples(samples []map[string]any) map[string]any {
+	if len(samples) == 0 {
+		return nil
+	}
+	var mechanisms []string
+	var helps []string
+	var hurts []string
+	var cores []string
+	seenCore := map[string]bool{}
+	for _, row := range samples {
+		who := asString(row["character"])
+		core := asString(row["coreSkill"])
+		why := asString(row["why"])
+		label := strings.TrimSpace(who + " " + core)
+		if why != "" {
+			mechanisms = append(mechanisms, strings.TrimSpace(label+"："+why))
+		} else if core != "" {
+			mechanisms = append(mechanisms, "核心技能 "+core+"，用來理解機制，不要整套複製。")
+		}
+		if core != "" && !seenCore[strings.ToLower(core)] {
+			seenCore[strings.ToLower(core)] = true
+			cores = append(cores, core)
+		}
+		for _, h := range studyStringList(row["amplifies"]) {
+			helps = append(helps, h)
+		}
+		for _, h := range studyStringList(row["hurts"]) {
+			hurts = append(hurts, h)
+		}
+	}
+	unused := []string{}
+	if len(cores) > 1 {
+		unused = append(unused, "樣本主技能分別是 "+strings.Join(cores, "、")+"，不要只抄頻率最高的那一套輔助。")
+	}
+	if len(hurts) > 0 {
+		unused = append(unused, "有樣本明確寫了會傷害範圍或頻率的輔助，清圖時不要照掛。")
+	}
+	return map[string]any{
+		"why":                "比較這些樣本的機制差異，找出別人還沒用的互動，再自己組一套新 BD。",
+		"mechanisms":         mechanisms,
+		"supportsHelp":       helps,
+		"supportsHurt":       hurts,
+		"differences":        "每個樣本的核心技能、輔助連繫與防禦層都可能不同。把差異當研究材料，不要把其中一個的技能＋輔助＋裝備套餐整組複製。",
+		"unusedInteractions": unused,
+		"instruction":        "這些是分析用參考，不是可匯入成品，沒有 PoB 碼。結果 BD 的主技能＋輔助＋裝備組合不應整套複製其中一個樣本。同一主技能可以留，但必須自己組機制與輔助。",
+	}
 }
 
 func studyWhy(skill string, supports, uniques []string) string {

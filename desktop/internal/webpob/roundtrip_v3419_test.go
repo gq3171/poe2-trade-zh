@@ -404,7 +404,7 @@ func TestInspectOnlyDoesNotStopTreeAllocation(t *testing.T) {
 		if strings.Contains(blob, "你剛才對玩家說") {
 			return ai.TurnResult{Content: judgment}, nil
 		}
-		if strings.Contains(blob, "不要再呼叫工具") {
+		if strings.Contains(blob, "不要再呼叫工具") && !alreadyCalled(messages, ToolEditPassives) {
 			t.Fatal("inspect-only calc must not force the last-round speak nudge before the tree is finished")
 		}
 		if alreadyCalled(messages, ToolNewBuild) && !alreadyCalled(messages, ToolEditPassives) {

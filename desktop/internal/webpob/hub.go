@@ -45,6 +45,7 @@ type Hub struct {
 	chatStatusTw  string
 	chatRound     int
 	chatActivity  []string
+	lastStudy     []map[string]any
 }
 
 func NewHub() *Hub {

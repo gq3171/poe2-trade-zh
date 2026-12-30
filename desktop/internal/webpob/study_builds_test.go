@@ -225,6 +225,16 @@ func TestStudyBuildsCloudflareLeavesNoInventedBuilds(t *testing.T) {
 	if analysis == nil || !strings.Contains(asString(analysis["instruction"]), "不要") {
 		t.Fatalf("must instruct not to copy: %#v", out["analysis"])
 	}
+	if !strings.Contains(asString(analysis["instruction"]), "參考") && !strings.Contains(asString(analysis["instruction"]), "分析") {
+		t.Fatalf("analysis must say samples are references: %#v", analysis)
+	}
+	if !strings.Contains(asString(analysis["differences"]), "Zensaki") && !strings.Contains(asString(analysis["differences"]), "連擊") {
+		t.Fatalf("analysis must compare samples: %#v", analysis["differences"])
+	}
+	unused := studyStringList(analysis["unusedInteractions"])
+	if len(unused) == 0 {
+		t.Fatalf("analysis must point out unused interactions: %#v", analysis)
+	}
 }
 
 func TestStudyBlockedUnrelatedClassHasNoCache(t *testing.T) {

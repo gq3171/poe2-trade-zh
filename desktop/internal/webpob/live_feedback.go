@@ -242,10 +242,18 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 	empty := emptyCoreSlots(snap)
 	out["emptySlots"] = empty
 	warns := skillWarnings(snap)
+	if s != nil && s.hub != nil {
+		warns = append(warns, copiedStudyWarnings(snap, s.hub.studySamples())...)
+	}
 	if len(warns) > 0 {
 		out["skillWarnings"] = warns
 	} else {
 		delete(out, "skillWarnings")
+	}
+	if merged := mergeWarningMaps(warningMaps(out["itemWarnings"]), itemAffixWarnings(snap)); len(merged) > 0 {
+		out["itemWarnings"] = merged
+	} else {
+		delete(out, "itemWarnings")
 	}
 	calc := LiveCalc{}
 	if s != nil && s.hub != nil {
@@ -277,6 +285,9 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 	if len(unknown) > 0 {
 		summary["unknownItemBases"] = unknown
 	}
+	if affix, ok := out["itemWarnings"]; ok {
+		summary["itemWarnings"] = affix
+	}
 	out["summary"] = summary
 	if hint := liveFeedbackHint(empty, warns, calc, cwarns, unknown); hint != "" {
 		if _, ok := out["hint"]; !ok {
@@ -294,15 +305,28 @@ func liveFeedbackHint(empty []string, warns []map[string]any, calc LiveCalc, cwa
 	if len(warns) > 0 {
 		sawSupport := false
 		for _, w := range warns {
-			if asString(w["reason"]) == "classMismatch" {
+			switch asString(w["reason"]) {
+			case "classMismatch":
 				detail := asString(w["detailTw"])
 				if detail == "" {
 					detail = "主技能與職業不符"
 				}
 				parts = append(parts, "skillWarnings classMismatch："+detail+" 請立刻用 webpob_edit_skill 或 webpob_new_build 換成該職業能用、也符合玩家要求的技能。")
-				continue
+			case "copiedSample":
+				detail := asString(w["detailTw"])
+				if detail == "" {
+					detail = "主技能與輔助套餐抄了研究樣本。"
+				}
+				parts = append(parts, "skillWarnings copiedSample："+detail)
+			case "areaReduced":
+				detail := asString(w["detailTw"])
+				if detail == "" {
+					detail = "有輔助在縮小範圍技能的範圍。"
+				}
+				parts = append(parts, "skillWarnings areaReduced："+detail)
+			default:
+				sawSupport = true
 			}
-			sawSupport = true
 		}
 		if sawSupport {
 			parts = append(parts, "skillWarnings：有輔助的 requireSkillTypes／tags 與主動技能不符，或把主動／精魂技能當成輔助。請立刻換成匹配該技能標籤的輔助，主動技能改用 webpob_edit_active。")
@@ -381,16 +405,23 @@ func skillWarnings(snap Snapshot) []map[string]any {
 			} else if len(supportReqTypes(info)) > 0 && !supportMatches(info, active) {
 				reason = "requireSkillTypes"
 			}
+			if reason == "" && skillIsArea(active) && supportReducesArea(info) {
+				reason = "areaReduced"
+			}
 			if reason == "" {
 				continue
 			}
-			out = append(out, map[string]any{
+			row := map[string]any{
 				"skill":     activeGem.SkillID,
 				"skillTw":   displayNameTW(active),
 				"support":   g.SkillID,
 				"supportTw": displayNameTW(info),
 				"reason":    reason,
-			})
+			}
+			if reason == "areaReduced" {
+				row["detailTw"] = displayNameTW(info) + " 會縮小範圍。主技能 " + displayNameTW(active) + " 是範圍技能；範圍清圖不要掛縮小範圍的輔助，請換成放大範圍或傷害機制匹配的輔助。"
+			}
+			out = append(out, row)
 		}
 	}
 	if main := LookupGem(mainSkillID(snap)); main != nil && !skillUsableByClass(main, snap.ClassName) {
@@ -403,6 +434,41 @@ func skillWarnings(snap Snapshot) []map[string]any {
 		})
 	}
 	return out
+}
+
+func skillIsArea(g *GemInfo) bool {
+	if g == nil {
+		return false
+	}
+	for _, t := range g.Tags {
+		low := strings.ToLower(strings.TrimSpace(t))
+		if low == "area" || low == "aoe" {
+			return true
+		}
+	}
+	for _, t := range g.Stypes {
+		low := strings.ToLower(strings.TrimSpace(t))
+		if low == "area" || low == "aoe" || strings.Contains(low, "area") {
+			return true
+		}
+	}
+	return false
+}
+
+func supportReducesArea(g *GemInfo) bool {
+	if g == nil {
+		return false
+	}
+	blob := strings.ToLower(strings.Join([]string{g.En, g.ZhTw, g.Desc, g.DescZhTw}, "\n"))
+	if strings.Contains(g.DescZhTw, "範圍變得更小") || strings.Contains(g.DescZhTw, "範圍較小") ||
+		strings.Contains(g.Desc, "范围变得更小") {
+		return true
+	}
+	if strings.Contains(blob, "less area") || strings.Contains(blob, "smaller area") ||
+		strings.Contains(blob, "reduced area") || strings.Contains(blob, "concentrated area") {
+		return true
+	}
+	return false
 }
 
 func skillUsableByClass(g *GemInfo, class string) bool {
@@ -673,6 +739,48 @@ func decorateSkillDescription(out map[string]any, info *GemInfo) {
 	}
 }
 
+func sessionSkillWarnings(s *MCPSession, snap Snapshot) []map[string]any {
+	warns := skillWarnings(snap)
+	if s != nil && s.hub != nil {
+		warns = append(warns, copiedStudyWarnings(snap, s.hub.studySamples())...)
+	}
+	return warns
+}
+
+func mergeWarningMaps(dst, src []map[string]any) []map[string]any {
+	key := func(w map[string]any) string {
+		return asString(w["reason"]) + "|" + asString(w["slot"]) + "|" + asString(w["line"]) + "|" + asString(w["support"]) + "|" + asString(w["from"])
+	}
+	seen := map[string]bool{}
+	out := make([]map[string]any, 0, len(dst)+len(src))
+	for _, w := range append(dst, src...) {
+		k := key(w)
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, w)
+	}
+	return out
+}
+
+func warningMaps(v any) []map[string]any {
+	switch t := v.(type) {
+	case []map[string]any:
+		return append([]map[string]any(nil), t...)
+	case []any:
+		out := make([]map[string]any, 0, len(t))
+		for _, x := range t {
+			if m, ok := x.(map[string]any); ok {
+				out = append(out, m)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
 func liveBuildIncomplete(s *MCPSession) bool {
 	if s == nil {
 		return false
@@ -684,7 +792,10 @@ func liveBuildIncomplete(s *MCPSession) bool {
 	if len(emptyCoreSlots(snap)) > 0 {
 		return true
 	}
-	if len(skillWarnings(snap)) > 0 {
+	if len(sessionSkillWarnings(s, snap)) > 0 {
+		return true
+	}
+	if len(itemAffixWarnings(snap)) > 0 {
 		return true
 	}
 	if treeIsOnlyClassStart(snap) && snap.Level >= 20 {
@@ -709,22 +820,38 @@ func incompleteBuildNudge(s *MCPSession) string {
 	if empty := emptyCoreSlots(snap); len(empty) > 0 {
 		parts = append(parts, "空欄位："+strings.Join(empty, "、")+"。請用真實底材／傳奇與詞綴填滿所有核心欄位。")
 	}
-	if warns := skillWarnings(snap); len(warns) > 0 {
+	if warns := sessionSkillWarnings(s, snap); len(warns) > 0 {
 		sawSupport := false
 		for _, w := range warns {
-			if asString(w["reason"]) == "classMismatch" {
+			switch asString(w["reason"]) {
+			case "classMismatch":
 				detail := asString(w["detailTw"])
 				if detail == "" {
 					detail = "主技能與職業不符。"
 				}
 				parts = append(parts, detail+" 請立刻用 webpob_edit_skill 或 webpob_new_build 換成該職業能用、也符合玩家要求（例如傭兵範圍攻擊用擲彈／弩彈藥）的技能。")
-				continue
+			case "copiedSample":
+				detail := asString(w["detailTw"])
+				if detail == "" {
+					detail = "主技能與輔助套餐抄了研究樣本。"
+				}
+				parts = append(parts, detail+" 同一主技能可以留，但請換成不同機制或不同輔助組合。")
+			case "areaReduced":
+				detail := asString(w["detailTw"])
+				if detail == "" {
+					detail = "有輔助在縮小範圍。"
+				}
+				parts = append(parts, detail)
+			default:
+				sawSupport = true
 			}
-			sawSupport = true
 		}
 		if sawSupport {
 			parts = append(parts, "有輔助寶石的 requireSkillTypes 與主動技能不符，請換成真正匹配技能標籤與機制的輔助。")
 		}
+	}
+	if affix := itemAffixWarnings(snap); len(affix) > 0 {
+		parts = append(parts, "itemWarnings unobtainableAffix：有詞綴不能在該底材上骰出。請改成嵌入 PoE2 詞綴資料裡這個底材能出現的詞綴，不要發明詞綴。")
 	}
 	calc := sessionCalc(s)
 	if calc.Available && len(resGaps(calc)) > 0 {

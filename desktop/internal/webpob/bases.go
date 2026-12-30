@@ -407,6 +407,9 @@ func resolveItemsForWrite(items []Item, hint baseHint) ([]Item, []map[string]any
 			})
 		}
 	}
+	for _, it := range out {
+		warns = append(warns, itemAffixWarningsFor(it)...)
+	}
 	return out, resolved, warns
 }
 

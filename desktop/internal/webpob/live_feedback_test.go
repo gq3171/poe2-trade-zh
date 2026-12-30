@@ -562,6 +562,151 @@ func TestSunderOnMercenaryWarnsClassMismatch(t *testing.T) {
 	}
 }
 
+func TestCopiedSampleWarningKeepsLoopingPackageNotSkill(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	withStudyFetch(t, func(_ context.Context, rawURL string) (int, []byte, error) {
+		if strings.Contains(rawURL, "/api/protected") {
+			t.Fatalf("must not call protected API: %s", rawURL)
+		}
+		return 403, []byte(`<!doctype html><html><body>Just a moment... cf-mitigated: challenge</body></html>`), nil
+	})
+	h := NewHub()
+	sess := h.ensureMCP()
+	if _, err := sess.Call(ToolStudyBuilds, map[string]any{
+		"class":      "Mercenary",
+		"ascendancy": "Witchhunter",
+		"skill":      "Explosive Grenade",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	copied, err := sess.Call(ToolNewBuild, map[string]any{
+		"class":      "Mercenary",
+		"ascendancy": "Witchhunter",
+		"skill":      "Explosive Grenade",
+		"level":      99,
+		"supports": []any{
+			"Elemental Armament II", "Fire Attunement", "Rageforged II", "Enraged I", "Efficiency II",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, w := range asWarningMaps(copied["skillWarnings"]) {
+		if asString(w["reason"]) == "copiedSample" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("copying Zensaki grenade support package must warn copiedSample: %#v", copied["skillWarnings"])
+	}
+	if !liveBuildIncomplete(sess) {
+		t.Fatal("copied sample must keep the autonomous loop going")
+	}
+
+	fresh, err := sess.Call(ToolNewBuild, map[string]any{
+		"class":      "Mercenary",
+		"ascendancy": "Witchhunter",
+		"skill":      "Explosive Grenade",
+		"level":      99,
+		"supports":   []any{"Payload", "Short Fuse I"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range asWarningMaps(fresh["skillWarnings"]) {
+		if asString(w["reason"]) == "copiedSample" {
+			t.Fatalf("same skill with a different support package must not warn copiedSample: %#v", fresh["skillWarnings"])
+		}
+	}
+}
+
+func TestAreaReducingSupportWarnsOnAreaSkill(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	out, err := sess.Call(ToolNewBuild, map[string]any{
+		"class":      "Mercenary",
+		"ascendancy": "Witchhunter",
+		"skill":      "Explosive Grenade",
+		"level":      99,
+		"supports":   []any{"集中範圍"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, w := range asWarningMaps(out["skillWarnings"]) {
+		if asString(w["reason"]) == "areaReduced" {
+			found = true
+			if !strings.Contains(asString(w["detailTw"]), "範圍") {
+				t.Fatalf("areaReduced should mention area: %#v", w)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("Concentrated Area on Explosive Grenade must warn areaReduced: %#v", out["skillWarnings"])
+	}
+}
+
+func TestImpossibleAffixWarnsAndIsNotValid(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	out, err := sess.Call(ToolNewBuild, map[string]any{
+		"class":      "Mercenary",
+		"ascendancy": "Witchhunter",
+		"skill":      "Explosive Grenade",
+		"level":      99,
+		"equipment": []any{
+			map[string]any{
+				"slot": "Helmet",
+				"base": "Ancient Visor",
+				"name": "假抗頭盔",
+				"lines": []any{
+					"+45% to all Elemental Resistances",
+					"+80 to maximum Life",
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	lifeOK := true
+	for _, w := range asWarningMaps(out["itemWarnings"]) {
+		if asString(w["reason"]) != "unobtainableAffix" {
+			continue
+		}
+		line := asString(w["line"])
+		if strings.Contains(line, "all Elemental") || strings.Contains(line, "全元素") {
+			found = true
+		}
+		if strings.Contains(strings.ToLower(line), "life") || strings.Contains(line, "生命") {
+			lifeOK = false
+		}
+	}
+	if !found {
+		t.Fatalf("all-res on helmet must warn unobtainableAffix: %#v", out["itemWarnings"])
+	}
+	if !lifeOK {
+		t.Fatalf("+80 life on helmet is obtainable, must not warn: %#v", out["itemWarnings"])
+	}
+	if !liveBuildIncomplete(sess) {
+		t.Fatal("unobtainable affixes must not be treated as a finished valid item")
+	}
+}
+
 func TestGrenadeHighDPSLowRateIsNotCollapsed(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)
@@ -628,6 +773,10 @@ func TestModelSystemPromptCoversSlotsCalcAndSkillTags(t *testing.T) {
 		"classMismatch",
 		"從 lv1 做到 99",
 		"大地震擊",
+		"copiedSample",
+		"unobtainableAffix",
+		"areaReduced",
+		"升級路線",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("system prompt missing %q", want)
