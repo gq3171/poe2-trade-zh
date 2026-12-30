@@ -1166,6 +1166,7 @@ func TestModelSystemPromptCoversSlotsCalcAndSkillTags(t *testing.T) {
 		"sampleOverlap",
 		"treeFitsLevel",
 		"stageFitsLevel",
+		"treeWarnings",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("system prompt missing %q", want)
@@ -1889,5 +1890,107 @@ func TestSpeakRetriesUseFreshContext(t *testing.T) {
 	}
 	if !strings.Contains(play.reply, "爆炸擲彈") || !strings.Contains(play.reply, "等級十二") {
 		t.Fatalf("player reply must be the model's spoken explanation, got %s", play.reply)
+	}
+}
+
+func TestBlankTurnAfterNotesStillSpeaks(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{Available: true, DPS: 11854, Life: 1872, FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 75})
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	sess.markWrotePage()
+	n := 0
+	const notesToken = "內部備註空白回合請勿貼上"
+	explained := "這套用爆炸擲彈清圖，燃油擲彈鋪地。生命還低、四抗七五。等級十二還沒改成能穿的過渡裝。"
+	model := &scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		n++
+		if n == 1 {
+			return callTool(ToolEditNotes, map[string]any{"notes": "機制寫在筆記。" + notesToken}), nil
+		}
+		if n == 2 {
+			return ai.TurnResult{}, ai.ErrEmptyTurn
+		}
+		return ai.TurnResult{Content: explained}, nil
+	}}
+	play := sess.PlayWithModel(context.Background(), model, testAISettings(), nil, "幫我做傭兵範圍攻擊")
+	if isNoJudgmentFallback(play.reply) {
+		t.Fatalf("empty ChatTurn after notes must not become speakWithoutCanned, got %s", play.reply)
+	}
+	if strings.Contains(play.reply, notesToken) {
+		t.Fatalf("must not paste notes into chat: %s", play.reply)
+	}
+	if !strings.Contains(play.reply, "爆炸擲彈") || !strings.Contains(play.reply, "等級十二") {
+		t.Fatalf("player reply must be the model's spoken explanation, got %s", play.reply)
+	}
+}
+
+func TestSpeakRetriesOmitNotesFromContext(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{Available: true, DPS: 11854, Life: 1872})
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	sess.markWrotePage()
+	n := 0
+	const notesToken = "內部備註壓縮上下文請勿出現"
+	explained := "這套用爆炸擲彈清圖。生命還低。等級十二還沒做成過渡配裝。"
+	sawCompact := false
+	model := &scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		n++
+		if n == 1 {
+			return callTool(ToolEditNotes, map[string]any{"notes": "機制寫在筆記。" + notesToken}), nil
+		}
+		if n <= 10 {
+			return ai.TurnResult{}, ai.ErrEmptyTurn
+		}
+		blob := ""
+		for _, m := range messages {
+			blob += m.Content
+		}
+		if strings.Contains(blob, notesToken) {
+			t.Fatalf("compact speak context must not carry notes: turn %d", n)
+		}
+		if len(tools) == 0 {
+			t.Fatal("speak retries must still offer tools")
+		}
+		sawCompact = true
+		return ai.TurnResult{Content: explained}, nil
+	}}
+	play := sess.PlayWithModel(context.Background(), model, testAISettings(), nil, "幫我做傭兵範圍攻擊")
+	if !sawCompact {
+		t.Fatal("expected a compact speak retry after blank turns")
+	}
+	if isNoJudgmentFallback(play.reply) {
+		t.Fatalf("compact speak retry must get the model's explanation, got %s", play.reply)
+	}
+	if strings.Contains(play.reply, notesToken) {
+		t.Fatalf("must not paste notes into chat: %s", play.reply)
+	}
+}
+
+func TestPracticalArmamentsWarnsOnGrenadeTree(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	snap.Nodes = append(snap.Nodes, 17303)
+	sess.setSnap(snap)
+	out := compactBuild(sess.live())
+	warns, _ := out["treeWarnings"].([]map[string]any)
+	if len(warns) == 0 {
+		t.Fatalf("實用軍械 on a grenade tree must set treeWarnings, got %#v", out["treeWarnings"])
+	}
+	blob := asString(warns[0]["detailTw"]) + asString(warns[0]["nameTw"]) + asString(warns[0]["stat"])
+	if !strings.Contains(blob, "17303") || !(strings.Contains(blob, "減少") || strings.Contains(blob, "實用軍械")) {
+		t.Fatalf("warning must name 實用軍械 / 17303 reduced grenade damage, got %s %#v", blob, warns[0])
 	}
 }

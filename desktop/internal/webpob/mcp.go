@@ -887,6 +887,9 @@ func compactBuild(s Snapshot) map[string]any {
 	if o := samplePackageOverlap(s); o != "" {
 		out["sampleOverlap"] = o
 	}
+	if w := treeHarmWarnings(s); len(w) > 0 {
+		out["treeWarnings"] = w
+	}
 	if probs := stageSetupProblems(s); len(probs) > 0 {
 		out["stageProblems"] = probs
 	}

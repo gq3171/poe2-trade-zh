@@ -230,7 +230,7 @@ func stageProblemsHint(snap Snapshot) string {
 	if len(probs) == 0 {
 		return ""
 	}
-	return "這次不算 1–99 抽查：" + strings.Join(probs, "；") + "。請換成這等級能點的天賦／昇華、能穿的裝備、能用的寶石等級，再 apply。終局裝、20 等寶石、滿昇華留在 lv12 不是過渡配裝。"
+	return "這次不算 1–99 抽查：" + strings.Join(probs, "；") + "。不要只再 edit_level／apply 終局裝。請立刻 webpob_edit_passives 把天賦收到 passiveBudget、remove 超過這階段上限的昇華、webpob_edit_gem 把寶石降到角色等級、換成需求等級不超過角色的底材，再 apply。終局裝、20 等寶石、滿昇華留在 lv12 不是過渡配裝。"
 }
 
 func typeBlocksOffhand(t string) bool {
@@ -442,6 +442,13 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 		summary["sampleOverlap"] = o
 		if _, ok := out["hint"]; !ok {
 			out["hint"] = o
+		}
+	}
+	if w := treeHarmWarnings(snap); len(w) > 0 {
+		out["treeWarnings"] = w
+		summary["treeWarnings"] = w
+		if _, ok := out["hint"]; !ok {
+			out["hint"] = asString(w[0]["detailTw"])
 		}
 	}
 	out["summary"] = summary
@@ -845,6 +852,75 @@ func sessionCalc(s *MCPSession) LiveCalc {
 
 func twoHandedDuplicated(snap Snapshot) bool {
 	return !offhandPermitted(slotItem(snap, "Weapon 1"), slotItem(snap, "Weapon 2"))
+}
+
+func lookupTreeNode(id int) *GemInfo {
+	for _, g := range allPassives() {
+		if g != nil && g.NodeID == id {
+			return g
+		}
+	}
+	for _, g := range allAscendancies() {
+		if g != nil && g.NodeID == id {
+			return g
+		}
+	}
+	return nil
+}
+
+func grenadeDamageReducedLine(line string) bool {
+	s := strings.TrimSpace(line)
+	if s == "" {
+		return false
+	}
+	low := strings.ToLower(s)
+	if strings.Contains(s, "擲彈傷害") && strings.Contains(s, "減少") {
+		return true
+	}
+	return strings.Contains(low, "grenade damage") && strings.Contains(low, "reduced")
+}
+
+func treeHarmWarnings(snap Snapshot) []map[string]any {
+	if !mainSkillLooksGrenade(snap) {
+		return nil
+	}
+	var out []map[string]any
+	seen := map[int]bool{}
+	for _, id := range snap.Nodes {
+		if id == 0 || seen[id] {
+			continue
+		}
+		seen[id] = true
+		g := lookupTreeNode(id)
+		if g == nil {
+			continue
+		}
+		lines := append([]string(nil), g.StatLines...)
+		if g.DescZhTw != "" {
+			lines = append(lines, strings.Split(g.DescZhTw, "\n")...)
+		}
+		if g.Desc != "" {
+			lines = append(lines, strings.Split(g.Desc, "\n")...)
+		}
+		for _, line := range lines {
+			if !grenadeDamageReducedLine(line) {
+				continue
+			}
+			name := strings.TrimSpace(g.ZhTw)
+			if name == "" {
+				name = strings.TrimSpace(g.En)
+			}
+			out = append(out, map[string]any{
+				"nodeId":   id,
+				"nameTw":   name,
+				"stat":     strings.TrimSpace(line),
+				"reason":   "mainSkillDamageReduced",
+				"detailTw": fmt.Sprintf("%s（%d）%s。擲彈主技能不要留這個點，請 webpob_edit_passives remove %d。", name, id, strings.TrimSpace(line), id),
+			})
+			break
+		}
+	}
+	return out
 }
 
 func mainSkillLooksGrenade(snap Snapshot) bool {

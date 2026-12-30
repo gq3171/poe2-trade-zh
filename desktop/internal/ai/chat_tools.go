@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 )
+
+// ErrEmptyTurn is a successful HTTP response with neither assistant text nor tool calls.
+var ErrEmptyTurn = errors.New("AI 服務未回傳內容或工具調用")
 
 // chatTurnRetryWait is the pause before one replay of a transient 5xx.
 // Tests set this to 0.
@@ -95,7 +99,7 @@ func (c *Client) ChatTurn(ctx context.Context, s Settings, messages []TurnMessag
 	}
 	calls := decodeToolCalls(msg.ToolCalls)
 	if strings.TrimSpace(msg.Content) == "" && len(calls) == 0 {
-		return TurnResult{}, fmt.Errorf("AI 服務未回傳內容或工具調用")
+		return TurnResult{}, ErrEmptyTurn
 	}
 	return TurnResult{
 		Content:          msg.Content,
