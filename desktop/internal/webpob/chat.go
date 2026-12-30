@@ -324,8 +324,13 @@ func (h *Hub) finishedBannerTitle(snap Snapshot, reply string) string {
 	if buildNotReadyToAnnounceDone(snap, reply) {
 		return "配裝尚未完成"
 	}
-	if askedLevelingRoute(h.playerSpeech()) && !replyHasLevelingRoute(reply) {
-		return "配裝尚未完成"
+	if h != nil {
+		h.mu.Lock()
+		mcp := h.mcp
+		h.mu.Unlock()
+		if liveBuildIncomplete(mcp) {
+			return "配裝尚未完成"
+		}
 	}
 	if len(copiedStudyWarnings(snap, h.studySamples())) > 0 {
 		return "配裝尚未完成"
@@ -355,7 +360,7 @@ func buildNotReadyToAnnounceDone(snap Snapshot, reply string) bool {
 	if snap.Level >= 20 && displayedAscendancyCount(snap) == 0 {
 		return true
 	}
-	if replyLooksUnfinished(reply) || replyTooThin(reply) {
+	if replyLooksUnfinished(reply) {
 		return true
 	}
 	return false
@@ -369,28 +374,6 @@ func replyLooksUnfinished(reply string) bool {
 		}
 	}
 	return false
-}
-
-func replyTooThin(reply string) bool {
-	s := strings.TrimSpace(tradify(reply))
-	if s == "" {
-		return true
-	}
-	return sentenceCount(s) <= 1
-}
-
-func sentenceCount(s string) int {
-	n := 0
-	for _, r := range s {
-		switch r {
-		case '。', '！', '？', '.', '!', '?', '\n':
-			n++
-		}
-	}
-	if n == 0 && strings.TrimSpace(s) != "" {
-		return 1
-	}
-	return n
 }
 
 func finishedDetailTW(snap Snapshot, goal Goal, reply string, kind ChangeKind, followUp bool) string {

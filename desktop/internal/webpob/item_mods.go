@@ -10,14 +10,22 @@ import (
 	"unicode"
 )
 
+// SpawnWeight is one ordered generation-weight pair from poe2-item-mods.json `wk`.
+// PoE walks these in order; the first tag the item has wins, including weight 0.
+type SpawnWeight struct {
+	Tag    string
+	Weight int
+}
+
 // ItemMod is one explicit/implicit/corruption entry from poe2-item-mods.json.
 type ItemMod struct {
-	ID      string
-	Affix   string
-	Kind    string
-	Stats   []string
-	StatsTW []string
-	Weights map[string]int
+	ID         string
+	Affix      string
+	Kind       string
+	Stats      []string
+	StatsTW    []string
+	Weights    map[string]int
+	WeightKeys []SpawnWeight
 }
 
 var (
@@ -63,12 +71,13 @@ type itemModsFile struct {
 }
 
 type itemModJSON struct {
-	ID  string         `json:"id"`
-	A   string         `json:"a"`
-	T   string         `json:"t"`
-	S   []string       `json:"s"`
-	Stw []string       `json:"stw"`
-	W   map[string]int `json:"w"`
+	ID  string          `json:"id"`
+	A   string          `json:"a"`
+	T   string          `json:"t"`
+	S   []string        `json:"s"`
+	Stw []string        `json:"stw"`
+	W   map[string]int  `json:"w"`
+	WK  json.RawMessage `json:"wk"`
 }
 
 func LoadItemModCatalogFS(root fs.FS) error {
@@ -121,12 +130,13 @@ func setItemModCatalog(raw []byte) error {
 			continue
 		}
 		m := &ItemMod{
-			ID:      src.ID,
-			Affix:   src.A,
-			Kind:    src.T,
-			Stats:   append([]string(nil), src.S...),
-			StatsTW: append([]string(nil), src.Stw...),
-			Weights: src.W,
+			ID:         src.ID,
+			Affix:      src.A,
+			Kind:       src.T,
+			Stats:      append([]string(nil), src.S...),
+			StatsTW:    append([]string(nil), src.Stw...),
+			Weights:    src.W,
+			WeightKeys: parseSpawnWeightKeys(src.WK),
 		}
 		out = append(out, m)
 		for _, line := range m.Stats {
@@ -178,16 +188,91 @@ func itemSpawnTags(base *ItemBase) []string {
 	return out
 }
 
-func modSpawnsOn(m *ItemMod, tags []string) bool {
-	if m == nil || len(m.Weights) == 0 {
-		return false
+func parseSpawnWeightKeys(raw json.RawMessage) []SpawnWeight {
+	raw = bytesTrimSpace(raw)
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
 	}
-	for _, tag := range tags {
-		if m.Weights[tag] > 0 {
-			return true
+	var rows [][]any
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		return nil
+	}
+	out := make([]SpawnWeight, 0, len(rows))
+	for _, row := range rows {
+		if len(row) < 2 {
+			continue
+		}
+		tag := strings.ToLower(strings.TrimSpace(asString(row[0])))
+		if tag == "" {
+			continue
+		}
+		out = append(out, SpawnWeight{Tag: tag, Weight: anyInt(row[1])})
+	}
+	return out
+}
+
+func anyInt(v any) int {
+	switch t := v.(type) {
+	case int:
+		return t
+	case int64:
+		return int(t)
+	case float64:
+		return int(t)
+	case json.Number:
+		n, _ := t.Int64()
+		return int(n)
+	default:
+		n, _ := strconv.Atoi(strings.TrimSpace(asString(v)))
+		return n
+	}
+}
+
+func tagSetOf(tags []string) map[string]bool {
+	out := map[string]bool{}
+	for _, t := range tags {
+		t = strings.ToLower(strings.TrimSpace(t))
+		if t != "" {
+			out[t] = true
 		}
 	}
-	return false
+	return out
+}
+
+func firstSpawnHit(m *ItemMod, tags []string) (tag string, weight int, hit bool) {
+	if m == nil {
+		return "", 0, false
+	}
+	set := tagSetOf(tags)
+	if len(m.WeightKeys) > 0 {
+		for _, kw := range m.WeightKeys {
+			if kw.Tag == "default" {
+				return kw.Tag, kw.Weight, true
+			}
+			if set[kw.Tag] {
+				return kw.Tag, kw.Weight, true
+			}
+		}
+		return "", 0, false
+	}
+	if len(m.Weights) == 0 {
+		return "", 0, false
+	}
+	for _, t := range tags {
+		t = strings.ToLower(strings.TrimSpace(t))
+		if w, ok := m.Weights[t]; ok {
+			return t, w, true
+		}
+	}
+	if w, ok := m.Weights["default"]; ok {
+		return "default", w, true
+	}
+	return "", 0, false
+}
+
+func modSpawnsOn(m *ItemMod, tags []string) bool {
+	_, w, hit := firstSpawnHit(m, tags)
+	return hit && w > 0
 }
 
 func skipAffixSlot(slot string) bool {
@@ -420,6 +505,44 @@ func affixCanRollOnBaseDetail(line string, tags []string) (ok bool, matched bool
 	return false, spawned || len(mods) > 0, spawned && outOfRange
 }
 
+func modStatCoversLine(m *ItemMod, line string) bool {
+	if m == nil {
+		return false
+	}
+	tpl := affixTemplate(line)
+	for _, stat := range append(append([]string(nil), m.Stats...), m.StatsTW...) {
+		if affixTemplate(stat) != tpl {
+			continue
+		}
+		if affixIntervalFits(line, stat) {
+			return true
+		}
+	}
+	return false
+}
+
+func affixSpawnExclusion(line string, tags []string) (tag string, weight int, hit bool) {
+	best := -1
+	for _, m := range matchItemMods(line) {
+		t, w, ok := firstSpawnHit(m, tags)
+		if !ok || w > 0 {
+			continue
+		}
+		rank := 0
+		if modStatCoversLine(m, line) {
+			rank += 2
+		}
+		if t != "default" {
+			rank++
+		}
+		if rank > best {
+			best = rank
+			tag, weight, hit = t, w, true
+		}
+	}
+	return tag, weight, hit
+}
+
 var affixRangePairRe = regexp.MustCompile(`\(?([+\-]?\d+(?:\.\d+)?)\s*[-–—~至到]+\s*([+\-]?\d+(?:\.\d+)?)\)?`)
 var affixOneNumRe = regexp.MustCompile(`[+\-]?\d+(?:\.\d+)?`)
 
@@ -516,6 +639,7 @@ func itemAffixWarningsFor(it Item) []map[string]any {
 			continue
 		}
 		legal := affixLegalRangeOnBase(line, tags)
+		spawnTag, spawnWeight, spawnHit := affixSpawnExclusion(line, tags)
 		detail := "詞綴「" + line + "」不能在 " + base.Name + " 上取得，不能寫入。"
 		if !matched {
 			detail = "詞綴「" + line + "」不在嵌入的 PoE2 詞綴資料裡，不能寫入。"
@@ -526,6 +650,14 @@ func itemAffixWarningsFor(it Item) []map[string]any {
 			} else {
 				detail += "請改成該底材實際層級內的數值。"
 			}
+		} else if spawnHit && spawnWeight <= 0 {
+			detail += "第一個命中的生成權重是 " + spawnTag + "=" + strconv.Itoa(spawnWeight) + "（含 0 的排除，不是後面的正權重）。"
+			if legal != "" {
+				detail += "合法範圍：" + legal + "。"
+			} else {
+				detail += "此底材骰不出這條詞綴家族。"
+				legal = "none (spawn weight 0 on " + spawnTag + ")"
+			}
 		} else {
 			detail += "請改成這個底材能骰出的詞綴。"
 		}
@@ -535,6 +667,10 @@ func itemAffixWarningsFor(it Item) []map[string]any {
 			"line":     line,
 			"reason":   "unobtainableAffix",
 			"detailTw": detail,
+		}
+		if spawnHit {
+			row["spawnTag"] = spawnTag
+			row["spawnWeight"] = spawnWeight
 		}
 		if legal != "" {
 			row["legalRange"] = legal

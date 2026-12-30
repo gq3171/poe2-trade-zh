@@ -581,7 +581,7 @@ func TestCopiedSampleWarningKeepsLoopingPackageNotSkill(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	copied, err := sess.Call(ToolNewBuild, map[string]any{
+	supportsOnly, err := sess.Call(ToolNewBuild, map[string]any{
 		"class":      "Mercenary",
 		"ascendancy": "Witchhunter",
 		"skill":      "Explosive Grenade",
@@ -593,17 +593,42 @@ func TestCopiedSampleWarningKeepsLoopingPackageNotSkill(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, w := range asWarningMaps(supportsOnly["skillWarnings"]) {
+		if asString(w["reason"]) == "copiedSample" {
+			t.Fatalf("support overlap alone must not warn copiedSample: %#v", supportsOnly["skillWarnings"])
+		}
+	}
+
+	if _, err := sess.Call(ToolNewBuild, map[string]any{
+		"class":      "Mercenary",
+		"ascendancy": "Witchhunter",
+		"skill":      "Explosive Grenade",
+		"level":      99,
+		"supports":   []any{"Payload", "Short Fuse I"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sess.Call(ToolEditActive, map[string]any{"skill": "Oil Grenade"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sess.Call(ToolEditActive, map[string]any{"skill": "Incendiary Shot"}); err != nil {
+		t.Fatal(err)
+	}
+	read, err := sess.Call(ToolReadBuild, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	found := false
-	for _, w := range asWarningMaps(copied["skillWarnings"]) {
+	for _, w := range asWarningMaps(read["skillWarnings"]) {
 		if asString(w["reason"]) == "copiedSample" {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("copying Zensaki grenade support package must warn copiedSample: %#v", copied["skillWarnings"])
+		t.Fatalf("Explosive Grenade + Oil Grenade + Incendiary Shot must warn copiedSample even with different supports: %#v", read["skillWarnings"])
 	}
 	if !liveBuildIncomplete(sess) {
-		t.Fatal("copied sample must keep the autonomous loop going")
+		t.Fatal("copied secondary package must keep the autonomous loop going")
 	}
 
 	fresh, err := sess.Call(ToolNewBuild, map[string]any{
@@ -618,7 +643,7 @@ func TestCopiedSampleWarningKeepsLoopingPackageNotSkill(t *testing.T) {
 	}
 	for _, w := range asWarningMaps(fresh["skillWarnings"]) {
 		if asString(w["reason"]) == "copiedSample" {
-			t.Fatalf("same skill with a different support package must not warn copiedSample: %#v", fresh["skillWarnings"])
+			t.Fatalf("same skill without the sample secondaries must not warn copiedSample: %#v", fresh["skillWarnings"])
 		}
 	}
 }
@@ -936,13 +961,14 @@ func TestCopiedPackageWithSecondaryAndMostSupports(t *testing.T) {
 		"ascendancy": "Witchhunter",
 		"skill":      "Explosive Grenade",
 		"level":      99,
-		"supports": []any{
-			"Elemental Armament II", "Fire Attunement", "Rageforged II",
-		},
+		"supports":   []any{"Payload"},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := sess.Call(ToolEditActive, map[string]any{"skill": "Oil Grenade"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sess.Call(ToolEditActive, map[string]any{"skill": "Incendiary Shot"}); err != nil {
 		t.Fatal(err)
 	}
 	read, err := sess.Call(ToolReadBuild, nil)
@@ -956,50 +982,115 @@ func TestCopiedPackageWithSecondaryAndMostSupports(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatalf("Explosive Grenade + Oil Grenade + 3 sample supports must warn copiedSample: %#v", read["skillWarnings"])
+		t.Fatalf("Explosive Grenade + Oil Grenade + Incendiary Shot must warn copiedSample: %#v", read["skillWarnings"])
 	}
 	if !liveBuildIncomplete(sess) {
 		t.Fatal("copied package must keep the loop going")
 	}
 	nudge := treeOrSupportNudge("帮我做一个从lv1到99都强势的范围攻击佣兵的BD", sess)
-	if !strings.Contains(nudge, "copiedSample") && !strings.Contains(nudge, "幾乎一樣") && !strings.Contains(nudge, "照抄") {
+	if !strings.Contains(nudge, "copiedSample") && !strings.Contains(nudge, "副技能") {
 		t.Fatalf("after a write, the continue nudge must still surface copiedSample, got %s", nudge)
 	}
 }
 
-func TestThinReplyTriggersExplainFollowupNotInventedText(t *testing.T) {
+func validBlueprintArgs() map[string]any {
+	return map[string]any{
+		"explanation":       "承載讓爆炸擲彈打出第二發，清圖靠範圍爆炸，Boss 靠易怒縮引線。",
+		"unusedInteraction": "承載二次擲彈，而不是燃油擲彈加烈焰射擊點燃套餐。",
+		"chosenVsSamples":   "主技能可留爆炸擲彈，但不用燃油擲彈與烈焰射擊當副技能。",
+		"comparedDirections": []any{
+			"承載二次爆炸擲彈",
+			"永凍彈接碎裂彈凍結連擊",
+			"電流彈連鎖清圖",
+		},
+		"coverage": map[string]any{
+			"damage_delivery": "爆炸擲彈爆炸與承載第二發",
+			"clear":           "範圍爆炸清包",
+			"boss":            "易怒縮引線單點",
+			"defense":         "生命加護甲與抗性",
+			"sustain":         "擊中回血與藥劑",
+			"spirit":          "精魂掛元素匯流",
+		},
+		"unverified": []any{"PoB 對承載第二發的半徑是否完整"},
+	}
+}
+
+func validRouteArgs() map[string]any {
+	return map[string]any{
+		"stages": []any{
+			map[string]any{"level": 1, "plan": "十字弓普攻與疾射過渡"},
+			map[string]any{"level": 45, "plan": "換成爆炸擲彈加承載"},
+			map[string]any{"level": 99, "plan": "終局爆炸擲彈、防禦詞綴與昇華"},
+		},
+	}
+}
+
+func TestIncompleteBuildKeepsToolsForBlueprintAndRoute(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)
 	}
 	h := NewHub()
 	sess := h.ensureMCP()
 	sess.setSnap(mercenaryGrenadeSnap())
-	const one = "這套爆炸擲彈可以打。"
-	const explained = "這套的機制是擲彈範圍爆發，主技能掛承載與長引線，燃油擲彈是副技能組。從 lv1 到 99 先用弩普攻過渡，中期換爆炸擲彈，後期補燃油與昇華。"
-	var sawExplainNudge bool
+	sess.markWrotePage()
+	const explained = "這套用承載讓爆炸擲彈打出第二發清圖，烈焰射擊不是主軸。生命與抗性見計算。1 級用十字弓過渡，99 級用爆炸擲彈。"
+	var sawToolsOnFollow bool
 	model := &scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
-		blob := messageBlob(messages)
-		if strings.Contains(blob, "剛才的回覆太短") || strings.Contains(blob, "沒把機制講清楚") {
-			sawExplainNudge = true
+		if alreadyCalled(messages, ToolSetBlueprint) && alreadyCalled(messages, ToolSetRoute) {
 			return ai.TurnResult{Content: explained}, nil
 		}
-		if alreadyCalled(messages, ToolReadBuild) {
-			return ai.TurnResult{Content: one}, nil
+		if len(tools) == 0 {
+			t.Fatal("explanation turn must still offer tools while blueprint or 1-99 route is missing")
 		}
-		if len(tools) > 0 {
-			return callTool(ToolReadBuild, nil), nil
+		if alreadyCalled(messages, ToolReadBuild) || alreadyCalled(messages, ToolNewBuild) || alreadyCalled(messages, ToolSetBlueprint) {
+			sawToolsOnFollow = true
 		}
-		return ai.TurnResult{Content: one}, nil
+		if !alreadyCalled(messages, ToolSetBlueprint) {
+			return callTool(ToolSetBlueprint, validBlueprintArgs()), nil
+		}
+		if !alreadyCalled(messages, ToolSetRoute) {
+			return callTool(ToolSetRoute, validRouteArgs()), nil
+		}
+		return ai.TurnResult{Content: explained}, nil
 	}}
 	play := sess.PlayWithModel(context.Background(), model, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
-	if !sawExplainNudge {
-		t.Fatal("one-sentence reply must trigger a follow-up that asks the model to explain, not invent the text in code")
+	if !containsStr(play.calls, ToolSetBlueprint) || !containsStr(play.calls, ToolSetRoute) {
+		t.Fatalf("agent must write blueprint and 1-99 route with tools, calls=%v", play.calls)
+	}
+	if !sawToolsOnFollow && !containsStr(play.calls, ToolSetBlueprint) {
+		t.Fatal("tools must stay available after the first speak")
 	}
 	if play.reply != explained {
-		t.Fatalf("follow-up must keep the model's own explanation, got %s", play.reply)
+		t.Fatalf("player reply must be the model's own explanation, got %s", play.reply)
 	}
-	if strings.Contains(play.reply, "不要發明") {
+	if strings.Contains(play.reply, "不要發明") || strings.Contains(play.reply, "剛才的回覆太短") {
 		t.Fatal("must not paste the follow-up instruction as the player reply")
+	}
+}
+
+func TestBlueprintAndRouteToolsValidateFacts(t *testing.T) {
+	h := NewHub()
+	sess := h.ensureMCP()
+	bad := sess.toolSetBlueprint(map[string]any{"explanation": "只有一句"})
+	if asBool(bad["ok"]) {
+		t.Fatalf("incomplete blueprint must be refused: %#v", bad)
+	}
+	ok := sess.toolSetBlueprint(validBlueprintArgs())
+	if !asBool(ok["ok"]) {
+		t.Fatalf("complete blueprint must be accepted: %#v", ok)
+	}
+	if !sess.hasMechanismPlan() {
+		t.Fatal("accepted blueprint must be stored")
+	}
+	badRoute := sess.toolSetRoute(map[string]any{
+		"stages": []any{map[string]any{"level": 99, "plan": "只有終局"}},
+	})
+	if asBool(badRoute["ok"]) {
+		t.Fatalf("route without a campaign stage must be refused: %#v", badRoute)
+	}
+	goodRoute := sess.toolSetRoute(validRouteArgs())
+	if !asBool(goodRoute["ok"]) {
+		t.Fatalf("full 1-99 route must be accepted: %#v", goodRoute)
 	}
 }
 
@@ -1075,6 +1166,8 @@ func TestModelSystemPromptCoversSlotsCalcAndSkillTags(t *testing.T) {
 		"tooManySupports",
 		"層級",
 		"升級路線",
+		"webpob_set_blueprint",
+		"webpob_set_route",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("system prompt missing %q", want)

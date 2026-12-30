@@ -62,6 +62,9 @@ const (
 	ToolEditConfig         = "webpob_edit_config"
 	ToolEditPlanner        = "webpob_edit_planner"
 	ToolStudyBuilds        = "webpob_study_builds"
+	ToolSetBlueprint       = "webpob_set_blueprint"
+	ToolSetRoute           = "webpob_set_route"
+	ToolAuditBuild         = "webpob_audit_build"
 )
 
 type jsonRPCRequest struct {
@@ -102,6 +105,11 @@ type MCPSession struct {
 	skipHistory    bool
 	failedSupports []string
 	descQueries    map[string]int
+	blueprint      map[string]any
+	route          map[string]any
+	wantRoute      bool
+	wrotePage      bool
+	lastCalc       LiveCalc
 }
 
 func (h *Hub) ensureMCP() *MCPSession {
@@ -145,7 +153,7 @@ func MCPTools() []map[string]any {
 	return []map[string]any{
 		obj(ToolRefreshBuild, OpRefresh, "Refresh: reload the current local WebPoB build. Like refreshing a browser page. Does not create a new BD and does not replace the current one.", nil),
 		obj(ToolReadBuild, OpRefresh, "Reread the current build (class, skills, supports, tree, equipment, emptySlots, skillWarnings, live calc/resGaps). Like looking at the open page. Does not replace it. Same family as refresh, not new-page.", nil),
-		obj(ToolNewBuild, OpNewPage, "New page: create a new complete BD you chose. Use for 「我想做一套炸裂的bd」. You must pass class and skill (and optionally ascendancy, supports, nodes, equipment, level). If the player asked for level 99 (including 从lv1到99), pass level=99; do not stop at the default 90. The skill must be usable by that class: Mercenary area damage is grenades/crossbow ammo, not Warrior slams such as Sunder/大地震擊. Equipment bases must be real WebPoB item types; affixes must exist in embedded PoE2 mod data for that base and their numbers must fall inside that base's mod tiers. An affix that cannot exist on that base, a value outside the embedded tier range, or prefix/suffix count over the rarity limit (rare: 3 prefixes and 3 suffixes unless the item data says otherwise) is refused: the item is not written, and the result includes the reason plus legalRange. Chinese or generic names (十字弓, 精兵頭盔) are mapped to a real base and returned as resolvedBases. skillWarnings classMismatch means pick another skill. skillWarnings copiedSample means the main skill plus secondary skill plus most supports copy a studied sample — change the package (the skill itself is not forbidden). skillWarnings tooManySupports means the group has more supports than the gem's sockets. skillWarnings areaReduced means a support shrinks area on an area skill. The same support gem cannot be socketed in two skill groups unless gem data allows it (duplicateSupport). Do not send only player speech. Missing fields return an error so you can choose. This is a new build, not a local modification.", map[string]any{
+		obj(ToolNewBuild, OpNewPage, "New page: create a new complete BD you chose. Call webpob_set_blueprint first with a mechanism that differs from studied samples. Use for 「我想做一套炸裂的bd」. You must pass class and skill (and optionally ascendancy, supports, nodes, equipment, level). If the player asked for level 99 (including 从lv1到99), pass level=99; do not stop at the default 90. The skill must be usable by that class: Mercenary area damage is grenades/crossbow ammo, not Warrior slams such as Sunder/大地震擊. Equipment bases must be real WebPoB item types; affixes must exist in embedded PoE2 mod data for that base. Spawn checks walk ordered generation weights (wk), first matching tag wins, including weight 0 exclusions: 20%+ local attack speed cannot spawn on ranged (ranged=0 before weapon=1); hybrid Armour and Evasion cannot spawn on str_armour (str_armour=0 before body_armour=1). An affix that cannot exist on that base, a value outside the embedded tier range, or prefix/suffix count over the rarity limit (rare: 3 prefixes and 3 suffixes unless the item data says otherwise) is refused: the item is not written, and the result includes the reason plus legalRange (and spawnTag when a zero weight excluded it). Chinese or generic names (十字弓, 精兵頭盔) are mapped to a real base and returned as resolvedBases. skillWarnings classMismatch means pick another skill. skillWarnings copiedSample means the main skill plus that sample's distinctive secondaries are on the build — change the secondary package. skillWarnings tooManySupports means the group has more supports than the gem's sockets. skillWarnings areaReduced means a support shrinks area on an area skill. The same support gem cannot be socketed in two skill groups unless gem data allows it (duplicateSupport). Change one thing, then webpob_calc, and raise offense and defense together. Do not send only player speech. Missing fields return an error so you can choose. This is a new build, not a local modification.", map[string]any{
 			"class":      map[string]any{"type": "string", "description": "Class you chose, e.g. Monk or 僧侶."},
 			"ascendancy": map[string]any{"type": "string", "description": "Ascendancy you chose, e.g. Invoker."},
 			"skill":      map[string]any{"type": "string", "description": "Main skill id or official name you chose."},
@@ -186,7 +194,7 @@ func MCPTools() []map[string]any {
 			"remove":  map[string]any{"type": "boolean"},
 			"replace": map[string]any{"type": "string", "description": "Existing support on that group to swap out."},
 		}),
-		obj(ToolEditEquipment, OpLocal, "Local operation: put the item you named into one slot, or remove the item in a slot. Put requires the item (slot plus base/name/lines). Chinese or generic bases (十字弓, 精兵頭盔) are mapped to a real WebPoB base and returned as resolvedBases. Affixes must be obtainable on that base in the embedded PoE2 mod data, including numeric tier ranges. If an affix cannot exist on that base, a value is outside the embedded tier range, or prefix/suffix count exceeds the rarity limit (rare: 3 prefixes and 3 suffixes unless the item data says otherwise), the item is not written; the result returns the reason and legalRange. remove=true requires slot. Omitting the target returns an error.", map[string]any{
+		obj(ToolEditEquipment, OpLocal, "Local operation: put the item you named into one slot, or remove the item in a slot. Put requires the item (slot plus base/name/lines). Chinese or generic bases (十字弓, 精兵頭盔) are mapped to a real WebPoB base and returned as resolvedBases. Affixes must be obtainable on that base in the embedded PoE2 mod data. Spawn checks use ordered wk (first matching tag wins, including 0): ranged weapons cannot roll 20%+ local attack speed; str_armour cannot roll Armour and Evasion %. If an affix cannot exist on that base, a value is outside the embedded tier range, or prefix/suffix count exceeds the rarity limit (rare: 3 prefixes and 3 suffixes unless the item data says otherwise), the item is not written; the result returns the reason, legalRange, and spawnTag when a zero weight excluded it. After a damage affix change, webpob_calc / webpob_audit_build and recheck life, resists, eHP. remove=true requires slot. Omitting the target returns an error.", map[string]any{
 			"slot":   map[string]any{"type": "string"},
 			"base":   map[string]any{"type": "string"},
 			"name":   map[string]any{"type": "string"},
@@ -236,13 +244,50 @@ func MCPTools() []map[string]any {
 			"left":  map[string]any{"type": "string"},
 			"right": map[string]any{"type": "string"},
 		}),
-		obj(ToolStudyBuilds, OpInspect, "Inspect only: study how real high-level builds use a mechanic. Pass the research direction you chose (class, ascendancy, skill, playstyle). Live-fetches public poe.ninja pages first. If blocked, may return cached poe.ninja observations from 2026-12-30 (cached:true, with source URLs) for Witchhunter/Mercenary — still not a live fetch, not a PoB code, and not to copy. Returns per-sample mechanisms, differences, unused interactions, and analysis. Samples are references for analysis; the resulting skill/support/gear package must not copy one sample. After studying, design a NEW build. skillWarnings copiedSample means the main skill plus secondary skill plus most supports match a sample too closely even if the lists are not identical — change the mechanism or support package (the skill itself is not forbidden). If the cache has no matching sample for another class, the tool says so; do not invent builds.", map[string]any{
+		obj(ToolStudyBuilds, OpInspect, "Inspect only: study how real high-level builds use a mechanic. Pass the research direction you chose (class, ascendancy, skill, playstyle). Live-fetches public poe.ninja pages first. If blocked, may return cached poe.ninja observations from 2026-12-30 (cached:true, with source URLs) for Witchhunter/Mercenary — still not a live fetch, not a PoB code, and not to copy. Returns per-sample mechanisms, conditions, failure cases, differences, unused interactions, and what those samples do poorly. Samples are references for analysis; do not copy one sample's skill package. After studying, compare two or three mechanism directions and call webpob_set_blueprint before assembling. skillWarnings copiedSample means the main skill plus that sample's distinctive secondary skills (not Rapid Shot / Crossbow Shot) are on the build — pick an unused interaction instead (the main skill itself is not forbidden). If the cache has no matching sample for another class, the tool says so; do not invent builds. Do not start from a ladder consensus build.", map[string]any{
 			"class":      map[string]any{"type": "string", "description": "Class you are researching, e.g. Mercenary."},
 			"ascendancy": map[string]any{"type": "string", "description": "Ascendancy you are researching, e.g. Witchhunter."},
 			"skill":      map[string]any{"type": "string", "description": "Core skill id or official name you are researching."},
 			"playstyle":  map[string]any{"type": "string", "description": "Playstyle or mechanic, e.g. clear, boss, grenade, projectile."},
 			"direction":  map[string]any{"type": "string", "description": "Free-text research direction if class/skill are not enough."},
 		}),
+		obj(ToolSetBlueprint, OpInspect, "Inspect/local facts: write a falsifiable mechanism blueprint BEFORE assembling gear, skills, or passives. Required: explanation, unusedInteraction, chosenVsSamples (how the chosen mechanism differs from studied samples), comparedDirections (at least two), and coverage for damage_delivery, clear, boss, defense, sustain, spirit. Optional: rotation, components, unverified. Does not edit the PoB tree. Missing fields return an error so you can fill them. Do not copy a sample package.", map[string]any{
+			"explanation":        map[string]any{"type": "string", "description": "Falsifiable mechanism: damage source and delivery, rotation, failure cases."},
+			"unusedInteraction":  map[string]any{"type": "string", "description": "The unused interaction this build is built around."},
+			"chosenVsSamples":    map[string]any{"type": "string", "description": "How the chosen mechanism differs from the studied samples."},
+			"comparedDirections": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Two or three mechanism directions you compared."},
+			"coverage": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"damage_delivery": map[string]any{"type": "string"},
+					"clear":           map[string]any{"type": "string"},
+					"boss":            map[string]any{"type": "string"},
+					"defense":         map[string]any{"type": "string"},
+					"sustain":         map[string]any{"type": "string"},
+					"spirit":          map[string]any{"type": "string"},
+				},
+			},
+			"rotation":   map[string]any{"type": "string"},
+			"components": map[string]any{"type": "string", "description": "Which skill, ascendancy, or gear implements each mechanism."},
+			"unverified": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		}),
+		obj(ToolSetRoute, OpInspect, "Inspect/local facts: write a 1–99 leveling route from the endgame backward. stages must include a campaign start (level ≤20) and an endgame stage (level ≥90), each with level and plan/skill. Then check a mid stage with webpob_edit_level and webpob_calc, and restore the final level. Does not by itself change the tree. Missing stages return an error.", map[string]any{
+			"stages": map[string]any{
+				"type": "array",
+				"items": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"level":    map[string]any{"type": "integer"},
+						"skill":    map[string]any{"type": "string"},
+						"supports": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+						"plan":     map[string]any{"type": "string"},
+						"notes":    map[string]any{"type": "string"},
+					},
+				},
+			},
+			"notes": map[string]any{"type": "string"},
+		}),
+		obj(ToolAuditBuild, OpInspect, "Inspect: audit the current session for empty slots, resistance gaps, skill/item warnings, unknown bases, config inputs, and what the blueprint still marks unverified. After a damage gear change, call this or webpob_calc and recheck life / resists / eHP. Does not edit the build.", nil),
 		obj(ToolCalc, OpInspect, "Inspect: read the last local WebPoB calculation when the window has reported one (dps, speed, cooldown, projectiles, life, energyShield, effectiveHP, fire/cold/lightning/chaos res, armour, evasion, block, resGaps, emptySlots). Equipped items whose base is not in WebPoB's catalog are listed as unknownItemBases (those contribute 0 weapon damage / 0 armour). rateCollapsed fires when speed is collapsed (~0.13/s) together with very low DPS — not on a grenade that shows <1/s but hundreds of thousands of DPS. A cooldown-adding support still warns via cooldownSupport. Does not edit the build.", nil),
 		obj(ToolApply, OpLocal, "Show the current session build in the local WebPoB window as one finished XML snapshot. Transport is a full XML; that is not a global redo. Fails if the XML would drop stored fields (field-by-field read-back). Chat waits for the window store export after import. Reports unknownItemBases if an equipped item's base is not a real WebPoB type.", nil),
 		obj(ToolUndo, OpLocal, "Undo the last build-changing MCP edit in this session (WebPoB store undo). Does not change inspect-only reads.", nil),

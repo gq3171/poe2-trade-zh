@@ -43,6 +43,12 @@ func (s *MCPSession) dispatchTool(name string, args map[string]any) (map[string]
 		return s.toolJudgePair(args), nil
 	case ToolStudyBuilds:
 		return s.toolStudyBuilds(args), nil
+	case ToolSetBlueprint:
+		return s.toolSetBlueprint(args), nil
+	case ToolSetRoute:
+		return s.toolSetRoute(args), nil
+	case ToolAuditBuild:
+		return s.toolAuditBuild(), nil
 	case ToolCalc:
 		return s.toolCalc(), nil
 	case ToolApply:
@@ -238,6 +244,7 @@ func (s *MCPSession) toolNewBuild(args map[string]any) map[string]any {
 	s.goal.SkillID = skillID
 	s.mu.Unlock()
 	s.setSnap(next)
+	s.markWrotePage()
 	s.noteTitle("新配裝：" + classTW + "／" + skillTW)
 	out := compactBuild(next)
 	out["ok"] = true
@@ -808,6 +815,10 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 		if d := asString(pick["detailTw"]); d != "" {
 			out["detailTw"] = d
 		}
+		if tag := asString(pick["spawnTag"]); tag != "" {
+			out["spawnTag"] = tag
+			out["spawnWeight"] = pick["spawnWeight"]
+		}
 		return out
 	}
 	it = fixed[0]
@@ -1089,6 +1100,7 @@ func (s *MCPSession) toolEditClass(args map[string]any) map[string]any {
 	s.goal.AscendTW = ascendTW
 	s.mu.Unlock()
 	s.setSnap(next)
+	s.markWrotePage()
 	s.noteTitle("新嘗試：職業改為" + classTW)
 	out := compactBuild(next)
 	out["ok"] = true

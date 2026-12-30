@@ -228,25 +228,44 @@ func sampleSupportKeys(sample map[string]any) []string {
 	return supportKeysOf(names)
 }
 
+func genericSampleSecondary(name string) bool {
+	k := gemMatchKey(name)
+	switch k {
+	case "rapid shot", "crossbow shot":
+		return true
+	}
+	low := strings.ToLower(strings.TrimSpace(name))
+	return low == "rapid shot" || low == "crossbow shot" ||
+		strings.Contains(low, "rapid shot") || strings.Contains(low, "crossbow shot")
+}
+
+func distinctiveSecondaryHits(snap Snapshot, sample map[string]any) int {
+	n := 0
+	seen := map[string]bool{}
+	for _, name := range sampleSecondaryNames(sample) {
+		if genericSampleSecondary(name) {
+			continue
+		}
+		key := gemMatchKey(name)
+		if key == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		if snapHasNamedSkill(snap, name) {
+			n++
+		}
+	}
+	return n
+}
+
 func packageCopiesSampleBuild(snap Snapshot, sample map[string]any) bool {
 	core := asString(sample["coreSkill"])
 	if !skillMatchesSample(snap, core) {
 		return false
 	}
-	sampleMain := supportKeysOf(studyStringList(sample["supportLinks"]))
-	sampleAll := sampleSupportKeys(sample)
-	haveMain := mainGroupSupportKeys(snap)
-	haveAll := allSupportKeys(snap)
-	if mostSupportsMatch(haveMain, sampleMain) || mostSupportsMatch(haveAll, sampleMain) {
-		return true
-	}
-	if !sampleHasSecondaryOn(snap, sample) {
-		return false
-	}
-	if supportKeyOverlap(haveAll, sampleMain) >= 3 || supportKeyOverlap(haveAll, sampleAll) >= 3 {
-		return true
-	}
-	return mostSupportsMatch(haveAll, sampleAll)
+	// Distinctive secondary package (e.g. Explosive Grenade + Oil Grenade +
+	// Incendiary Shot). Support-overlap percentages are not the test.
+	return distinctiveSecondaryHits(snap, sample) >= 2
 }
 
 func copiedStudyWarnings(snap Snapshot, samples []map[string]any) []map[string]any {
@@ -260,11 +279,11 @@ func copiedStudyWarnings(snap Snapshot, samples []map[string]any) []map[string]a
 		}
 		core := asString(sample["coreSkill"])
 		who := asString(sample["character"])
-		detail := "主技能、副技能與輔助套餐和樣本"
+		detail := "主技能與樣本"
 		if who != "" {
 			detail += " " + who
 		}
-		detail += " 幾乎一樣（不必清單完全相同）。這是分析用參考，不是可複製的套餐。請改機制或換成不同的輔助／副技能組合（同一主技能可以留，但不能連副技能和多數輔助一起抄）。"
+		detail += " 的副技能套餐相同（例如燃油擲彈＋燃燒彈一起留下）。這是分析用參考，不是可複製的套餐。同一主技能可以留，但請改用研究裡尚未被用的互動，不要整組抄副技能。"
 		out = append(out, map[string]any{
 			"skill":     mainSkillID(snap),
 			"sample":    who,

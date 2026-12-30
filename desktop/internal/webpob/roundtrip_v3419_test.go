@@ -11,7 +11,7 @@ func tenChineseGear() []any {
 	return []any{
 		map[string]any{"slot": "Weapon 1", "rarity": "Rare", "name": "電弧之觸", "base": "Siphoning Wand", "lines": []any{"+110 to maximum Mana", "Gain 20% of Damage as Extra Lightning Damage"}},
 		map[string]any{"slot": "Offhand", "rarity": "Unique", "name": "風暴之心", "base": "Expert Crackling Focus", "lines": []any{"增加 90% 能量護盾"}},
-		map[string]any{"slot": "Helmet", "rarity": "Rare", "name": "雷鳴之冠", "base": "Expert Woven Tiara", "lines": []any{"+40% 閃電抗性", "+80 最大能量護盾"}},
+		map[string]any{"slot": "Helmet", "rarity": "Rare", "name": "雷鳴之冠", "base": "Jade Tiara", "lines": []any{"+40% 閃電抗性", "+70 最大能量護盾"}},
 		map[string]any{"slot": "Body", "rarity": "Unique", "name": "雷雲法衣", "base": "Expert Spellslinger Robe", "lines": []any{"+50% 閃電抗性"}},
 		map[string]any{"slot": "Gloves", "rarity": "Rare", "name": "織雷手套", "base": "Expert Stitched Gloves"},
 		map[string]any{"slot": "Boots", "rarity": "Unique", "name": "疾風之履", "base": "Expert Silk Slippers", "lines": []any{"+25% 移動速度", "+30% 火焰抗性"}},
@@ -98,8 +98,8 @@ func TestTenItemChineseUniqueRareRoundTrip(t *testing.T) {
 	out, err = sess.Call(ToolEditEquipment, map[string]any{
 		"slot":  "Helmet",
 		"name":  "雷鳴之冠",
-		"base":  "Expert Woven Tiara",
-		"lines": []any{"+45% 閃電抗性", "+90 最大能量護盾", "+12% 火焰抗性"},
+		"base":  "Jade Tiara",
+		"lines": []any{"+45% 閃電抗性", "+70 最大能量護盾", "+12% 火焰抗性"},
 	})
 	if err != nil {
 		t.Fatal(err)

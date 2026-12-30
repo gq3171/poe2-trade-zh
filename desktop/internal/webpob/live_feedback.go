@@ -264,6 +264,22 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 		calc = s.hub.liveCalc()
 	}
 	out["calc"] = liveCalcJSON(calc)
+	if s != nil {
+		s.mu.Lock()
+		prev := s.lastCalc
+		s.lastCalc = calc
+		s.mu.Unlock()
+		if prev.Available && calc.Available {
+			out["calcDelta"] = map[string]any{
+				"dps":          calc.DPS - prev.DPS,
+				"life":         calc.Life - prev.Life,
+				"effectiveHP":  calc.EffectiveHP - prev.EffectiveHP,
+				"fireRes":      calc.FireRes - prev.FireRes,
+				"coldRes":      calc.ColdRes - prev.ColdRes,
+				"lightningRes": calc.LightningRes - prev.LightningRes,
+			}
+		}
+	}
 	cwarns := calcWarnings(snap, calc)
 	if len(cwarns) > 0 {
 		out["calcWarnings"] = cwarns
@@ -319,7 +335,7 @@ func liveFeedbackHint(empty []string, warns []map[string]any, calc LiveCalc, cwa
 			case "copiedSample":
 				detail := asString(w["detailTw"])
 				if detail == "" {
-					detail = "主技能與輔助套餐抄了研究樣本。"
+					detail = "主技能與樣本的副技能套餐相同。"
 				}
 				parts = append(parts, "skillWarnings copiedSample："+detail)
 			case "areaReduced":
@@ -911,6 +927,12 @@ func liveBuildIncomplete(s *MCPSession) bool {
 	if offenceLooksBroken(snap, calc) {
 		return true
 	}
+	if s.wroteNewPage() && !s.hasMechanismPlan() && s.hub != nil && len(s.hub.studySamples()) > 0 {
+		return true
+	}
+	if s.needsLevelingRoute() && s.wroteNewPage() && !s.hasLevelingRoute() {
+		return true
+	}
 	return calc.Available && len(resGaps(calc)) > 0
 }
 
@@ -936,9 +958,9 @@ func incompleteBuildNudge(s *MCPSession) string {
 			case "copiedSample":
 				detail := asString(w["detailTw"])
 				if detail == "" {
-					detail = "主技能與輔助套餐抄了研究樣本。"
+					detail = "主技能與樣本的副技能套餐相同。"
 				}
-				parts = append(parts, detail+" 同一主技能可以留，但請換成不同機制或不同輔助組合。")
+				parts = append(parts, "skillWarnings copiedSample："+detail+" 同一主技能可以留，但請改用研究裡尚未被用的互動，不要整組留下樣本副技能。先 webpob_set_blueprint 再改技能。")
 			case "areaReduced":
 				detail := asString(w["detailTw"])
 				if detail == "" {
@@ -981,7 +1003,13 @@ func incompleteBuildNudge(s *MCPSession) string {
 	if treeIsOnlyClassStart(snap) {
 		parts = append(parts, allocateTreeNudge)
 	}
-	parts = append(parts, "選輔助前先看主動技能的 tags／skillTypes 與 compatibleSupports，並用 webpob_calc 核對有掛上。同時配上符合機制的副技能與精魂（Spirit）持續增益。")
+	if s.wroteNewPage() && !s.hasMechanismPlan() && s.hub != nil && len(s.hub.studySamples()) > 0 {
+		parts = append(parts, "還沒寫機制藍圖。請先 webpob_set_blueprint：比較兩個以上方向、說明與樣本的差異、填 coverage（damage_delivery／clear／boss／defense／sustain／spirit），再組裝備與技能。")
+	}
+	if s.needsLevelingRoute() && s.wroteNewPage() && !s.hasLevelingRoute() {
+		parts = append(parts, "玩家要求從 lv1 做到 99，請用 webpob_set_route 從終局往回寫階段（含 ≤20 與 ≥90），再用 webpob_edit_level 抽查並 webpob_calc。")
+	}
+	parts = append(parts, "選輔助前先看主動技能的 tags／skillTypes 與 compatibleSupports，並用 webpob_calc 核對有掛上。一次改一件，輸出和防禦一起拉。同時配上符合機制的副技能與精魂（Spirit）持續增益。")
 	return strings.Join(parts, " ")
 }
 
@@ -1010,7 +1038,7 @@ func appendChatHistory(msgs []ai.TurnMessage, history []ChatMessage) []ai.TurnMe
 func shouldDecorateLiveFeedback(name string) bool {
 	switch name {
 	case ToolReadBuild, ToolRefreshBuild, ToolApply, ToolEditSkill, ToolEditSupport,
-		ToolEditActive, ToolNewBuild, ToolEditEquipment, ToolCalc, ToolEditGem:
+		ToolEditActive, ToolNewBuild, ToolEditEquipment, ToolCalc, ToolEditGem, ToolAuditBuild:
 		return true
 	default:
 		return false

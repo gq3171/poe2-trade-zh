@@ -314,7 +314,8 @@ func TestWriteWithoutSpeechDescribesWindow(t *testing.T) {
 	h := NewHub()
 	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
 		blob := messageBlob(messages)
-		if strings.Contains(blob, "不要再呼叫工具") || strings.Contains(blob, "你剛才對玩家說") {
+		if strings.Contains(blob, "不要再呼叫工具") || strings.Contains(blob, "你剛才對玩家說") ||
+			alreadyCalled(messages, ToolNewBuild) {
 			return ai.TurnResult{Content: "本機視窗已套用女術者風暴編織者電球。"}, nil
 		}
 		if len(tools) > 0 && !alreadyCalled(messages, ToolNewBuild) {
@@ -349,7 +350,7 @@ func TestLastRoundWriteHonorsRequestedLevel(t *testing.T) {
 	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
 		n++
 		blob := messageBlob(messages)
-		if strings.Contains(blob, "不要再呼叫工具") {
+		if strings.Contains(blob, "不要再呼叫工具") || alreadyCalled(messages, ToolEditLevel) {
 			return ai.TurnResult{Content: "本機視窗是女術者風暴編織者電球，角色等級99。"}, nil
 		}
 		if alreadyCalled(messages, ToolNewBuild) && len(tools) > 0 && !alreadyCalled(messages, ToolEditLevel) &&
