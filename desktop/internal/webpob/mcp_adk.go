@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 
 	"github.com/cloudwego/eino/adk"
+	einoModel "github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino/schema"
@@ -23,6 +25,14 @@ var einoMaxIterations = maxMCPTotalTurns
 var afterCapMaxIterations = 12
 
 const afterCapUnfinishedNudge = "工具輪次已到上限，但本機配裝尚未完成。工具仍然可用。請立刻 webpob_calc 讀 DPS／生命／能量護盾／護甲／閃避／格擋／有效生命／抗性，用 webpob_set_route 與 webpob_edit_level 抽查 1–99（每個戰役階段都要重建再 calc），不要再寫同一件已裝備物品（progress=false／noop 不是進度）。對玩家說明時用視窗 items 括號內的官方繁中與 ascendancyTw，不要自己翻譯底材或昇華。"
+
+const unfinishedContinueNudge = "本機配裝尚未完成。不要對玩家說稍後再做。請立刻用工具：換成終局底材（含手套）、給副技能掛輔助、webpob_apply 再 webpob_calc 拉輸出與防禦（生命／護甲／閃避／格擋／混沌抗／有效生命），對路線上每一個戰役等級 webpob_edit_level 後重建天賦／寶石／裝備到 stageFitsLevel 再 apply。同一件已裝備物品再寫會被擋下，請改其他欄位。"
+
+var errStuckNoop = errors.New("identical no-op writes are not progress")
+
+func isStuckNoopErr(err error) bool {
+	return err != nil && (errors.Is(err, errStuckNoop) || strings.Contains(err.Error(), errStuckNoop.Error()))
+}
 
 func isMaxIterationsErr(err error) bool {
 	if err == nil {
@@ -99,7 +109,41 @@ func (t *mcpADKTool) InvokableRun(_ context.Context, argumentsInJSON string, _ .
 			args = map[string]any{}
 		}
 	}
-	return t.sess.runMCPTool(t.def.Name, args, t.userMessage), nil
+	text := t.sess.runMCPTool(t.def.Name, args, t.userMessage)
+	if t.sess.stuckNoProgress() {
+		return text, errStuckNoop
+	}
+	return text, nil
+}
+
+type stuckGuardModel struct {
+	inner einoModel.ToolCallingChatModel
+	sess  *MCPSession
+}
+
+func (m *stuckGuardModel) Generate(ctx context.Context, input []*schema.Message, opts ...einoModel.Option) (*schema.Message, error) {
+	if m != nil && m.sess != nil && m.sess.stuckNoProgress() {
+		return nil, errStuckNoop
+	}
+	return m.inner.Generate(ctx, input, opts...)
+}
+
+func (m *stuckGuardModel) Stream(ctx context.Context, input []*schema.Message, opts ...einoModel.Option) (*schema.StreamReader[*schema.Message], error) {
+	if m != nil && m.sess != nil && m.sess.stuckNoProgress() {
+		return nil, errStuckNoop
+	}
+	return m.inner.Stream(ctx, input, opts...)
+}
+
+func (m *stuckGuardModel) WithTools(tools []*schema.ToolInfo) (einoModel.ToolCallingChatModel, error) {
+	if m == nil || m.inner == nil {
+		return nil, errors.New("no chat model")
+	}
+	inner, err := m.inner.WithTools(tools)
+	if err != nil {
+		return nil, err
+	}
+	return &stuckGuardModel{inner: inner, sess: m.sess}, nil
 }
 
 func (s *MCPSession) adkTools(userMessage string) []tool.BaseTool {
@@ -111,8 +155,27 @@ func (s *MCPSession) adkTools(userMessage string) []tool.BaseTool {
 	return out
 }
 
+func toolWriteFingerprint(name string, args map[string]any, slot string) string {
+	if name == ToolEditPassives {
+		return name + ":" + fmt.Sprint(firstPresent(args, "nodes", "add", "remove"))
+	}
+	raw, err := json.Marshal(args)
+	if err != nil {
+		if slot == "" {
+			slot = firstArg(args, "slot")
+		}
+		return name + ":" + slot + ":" + firstArg(args, "base") + ":" + firstArg(args, "name")
+	}
+	return name + ":" + string(raw)
+}
+
 func (s *MCPSession) runMCPTool(name string, args map[string]any, userMessage string) string {
 	s.liveStatus(toolStatusTW(name))
+	fp := toolWriteFingerprint(name, args, "")
+	if (name == ToolEditEquipment || name == ToolEditPassives) && s.writeIsBlocked(fp) {
+		s.markAbortStuck()
+		return "progress=false noop=true blocked=true 同一件寫入已被擋下，不會再消耗進度。請立刻改做 webpob_calc／webpob_edit_level／其他欄位／副技能輔助。"
+	}
 	out, callErr := s.Call(name, args)
 	text := ""
 	if callErr != nil {
@@ -127,17 +190,28 @@ func (s *MCPSession) runMCPTool(name string, args map[string]any, userMessage st
 	if hint := campaignGearHint(s.live()); hint != "" {
 		text = strings.TrimSpace(text + "\n" + hint)
 	}
-	if asBool(out["noop"]) {
-		n := asInt(out["repeatCount"])
+	writeTool := name == ToolEditEquipment || name == ToolEditPassives
+	identical := writeTool && s.sameWrite(fp)
+	if writeTool {
+		s.rememberWrite(fp)
+	}
+	if writeTool && (asBool(out["noop"]) || asBool(out["repeated"]) || identical) {
+		n := s.noteNoop(fp)
 		head := "progress=false noop=true 這次寫入不是進度，格子沒有變。"
-		if n > 0 {
-			head += " 同一件已重複 " + strconv.Itoa(n) + " 次。"
+		if asInt(out["repeatCount"]) > 0 {
+			head += " 同一件已重複 " + strconv.Itoa(asInt(out["repeatCount"])) + " 次。"
 		}
-		head += " 不要再送同一件。請改天賦／昇華、補副技能、webpob_apply 再 webpob_calc、webpob_set_route 與 webpob_edit_level。"
+		if n >= 2 {
+			head += " 再寫同一件不會消耗更多進度，請立刻改做 calc／edit_level／其他欄位／副技能輔助。"
+		} else {
+			head += " 不要再送同一件。請改天賦／昇華、補副技能、webpob_apply 再 webpob_calc、webpob_set_route 與 webpob_edit_level。"
+		}
 		text = head + "\n" + text
 		if h := asString(out["hint"]); h != "" {
 			text = strings.TrimSpace(text + "\n" + h)
 		}
+	} else if asBool(out["ok"]) {
+		s.noteProgress()
 	} else if asBool(out["repeated"]) {
 		if h := asString(out["hint"]); h != "" {
 			text = strings.TrimSpace(text + "\n" + h)
@@ -172,10 +246,79 @@ func schemaAssistantText(msg *schema.Message) string {
 }
 
 func (s *MCPSession) playWithEinoADK(ctx context.Context, model ai.ChatModel, settings ai.Settings, history []ChatMessage, message string) mcpPlayResult {
-	return s.runEinoAgent(ctx, model, settings, history, message, einoMaxIterations, false)
+	remaining := einoMaxIterations
+	extraLeft := afterCapMaxIterations
+	var last mcpPlayResult
+	first := true
+	speechOnlyContinues := 0
+	noopContinues := 0
+	for {
+		budget := remaining
+		if budget <= 0 {
+			budget = extraLeft
+			extraLeft = 0
+		}
+		if budget <= 0 {
+			break
+		}
+		msg := message
+		if !first {
+			msg = strings.TrimSpace(message + "\n" + unfinishedContinueNudge)
+		}
+		first = false
+		usedBefore := s.modelRoundCount()
+		callsBefore := len(s.Calls())
+		s.clearAbortStuck()
+		last = s.runEinoAgent(ctx, model, settings, history, msg, budget)
+		used := s.modelRoundCount() - usedBefore
+		if used < 1 {
+			used = 1
+		}
+		if remaining > 0 {
+			remaining -= used
+			if remaining < 0 {
+				remaining = 0
+			}
+		}
+		if !liveBuildIncomplete(s) {
+			break
+		}
+		if remaining+extraLeft <= 0 {
+			break
+		}
+		toolsThisRun := len(s.Calls()) - callsBefore
+		emptyReply := spokenText(last.reply) == ""
+		if toolsThisRun == 0 && emptyReply && !s.stuckNoProgress() {
+			continue
+		}
+		if toolsThisRun == 0 && speechOnlyContinues < 1 {
+			speechOnlyContinues++
+			continue
+		}
+		if s.stuckNoProgress() && remaining > 0 && noopContinues < 1 {
+			noopContinues++
+			continue
+		}
+		if remaining <= 0 && extraLeft > 0 {
+			continue
+		}
+		break
+	}
+	if spokenText(last.reply) == "" && remaining <= 0 {
+		if out := s.speakOnceAboutLiveWindow(ctx, model, settings, history, message); spokenText(out) != "" {
+			last.reply = out
+		}
+	}
+	last.calls = s.Calls()
+	last.titles = s.Titles()
+	kind, part := kindFromCalls(s.Calls())
+	last.kind = kind
+	last.part = part
+	last.model = true
+	return last
 }
 
-func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, settings ai.Settings, history []ChatMessage, message string, maxIter int, afterCap bool) mcpPlayResult {
+func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, settings ai.Settings, history []ChatMessage, message string, maxIter int) mcpPlayResult {
 	cm, err := ai.ToolCallingModel(ctx, model, settings)
 	if err != nil {
 		return mcpPlayResult{
@@ -188,6 +331,7 @@ func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, setti
 	if maxIter <= 0 {
 		maxIter = einoMaxIterations
 	}
+	cm = &stuckGuardModel{inner: cm, sess: s}
 	agent, err := adk.NewChatModelAgent(ctx, &adk.ChatModelAgentConfig{
 		Name:        "webpob",
 		Description: "本機 WebPoB 配裝 Agent",
@@ -204,7 +348,11 @@ func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, setti
 		Middlewares: []adk.AgentMiddleware{{
 			BeforeChatModel: func(context.Context, *adk.ChatModelAgentState) error {
 				s.liveRound()
+				s.bumpModelRound()
 				s.liveStatus("正在思考流派方向…")
+				if s.stuckNoProgress() {
+					return errStuckNoop
+				}
 				return nil
 			},
 		}},
@@ -243,6 +391,9 @@ func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, setti
 		}
 		if ev.Err != nil {
 			runErr = ev.Err
+			if isStuckNoopErr(runErr) || isMaxIterationsErr(runErr) {
+				break
+			}
 			continue
 		}
 		if ev.Output == nil || ev.Output.MessageOutput == nil {
@@ -274,23 +425,7 @@ func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, setti
 		reply = lastSpoken
 	}
 	reply = scrubForbidden(reply)
-	if isMaxIterationsErr(runErr) {
-		extraRan := false
-		extraSpoke := false
-		if !afterCap && liveBuildIncomplete(s) {
-			extra := s.runEinoAgent(ctx, model, settings, history, strings.TrimSpace(message+"\n"+afterCapUnfinishedNudge), afterCapMaxIterations, true)
-			extraRan = true
-			if spokenText(extra.reply) != "" {
-				reply = extra.reply
-				extraSpoke = true
-			}
-		}
-		if spokenText(reply) == "" || (extraRan && !extraSpoke) {
-			if out := s.speakOnceAboutLiveWindow(ctx, model, settings, history, message); spokenText(out) != "" {
-				reply = out
-			}
-		}
-	} else if spokenText(reply) == "" && runErr != nil {
+	if spokenText(reply) == "" && runErr != nil && !isMaxIterationsErr(runErr) && !isStuckNoopErr(runErr) {
 		reply = "模型呼叫失敗：" + runErr.Error() + "。這不是本機規則配裝，也沒有假裝模型已經判斷。"
 	}
 	kind, part := kindFromCalls(s.Calls())
@@ -324,7 +459,7 @@ func (s *MCPSession) speakOnceAboutLiveWindow(ctx context.Context, model ai.Chat
 	}
 	msgs = append(msgs, ai.TurnMessage{
 		Role:    "user",
-		Content: "工具輪次已結束。請用官方繁中對玩家說明目前本機視窗這一套。不要套固定模板。",
+		Content: "工具輪次已結束。請用官方繁中對玩家說明目前本機視窗這一套：技能、輔助、裝備名稱必須逐字使用 items 括號內與 skillGroups 的官方繁中。不要說稍後再做。不要套固定模板。",
 	})
 	turn, err := model.ChatTurn(ctx, settings, msgs, nil)
 	if err != nil {

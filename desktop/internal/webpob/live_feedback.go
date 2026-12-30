@@ -1158,15 +1158,25 @@ func campaignGearLeft(snap Snapshot) []map[string]any {
 		default:
 			continue
 		}
+		if itemRarityIsUnique(it.Lines) {
+			continue
+		}
 		b := itemBaseOf(it)
 		if b == nil || b.Level > 16 {
 			continue
 		}
-		out = append(out, map[string]any{
+		row := map[string]any{
 			"slot":      slot,
 			"base":      b.Name,
 			"baseLevel": b.Level,
-		})
+			"zhTw":      strings.TrimSpace(b.ZhTw),
+		}
+		if snap.Level >= 80 {
+			if suggest := suggestWearableBases(baseHint{Slot: slot, Level: snap.Level}, 6); len(suggest) > 0 {
+				row["suggestedBases"] = suggest
+			}
+		}
+		out = append(out, row)
 	}
 	return out
 }
@@ -1187,7 +1197,7 @@ func campaignGearHint(snap Snapshot) string {
 	if len(parts) == 0 {
 		return ""
 	}
-	return "角色等級 " + strconv.Itoa(snap.Level) + " 仍穿戰役底材（" + strings.Join(parts, "、") + "）。先 webpob_edit_equipment 換成終局底材，不要把剩餘輪次花在升寶石上。"
+	return "角色等級 " + strconv.Itoa(snap.Level) + " 仍穿戰役底材（" + strings.Join(parts, "、") + "）。先 webpob_edit_equipment 換成終局底材（含手套），suggestedBases 是該欄可穿的英文底材，不要把剩餘輪次花在升寶石或重寫同一件戰役底材上。"
 }
 
 func liveBuildIncomplete(s *MCPSession) bool {
@@ -1199,6 +1209,9 @@ func liveBuildIncomplete(s *MCPSession) bool {
 		return false
 	}
 	if len(campaignGearLeft(snap)) > 0 {
+		return true
+	}
+	if len(bareSkillGroups(snap)) > 0 {
 		return true
 	}
 	if len(emptyCoreSlots(snap)) > 0 {
@@ -1246,6 +1259,12 @@ func incompleteBuildNudge(s *MCPSession) string {
 	parts := []string{"目前這套還沒做完。請繼續呼叫工具補齊，不要用視窗快照帶過。"}
 	if empty := emptyCoreSlots(snap); len(empty) > 0 {
 		parts = append(parts, "空欄位："+strings.Join(empty, "、")+"。請用真實底材／傳奇與詞綴填滿所有核心欄位。")
+	}
+	if bare := bareSkillGroups(snap); len(bare) > 0 {
+		parts = append(parts, "副技能還沒掛輔助："+strings.Join(bare, "、")+"。請用 webpob_edit_support 補上符合機制的輔助。")
+	}
+	if left := campaignGearLeft(snap); len(left) > 0 {
+		parts = append(parts, campaignGearHint(snap))
 	}
 	if warns := sessionSkillWarnings(s, snap); len(warns) > 0 {
 		sawSupport := false

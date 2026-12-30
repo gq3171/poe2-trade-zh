@@ -1062,6 +1062,18 @@ func (s *MCPSession) toolEditLevel(args map[string]any) map[string]any {
 	if n > 100 {
 		n = 100
 	}
+	if live.Level > 0 && live.Level < 90 && n != live.Level && !stageFitsLevel(live) {
+		out := toolFail("webpob_edit_level refused: the current campaign stage is not rebuilt. stageFitsLevel is false, so this visit does not count. Rebuild tree/gems/gear for this level, apply, then change level.")
+		out["reason"] = "stageNotRebuilt"
+		out["level"] = live.Level
+		out["wantedLevel"] = n
+		out["stageFitsLevel"] = false
+		if probs := stageSetupProblems(live); len(probs) > 0 {
+			out["stageProblems"] = probs
+			out["hint"] = stageProblemsHint(live)
+		}
+		return out
+	}
 	next := cloneSnap(live)
 	next.Level = n
 	s.setSnap(next)

@@ -94,29 +94,35 @@ type mcpToolCall struct {
 
 // MCPSession is one model's working copy of the local WebPoB build.
 type MCPSession struct {
-	mu             sync.Mutex
-	hub            *Hub
-	snap           Snapshot
-	goal           Goal
-	users          []string
-	calls          []string
-	titles         []string
-	past           []Snapshot
-	future         []Snapshot
-	skipHistory    bool
-	failedSupports []string
-	descQueries    map[string]int
-	blueprint      map[string]any
-	route          map[string]any
-	wantRoute      bool
-	wrotePage      bool
-	lastCalc       LiveCalc
-	callTrace      []map[string]any
-	measuredLevels []int
-	calcStale      bool
-	refusedItems   map[string]int
-	writtenItems   map[string]int
-	recentTrees    []string
+	mu               sync.Mutex
+	hub              *Hub
+	snap             Snapshot
+	goal             Goal
+	users            []string
+	calls            []string
+	titles           []string
+	past             []Snapshot
+	future           []Snapshot
+	skipHistory      bool
+	failedSupports   []string
+	descQueries      map[string]int
+	blueprint        map[string]any
+	route            map[string]any
+	wantRoute        bool
+	wrotePage        bool
+	lastCalc         LiveCalc
+	callTrace        []map[string]any
+	measuredLevels   []int
+	calcStale        bool
+	refusedItems     map[string]int
+	writtenItems     map[string]int
+	recentTrees      []string
+	modelRounds      int
+	consecutiveNoops int
+	lastNoopFP       string
+	lastWriteFP      string
+	blockedWrites    map[string]bool
+	abortStuck       bool
 }
 
 func (h *Hub) ensureMCP() *MCPSession {
@@ -235,7 +241,7 @@ func MCPTools() []map[string]any {
 			"minionItemSet": map[string]any{"type": "string"},
 			"nameSpec":      map[string]any{"type": "string"},
 		}),
-		obj(ToolEditLevel, OpLocal, "Local operation: set character level. You must pass level. The tree, gems, ascendancy, and gear are NOT rebuilt for you. stageFitsLevel=false if the tree is over budget, gems are above character level, ascendancy is more than this act can have, or equipped bases require a higher level (endgame Siege Crossbow at lv12). If the new level is 80+ and campaignGear lists leftover levelling bases (Rough Greaves, Makeshift Crossbow), replace those with endgame bases via webpob_edit_equipment before raising gems. Rebuild those, apply, then the stage is measured. Restore the final level when done.", map[string]any{
+		obj(ToolEditLevel, OpLocal, "Local operation: set character level. You must pass level. The tree, gems, ascendancy, and gear are NOT rebuilt for you — you must rebuild them so stageFitsLevel is true. A visit that still has an endgame tree or level-80 gear at lv12 does not count (stageFitsLevel=false). Leaving a campaign stage (level < 90) while stageFitsLevel is false is refused (reason stageNotRebuilt). stageFitsLevel=false if the tree is over budget, gems are above character level, ascendancy is more than this act can have, or equipped bases require a higher level. If the new level is 80+ and campaignGear lists leftover levelling bases (Rough Greaves, Ringmail Gauntlets, Makeshift Crossbow), replace those with endgame bases via webpob_edit_equipment before raising gems. Rebuild those, apply, then the stage is measured. Restore the final level when done.", map[string]any{
 			"level": map[string]any{"type": "integer"},
 		}),
 		obj(ToolReadNotes, OpInspect, "Read the current build notes. Does not edit the build.", nil),
@@ -592,6 +598,116 @@ func (s *MCPSession) noteWrittenItem(fp string) int {
 	}
 	s.writtenItems[fp]++
 	return s.writtenItems[fp]
+}
+
+func (s *MCPSession) noteNoop(fp string) int {
+	if s == nil {
+		return 0
+	}
+	fp = strings.TrimSpace(fp)
+	if fp == "" {
+		fp = "noop"
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lastNoopFP == fp {
+		s.consecutiveNoops++
+	} else {
+		s.lastNoopFP = fp
+		s.consecutiveNoops = 1
+	}
+	if s.blockedWrites == nil {
+		s.blockedWrites = map[string]bool{}
+	}
+	if s.consecutiveNoops >= 2 {
+		s.blockedWrites[fp] = true
+		s.abortStuck = true
+	}
+	return s.consecutiveNoops
+}
+
+func (s *MCPSession) noteProgress() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.consecutiveNoops = 0
+	s.lastNoopFP = ""
+	s.abortStuck = false
+}
+
+func (s *MCPSession) writeIsBlocked(fp string) bool {
+	if s == nil {
+		return false
+	}
+	fp = strings.TrimSpace(fp)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.blockedWrites[fp]
+}
+
+func (s *MCPSession) markAbortStuck() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.abortStuck = true
+	s.mu.Unlock()
+}
+
+func (s *MCPSession) sameWrite(fp string) bool {
+	if s == nil || fp == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastWriteFP == fp
+}
+
+func (s *MCPSession) rememberWrite(fp string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.lastWriteFP = fp
+	s.mu.Unlock()
+}
+
+func (s *MCPSession) bumpModelRound() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.modelRounds++
+	s.mu.Unlock()
+}
+
+func (s *MCPSession) modelRoundCount() int {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.modelRounds
+}
+
+func (s *MCPSession) stuckNoProgress() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.abortStuck
+}
+
+func (s *MCPSession) clearAbortStuck() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.abortStuck = false
+	s.mu.Unlock()
 }
 
 func nodeSetKey(nodes []int) string {
@@ -1002,7 +1118,72 @@ func compactBuild(s Snapshot) map[string]any {
 	if left := campaignGearLeft(s); len(left) > 0 {
 		out["campaignGear"] = left
 	}
+	if bare := bareSkillGroups(s); len(bare) > 0 {
+		out["bareSkillGroups"] = bare
+	}
 	return out
+}
+
+func bareSkillGroups(s Snapshot) []string {
+	var out []string
+	for i, grp := range s.Skills {
+		var active Gem
+		sup := 0
+		for _, g := range grp.Gems {
+			if isSupportGem(g) {
+				sup++
+				continue
+			}
+			if active.SkillID == "" && active.NameSpec == "" {
+				active = g
+			}
+		}
+		if active.SkillID == "" && active.NameSpec == "" {
+			continue
+		}
+		if i == 0 {
+			continue
+		}
+		if sup > 0 {
+			continue
+		}
+		info := LookupGem(active.SkillID)
+		if info == nil {
+			info = LookupGem(active.NameSpec)
+		}
+		if !skillNeedsLinkedSupports(info, active) {
+			continue
+		}
+		label := gemNameTW(active)
+		if label == "" {
+			label = strings.TrimSpace(active.NameSpec)
+		}
+		if label == "" {
+			label = active.SkillID
+		}
+		out = append(out, label)
+	}
+	return out
+}
+
+func skillNeedsLinkedSupports(info *GemInfo, g Gem) bool {
+	blob := strings.ToLower(g.SkillID + " " + g.NameSpec)
+	if info != nil {
+		blob += " " + strings.ToLower(info.ID+" "+info.En+" "+info.ZhTw+" "+strings.Join(info.Tags, " "))
+	}
+	if strings.Contains(blob, "herald") || strings.Contains(blob, "aura") || strings.Contains(blob, "banner") ||
+		strings.Contains(blob, "之捷") || strings.Contains(blob, "光環") {
+		return false
+	}
+	if info != nil {
+		for _, t := range info.Tags {
+			switch strings.ToLower(strings.TrimSpace(t)) {
+			case "attack", "spell", "grenade", "projectile":
+				return true
+			}
+		}
+	}
+	return strings.Contains(blob, "grenade") || strings.Contains(blob, "擲彈") || strings.Contains(blob, "手雷")
 }
 
 func forbiddenName(s string) bool {

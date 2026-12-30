@@ -2,6 +2,7 @@ package webpob
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -179,6 +180,114 @@ func TestIdenticalNoopIsNotProgressInToolText(t *testing.T) {
 	}
 	if strings.Contains(text, `"ok":true`) {
 		t.Fatalf("identical no-op must not look like a successful write, got %s", text)
+	}
+}
+
+func TestIdenticalNoopStopsConsumingBudget(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	prev := einoMaxIterations
+	prevExtra := afterCapMaxIterations
+	einoMaxIterations = 20
+	afterCapMaxIterations = 0
+	defer func() {
+		einoMaxIterations = prev
+		afterCapMaxIterations = prevExtra
+	}()
+
+	h := NewHub()
+	h.UseHonestWindow()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	args := siegeCrossbowFireArgs(100, 180)
+	if first, err := sess.Call(ToolEditEquipment, args); err != nil || !asBool(first["ok"]) {
+		t.Fatalf("setup write: %#v %v", first, err)
+	}
+	writes := 0
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if len(tools) == 0 {
+			return ai.TurnResult{Content: "生命 1856，護甲 945。"}, nil
+		}
+		writes++
+		if writes > 8 {
+			t.Fatalf("identical no-ops must stop consuming the budget, writes=%d", writes)
+		}
+		return callTool(ToolEditEquipment, args), nil
+	}})
+	play := sess.PlayWithModel(context.Background(), h.AI, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if writes > 4 {
+		t.Fatalf("repeated identical writes must abort the noop loop, writes=%d reply=%s", writes, play.reply)
+	}
+	nEquip := 0
+	for _, name := range sess.Calls() {
+		if name == ToolEditEquipment {
+			nEquip++
+		}
+	}
+	if nEquip > 5 {
+		t.Fatalf("equipment no-ops must not keep consuming calls, calls=%v", sess.Calls())
+	}
+}
+
+func TestEditLevelRefusesLeaveUnrebuiltStage(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	nodes := make([]int, 80)
+	for i := range nodes {
+		nodes[i] = 2000 + i
+	}
+	sess.setSnap(Snapshot{
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Level:      12,
+		Nodes:      nodes,
+		Skills:     []SkillGroup{{Gems: []Gem{{SkillID: "ExplosiveGrenadePlayer", Level: 20}}}},
+		Items: []Item{
+			{Slot: "Weapon 1", Lines: []string{"Rarity: Rare", "Siege Crossbow"}},
+		},
+	})
+	out, err := sess.Call(ToolEditLevel, map[string]any{"level": 99})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) || asString(out["reason"]) != "stageNotRebuilt" {
+		t.Fatalf("leaving unrebuilt lv12 must be refused, got %#v", out)
+	}
+	if sess.live().Level != 12 {
+		t.Fatalf("level must stay 12 until rebuilt, got %d", sess.live().Level)
+	}
+}
+
+func TestRingmailGauntletsFlaggedOn99(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	snap := Snapshot{
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Level:      99,
+		Items: []Item{
+			{Slot: "Gloves", Lines: []string{"Rarity: Rare", "Ringmail Gauntlets"}},
+		},
+	}
+	left := campaignGearLeft(snap)
+	blob := fmt.Sprint(left)
+	if !strings.Contains(blob, "Ringmail Gauntlets") {
+		t.Fatalf("99 must flag campaign gloves, got %#v", left)
+	}
+	if !strings.Contains(blob, "suggestedBases") {
+		t.Fatalf("campaign gloves must suggest endgame bases, got %#v", left)
 	}
 }
 
