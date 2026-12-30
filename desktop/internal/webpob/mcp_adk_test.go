@@ -983,6 +983,71 @@ func TestCampaignNoopShowsCurrentSlotWithoutBlocking(t *testing.T) {
 	}
 }
 
+func TestMissingRouteFactsLeadEquipmentAndAfterCap(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{
+		Available: true, DPS: 5544.82, Life: 2581, EnergyShield: 137,
+		Armour: 4227, Evasion: 806, Block: 0, EffectiveHP: 4054,
+		FireRes: -11, ColdRes: -26, LightningRes: -2, ChaosRes: 54,
+	})
+	sess := h.ensureMCP()
+	sess.setSnap(filledMercenarySnap())
+	sess.markWrotePage()
+	sess.mu.Lock()
+	sess.wantRoute = true
+	calls := make([]string, 0, 20)
+	for i := 0; i < 16; i++ {
+		calls = append(calls, ToolEditEquipment)
+	}
+	calls = append(calls, ToolCalc)
+	sess.calls = calls
+	sess.mu.Unlock()
+	routeNote := sess.missingRouteWorkNote()
+	if !strings.Contains(routeNote, "hasLevelingRoute=false") || !strings.Contains(routeNote, "webpob_set_route") {
+		t.Fatalf("missing route note must ask for set_route now, got %s", routeNote)
+	}
+	if !strings.Contains(routeNote, "16") {
+		t.Fatalf("missing route note must count equipment writes, got %s", routeNote)
+	}
+	hint := sess.inspectWorkHint()
+	if !strings.Contains(hint, "webpob_set_route") {
+		t.Fatalf("inspect facts must ask for set_route, got %s", hint)
+	}
+	if strings.Contains(hint, "或對玩家") {
+		t.Fatalf("inspect facts must not offer explaining instead of set_route, got %s", hint)
+	}
+	note := sess.afterCapWorkNote()
+	if !strings.Contains(note, "hasLevelingRoute=false") || !strings.Contains(note, "webpob_set_route") {
+		t.Fatalf("after-cap must lead with set_route while still in tools, got %s", note)
+	}
+	if !strings.Contains(note, "工具仍然可用") {
+		t.Fatalf("after-cap must keep tools available, got %s", note)
+	}
+	text := sess.runMCPTool(ToolEditEquipment, siegeCrossbowFireArgs(100, 180), "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if !strings.Contains(text, "hasLevelingRoute=false") || !strings.Contains(text, "webpob_set_route") {
+		t.Fatalf("equipment result must lead with missing route, got %s", text)
+	}
+	if strings.Contains(text, "abortStuck") || strings.Contains(text, "blockedWrites") {
+		t.Fatalf("must not reintroduce host gates, got %s", text)
+	}
+	explained := "這套還沒做完。抗性還有缺口，1 到 99 路線還沒寫，稍後再抽查戰役階段。"
+	model := &scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		return ai.TurnResult{Content: explained}, nil
+	}}
+	play := sess.PlayWithModel(context.Background(), model, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if play.reply != explained {
+		t.Fatalf("must keep the model's own reply, got %s", play.reply)
+	}
+}
+
 func TestContinueDroppedTreeUsesEinoADK(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join("mcp_model.go"))
 	if err != nil {

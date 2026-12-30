@@ -22,7 +22,7 @@ var einoMaxIterations = maxMCPTotalTurns
 // of einoMaxIterations.
 var afterCapMaxIterations = 12
 
-const afterCapUnfinishedNudge = "工具輪次已到上限，但本機配裝尚未完成。工具仍然可用。請立刻把每個戰役階段換成該等級底材（含武器／腰帶／護符／戒指）再 apply，全部抽查完後 webpob_edit_level 回到終局還原並 apply。不要再寫同一件已裝備物品（progress=false／noop 不是進度；看 currentItem）。對玩家說明時用目前視窗 items 標籤（含稀有名）與 ascendancyTw，不要引用對話裡更早一次終局 apply 的數字，不要只唸底材官方譯名。"
+const afterCapUnfinishedNudge = "工具輪次已到上限，但本機配裝尚未完成。工具仍然可用。請立刻 webpob_apply 再 webpob_calc，用 webpob_set_route 寫 1–99 並對每個戰役階段 webpob_edit_level 重建再 calc，同時改詞綴把抗性與輸出／防禦拉上去。不要再寫同一件已裝備物品（progress=false／noop 不是進度；看 currentItem）。對玩家說明時用目前視窗 items 標籤（含稀有名）與 ascendancyTw，不要引用對話裡更早一次終局 apply 的數字，不要只唸底材官方譯名。"
 
 func isMaxIterationsErr(err error) bool {
 	if err == nil {
@@ -198,6 +198,12 @@ func (s *MCPSession) runMCPTool(name string, args map[string]any, userMessage st
 	}
 	if toolDirtiesCalc(name) && s.calcNeedsRefresh() && !asBool(out["noop"]) {
 		text = strings.TrimSpace(text + "\ncalcStale=true 這次改動後的 DPS／平均擊中／投射物還不是視窗數字。對玩家說明前先 webpob_apply 再 webpob_calc，不要引用上一次 apply 的數字。")
+	}
+	switch name {
+	case ToolEditEquipment, ToolEditPassives, ToolEditGem, ToolNewBuild, ToolApply, ToolCalc:
+		if extra := s.missingRouteWorkNote(); extra != "" {
+			text = extra + "\n" + text
+		}
 	}
 	return text
 }
@@ -377,7 +383,12 @@ func (s *MCPSession) speakOnceAboutLiveWindow(ctx context.Context, model ai.Chat
 	if strings.TrimSpace(message) != "" {
 		msgs = append(msgs, ai.TurnMessage{Role: "user", Content: message})
 	}
-	speak := "工具輪次已結束。請用官方繁中對玩家說明目前本機視窗最後一次寫入後這一套：裝備名稱用目前 items 視窗標籤（含稀有名），空欄用 emptySlots，天賦／昇華用已配置數字，並講實際抽查過的 1–99。不要套固定模板。"
+	speak := "工具輪次已結束。請用官方繁中對玩家說明目前本機視窗最後一次寫入後這一套：裝備名稱用目前 items 視窗標籤（含稀有名），空欄用 emptySlots，天賦／昇華用已配置數字。不要套固定模板。"
+	if s.hasLevelingRoute() {
+		speak += " 並講實際抽查過的 1–99。"
+	} else if s.needsLevelingRoute() {
+		speak += " hasLevelingRoute=false。對玩家說明用目前視窗這一套。"
+	}
 	if work := s.inspectWorkHint(); work != "" {
 		speak += " " + work
 	}

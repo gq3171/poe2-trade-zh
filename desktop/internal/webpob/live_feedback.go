@@ -1743,8 +1743,8 @@ func incompleteBuildNudge(s *MCPSession) string {
 	if s.wroteNewPage() && !s.hasMechanismPlan() && s.hub != nil && len(s.hub.studySamples()) > 0 {
 		parts = append(parts, "還沒寫機制藍圖。請先 webpob_set_blueprint：比較兩個以上方向、說明與樣本的差異、填 coverage（damage_delivery／clear／boss／defense／sustain／spirit），再組裝備與技能。")
 	}
-	if s.needsLevelingRoute() && s.wroteNewPage() && !s.hasLevelingRoute() {
-		parts = append(parts, "玩家要求從 lv1 做到 99，請用 webpob_set_route 從終局往回寫階段（含 ≤20 與 ≥90），再用 webpob_edit_level 抽查並 webpob_calc。")
+	if extra := s.missingRouteWorkNote(); extra != "" {
+		parts = append(parts, extra)
 	}
 	if s.needsLevelingRoute() && s.wroteNewPage() && s.hasLevelingRoute() && !s.routeStagesMeasured() {
 		parts = append(parts, "1–99 路線已寫入但還沒把每個戰役階段都重建再 calc。請對 unmeasuredRouteStages 每一級 webpob_edit_level，把武器／護甲／腰帶／護符／戒指都換成該等級底材後 apply，全部抽查完再 webpob_edit_level 回到終局還原並 apply。")
@@ -1789,6 +1789,18 @@ func (s *MCPSession) attachInspectWork(out map[string]any) {
 	s.attachSessionProgress(out)
 }
 
+func (s *MCPSession) missingRouteWorkNote() string {
+	if s == nil || !s.needsLevelingRoute() || s.hasLevelingRoute() || !s.wroteNewPage() {
+		return ""
+	}
+	nEquip := s.countCalls(ToolEditEquipment)
+	msg := "hasLevelingRoute=false。玩家要 1–99，請立刻 webpob_set_route 從終局往回寫階段（含 ≤20 與 ≥90），再對每個戰役階段 webpob_edit_level 把裝備（含武器／腰帶／護符／戒指）換成該等級底材後 apply。"
+	if nEquip >= 8 {
+		msg += " 已 webpob_edit_equipment " + strconv.Itoa(nEquip) + " 次，再換終局裝備不是抽查。"
+	}
+	return msg
+}
+
 func (s *MCPSession) inspectWorkHint() string {
 	if s == nil {
 		return ""
@@ -1804,11 +1816,14 @@ func (s *MCPSession) inspectWorkHint() string {
 	hasRoute := s.hasLevelingRoute()
 	needRoute := s.needsLevelingRoute()
 	var parts []string
+	if extra := s.missingRouteWorkNote(); extra != "" {
+		parts = append(parts, extra)
+	}
 	if nDesc >= 4 && nNew == 0 && !wrote {
 		parts = append(parts, "已 webpob_read_description "+strconv.Itoa(nDesc)+" 次，這只是檢視。視窗還沒寫入 BD。請選定機制後 webpob_set_blueprint，再用 webpob_new_build 寫入（玩家要 lv1–99 就 level=99），不要再連讀同一批敘述。")
 	}
 	if wrote && needRoute && nRoute == 0 && !hasRoute {
-		parts = append(parts, "終局已在本機視窗。1–99 還沒 webpob_set_route（edit_level 次數="+strconv.Itoa(nLevel)+"）。再 study_builds／set_blueprint／read_description 不會抽查戰役階段。")
+		parts = append(parts, "終局已在本機視窗。1–99 還沒 webpob_set_route（edit_level 次數="+strconv.Itoa(nLevel)+"）。再 study_builds／set_blueprint／read_description／edit_equipment 不會抽查戰役階段。")
 	}
 	if wrote && hasRoute {
 		levels := s.routeLevelList()
@@ -1826,7 +1841,7 @@ func (s *MCPSession) inspectWorkHint() string {
 		parts = append(parts, "已 webpob_edit_equipment "+strconv.Itoa(nEquip)+" 次。重複寫同一格不是進度（看 currentItem）。請 webpob_apply 再 webpob_calc，需要 1–99 就 webpob_set_route 再抽查，或改 emptySlots 其他欄。")
 	}
 	if wrote && nCalc > 0 && nStudy > 0 && nLevel == 0 && !hasRoute {
-		parts = append(parts, "已有 live 視窗與 calc。再研究樣本不是重做。請抽查 1–99，或對玩家用 skillGroups／items 視窗標籤（含稀有名）說明機制、輔助、裝備與防禦數字。")
+		parts = append(parts, "已有 live 視窗與 calc。再研究樣本不是重做。hasLevelingRoute=false。請立刻 webpob_set_route 再對戰役階段 webpob_edit_level 抽查。")
 	}
 	if s.calcNeedsRefresh() {
 		parts = append(parts, "上次寫入後還沒 apply＋calc。不要引用上一次 apply 的 DPS／平均擊中／投射物。")
@@ -1994,6 +2009,9 @@ func (s *MCPSession) attachSessionProgress(out map[string]any) {
 		out["windowExists"] = true
 	}
 	out["hasLevelingRoute"] = s.hasLevelingRoute()
+	if s.missingRouteWorkNote() != "" {
+		out["needRoute"] = true
+	}
 	if levels := s.routeLevelList(); len(levels) > 0 {
 		out["routeLevels"] = levels
 	}
@@ -2020,7 +2038,14 @@ func (s *MCPSession) afterCapWorkNote() string {
 		return afterCapUnfinishedNudge
 	}
 	live := s.live()
-	parts := []string{"工具輪次已到上限，工具仍然可用。不要再寫同一件已裝備物品（progress=false／noop 不是進度；currentItem 是這格目前的裝備，格子沒有變）。"}
+	parts := []string{"工具輪次已到上限，工具仍然可用。"}
+	if extra := s.missingRouteWorkNote(); extra != "" {
+		parts = append(parts, extra)
+	}
+	if s.calcNeedsRefresh() {
+		parts = append(parts, "calcStale=true。請立刻 webpob_apply 再 webpob_calc 讀目前視窗 DPS／抗性／防禦，再改詞綴把抗性與輸出拉上去。")
+	}
+	parts = append(parts, "不要再寫同一件已裝備物品（progress=false／noop 不是進度；currentItem 是這格目前的裝備，格子沒有變）。")
 	compact := compactBuild(live)
 	parts = append(parts, "目前角色等級 "+strconv.Itoa(live.Level)+"。最後一次寫入後目前視窗 items："+fmt.Sprint(compact["items"])+"。emptySlots："+strings.Join(emptyCoreSlots(live), "、")+"。天賦 "+strconv.Itoa(displayedPassiveCount(live))+"/"+strconv.Itoa(displayedPassiveBudget(live.Level))+"，昇華 "+strconv.Itoa(displayedAscendancyCount(live))+"/8。")
 	parked, _, _ := s.parkedOffEndgame()
@@ -2028,7 +2053,7 @@ func (s *MCPSession) afterCapWorkNote() string {
 		parts = append(parts, extra)
 	}
 	if s.calcNeedsRefresh() || parked {
-		parts = append(parts, "calcStale 或目前等級不是終局時，appliedWindow 是更早一次 apply，不是目前視窗。不要報 appliedWindow 或對話裡更早一次終局 apply 的 DPS／抗性／裝備。對玩家說明用目前 items／emptySlots／天賦／昇華；數字要先回到終局 apply 再 webpob_calc。")
+		parts = append(parts, "calcStale 或目前等級不是終局時，appliedWindow 是更早一次 apply，不是目前視窗。不要報 appliedWindow 或對話裡更早一次終局 apply 的 DPS／抗性／裝備。對玩家說明用目前 items／emptySlots／天賦／昇華；數字要先 webpob_apply 再 webpob_calc。")
 	} else if win := s.appliedWindowJSON(); len(win) > 0 && !asBool(win["appliedWindowNotCurrentLevel"]) {
 		parts = append(parts, "對玩家說明用目前視窗數字：DPS "+strconv.FormatFloat(asFloat(win["dps"]), 'f', 2, 64)+"，生命 "+strconv.FormatFloat(asFloat(win["life"]), 'f', 0, 64)+"，能量護盾 "+strconv.FormatFloat(asFloat(win["energyShield"]), 'f', 0, 64)+"，護甲 "+strconv.FormatFloat(asFloat(win["armour"]), 'f', 0, 64)+"，閃避 "+strconv.FormatFloat(asFloat(win["evasion"]), 'f', 0, 64)+"，格擋 "+strconv.FormatFloat(asFloat(win["block"]), 'f', 0, 64)+"%，有效生命 "+strconv.FormatFloat(asFloat(win["effectiveHP"]), 'f', 0, 64)+"，抗性 "+strconv.Itoa(asInt(win["fireRes"]))+"/"+strconv.Itoa(asInt(win["coldRes"]))+"/"+strconv.Itoa(asInt(win["lightningRes"]))+"/"+strconv.Itoa(asInt(win["chaosRes"]))+"，天賦 "+strconv.Itoa(asInt(win["allocatedPassives"]))+"/"+strconv.Itoa(asInt(win["passiveBudget"]))+"，昇華 "+strconv.Itoa(asInt(win["ascendancyUsed"]))+"/8。")
 	} else {
