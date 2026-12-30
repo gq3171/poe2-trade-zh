@@ -145,15 +145,15 @@ func (s *MCPSession) toolEditAttribute(args map[string]any) map[string]any {
 		return toolFail("webpob_edit_attribute requires a positive nodeId.")
 	}
 	live := s.live()
-	allocated := allocatedTravelNodeIDs(live)
+	allocated := allocatedAttributeChoiceNodeIDs(live)
 	if _, ok := treeNode(nodeID); !ok {
-		return attributeNodeRefuse("unknownNode", "nodeId "+strconv.Itoa(nodeID)+" 不是天賦樹上的節點，沒有寫入。請用 allocatedTravelNodes 裡已配置的旅行節點改力量／敏捷／智慧。", allocated)
+		return attributeNodeRefuse("unknownNode", "nodeId "+strconv.Itoa(nodeID)+" 不是天賦樹上的節點，沒有寫入。請用 allocatedAttributeChoiceNodes 裡已配置的屬性旅行節點（Attribute Choice／屬性／+5 to any Attribute）改力量／敏捷／智慧。", allocated)
 	}
 	if !hasNode(live, nodeID) {
-		return attributeNodeRefuse("unallocatedNode", "nodeId "+strconv.Itoa(nodeID)+" 還沒點在目前天賦樹上，沒有寫入。請用 allocatedTravelNodes 裡已配置的旅行節點改力量／敏捷／智慧。", allocated)
+		return attributeNodeRefuse("unallocatedNode", "nodeId "+strconv.Itoa(nodeID)+" 還沒點在目前天賦樹上，沒有寫入。請用 allocatedAttributeChoiceNodes 裡已配置的屬性旅行節點改力量／敏捷／智慧。", allocated)
 	}
 	if !nodeIsAttributeTravel(nodeID) {
-		return attributeNodeRefuse("notTravelNode", "nodeId "+strconv.Itoa(nodeID)+" 不是可改屬性的旅行節點，沒有寫入。請用 allocatedTravelNodes 裡已配置的旅行節點改力量／敏捷／智慧。", allocated)
+		return attributeNodeRefuse("notAttributeChoice", "nodeId "+strconv.Itoa(nodeID)+" 不是已配置的屬性旅行節點（Attribute Choice／屬性／+5 to any Attribute），沒有寫入。職業起點、昇華起點、能量護盾小點都不能改屬性。請用 allocatedAttributeChoiceNodes 裡的 id。", allocated)
 	}
 	attr := strings.ToLower(strings.TrimSpace(asString(args["attr"])))
 	next := cloneSnap(live)
@@ -184,6 +184,7 @@ func attributeNodeRefuse(reason, detail string, allocated []int) map[string]any 
 		allocated = []int{}
 	}
 	out["allocatedTravelNodes"] = allocated
+	out["allocatedAttributeChoiceNodes"] = allocated
 	return out
 }
 

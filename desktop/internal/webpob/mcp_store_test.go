@@ -157,6 +157,7 @@ func TestMCPStoreOpsSurviveWindowXML(t *testing.T) {
 	h := NewHub()
 	sess := h.ensureMCP()
 	seed := sparkLiveSnap()
+	seed.Nodes = append(append([]int(nil), seed.Nodes...), 1207)
 	seed.Items = append(seed.Items, Item{
 		ID: 2, Slot: "Flask 1", Active: false,
 		Lines: []string{"Rarity: MAGIC", "Life Flask", "--------"},
@@ -201,8 +202,8 @@ func TestMCPStoreOpsSurviveWindowXML(t *testing.T) {
 		t.Fatal("weapon-set nodes must not wipe skills")
 	}
 
-	got = mustOK(ToolEditAttribute, map[string]any{"nodeId": 44871, "attr": "str"})
-	if !hasInt(got.AttrStr, 44871) {
+	got = mustOK(ToolEditAttribute, map[string]any{"nodeId": 1207, "attr": "str"})
+	if !hasInt(got.AttrStr, 1207) {
 		t.Fatalf("attr %v", got.AttrStr)
 	}
 
@@ -365,7 +366,10 @@ func TestEditAttributeRejectsUnknownAndUnallocatedNodes(t *testing.T) {
 	}
 	h := NewHub()
 	sess := h.ensureMCP()
-	sess.setSnap(sparkLiveSnap())
+	const attrChoice = 1207
+	snap := sparkLiveSnap()
+	snap.Nodes = append(append([]int(nil), snap.Nodes...), attrChoice)
+	sess.setSnap(snap)
 
 	unknown, err := sess.Call(ToolEditAttribute, map[string]any{"nodeId": 99999999, "attr": "dex"})
 	if err != nil {
@@ -377,9 +381,15 @@ func TestEditAttributeRejectsUnknownAndUnallocatedNodes(t *testing.T) {
 	if asString(unknown["reason"]) != "unknownNode" {
 		t.Fatalf("reason=%v", unknown["reason"])
 	}
-	ids := intList(unknown["allocatedTravelNodes"])
-	if !hasInt(ids, 44871) {
-		t.Fatalf("must return allocated travel nodes, got %v", ids)
+	ids := intList(unknown["allocatedAttributeChoiceNodes"])
+	if len(ids) == 0 {
+		ids = intList(unknown["allocatedTravelNodes"])
+	}
+	if !hasInt(ids, attrChoice) {
+		t.Fatalf("must return allocated Attribute Choice nodes, got %v", ids)
+	}
+	if hasInt(ids, 44871) {
+		t.Fatalf("Energy Shield small must not be listed as Attribute Choice, got %v", ids)
 	}
 
 	unalloc, err := sess.Call(ToolEditAttribute, map[string]any{"nodeId": 4, "attr": "dex"})
@@ -393,15 +403,57 @@ func TestEditAttributeRejectsUnknownAndUnallocatedNodes(t *testing.T) {
 		t.Fatalf("reason=%v", unalloc["reason"])
 	}
 
-	okOut, err := sess.Call(ToolEditAttribute, map[string]any{"nodeId": 44871, "attr": "dex"})
+	okOut, err := sess.Call(ToolEditAttribute, map[string]any{"nodeId": attrChoice, "attr": "dex"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !asBool(okOut["ok"]) {
-		t.Fatalf("allocated travel node must succeed: %#v", okOut)
+		t.Fatalf("allocated Attribute Choice node must succeed: %#v", okOut)
 	}
-	if !hasInt(sess.live().AttrDex, 44871) {
+	if !hasInt(sess.live().AttrDex, attrChoice) {
 		t.Fatalf("dex override missing: %v", sess.live().AttrDex)
+	}
+}
+
+func TestEditAttributeRejectsNonAttributeChoiceNodes(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	snap := sparkLiveSnap()
+	snap.ClassName = "Mercenary"
+	snap.Ascendancy = "Witchhunter"
+	snap.Nodes = append(append([]int(nil), snap.Nodes...), 7120, 1207)
+	sess.setSnap(snap)
+
+	es, err := sess.Call(ToolEditAttribute, map[string]any{"nodeId": 44871, "attr": "dex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(es["ok"]) {
+		t.Fatalf("Energy Shield small must not take an attribute override: %#v", es)
+	}
+	if asString(es["reason"]) != "notAttributeChoice" && asString(es["reason"]) != "notTravelNode" {
+		t.Fatalf("reason=%v", es["reason"])
+	}
+	ids := intList(es["allocatedAttributeChoiceNodes"])
+	if !hasInt(ids, 1207) {
+		t.Fatalf("must list allocated Attribute Choice 1207, got %v", ids)
+	}
+	if hasInt(ids, 44871) || hasInt(ids, 7120) {
+		t.Fatalf("must not list ES or Witchhunter start, got %v", ids)
+	}
+
+	start, err := sess.Call(ToolEditAttribute, map[string]any{"nodeId": 7120, "attr": "str"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(start["ok"]) {
+		t.Fatalf("Witchhunter start must not take an attribute override: %#v", start)
+	}
+	if asString(start["reason"]) != "notAttributeChoice" && asString(start["reason"]) != "notTravelNode" {
+		t.Fatalf("witchhunter reason=%v", start["reason"])
 	}
 }
 

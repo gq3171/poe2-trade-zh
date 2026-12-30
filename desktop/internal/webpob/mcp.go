@@ -258,7 +258,7 @@ func MCPTools() []map[string]any {
 			"minionItemSet": map[string]any{"type": "string"},
 			"nameSpec":      map[string]any{"type": "string"},
 		}),
-		obj(ToolEditLevel, OpLocal, "Local operation: set character level. You must pass level. The tree, gems, ascendancy, and gear are NOT rebuilt for you. Changing only passives is not a rebuilt stage. stageFitsLevel=false if the tree is over budget, gems are above or far below character level, a skill gem's unlock tier exceeds this character, equipped rares have 0 explicit affixes, equipped bases require a higher level (endgame Siege Crossbow at lv12), campaignGear still lists earlier-level armour/weapons/jewellery, slotsUnchangedFromStage still has the previous stage's weapon/belt/amulet/rings, or gearUnchangedFromStage matches a previous saved stage. Rebuild armour AND weapon/belt/amulet/rings with rolled affixes at that level, apply, then the stage is measured. Finish lv99 (capped resists, defense, full talents, Spirit) before switching to campaign, or restore 99 after campaign and finish it. After every listed campaign stage, webpob_edit_level back to the endgame (99) to restore that set and apply before explaining. Do not explain while parked at lv12/30. Does not refuse the level change.", map[string]any{
+		obj(ToolEditLevel, OpLocal, "Local operation: set character level. You must pass level. The tree, gems, ascendancy, and gear are NOT rebuilt for you. Changing only passives is not a rebuilt stage. stageFitsLevel=false if the tree is over budget, gems are above or far below character level, a skill gem's unlock tier exceeds this character, equipped rares have 0 explicit affixes, equipped bases require a higher level (endgame Siege Crossbow at lv12), campaignGear still lists earlier-level armour/weapons/jewellery, slotsUnchangedFromStage still has the previous stage's weapon/belt/amulet/rings, or gearUnchangedFromStage matches a previous saved stage. Rebuild armour AND weapon/belt/amulet/rings with rolled affixes at that level, allocate that stage's passives + ascendancy + wearable gem levels, then webpob_calc on that stage to verify zero unmet attribute requirements, zero over-limit supports, and real DPS/resists before moving to the next stage. Do not start webpob_edit_level campaign stages while lv99 still has uncapped elemental resists or low DPS. Finish lv99 (capped resists, defense, full talents, Spirit) before switching to campaign, or restore 99 after campaign and finish it. After every listed campaign stage, webpob_edit_level back to the endgame (99) to restore that set and apply before explaining. Do not explain while parked at lv12/30. Does not refuse the level change.", map[string]any{
 			"level": map[string]any{"type": "integer"},
 		}),
 		obj(ToolReadNotes, OpInspect, "Read the current build notes. Does not edit the build.", nil),
@@ -349,8 +349,8 @@ func MCPTools() []map[string]any {
 			"notes":               map[string]any{"type": "string"},
 		}),
 		obj(ToolResetPassives, OpLocal, "Local operation: reset the passive tree to class start (WebPoB resetPassiveTree). Skills, items, and class stay.", nil),
-		obj(ToolEditAttribute, OpLocal, "Local operation: set or clear a +5 to any Attribute override on an allocated travel node (setAttributeOverride). You must pass nodeId and attr (str, dex, int, or null to clear). nodeId must be a real allocated small/travel node from the current tree (not a notable, keystone, or invented id). Unknown or unallocated ids return ok=false with allocatedTravelNodes listing the travel nodes you can actually flip.", map[string]any{
-			"nodeId": map[string]any{"type": "integer", "description": "Allocated travel node id from allocatedTravelNodes / the current tree. Invented ids are refused."},
+		obj(ToolEditAttribute, OpLocal, "Local operation: set or clear a +5 to any Attribute override on an allocated Attribute Choice travel node (setAttributeOverride). You must pass nodeId and attr (str, dex, int, or null to clear). nodeId must be a genuine allocated Attribute Choice node (en Attribute / +5 to any Attribute / 屬性), not a class start, ascendancy start, Energy Shield small, notable, keystone, or invented id. Unknown, unallocated, or non-choice ids return ok=false with allocatedAttributeChoiceNodes listing the Attribute Choice nodes you can actually flip.", map[string]any{
+			"nodeId": map[string]any{"type": "integer", "description": "Allocated Attribute Choice node id from allocatedAttributeChoiceNodes / the current tree. Invented ids and non-choice smalls are refused."},
 			"attr":   map[string]any{"type": "string", "description": "str, dex, int, or empty/null to clear."},
 		}),
 		obj(ToolEditMastery, OpLocal, "Local operation: set or clear a mastery effect (setMasteryEffect). You must pass nodeId. Pass effect to set, or clear=true to remove.", map[string]any{
@@ -848,6 +848,9 @@ func (s *MCPSession) noteFailedToolCall(name string, args, out map[string]any) {
 	if name == ToolEditSupport && !supportGuessFailure(reason) {
 		s.failedToolStreakName = ""
 		s.failedToolStreak = 0
+	} else if name == ToolEditAttribute && !attributeGuessFailure(reason) {
+		s.failedToolStreakName = ""
+		s.failedToolStreak = 0
 	} else if s.failedToolStreakName == name {
 		s.failedToolStreak++
 	} else {
@@ -893,6 +896,12 @@ func (s *MCPSession) noteFailedToolCall(name string, args, out map[string]any) {
 		if h := asString(out["hint"]); h != "" && asString(body["hint"]) == "這次呼叫與稍早失敗的相同，沒有寫入。請改做其他有效動作，不要再送同一個失敗呼叫。" {
 			body["hint"] = h + " 不要再送同一個失敗呼叫。"
 		}
+		if nodes := out["allocatedAttributeChoiceNodes"]; nodes != nil {
+			body["allocatedAttributeChoiceNodes"] = nodes
+		}
+		if nodes := out["allocatedTravelNodes"]; nodes != nil {
+			body["allocatedTravelNodes"] = nodes
+		}
 	}
 	raw, _ := json.Marshal(body)
 	s.failedToolLast[fp] = string(raw)
@@ -907,6 +916,9 @@ func (s *MCPSession) noteFailedToolCall(name string, args, out map[string]any) {
 	if name == ToolEditSupport {
 		consec["hint"] = "同一個工具已連續失敗 3 次以上（輔助名稱即使不同也算）。請直接從 compatibleSupports 選真實輔助名稱，或改做 webpob_apply／webpob_calc／webpob_edit_passives／webpob_edit_equipment，不要再枚舉不存在的羅馬數字名稱。"
 	}
+	if name == ToolEditAttribute {
+		consec["hint"] = "同一個工具已連續失敗 3 次以上（nodeId 即使不同也算）。請只用 allocatedAttributeChoiceNodes 裡已配置的屬性旅行節點（Attribute Choice／屬性），或改做 webpob_edit_passives／webpob_calc／webpob_edit_equipment，不要再猜不存在的敏捷節點 id。"
+	}
 	if out != nil {
 		if matches := out["closestMatches"]; matches != nil {
 			consec["closestMatches"] = matches
@@ -917,7 +929,13 @@ func (s *MCPSession) noteFailedToolCall(name string, args, out map[string]any) {
 		if maxTier := asString(out["maxTier"]); maxTier != "" {
 			consec["maxTier"] = maxTier
 		}
-		if name != ToolEditSupport {
+		if nodes := out["allocatedAttributeChoiceNodes"]; nodes != nil {
+			consec["allocatedAttributeChoiceNodes"] = nodes
+		}
+		if nodes := out["allocatedTravelNodes"]; nodes != nil {
+			consec["allocatedTravelNodes"] = nodes
+		}
+		if name != ToolEditSupport && name != ToolEditAttribute {
 			if h := asString(out["hint"]); h != "" {
 				consec["hint"] = h + " 同一個工具已連續失敗 3 次以上。請停止再呼叫這個工具，改做其他有效動作。"
 			}
@@ -949,7 +967,16 @@ func (s *MCPSession) repeatingFailedToolArgs(name string, args map[string]any) b
 		return true
 	}
 	if consecutiveRetryTool(name) && s.failedToolStreak >= consecutiveFailedToolLimit && s.failedToolStreakName == name {
-		if name != ToolEditSupport || supportGuessFailure(s.failedToolLastReason) {
+		switch name {
+		case ToolEditSupport:
+			if supportGuessFailure(s.failedToolLastReason) {
+				return true
+			}
+		case ToolEditAttribute:
+			if attributeGuessFailure(s.failedToolLastReason) {
+				return true
+			}
+		default:
 			return true
 		}
 	}
@@ -957,13 +984,14 @@ func (s *MCPSession) repeatingFailedToolArgs(name string, args map[string]any) b
 }
 
 // consecutiveRetryTool is the 3+ consecutive failures (even with different
-// arguments) interceptor. Lookup/search tools and edit_support unknown /
-// not-a-support guesses are included so Roman-numeral enumeration cannot
-// exhaust MaxIterations. edit_equipment must still Execute a fresh
-// corrective call with a new valid base or affix.
+// arguments) interceptor. Lookup/search tools, edit_support unknown /
+// not-a-support guesses, and edit_attribute unknown / non-choice node
+// guesses are included so invented Dex ids cannot exhaust MaxIterations.
+// edit_equipment must still Execute a fresh corrective call with a new
+// valid base or affix.
 func consecutiveRetryTool(name string) bool {
 	switch strings.TrimSpace(name) {
-	case ToolReadDesc, ToolJudgePair, ToolStudyBuilds, ToolEditSupport:
+	case ToolReadDesc, ToolJudgePair, ToolStudyBuilds, ToolEditSupport, ToolEditAttribute:
 		return true
 	default:
 		return false
@@ -973,6 +1001,15 @@ func consecutiveRetryTool(name string) bool {
 func supportGuessFailure(reason string) bool {
 	switch strings.TrimSpace(reason) {
 	case "unknownSupport", "notASupport":
+		return true
+	default:
+		return false
+	}
+}
+
+func attributeGuessFailure(reason string) bool {
+	switch strings.TrimSpace(reason) {
+	case "unknownNode", "unallocatedNode", "notTravelNode", "notAttributeChoice":
 		return true
 	default:
 		return false

@@ -3434,7 +3434,38 @@ func TestSupportAttributeLimitSurfaceInCalc(t *testing.T) {
 	sess.setSnap(snap)
 	out := sess.toolCalc()
 	blob := fmt.Sprintf("%v", out["calcWarnings"])
-	if !strings.Contains(blob, "敏捷輔助上限超出（5/3）") {
+	if !strings.Contains(blob, "敏捷輔助上限超出（5/3") {
 		t.Fatalf("must name dex support limit, got %s", blob)
+	}
+}
+
+func TestSupportAttributeLimitNotFiredAtHighAttributes(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{Available: true, DPS: 3038, Life: 2800, Str: 142, Dex: 131, Int: 40})
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	snap.Skills = []SkillGroup{{Gems: []Gem{
+		{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade"},
+		{SkillID: "RapidAttacksSupport", NameSpec: "Rapid Attacks I"},
+		{SkillID: "AmmoConservationSupport", NameSpec: "Ammo Conservation I"},
+		{SkillID: "BlindSupport", NameSpec: "Blind I"},
+		{SkillID: "AdhesiveGrenadesSupport", NameSpec: "Adhesive Grenades I"},
+		{SkillID: "AlignmentSupport", NameSpec: "Alignment I"},
+	}}}
+	sess.setSnap(snap)
+	out := sess.toolCalc()
+	blob := fmt.Sprintf("%v", out["calcWarnings"])
+	if strings.Contains(blob, "輔助上限超出") {
+		t.Fatalf("5 dex supports at Str 142 / Dex 131 must not be over the old hardcoded 3-cap, got %s", blob)
+	}
+	if supportAttributeCapacity(131) <= 3 {
+		t.Fatalf("Dex 131 capacity must exceed the old hardcoded 3, got %d", supportAttributeCapacity(131))
+	}
+	if supportAttributeCapacity(142) <= 3 {
+		t.Fatalf("Str 142 capacity must exceed the old hardcoded 3, got %d", supportAttributeCapacity(142))
 	}
 }

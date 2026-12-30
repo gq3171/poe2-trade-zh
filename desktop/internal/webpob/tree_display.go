@@ -26,10 +26,13 @@ var poe2QuestByArea = []struct {
 }
 
 type treeNodeMeta struct {
-	kind string
-	asc  string
-	sid  string
-	adj  []int
+	kind              string
+	asc               string
+	sid               string
+	en                string
+	st                []string
+	isAttributeChoice bool
+	adj               []int
 }
 
 var (
@@ -45,11 +48,13 @@ type treeIndexFile struct {
 }
 
 type treeIndexNode struct {
-	ID  int    `json:"id"`
-	K   string `json:"k"`
-	Asc string `json:"asc"`
-	Sid string `json:"sid"`
-	Adj []int  `json:"adj"`
+	ID  int      `json:"id"`
+	K   string   `json:"k"`
+	Asc string   `json:"asc"`
+	Sid string   `json:"sid"`
+	En  string   `json:"en"`
+	St  []string `json:"st"`
+	Adj []int    `json:"adj"`
 }
 
 func ensureTreeIndex() {
@@ -97,12 +102,16 @@ func setTreeIndex(raw []byte) error {
 		if n.ID == 0 {
 			continue
 		}
-		idx[n.ID] = treeNodeMeta{
+		meta := treeNodeMeta{
 			kind: n.K,
 			asc:  strings.TrimSpace(n.Asc),
 			sid:  n.Sid,
+			en:   n.En,
+			st:   append([]string(nil), n.St...),
 			adj:  append([]int(nil), n.Adj...),
 		}
+		meta.isAttributeChoice = nodeMetaIsAttributeChoice(meta)
+		idx[n.ID] = meta
 	}
 	treeByID = idx
 	return nil
@@ -116,12 +125,39 @@ func treeNode(id int) (treeNodeMeta, bool) {
 	return n, ok
 }
 
+func nodeMetaIsAttributeChoice(n treeNodeMeta) bool {
+	if n.asc != "" {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(n.en), "Attribute") {
+		return true
+	}
+	for _, st := range n.st {
+		low := strings.ToLower(strings.TrimSpace(st))
+		if strings.Contains(low, "+5 to any attribute") {
+			return true
+		}
+	}
+	if n.kind != "s" {
+		return false
+	}
+	sid := strings.ToLower(strings.TrimSpace(n.sid))
+	return strings.HasPrefix(sid, "strength") ||
+		strings.HasPrefix(sid, "dexterity") ||
+		strings.HasPrefix(sid, "intelligence") ||
+		strings.HasPrefix(sid, "attributes")
+}
+
 func nodeIsAttributeTravel(id int) bool {
 	n, ok := treeNode(id)
-	return ok && n.kind == "s"
+	return ok && (n.isAttributeChoice || nodeMetaIsAttributeChoice(n))
 }
 
 func allocatedTravelNodeIDs(snap Snapshot) []int {
+	return allocatedAttributeChoiceNodeIDs(snap)
+}
+
+func allocatedAttributeChoiceNodeIDs(snap Snapshot) []int {
 	seen := map[int]bool{}
 	out := make([]int, 0)
 	for _, id := range snap.Nodes {

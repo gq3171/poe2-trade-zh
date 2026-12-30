@@ -7,7 +7,20 @@ import (
 	"strings"
 )
 
-const supportAttributeLimit = 3
+const supportAttributeLimitFloor = 3
+
+// supportAttributeCapacity is how many supports of one colour the character
+// can actually socket. PoE2 starts at 2 and adds 1 per 25 of that attribute;
+// the floor of 3 keeps early-campaign diagnostics from going below the
+// historical 3-cap. Hardcoding 3 at Str 142 / Dex 131 was a host bug (3/3
+// instead of ~3/7) that made the model strip Voltage / Hyrri's Draw.
+func supportAttributeCapacity(haveAttr int) int {
+	n := 2 + haveAttr/25
+	if n < supportAttributeLimitFloor {
+		return supportAttributeLimitFloor
+	}
+	return n
+}
 
 var reFlatAttribute = regexp.MustCompile(`(?i)^\+?(\d+)\s+to\s+(all\s+attributes|strength|dexterity|intelligence)\b`)
 
@@ -157,7 +170,7 @@ func unmetAttributeWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 			add("unmetIntelligence", fmt.Sprintf("智慧不足（目前 %d，需求 %d）：%s 需要 %d 智慧。請點智慧旅行節點或改詞綴／底材。", haveInt, needInt, label, needInt), haveInt, needInt, "int")
 		}
 	}
-	out = append(out, supportAttributeLimitWarnings(snap)...)
+	out = append(out, supportAttributeLimitWarnings(snap, calc)...)
 	return out
 }
 
@@ -235,26 +248,31 @@ func supportAttributeCounts(snap Snapshot) (str, dex, intel int) {
 	return str, dex, intel
 }
 
-func supportAttributeLimitWarnings(snap Snapshot) []map[string]any {
+func supportAttributeLimitWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 	strN, dexN, intN := supportAttributeCounts(snap)
+	haveStr, haveDex, haveInt := characterAttributes(snap, calc)
+	strCap := supportAttributeCapacity(haveStr)
+	dexCap := supportAttributeCapacity(haveDex)
+	intCap := supportAttributeCapacity(haveInt)
 	var out []map[string]any
-	add := func(reason, detail, which string, have int) {
+	add := func(reason, detail, which string, have, limit, attr int) {
 		out = append(out, map[string]any{
 			"reason":   reason,
 			"detailTw": detail,
 			"have":     have,
-			"limit":    supportAttributeLimit,
+			"limit":    limit,
+			"current":  attr,
 			"attr":     which,
 		})
 	}
-	if strN > supportAttributeLimit {
-		add("supportStrLimit", fmt.Sprintf("力量輔助上限超出（%d/%d）。請拿掉多餘的紅色／力量輔助，或改用其他屬性輔助。", strN, supportAttributeLimit), "str", strN)
+	if strN > strCap {
+		add("supportStrLimit", fmt.Sprintf("力量輔助上限超出（%d/%d；目前力量 %d）。請拿掉多餘的紅色／力量輔助，或改用其他屬性輔助。", strN, strCap, haveStr), "str", strN, strCap, haveStr)
 	}
-	if dexN > supportAttributeLimit {
-		add("supportDexLimit", fmt.Sprintf("敏捷輔助上限超出（%d/%d）。請拿掉多餘的綠色／敏捷輔助，或改用其他屬性輔助。", dexN, supportAttributeLimit), "dex", dexN)
+	if dexN > dexCap {
+		add("supportDexLimit", fmt.Sprintf("敏捷輔助上限超出（%d/%d；目前敏捷 %d）。請拿掉多餘的綠色／敏捷輔助，或改用其他屬性輔助。", dexN, dexCap, haveDex), "dex", dexN, dexCap, haveDex)
 	}
-	if intN > supportAttributeLimit {
-		add("supportIntLimit", fmt.Sprintf("智慧輔助上限超出（%d/%d）。請拿掉多餘的藍色／智慧輔助，或改用其他屬性輔助。", intN, supportAttributeLimit), "int", intN)
+	if intN > intCap {
+		add("supportIntLimit", fmt.Sprintf("智慧輔助上限超出（%d/%d；目前智慧 %d）。請拿掉多餘的藍色／智慧輔助，或改用其他屬性輔助。", intN, intCap, haveInt), "int", intN, intCap, haveInt)
 	}
 	return out
 }

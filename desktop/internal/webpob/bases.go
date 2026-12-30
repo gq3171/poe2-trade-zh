@@ -456,7 +456,7 @@ func resolveItemsForWrite(items []Item, hint baseHint) ([]Item, []map[string]any
 				continue
 			}
 		}
-		issues := itemAffixWarningsFor(it)
+		issues := itemAffixWarningsForLevel(it, hint.Level)
 		if len(issues) == 0 {
 			issues = itemStageLevelWarnings(it, hint.Level)
 		} else {

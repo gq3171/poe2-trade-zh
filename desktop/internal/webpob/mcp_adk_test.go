@@ -820,6 +820,32 @@ func TestEditLevelAppliesEvenIfPreviousStageUnrebuilt(t *testing.T) {
 	}
 }
 
+func TestEditLevelCampaignRemindsCalcAndFit(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	out, err := sess.Call(ToolEditLevel, map[string]any{"level": 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("edit_level 30 must apply, got %#v", out)
+	}
+	hint := asString(out["hint"])
+	if !strings.Contains(hint, "webpob_calc") {
+		t.Fatalf("campaign edit_level must remind calc, got %q", hint)
+	}
+	if !strings.Contains(hint, "天賦") || !strings.Contains(hint, "昇華") {
+		t.Fatalf("campaign edit_level must remind passives and ascendancy, got %q", hint)
+	}
+	if strings.Contains(hint, "abortStuck") || strings.Contains(hint, "stageNotRebuilt") {
+		t.Fatalf("must not reintroduce host gates, got %#v", out)
+	}
+}
+
 func TestInspectWorkHintAfterLiveWindow(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)
@@ -1882,6 +1908,69 @@ func TestConsecutiveFailedEditSupportLeavesBudgetForApply(t *testing.T) {
 	}
 	if !sawApply {
 		t.Fatalf("after 3 consecutive failed edit_support the model must still apply, calls=%v", sess.Calls())
+	}
+}
+
+func TestConsecutiveFailedEditAttributeLeavesBudgetForCalc(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if einoMaxIterations != maxMCPTotalTurns {
+		t.Fatalf("must not raise MaxIterations, got %d want %d", einoMaxIterations, maxMCPTotalTurns)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	snap.Nodes = append(append([]int(nil), snap.Nodes...), 1207)
+	sess.setSnap(snap)
+	sess.markWrotePage()
+	explained := "屬性節點猜錯了，我改用 allocatedAttributeChoiceNodes 再 calc。"
+	guesses := []int{90001, 90002, 90003, 90004, 90005, 90006, 90007, 90008, 90009, 90010}
+	nQuery := 0
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if alreadyCalled(messages, ToolCalc) {
+			return ai.TurnResult{Content: explained}, nil
+		}
+		if len(tools) == 0 {
+			return ai.TurnResult{Content: explained}, nil
+		}
+		blob := messageBlob(messages)
+		if strings.Contains(blob, `"repeated":true`) || strings.Contains(blob, "consecutiveFailedTool") {
+			if !strings.Contains(blob, "allocatedAttributeChoiceNodes") && !strings.Contains(blob, "1207") {
+				t.Fatalf("consecutive attribute failures must list allocated Attribute Choice ids, blob=%s", blob)
+			}
+			return callTool(ToolCalc, map[string]any{}), nil
+		}
+		id := guesses[0]
+		if nQuery < len(guesses) {
+			id = guesses[nQuery]
+		}
+		nQuery++
+		return callTool(ToolEditAttribute, map[string]any{"nodeId": id, "attr": "dex"}), nil
+	}})
+	play := sess.PlayWithModel(context.Background(), h.AI, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if strings.Contains(play.reply, speakWithoutCanned) {
+		t.Fatalf("must not fill canned host text, got %s", play.reply)
+	}
+	nAttr := 0
+	sawCalc := false
+	for _, c := range sess.Calls() {
+		if c == "abortStuck" || c == "blockedWrites" || c == "unfinishedContinueNudge" || c == "stageNotRebuilt" {
+			t.Fatalf("must not reintroduce host gates, calls=%v", sess.Calls())
+		}
+		if c == ToolEditAttribute {
+			nAttr++
+		}
+		if c == ToolCalc {
+			sawCalc = true
+		}
+	}
+	if nAttr > consecutiveFailedToolLimit+1 {
+		t.Fatalf("consecutive failed edit_attribute must not enumerate invented Dex ids, edit_attribute=%d calls=%v", nAttr, sess.Calls())
+	}
+	if !sawCalc {
+		t.Fatalf("after 3 consecutive failed edit_attribute the model must still calc, calls=%v", sess.Calls())
 	}
 }
 

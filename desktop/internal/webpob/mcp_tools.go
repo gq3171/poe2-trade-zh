@@ -1005,7 +1005,7 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 				hint += " 目前這格是空的。"
 			}
 			if names := legalRolledNames(out["legalRolled"]); names != "" {
-				hint += " 請改用 legalRolled 裡該底材能骰出的成品詞綴，例如 " + names + "。不要把同一條再送一次。"
+				hint += " 請改用 legalRolled 裡該底材能骰的高層傷害／防禦／抗性成品詞綴，例如 " + names + "。終局稀有請寫滿 3 前綴 + 3 後綴（5–6 條），不要把同一條再送一次。"
 			} else if lr := asString(out["legalRange"]); lr != "" && !strings.HasPrefix(lr, "none ") {
 				hint += " 請把數值改成 legalRange 列出的某一層裡的單一骰值。"
 			}
@@ -1377,8 +1377,16 @@ func (s *MCPSession) toolEditLevel(args map[string]any) map[string]any {
 	} else if from != n {
 		out["hint"] = "這個等級還沒存檔。已把天賦／昇華／寶石收到等級 " + strconv.Itoa(n) + " 的上限。請換成該等級底材再 apply。只改天賦不算這個階段重建。回到終局會還原剛才存的 99 套。"
 	}
+	if n < 90 {
+		campaign := "請立刻把這個階段的天賦與昇華點到接近預算、寶石改成該角色能裝備的等級、裝備換成可穿的真實底材與能骰詞綴，然後 webpob_calc 核對：沒有未滿足的屬性需求、沒有輔助屬性上限超出、DPS 與抗性是這個階段的真實數字。確認後才能 webpob_edit_level 去下一階段。"
+		if asString(out["hint"]) != "" {
+			out["hint"] = asString(out["hint"]) + " " + campaign
+		} else {
+			out["hint"] = campaign
+		}
+	}
 	if leftIncompleteEndgame {
-		extra := "終局還未完成（視窗橫幅仍是「配裝尚未完成」）。先把 99 的抗性、生命／有效生命、天賦與精魂補完再抽查戰役，或戰役抽查後必須 webpob_edit_level 99 還原再把終局做完。"
+		extra := "終局還未完成（視窗橫幅仍是「配裝尚未完成」）。Lv.99 元素抗未蓋滿或 DPS 仍偏低時不要開始戰役階段。先把 99 的抗性、生命／有效生命、天賦與精魂補完再抽查戰役，或戰役抽查後必須 webpob_edit_level 99 還原再把終局做完。"
 		if asString(out["hint"]) != "" {
 			out["hint"] = asString(out["hint"]) + " " + extra
 		} else {

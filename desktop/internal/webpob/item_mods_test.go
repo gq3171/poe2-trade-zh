@@ -449,3 +449,48 @@ func TestExcludedFireToAttacksOnSiegeCrossbowShowsRolledAlternatives(t *testing.
 		t.Fatalf("excluded fire-to-attacks must not be written: %#v", it.Lines)
 	}
 }
+
+func TestUnobtainableAffixReturnsHighTierDamageDefenseResistExamples(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	out, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot":   "Body Armour",
+		"base":   "Vaal Cuirass",
+		"name":   "假混合胸",
+		"rarity": "Rare",
+		"lines":  []any{"105% increased Armour and Evasion"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("hybrid affix must be refused, got %#v", out)
+	}
+	if asString(out["reason"]) != "unobtainableAffix" {
+		t.Fatalf("reason=%v", out["reason"])
+	}
+	rolled := strings.ToLower(fmt.Sprint(out["legalRolled"]))
+	if rolled == "" || rolled == "<nil>" || rolled == "[]" {
+		t.Fatalf("must return legalRolled examples, got %#v", out)
+	}
+	hasLife := strings.Contains(rolled, "life")
+	hasRes := strings.Contains(rolled, "resistance")
+	hasArmour := strings.Contains(rolled, "armour")
+	if !hasLife && !hasRes && !hasArmour {
+		t.Fatalf("legalRolled must include high-tier life/resist/armour examples, got %s", rolled)
+	}
+	if strings.Contains(rolled, "armour and evasion") {
+		t.Fatalf("legalRolled must not keep the excluded hybrid family, got %s", rolled)
+	}
+	if !strings.Contains(asString(out["hint"])+asString(out["detailTw"]), "3 前綴") && !strings.Contains(asString(out["hint"])+asString(out["detailTw"]), "傷害") {
+		t.Fatalf("hint must tell the model to fill damage/defense/resist mods, got %#v", out)
+	}
+}

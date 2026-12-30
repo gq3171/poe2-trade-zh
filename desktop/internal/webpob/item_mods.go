@@ -523,7 +523,44 @@ func affixRelatedScore(refused, candidate string) int {
 	return score
 }
 
+func affixRoleBucket(rolled string) string {
+	t := affixTemplate(rolled)
+	switch {
+	case strings.Contains(t, "firedamage"), strings.Contains(t, "colddamage"), strings.Contains(t, "lightningdamage"),
+		strings.Contains(t, "physicaldamage"), strings.Contains(t, "chaosdamage"), strings.Contains(t, "increaseddamage"),
+		strings.Contains(t, "attackspeed"), strings.Contains(t, "castspeed"), strings.Contains(t, "criticalstrikemultiplier"),
+		strings.Contains(t, "criticalstrikechance"), strings.Contains(t, "accuracy"):
+		return "damage"
+	case strings.Contains(t, "maximumlife"), strings.Contains(t, "maximumenergyshield"), strings.Contains(t, "toarmour"),
+		strings.Contains(t, "toevasion"), strings.Contains(t, "increasedarmour"), strings.Contains(t, "increasedevasion"),
+		strings.Contains(t, "armourandevasion"), strings.Contains(t, "energyshield"), strings.Contains(t, "block"):
+		return "defense"
+	case strings.Contains(t, "fireresistance"), strings.Contains(t, "coldresistance"), strings.Contains(t, "lightningresistance"),
+		strings.Contains(t, "chaosresistance"), strings.Contains(t, "allresistan"):
+		return "resist"
+	default:
+		return "other"
+	}
+}
+
+func affixBuildRoleScore(rolled string) int {
+	switch affixRoleBucket(rolled) {
+	case "damage":
+		return 40
+	case "defense":
+		return 35
+	case "resist":
+		return 35
+	default:
+		return 0
+	}
+}
+
 func legalRolledAffixesOnBase(base *ItemBase, refusedLine string, limit int) []string {
+	return legalRolledAffixesOnBaseAtLevel(base, refusedLine, limit, 0)
+}
+
+func legalRolledAffixesOnBaseAtLevel(base *ItemBase, refusedLine string, limit, charLevel int) []string {
 	if base == nil || limit <= 0 {
 		return nil
 	}
@@ -533,7 +570,10 @@ func legalRolledAffixesOnBase(base *ItemBase, refusedLine string, limit int) []s
 	type hit struct {
 		group  string
 		rolled string
+		kind   string
 		score  int
+		role   int
+		lvl    int
 		mag    float64
 	}
 	best := map[string]hit{}
@@ -546,6 +586,9 @@ func legalRolledAffixesOnBase(base *ItemBase, refusedLine string, limit int) []s
 		}
 		k := strings.ToUpper(strings.TrimSpace(m.Kind))
 		if k != "P" && k != "S" {
+			continue
+		}
+		if charLevel > 0 && m.Level > charLevel {
 			continue
 		}
 		if !modSpawnsOn(m, tags) {
@@ -577,9 +620,15 @@ func legalRolledAffixesOnBase(base *ItemBase, refusedLine string, limit int) []s
 			mag += r[1]
 		}
 		score := affixRelatedScore(refusedLine, rolled)
+		role := affixBuildRoleScore(rolled)
 		prev, ok := best[g]
-		if !ok || mag > prev.mag || (mag == prev.mag && score > prev.score) {
-			best[g] = hit{group: g, rolled: rolled, score: score, mag: mag}
+		better := !ok ||
+			score > prev.score ||
+			(score == prev.score && m.Level > prev.lvl) ||
+			(score == prev.score && m.Level == prev.lvl && role > prev.role) ||
+			(score == prev.score && m.Level == prev.lvl && role == prev.role && mag > prev.mag)
+		if better {
+			best[g] = hit{group: g, rolled: rolled, kind: affixRoleBucket(rolled), score: score, role: role, lvl: m.Level, mag: mag}
 		}
 	}
 	rows := make([]hit, 0, len(best))
@@ -590,22 +639,60 @@ func legalRolledAffixesOnBase(base *ItemBase, refusedLine string, limit int) []s
 		if rows[i].score != rows[j].score {
 			return rows[i].score > rows[j].score
 		}
+		if rows[i].role != rows[j].role {
+			return rows[i].role > rows[j].role
+		}
+		if rows[i].lvl != rows[j].lvl {
+			return rows[i].lvl > rows[j].lvl
+		}
 		if rows[i].mag != rows[j].mag {
 			return rows[i].mag > rows[j].mag
 		}
 		return rows[i].rolled < rows[j].rolled
 	})
-	if len(rows) > limit {
-		rows = rows[:limit]
-	}
-	out := make([]string, 0, len(rows))
+	out := make([]string, 0, limit)
 	seen := map[string]bool{}
-	for _, h := range rows {
-		if seen[h.rolled] {
-			continue
+	bucketN := map[string]int{}
+	addHit := func(h hit) {
+		if len(out) >= limit || seen[h.rolled] {
+			return
 		}
 		seen[h.rolled] = true
+		bucketN[h.kind]++
 		out = append(out, h.rolled)
+	}
+	related := 0
+	for _, h := range rows {
+		if h.score <= 0 {
+			continue
+		}
+		before := len(out)
+		addHit(h)
+		if len(out) > before {
+			related++
+		}
+		if related >= 2 {
+			break
+		}
+	}
+	for _, want := range []string{"damage", "defense", "resist"} {
+		n := 0
+		for _, h := range rows {
+			if h.kind != want {
+				continue
+			}
+			before := len(out)
+			addHit(h)
+			if len(out) > before {
+				n++
+			}
+			if n >= 2 {
+				break
+			}
+		}
+	}
+	for _, h := range rows {
+		addHit(h)
 	}
 	return out
 }
@@ -939,6 +1026,10 @@ func affixIntervalFits(written, catalog string) bool {
 }
 
 func itemAffixWarningsFor(it Item) []map[string]any {
+	return itemAffixWarningsForLevel(it, 0)
+}
+
+func itemAffixWarningsForLevel(it Item, charLevel int) []map[string]any {
 	slot := normalizeEquipmentSlot(it.Slot)
 	if skipAffixSlot(slot) || itemRarityIsUnique(it.Lines) {
 		return nil
@@ -1014,9 +1105,9 @@ func itemAffixWarningsFor(it Item) []map[string]any {
 		} else {
 			detail += "請改成這個底材能骰出的詞綴。"
 		}
-		alts := legalRolledAffixesOnBase(base, line, 8)
+		alts := legalRolledAffixesOnBaseAtLevel(base, line, 8, charLevel)
 		if len(alts) > 0 {
-			detail += "此底材可寫入的成品詞綴例如：" + strings.Join(alts, "；") + "。"
+			detail += "此底材可寫入的高層傷害／防禦／抗性成品詞綴例如：" + strings.Join(alts, "；") + "。終局稀有請寫滿 3 前綴 + 3 後綴。"
 		}
 		row := map[string]any{
 			"slot":     slot,
@@ -1135,7 +1226,7 @@ func itemAffixWarnings(snap Snapshot) []map[string]any {
 		if !itemSlotFilled(it) {
 			continue
 		}
-		out = append(out, itemAffixWarningsFor(it)...)
+		out = append(out, itemAffixWarningsForLevel(it, snap.Level)...)
 	}
 	return out
 }
