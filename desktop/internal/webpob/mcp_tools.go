@@ -938,7 +938,7 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 		pick := map[string]any{}
 		for _, w := range itemWarns {
 			switch asString(w["reason"]) {
-			case "wrongSlot", "unknownBase", "unobtainableAffix", "unrolledAffix", "tooManyPrefixes", "tooManySuffixes", "duplicateModGroup", "affixTooHighIlvl", "itemLevelTooHigh", "rawBaseStat":
+			case "wrongSlot", "unknownBase", "unobtainableAffix", "unrolledAffix", "tooManyPrefixes", "tooManySuffixes", "duplicateModGroup", "affixTooHighIlvl", "itemLevelTooHigh", "itemReqLevelTooHigh", "rawBaseStat":
 				pick = w
 			}
 			if len(pick) > 0 {
@@ -1022,12 +1022,15 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 			}
 			hint += " 請刪掉 attacks per second／傷害區間／暴擊率這類底材行，改寫 legalRolled 成品詞綴。"
 			out["hint"] = hint
-		} else if asString(out["reason"]) == "affixTooHighIlvl" || asString(out["reason"]) == "itemLevelTooHigh" {
+		} else if asString(out["reason"]) == "affixTooHighIlvl" || asString(out["reason"]) == "itemLevelTooHigh" || asString(out["reason"]) == "itemReqLevelTooHigh" {
 			hint := asString(out["detailTw"])
 			if hint == "" {
-				hint = "詞綴或物品等級高過目前角色等級，沒有寫入。"
+				hint = "詞綴、物品等級或底材需求等級高過目前角色等級，沒有寫入。"
 			}
-			hint += " 戰役階段請用該角色能掉的較低層詞綴與真實底材，不要把 ilvl 65 的擲彈傷害詞綴寫進 lv12／30／60。"
+			if names := suggestedBaseNames(warningMaps(out["suggestedBases"])); names != "" && asString(out["reason"]) == "itemReqLevelTooHigh" {
+				hint += " 角色等級 " + strconv.Itoa(live.Level) + " 可穿的真實底材例如 " + names + "。"
+			}
+			hint += " 戰役階段請用該角色能掉、能穿的較低層詞綴與真實底材，不要把需求等級 40 的戒指或 ilvl 65 的擲彈傷害詞綴寫進 lv12／30。"
 			out["hint"] = hint
 		} else if n > 1 {
 			out["hint"] = "這件物品剛才已經被拒絕 " + strconv.Itoa(n) + " 次，不要用同一組詞綴再寫。請把數值改成 legalRange 列出的某一層裡的單一骰值（不要寫 +(60-79) 這種層級範圍），或先填 emptySlots 裡的其他空欄、點天賦、webpob_calc。"
@@ -1340,6 +1343,10 @@ func (s *MCPSession) toolEditLevel(args map[string]any) map[string]any {
 	}
 	from := live.Level
 	leftIncompleteEndgame := from >= 90 && n < 90 && liveBuildIncomplete(s)
+	campaignEarlyNote := ""
+	if n < 90 {
+		campaignEarlyNote = s.campaignBeforeEndgameNote()
+	}
 	s.saveStageSnap(from, live)
 	var next Snapshot
 	restored := false
@@ -1391,6 +1398,13 @@ func (s *MCPSession) toolEditLevel(args map[string]any) map[string]any {
 			out["hint"] = asString(out["hint"]) + " " + extra
 		} else {
 			out["hint"] = extra
+		}
+	}
+	if campaignEarlyNote != "" {
+		if asString(out["hint"]) != "" {
+			out["hint"] = asString(out["hint"]) + " " + campaignEarlyNote
+		} else {
+			out["hint"] = campaignEarlyNote
 		}
 	}
 	if probs := s.stageSetupProblemsHere(next); len(probs) > 0 {
@@ -1722,6 +1736,7 @@ func (s *MCPSession) toolCalc() map[string]any {
 	if warns := calcWarnings(live, calc); len(warns) > 0 {
 		out["calcWarnings"] = warns
 	}
+	attachAttributeChoiceFlip(out, live, calc)
 	return out
 }
 
@@ -1779,6 +1794,7 @@ func (s *MCPSession) toolApply() map[string]any {
 	if warns := calcWarnings(live, calc); len(warns) > 0 {
 		out["calcWarnings"] = warns
 	}
+	attachAttributeChoiceFlip(out, live, calc)
 	if !stageOK {
 		out["hint"] = stageProblemsHintFor(s.stageSetupProblemsHere(live))
 	} else {

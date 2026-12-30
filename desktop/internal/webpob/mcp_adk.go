@@ -32,9 +32,13 @@ var afterCapMaxIterations = 12
 // messages; that separator is not a canned continue nudge.
 const leftoverUnfinishedAgents = 2
 
+const leftoverMarkupSpeechNote = "上一則助手訊息只有 <invoke> / <tool_call> 標記，沒有真正的 function call。若還要改配裝請用 function call；若這輪要對玩家說明，請寫官方繁中，不要再輸出 <invoke>、<tool_call> 或 webpob_ 標記。"
+
+const closingNoToolsSpeak = "這一輪工具已關閉，不能再呼叫任何工具。禁止輸出 <invoke>、<tool_call>、<function_call> 或 webpob_ 標記。必須用官方繁中寫一段根據目前視窗實際狀態的說明（裝備用 items 標籤含稀有名、天賦／昇華用已配置數字、數字用 calc／appliedWindow），不要套固定模板。"
+
 // repeatedDeadWriteRetries is how many extra Generate calls may follow a
 // repeated webpob_edit_passives noop, identical refused equipment write,
-// equipment no-op, ABAB slot flip, any repeated identical failed tool
+// equipment no-op, A→B→A→B slot flip, any repeated identical failed tool
 // call (including edit_support ABAB), or a lookup tool (read_description /
 // search) failing 3+ times in a row with different arguments in the same
 // ReAct turn. Write tools are not intercepted for 3+ consecutive failures
@@ -427,7 +431,7 @@ func (m *unfinishedSpeechModel) Generate(ctx context.Context, input []*schema.Me
 	if !liveBuildIncomplete(m.sess) {
 		return m.stripInvokeContent(msg), err
 	}
-	next := append(append([]*schema.Message{}, input...), msg, schema.UserMessage(ai.AssistantTurnSeparator))
+	next := append(append([]*schema.Message{}, input...), msg, schema.UserMessage(leftoverContinueNote(msg)))
 	first := msg
 	for i := 0; i < leftoverUnfinishedAgents; i++ {
 		retry, rerr := m.inner.Generate(ctx, next, opts...)
@@ -441,12 +445,20 @@ func (m *unfinishedSpeechModel) Generate(ctx context.Context, input []*schema.Me
 		if len(retry.ToolCalls) > 0 {
 			return retry, nil
 		}
-		next = append(next, retry, schema.UserMessage(ai.AssistantTurnSeparator))
+		next = append(next, retry, schema.UserMessage(leftoverContinueNote(retry)))
 		if spokenText(schemaAssistantText(first)) == "" && spokenText(schemaAssistantText(retry)) != "" {
 			first = retry
 		}
 	}
 	return m.stripInvokeContent(first), err
+}
+
+func leftoverContinueNote(msg *schema.Message) string {
+	text := schemaAssistantText(msg)
+	if spokenText(text) == "" && containsToolMarkup(text) {
+		return leftoverMarkupSpeechNote
+	}
+	return ai.AssistantTurnSeparator
 }
 
 func parseSchemaToolArgs(tc schema.ToolCall) map[string]any {
@@ -699,6 +711,7 @@ func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, setti
 	}
 	reply = stripInternalFlags(scrubForbidden(reply))
 	restored := false
+	spokeOnce := false
 	if isMaxIterationsErr(runErr) {
 		extraRan := false
 		extraSpoke := false
@@ -717,6 +730,7 @@ func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, setti
 			if out := s.speakOnceAboutLiveWindow(ctx, model, settings, history, message); spokenText(out) != "" {
 				reply = out
 			}
+			spokeOnce = true
 		}
 	} else if spokenText(reply) == "" && runErr != nil {
 		reply = "模型呼叫失敗：" + runErr.Error() + "。這不是本機規則配裝，也沒有假裝模型已經判斷。"
@@ -727,6 +741,12 @@ func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, setti
 			if out := s.speakOnceAboutLiveWindow(ctx, model, settings, history, message); spokenText(out) != "" {
 				reply = out
 			}
+			spokeOnce = true
+		}
+	}
+	if !spokeOnce && spokenText(reply) == "" && runErr == nil {
+		if out := s.speakOnceAboutLiveWindow(ctx, model, settings, history, message); spokenText(out) != "" {
+			reply = out
 		}
 	}
 	kind, part := kindFromCalls(s.Calls())
@@ -758,7 +778,7 @@ func (s *MCPSession) speakOnceAboutLiveWindow(ctx context.Context, model ai.Chat
 	if strings.TrimSpace(message) != "" {
 		msgs = append(msgs, ai.TurnMessage{Role: "user", Content: message})
 	}
-	speak := "請用官方繁中對玩家說明目前本機視窗最後一次寫入後這一套：裝備名稱用目前 items 視窗標籤（含稀有名），空欄用 emptySlots，天賦／昇華用已配置數字。視窗橫幅若是「配裝尚未完成」，不要說這套已完成，要把還沒解決的警告講出來。不要套固定模板。"
+	speak := closingNoToolsSpeak + " 請用官方繁中對玩家說明目前本機視窗最後一次寫入後這一套：裝備名稱用目前 items 視窗標籤（含稀有名），空欄用 emptySlots，天賦／昇華用已配置數字。視窗橫幅若是「配裝尚未完成」，不要說這套已完成，要把還沒解決的警告講出來。不要套固定模板。"
 	if s.hasLevelingRoute() {
 		speak += " 並講實際抽查過的 1–99。"
 	} else if s.needsLevelingRoute() {
@@ -786,7 +806,7 @@ func (s *MCPSession) speakOnceAboutLiveWindow(ctx context.Context, model ai.Chat
 	msgs = append(msgs, ai.TurnMessage{Role: "user", Content: speak})
 	short := []ai.TurnMessage{
 		{Role: "system", Content: modelSystemPrompt},
-		{Role: "user", Content: "請用官方繁中對玩家說明目前本機視窗最後一次寫入後這一套。裝備名稱用 items 視窗標籤，天賦／昇華用已配置數字。不要套固定模板。"},
+		{Role: "user", Content: closingNoToolsSpeak + " 請用官方繁中對玩家說明目前本機視窗最後一次寫入後這一套。裝備名稱用 items 視窗標籤，天賦／昇華用已配置數字。不要套固定模板。"},
 	}
 	if ctxJSON := s.buildContextJSON(); ctxJSON != "" {
 		short = append([]ai.TurnMessage{short[0], {
@@ -794,8 +814,14 @@ func (s *MCPSession) speakOnceAboutLiveWindow(ctx context.Context, model ai.Chat
 			Content: "目前本機視窗裡的配裝：" + ctxJSON,
 		}}, short[1:]...)
 	}
-	attempts := [][]ai.TurnMessage{msgs, short, short}
+	attempts := [][]ai.TurnMessage{msgs, short}
 	for i := 0; i < speakOnceMaxAttempts; i++ {
+		if i == speakOnceMaxAttempts-1 {
+			if out := s.finalCleanSummary(ctx, model, settings, msgs); spokenText(out) != "" {
+				return out
+			}
+			continue
+		}
 		ask := msgs
 		if i < len(attempts) {
 			ask = attempts[i]

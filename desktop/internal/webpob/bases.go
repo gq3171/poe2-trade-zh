@@ -456,6 +456,21 @@ func resolveItemsForWrite(items []Item, hint baseHint) ([]Item, []map[string]any
 				continue
 			}
 		}
+		if hint.Level > 0 {
+			if base := LookupItemBase(itemCatalogBase(it)); base != nil && base.Level > hint.Level {
+				warns = append(warns, map[string]any{
+					"slot":           normalizeEquipmentSlot(it.Slot),
+					"from":           base.Name,
+					"to":             "",
+					"reason":         "itemReqLevelTooHigh",
+					"requiredLevel":  base.Level,
+					"characterLevel": hint.Level,
+					"detailTw":       fmt.Sprintf("底材「%s」需求等級 %d，目前角色只有 %d，不能寫入。請用該等級能穿的真實底材。", base.Name, base.Level, hint.Level),
+					"suggestedBases": suggestWearableBases(slotHint, 8),
+				})
+				continue
+			}
+		}
 		issues := itemAffixWarningsForLevel(it, hint.Level)
 		if len(issues) == 0 {
 			issues = itemStageLevelWarnings(it, hint.Level)

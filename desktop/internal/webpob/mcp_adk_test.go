@@ -573,6 +573,104 @@ func TestEquipmentOscillationLeavesBudgetForRoute(t *testing.T) {
 	}
 }
 
+func TestEquipmentSingleRollbackIsNotIntercepted(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	fire := goldRingModArgs("Ring 1", "+24% to Fire Resistance")
+	cold := goldRingModArgs("Ring 1", "+24% to Cold Resistance")
+	first, err := sess.Call(ToolEditEquipment, fire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(first["ok"]) {
+		t.Fatalf("first ring write must succeed, got %#v", first)
+	}
+	second, err := sess.Call(ToolEditEquipment, cold)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(second["ok"]) {
+		t.Fatalf("A->B must succeed, got %#v", second)
+	}
+	if kind := sess.deadEquipmentKind(fire); kind != "" {
+		t.Fatalf("A->B->A rollback must not intercept, got %s", kind)
+	}
+	third, err := sess.Call(ToolEditEquipment, fire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(third["ok"]) {
+		t.Fatalf("single rollback A->B->A must write, got %#v", third)
+	}
+	if kind := sess.deadEquipmentKind(cold); kind != "oscillating" {
+		t.Fatalf("A->B->A->B must intercept, got %s", kind)
+	}
+}
+
+func TestEditEquipmentRefusesBaseReqLevelAboveCharacter(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(Snapshot{
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Level:      30,
+		Skills:     []SkillGroup{{Gems: []Gem{{SkillID: "ExplosiveGrenadePlayer"}}}},
+	})
+	out, err := sess.Call(ToolEditEquipment, goldRingModArgs("Ring 1", "+24% to Fire Resistance"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("Gold Ring req 40 must not write at lv30, got %#v", out)
+	}
+	if asString(out["reason"]) != "itemReqLevelTooHigh" {
+		t.Fatalf("reason=%q want itemReqLevelTooHigh, got %#v", asString(out["reason"]), out)
+	}
+}
+
+func TestWrapUpMarkupOnlyRetriesPlainSpeech(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	explained := "這套傭兵女巫獵人主技能是爆炸擲彈。視窗還在 99 級，冰抗與閃電抗還沒補滿。"
+	h := NewHub()
+	h.UseHonestWindow()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	sess.markWrotePage()
+	noTools := 0
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if len(tools) == 0 {
+			noTools++
+			return ai.TurnResult{Content: explained}, nil
+		}
+		blob := messageBlob(messages)
+		if strings.Contains(blob, closingNoToolsSpeak) || strings.Contains(blob, leftoverMarkupSpeechNote) {
+			return ai.TurnResult{Content: explained}, nil
+		}
+		return ai.TurnResult{Content: "<invoke name=\"webpob_calc\"></invoke>"}, nil
+	}})
+	play := sess.PlayWithModel(context.Background(), h.AI, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if strings.Contains(play.reply, speakWithoutCanned) {
+		t.Fatalf("must not fill canned host text, got %s", play.reply)
+	}
+	if play.reply != explained {
+		t.Fatalf("markup-only wrap-up must retry until the model speaks, got %q", play.reply)
+	}
+}
+
 func TestPlayerReplyStripsHasLevelingRoute(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)

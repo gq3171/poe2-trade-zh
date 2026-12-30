@@ -128,17 +128,9 @@ func TestPlayWithModelStripsDSMLAndRunsFinalSummary(t *testing.T) {
 	}
 	full := append(append([]int(nil), connected...), asc...)
 	var summaryCalls int
-	var summarySawCalc bool
 	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
-		blob := messageBlob(messages)
 		if len(tools) == 0 {
 			summaryCalls++
-			if strings.Contains(blob, `"dps":3902`) || strings.Contains(blob, `"dps": 3902`) || strings.Contains(blob, "3902") {
-				summarySawCalc = true
-			}
-			if strings.Contains(blob, "也不要輸出 DSML") || strings.Contains(blob, "不要再呼叫工具") {
-				return ai.TurnResult{Content: summary}, nil
-			}
 			return ai.TurnResult{Content: summary}, nil
 		}
 		if alreadyCalled(messages, ToolNewBuild) {
@@ -167,11 +159,11 @@ func TestPlayWithModelStripsDSMLAndRunsFinalSummary(t *testing.T) {
 	if !res.Done {
 		t.Fatalf("applied BD must mark done; reply=%q tools=%v", res.Reply, res.Tools)
 	}
-	if summaryCalls != 0 {
-		t.Fatalf("Eino ReAct must not add a tools-omitted final-summary turn, summaryCalls=%d", summaryCalls)
+	if summaryCalls == 0 {
+		t.Fatalf("markup-only wrap-up must retry a tools-off summary turn, summaryCalls=%d", summaryCalls)
 	}
-	if summarySawCalc {
-		t.Fatal("must not inject a calc snapshot rewrite prompt")
+	if res.Reply != summary {
+		t.Fatalf("markup-only wrap-up must keep the model's own summary, got %q", res.Reply)
 	}
 	if containsToolMarkup(res.Reply) {
 		t.Fatalf("chat must not leak DSML / tool-call markup: %s", res.Reply)

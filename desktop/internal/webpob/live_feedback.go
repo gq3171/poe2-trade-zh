@@ -1764,6 +1764,36 @@ func campaignGearHint(snap Snapshot) string {
 	return "角色等級 " + strconv.Itoa(snap.Level) + " 仍穿更低等的底材（" + strings.Join(parts, "、") + "）。這個階段要把裝備換成接近該等級可穿的底材（suggestedBases），不要只改天賦、不要留上一階段那一套。這次不算重建抽查。"
 }
 
+func (s *MCPSession) campaignBeforeEndgameNote() string {
+	if s == nil {
+		return ""
+	}
+	measured99 := false
+	for _, lv := range s.measuredLevelList() {
+		if lv >= 90 {
+			measured99 = true
+			break
+		}
+	}
+	snap := s.live()
+	if snap.Level < 90 {
+		if saved, ok := s.loadStageSnap(99); ok {
+			snap = saved
+		} else if saved, ok := s.loadStageSnap(100); ok {
+			snap = saved
+		}
+	}
+	asc := displayedAscendancyCount(snap)
+	var parts []string
+	if !measured99 {
+		parts = append(parts, "Lv.99 還沒有 webpob_apply／webpob_calc 量過。請先把終局天賦、昇華、裝備與寶石做完並 calc，再開始戰役路線。")
+	}
+	if asc == 0 {
+		parts = append(parts, "終局昇華仍是 0/8。請先點完 8 點昇華並 calc，再開始戰役抽查。")
+	}
+	return strings.Join(parts, " ")
+}
+
 func liveBuildIncomplete(s *MCPSession) bool {
 	if s == nil {
 		return false

@@ -191,7 +191,7 @@ func (s *MCPSession) finalCleanSummary(ctx context.Context, model ai.ChatModel, 
 		"build": slimToolOut(compactBuild(snap)),
 		"calc":  liveCalcJSON(calc),
 	})
-	nudge := "不要再呼叫工具，也不要輸出 DSML、tool_call、webpob_ 工具標記。用繁體中文對玩家說明這套配裝：職業與昇華、主技能與輔助、關鍵裝備底材、已配置天賦與昇華，以及 calc 裡的真實 DPS、生命、有效生命、護甲、抗性。數字必須用下面這份快照，不可發明。\n" + string(payload)
+	nudge := "這一輪工具已關閉。不要再呼叫工具，也不要輸出 <invoke>、<tool_call>、<function_call>、DSML 或 webpob_ 標記。只用官方繁中對玩家說明這套配裝：職業與昇華、主技能與輔助、關鍵裝備底材、已配置天賦與昇華，以及 calc 裡的真實 DPS、生命、有效生命、護甲、抗性。數字必須用下面這份快照，不可發明。\n" + string(payload)
 	turn, err := model.ChatTurn(ctx, settings, append(append([]ai.TurnMessage{}, msgs...), ai.TurnMessage{Role: "user", Content: nudge}), nil)
 	if err != nil {
 		return ""

@@ -7,19 +7,14 @@ import (
 	"strings"
 )
 
-const supportAttributeLimitFloor = 3
-
 // supportAttributeCapacity is how many supports of one colour the character
-// can actually socket. PoE2 starts at 2 and adds 1 per 25 of that attribute;
-// the floor of 3 keeps early-campaign diagnostics from going below the
-// historical 3-cap. Hardcoding 3 at Str 142 / Dex 131 was a host bug (3/3
-// instead of ~3/7) that made the model strip Voltage / Hyrri's Draw.
+// can actually socket. PoE2 WebPoB uses floor(attribute / 5), not the older
+// 2+attr/25 floor-3 host estimate (5/8 vs PoB's 5/31).
 func supportAttributeCapacity(haveAttr int) int {
-	n := 2 + haveAttr/25
-	if n < supportAttributeLimitFloor {
-		return supportAttributeLimitFloor
+	if haveAttr < 0 {
+		return 0
 	}
-	return n
+	return haveAttr / 5
 }
 
 var reFlatAttribute = regexp.MustCompile(`(?i)^\+?(\d+)\s+to\s+(all\s+attributes|strength|dexterity|intelligence)\b`)
@@ -78,11 +73,25 @@ func estimatedCharacterAttributes(snap Snapshot) (str, dex, intel int) {
 		dex += dd
 		intel += di
 	}
-	for _, it := range snap.Items {
-		s, d, i := itemFlatAttributes(it.Lines)
-		str += s
-		dex += d
-		intel += i
+	added := make([]bool, len(snap.Items))
+	progress := true
+	for progress {
+		progress = false
+		for i, it := range snap.Items {
+			if added[i] || !itemSlotFilled(it) {
+				continue
+			}
+			_, needStr, needDex, needInt := itemAttributeNeed(it)
+			if needStr > str || needDex > dex || needInt > intel {
+				continue
+			}
+			s, d, n := itemFlatAttributes(it.Lines)
+			str += s
+			dex += d
+			intel += n
+			added[i] = true
+			progress = true
+		}
 	}
 	return str, dex, intel
 }
@@ -140,17 +149,45 @@ func itemAttributeNeed(it Item) (name string, str, dex, intel int) {
 	return label, base.Str, base.Dex, base.Int
 }
 
+func sampleAllocatedAttributeChoiceNodes(snap Snapshot, limit int) []int {
+	ids := allocatedAttributeChoiceNodeIDs(snap)
+	if limit <= 0 {
+		limit = 8
+	}
+	if len(ids) > limit {
+		return append([]int(nil), ids[:limit]...)
+	}
+	return append([]int(nil), ids...)
+}
+
+func attributeChoiceFlipNote(snap Snapshot, which string) (string, []int) {
+	sample := sampleAllocatedAttributeChoiceNodes(snap, 8)
+	if len(sample) == 0 {
+		return "", nil
+	}
+	target := strings.TrimSpace(which)
+	if target == "" {
+		target = "dex"
+	}
+	return "樹上已配置屬性旅行節點例如 " + joinInts(sample, "、") + "。請立刻 webpob_edit_attribute 把這些 nodeId 改成 " + target + "，不要拿掉抗性詞綴。", sample
+}
+
 func unmetAttributeWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 	haveStr, haveDex, haveInt := characterAttributes(snap, calc)
 	var out []map[string]any
 	add := func(reason, detail string, have, need int, which string) {
-		out = append(out, map[string]any{
+		w := map[string]any{
 			"reason":   reason,
 			"detailTw": detail,
 			"have":     have,
 			"need":     need,
 			"attr":     which,
-		})
+		}
+		if note, ids := attributeChoiceFlipNote(snap, which); note != "" {
+			w["detailTw"] = strings.TrimSpace(detail + " " + note)
+			w["allocatedAttributeChoiceNodes"] = ids
+		}
+		out = append(out, w)
 	}
 	for _, it := range snap.Items {
 		if !itemSlotFilled(it) {
@@ -172,6 +209,27 @@ func unmetAttributeWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 	}
 	out = append(out, supportAttributeLimitWarnings(snap, calc)...)
 	return out
+}
+
+func attachAttributeChoiceFlip(out map[string]any, snap Snapshot, calc LiveCalc) {
+	if out == nil {
+		return
+	}
+	unmet := false
+	for _, w := range unmetAttributeWarnings(snap, calc) {
+		switch asString(w["reason"]) {
+		case "unmetStrength", "unmetDexterity", "unmetIntelligence":
+			unmet = true
+		}
+	}
+	if !unmet {
+		return
+	}
+	sample := sampleAllocatedAttributeChoiceNodes(snap, 8)
+	if len(sample) == 0 {
+		return
+	}
+	out["allocatedAttributeChoiceNodes"] = sample
 }
 
 func unmetAttributeStatusLine(snap Snapshot, calc LiveCalc) string {

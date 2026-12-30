@@ -1044,9 +1044,9 @@ func (s *MCPSession) lastFailedToolJSONByName(name string) string {
 	return s.failedToolLastByName[name]
 }
 
-// deadEquipmentKind is a repeated refused write, an identical equipped no-op,
-// or ABAB flip-flopping the same slot between fingerprints already written.
-// The first Call of each unique write still runs; this only skips later Calls.
+// deadEquipmentKind is a repeated refused write, an identical consecutive
+// equipped no-op, or 3+ alternations on the same slot (A→B→A→B). A single
+// rollback (A→B→A) still executes.
 func (s *MCPSession) deadEquipmentKind(args map[string]any) string {
 	if s == nil || args == nil {
 		return ""
@@ -1067,16 +1067,7 @@ func (s *MCPSession) deadEquipmentKind(args map[string]any) string {
 	if s.writtenItems != nil {
 		written = s.writtenItems[fp]
 	}
-	wroteProposed := false
-	wroteCurrent := false
-	for _, seen := range s.slotWriteFPs[slot] {
-		if seen == fp {
-			wroteProposed = true
-		}
-		if seen == currentFP {
-			wroteCurrent = true
-		}
-	}
+	hist := append([]string(nil), s.slotWriteFPs[slot]...)
 	s.mu.Unlock()
 	if refused > 0 {
 		return "unobtainableAffix"
@@ -1084,10 +1075,20 @@ func (s *MCPSession) deadEquipmentKind(args map[string]any) string {
 	if currentFP == fp && written > 0 {
 		return "noop"
 	}
-	if fp != currentFP && wroteProposed && wroteCurrent {
+	if slotWriteIsFlipFlop(hist, currentFP, fp) {
 		return "oscillating"
 	}
 	return ""
+}
+
+// slotWriteIsFlipFlop is A→B→A→B: history already ends X,Y,X and the next
+// write would be Y again. A→B→A (a single rollback) is not intercepted.
+func slotWriteIsFlipFlop(hist []string, current, proposed string) bool {
+	n := len(hist)
+	if n < 3 || proposed == "" || current == "" || proposed == current {
+		return false
+	}
+	return hist[n-1] == current && hist[n-2] == proposed && hist[n-3] == current
 }
 
 func (s *MCPSession) shrinkingPassiveOscillation(nextOp passiveOp, live, next Snapshot) bool {

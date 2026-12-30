@@ -3462,10 +3462,116 @@ func TestSupportAttributeLimitNotFiredAtHighAttributes(t *testing.T) {
 	if strings.Contains(blob, "輔助上限超出") {
 		t.Fatalf("5 dex supports at Str 142 / Dex 131 must not be over the old hardcoded 3-cap, got %s", blob)
 	}
-	if supportAttributeCapacity(131) <= 3 {
-		t.Fatalf("Dex 131 capacity must exceed the old hardcoded 3, got %d", supportAttributeCapacity(131))
+	if supportAttributeCapacity(131) != 26 {
+		t.Fatalf("Dex 131 capacity must be floor(131/5)=26, got %d", supportAttributeCapacity(131))
 	}
-	if supportAttributeCapacity(142) <= 3 {
-		t.Fatalf("Str 142 capacity must exceed the old hardcoded 3, got %d", supportAttributeCapacity(142))
+	if supportAttributeCapacity(142) != 28 {
+		t.Fatalf("Str 142 capacity must be floor(142/5)=28, got %d", supportAttributeCapacity(142))
+	}
+}
+
+func TestSupportAttributeCapacityIsFloorAttrOver5(t *testing.T) {
+	if supportAttributeCapacity(16) != 3 {
+		t.Fatalf("Dex 16 capacity must be 3, got %d", supportAttributeCapacity(16))
+	}
+	if supportAttributeCapacity(21) != 4 {
+		t.Fatalf("Dex 21 capacity must be floor(21/5)=4, got %d", supportAttributeCapacity(21))
+	}
+	if supportAttributeCapacity(0) != 0 {
+		t.Fatalf("attr 0 capacity must be 0, got %d", supportAttributeCapacity(0))
+	}
+}
+
+func TestEstimatedAttributesSkipUnequippableItemFlats(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	snap := Snapshot{
+		ClassName: "Mercenary",
+		Level:     99,
+		Items: []Item{{
+			Slot:  "Weapon 1",
+			Lines: assembleItemLines("RARE", "Crafted Item", "Siege Crossbow", []string{"+55 to Dexterity", "Adds 8 to 12 Physical Damage"}),
+		}},
+	}
+	_, dex, _ := estimatedCharacterAttributes(snap)
+	if dex >= 76 {
+		t.Fatalf("must not count dex on items PoB cannot wear, got dex=%d", dex)
+	}
+	if dex != 11 {
+		t.Fatalf("tree-only mercenary dex must be class base 11, got %d", dex)
+	}
+	warn := unmetAttributeStatusLine(snap, LiveCalc{Available: true, DPS: 1960, Life: 1800, Str: 155, Dex: 21, Int: 11})
+	if strings.Contains(warn, "目前 76") {
+		t.Fatalf("banner must use live Dex 21, not estimated 76, got %s", warn)
+	}
+	if !strings.Contains(warn, "目前 21") {
+		t.Fatalf("banner must name live Dex 21, got %s", warn)
+	}
+}
+
+func TestUnmetAttributesNameAllocatedAttributeChoiceNodes(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{Available: true, DPS: 1960, Life: 1800, Str: 155, Dex: 21, Int: 11})
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	snap.Nodes = append(snap.Nodes, 1207, 2847, 3446)
+	snap.Items = []Item{{
+		Slot:  "Weapon 1",
+		Lines: assembleItemLines("RARE", "Crafted Item", "Siege Crossbow", []string{"Adds 8 to 12 Physical Damage"}),
+	}}
+	sess.setSnap(snap)
+	out := sess.toolCalc()
+	ids := fmt.Sprintf("%v", out["allocatedAttributeChoiceNodes"])
+	if !strings.Contains(ids, "1207") {
+		t.Fatalf("calc must sample allocated Attribute Choice ids, got %s out=%v", ids, out)
+	}
+	blob := fmt.Sprintf("%v", out["calcWarnings"])
+	if !strings.Contains(blob, "webpob_edit_attribute") {
+		t.Fatalf("unmet dex must tell the agent to flip Attribute Choice nodes, got %s", blob)
+	}
+	if !strings.Contains(blob, "1207") {
+		t.Fatalf("unmet dex must include a sample node id, got %s", blob)
+	}
+}
+
+func TestSetRouteNotesUnmeasuredEndgame(t *testing.T) {
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(Snapshot{ClassName: "Mercenary", Ascendancy: "Witchhunter", Level: 99})
+	out := sess.toolSetRoute(livePromptRouteArgs())
+	if !asBool(out["ok"]) {
+		t.Fatalf("set_route must not refuse, got %#v", out)
+	}
+	hint := asString(out["hint"])
+	if !strings.Contains(hint, "Lv.99 還沒有") {
+		t.Fatalf("set_route must note unmeasured lv99, got %s", hint)
+	}
+	if !strings.Contains(hint, "0/8") {
+		t.Fatalf("set_route must note 0/8 ascendancy, got %s", hint)
+	}
+}
+
+func TestEditLevelNotesUnmeasuredEndgame(t *testing.T) {
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(Snapshot{ClassName: "Mercenary", Ascendancy: "Witchhunter", Level: 99})
+	out := sess.toolEditLevel(map[string]any{"level": 12})
+	if !asBool(out["ok"]) {
+		t.Fatalf("edit_level must not refuse, got %#v", out)
+	}
+	hint := asString(out["hint"])
+	if !strings.Contains(hint, "Lv.99 還沒有") {
+		t.Fatalf("edit_level must note unmeasured lv99, got %s", hint)
+	}
+	if !strings.Contains(hint, "0/8") {
+		t.Fatalf("edit_level must note 0/8 ascendancy, got %s", hint)
 	}
 }
