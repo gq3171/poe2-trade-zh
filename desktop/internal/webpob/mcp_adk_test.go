@@ -211,6 +211,9 @@ func TestPassiveOscillationLeavesBudgetForRoute(t *testing.T) {
 	if einoMaxIterations != maxMCPTotalTurns {
 		t.Fatalf("must not raise MaxIterations, got %d want %d", einoMaxIterations, maxMCPTotalTurns)
 	}
+	if leftoverUnfinishedAgents < 1 || leftoverUnfinishedAgents > 8 {
+		t.Fatalf("leftover unfinished agents must stay leftover MaxIterations, got %d", leftoverUnfinishedAgents)
+	}
 
 	h := NewHub()
 	h.UseHonestWindow()

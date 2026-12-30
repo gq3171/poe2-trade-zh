@@ -2102,7 +2102,7 @@ func TestCompactBuildSkillGroupsStayPerActive(t *testing.T) {
 	}
 }
 
-func TestSpeechOnlyDoesNotEndTheLoop(t *testing.T) {
+func TestUnfinishedSpeechKeepsLeftoverTools(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)
 	}
@@ -2114,11 +2114,19 @@ func TestSpeechOnlyDoesNotEndTheLoop(t *testing.T) {
 	sess.markWrotePage()
 	n := 0
 	var sawToolsAfterSpeech bool
+	laterWork := "下一步我會先補上副手那一格。30／55／80 三個過渡階段還沒重建抽查，這是我接下來要補的。"
 	explained := "這套主技能是爆炸擲彈，輔助疾速施放。生命與抗性見計算。1 級用十字弓過渡，99 級用爆炸擲彈。"
 	model := &scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
 		n++
+		blob := messageBlob(messages)
+		if strings.Contains(blob, "工具輪次已到上限") {
+			t.Fatal("leftover iterations must not be afterCap")
+		}
+		if strings.Contains(blob, "目前這套還沒做完。請繼續呼叫工具") {
+			t.Fatal("must not inject unfinishedContinueNudge")
+		}
 		if n == 1 {
-			return ai.TurnResult{Content: "下一步我會先補上副手那一格。"}, nil
+			return ai.TurnResult{Content: laterWork}, nil
 		}
 		if n == 2 {
 			if len(tools) == 0 {
@@ -2130,11 +2138,100 @@ func TestSpeechOnlyDoesNotEndTheLoop(t *testing.T) {
 		return ai.TurnResult{Content: explained}, nil
 	}}
 	play := sess.PlayWithModel(context.Background(), model, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
-	if n != 1 || sawToolsAfterSpeech {
-		t.Fatalf("Eino ReAct stops when the model speaks without tools, turns=%d toolsAfter=%v", n, sawToolsAfterSpeech)
+	if n < 2 || !sawToolsAfterSpeech {
+		t.Fatalf("unfinished speech must keep leftover MaxIterations, turns=%d toolsAfter=%v", n, sawToolsAfterSpeech)
 	}
-	if !strings.Contains(play.reply, "副手那一格") {
-		t.Fatalf("player reply is the model's own speech, got %s", play.reply)
+	if strings.Contains(play.reply, "這是我接下來要補的") && !strings.Contains(play.reply, "爆炸擲彈") {
+		t.Fatalf("player reply must be the later explanation, not the leftover later-work promise, got %s", play.reply)
+	}
+	if !strings.Contains(play.reply, "爆炸擲彈") {
+		t.Fatalf("player reply is the model's own finished speech, got %s", play.reply)
+	}
+	for _, c := range play.calls {
+		if c == "abortStuck" || c == "blockedWrites" || c == "unfinishedContinueNudge" || c == "stageNotRebuilt" {
+			t.Fatalf("must not reintroduce host gates, calls=%v", play.calls)
+		}
+	}
+}
+
+func TestUnfinishedSpeechUsesLeftoverOnCampaignStages(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{Available: true, DPS: 10001.04, Life: 2536, EnergyShield: 53, Armour: 3275, Evasion: 828, Block: 0, EffectiveHP: 7364, FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 75})
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	sess.markWrotePage()
+	sess.mu.Lock()
+	sess.wantRoute = true
+	sess.mu.Unlock()
+	if out := sess.toolSetRoute(map[string]any{
+		"stages": []any{
+			map[string]any{"level": 12, "plan": "十字弓過渡"},
+			map[string]any{"level": 30, "plan": "換成擲彈"},
+			map[string]any{"level": 55, "plan": "中期擲彈"},
+			map[string]any{"level": 80, "plan": "後期戰役"},
+			map[string]any{"level": 99, "plan": "終局擲彈"},
+		},
+	}); !asBool(out["ok"]) {
+		t.Fatalf("route: %#v", out)
+	}
+	sess.noteMeasuredStage(12, 6.5)
+	if sess.routeStagesMeasured() {
+		t.Fatal("30/55/80 must still be unmeasured")
+	}
+	if !liveBuildIncomplete(sess) {
+		t.Fatal("unmeasured campaign stages must keep the live build unfinished")
+	}
+	n := 0
+	laterWork := "30／55／80 三個過渡階段還沒重建抽查，這是我接下來要補的。我接下來會繼續把輸出拉上去，並把這三個階段補完。"
+	explained := "這套主技能是爆炸擲彈。99 級生命 2536、護甲 3275、四抗 75。12／30／55／80／99 都抽查過了。"
+	model := &scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		n++
+		blob := messageBlob(messages)
+		if strings.Contains(blob, "工具輪次已到上限") {
+			t.Fatal("leftover campaign work must not be afterCap")
+		}
+		if n == 1 {
+			return ai.TurnResult{Content: laterWork}, nil
+		}
+		if len(tools) == 0 {
+			t.Fatal("leftover turns must keep tools")
+		}
+		if !alreadyCalled(messages, ToolEditLevel) {
+			return callTool(ToolEditLevel, map[string]any{"level": 55}), nil
+		}
+		if !alreadyCalled(messages, ToolCalc) {
+			return callTool(ToolCalc, nil), nil
+		}
+		return ai.TurnResult{Content: explained}, nil
+	}}
+	play := sess.PlayWithModel(context.Background(), model, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if play.reply != explained && !strings.Contains(play.reply, "都抽查過了") {
+		t.Fatalf("player reply must be the finished window, got %s", play.reply)
+	}
+	if strings.Contains(play.reply, "這是我接下來要補的") {
+		t.Fatalf("must not leave the later-work promise as the player reply, got %s", play.reply)
+	}
+	sawLevel := false
+	for _, c := range play.calls {
+		if c == "abortStuck" || c == "blockedWrites" || c == "unfinishedContinueNudge" || c == "stageNotRebuilt" {
+			t.Fatalf("must not reintroduce host gates, calls=%v", play.calls)
+		}
+		if c == ToolEditLevel {
+			sawLevel = true
+		}
+	}
+	if !sawLevel {
+		t.Fatalf("leftover after later-work speech must still edit_level, calls=%v", play.calls)
+	}
+	if n < 3 {
+		t.Fatalf("leftover must run more than the later-work speech, turns=%d", n)
 	}
 }
 

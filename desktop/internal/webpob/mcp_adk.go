@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/cloudwego/eino/adk"
+	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino/schema"
@@ -21,6 +22,12 @@ var einoMaxIterations = maxMCPTotalTurns
 // hits MaxIterations with the live build still unfinished. It is not a raise
 // of einoMaxIterations.
 var afterCapMaxIterations = 12
+
+// leftoverUnfinishedAgents is how many extra Generate calls may follow
+// unfinished speech-without-tools in the same ReAct turn. Tool calls from a
+// retry keep leftover MaxIterations in this graph. It is not a raise of
+// einoMaxIterations, not afterCap, and does not inject a continue phrase.
+const leftoverUnfinishedAgents = 2
 
 // speakOnceMaxAttempts is how many ChatTurns wrap-up will ask the model to
 // speak after the ReAct budget is gone. It is not a raise of
@@ -241,6 +248,66 @@ func (s *MCPSession) playWithEinoADK(ctx context.Context, model ai.ChatModel, se
 	return s.runEinoAgent(ctx, model, settings, history, message, einoMaxIterations, false)
 }
 
+// unfinishedSpeechModel retries Generate in the same ReAct turn when the model
+// speaks without tools while the live window is still unfinished. A retry that
+// returns tools keeps leftover MaxIterations; a retry that only speaks again
+// keeps the first speech. No continue phrase, no forced tool call.
+type unfinishedSpeechModel struct {
+	inner model.ToolCallingChatModel
+	sess  *MCPSession
+}
+
+func wrapUnfinishedSpeech(inner model.ToolCallingChatModel, sess *MCPSession) model.ToolCallingChatModel {
+	if inner == nil {
+		return nil
+	}
+	return &unfinishedSpeechModel{inner: inner, sess: sess}
+}
+
+func (m *unfinishedSpeechModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+	msg, err := m.inner.Generate(ctx, input, opts...)
+	if err != nil || msg == nil || len(msg.ToolCalls) > 0 {
+		return msg, err
+	}
+	if m == nil || m.sess == nil || !liveBuildIncomplete(m.sess) {
+		return msg, err
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return msg, err
+	}
+	next := append(append([]*schema.Message{}, input...), msg)
+	for i := 0; i < leftoverUnfinishedAgents; i++ {
+		retry, rerr := m.inner.Generate(ctx, next, opts...)
+		if rerr != nil || retry == nil {
+			return msg, err
+		}
+		if len(retry.ToolCalls) > 0 {
+			return retry, nil
+		}
+		next = append(next, retry)
+	}
+	return msg, err
+}
+
+func (m *unfinishedSpeechModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	msg, err := m.Generate(ctx, input, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return schema.StreamReaderFromArray([]*schema.Message{msg}), nil
+}
+
+func (m *unfinishedSpeechModel) WithTools(tools []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
+	if m == nil || m.inner == nil {
+		return m, nil
+	}
+	inner, err := m.inner.WithTools(tools)
+	if err != nil {
+		return nil, err
+	}
+	return &unfinishedSpeechModel{inner: inner, sess: m.sess}, nil
+}
+
 func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, settings ai.Settings, history []ChatMessage, message string, maxIter int, afterCap bool) mcpPlayResult {
 	cm, err := ai.ToolCallingModel(ctx, model, settings)
 	if err != nil {
@@ -251,6 +318,7 @@ func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, setti
 			reply:  "模型呼叫失敗：" + err.Error() + "。這不是本機規則配裝，也沒有假裝模型已經判斷。",
 		}
 	}
+	cm = wrapUnfinishedSpeech(cm, s)
 	if maxIter <= 0 {
 		maxIter = einoMaxIterations
 	}
