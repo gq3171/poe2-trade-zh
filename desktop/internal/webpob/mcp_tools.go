@@ -1477,7 +1477,7 @@ func (s *MCPSession) toolCalc() map[string]any {
 	fits := treeFitsLevel(live)
 	stageOK := stageFitsLevel(live)
 	if s != nil && !stale && stageOK {
-		s.noteMeasuredLevel(live.Level)
+		s.noteMeasuredStage(live.Level, calc.DPS)
 	}
 	out := liveCalcJSON(calc)
 	out["ok"] = true
@@ -1541,7 +1541,7 @@ func (s *MCPSession) toolApply() map[string]any {
 	fits := treeFitsLevel(live)
 	stageOK := stageFitsLevel(live)
 	if stageOK {
-		s.noteMeasuredLevel(live.Level)
+		s.noteMeasuredStage(live.Level, calc.DPS)
 	}
 	s.saveStageSnap(live.Level, live)
 	s.noteAppliedWindow(live, calc)

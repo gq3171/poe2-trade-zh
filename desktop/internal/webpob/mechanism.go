@@ -232,6 +232,7 @@ func (s *MCPSession) toolSetRoute(args map[string]any) map[string]any {
 	s.mu.Lock()
 	s.route = route
 	s.measuredLevels = nil
+	s.measuredStageDPS = nil
 	s.mu.Unlock()
 	levels := make([]string, 0)
 	for _, st := range routeStages(route) {
@@ -345,17 +346,126 @@ func coverageMapFromArgs(args map[string]any) map[string]any {
 }
 
 func (s *MCPSession) noteMeasuredLevel(lv int) {
+	dps := 0.0
+	if s != nil && s.hub != nil {
+		c := s.hub.liveCalc()
+		if c.Available {
+			dps = c.DPS
+		}
+	}
+	s.noteMeasuredStage(lv, dps)
+}
+
+func (s *MCPSession) noteMeasuredStage(lv int, dps float64) {
 	if s == nil || lv <= 0 {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	found := false
 	for _, have := range s.measuredLevels {
 		if have == lv {
-			return
+			found = true
+			break
 		}
 	}
-	s.measuredLevels = append(s.measuredLevels, lv)
+	if !found {
+		s.measuredLevels = append(s.measuredLevels, lv)
+	}
+	if dps <= 0 {
+		return
+	}
+	if s.measuredStageDPS == nil {
+		s.measuredStageDPS = map[int]float64{}
+	}
+	s.measuredStageDPS[lv] = dps
+}
+
+type stageDPSCmp struct {
+	CurrentLevel int
+	CurrentDPS   float64
+	PeakLevel    int
+	PeakDPS      float64
+	Weaker       bool
+}
+
+func (s *MCPSession) stageDPSComparison() stageDPSCmp {
+	if s == nil {
+		return stageDPSCmp{}
+	}
+	live := s.live()
+	currentLevel := live.Level
+	currentDPS := 0.0
+	stale := s.calcNeedsRefresh()
+	if s.hub != nil && !stale {
+		if c := s.hub.liveCalc(); c.Available {
+			currentDPS = c.DPS
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if currentLevel >= 90 && (stale || currentDPS == 0) && s.hasAppliedWindow && s.appliedSnap.Level >= 90 && s.appliedCalc.Available {
+		currentLevel = s.appliedSnap.Level
+		currentDPS = s.appliedCalc.DPS
+	}
+	peakLevel, peakDPS := 0, 0.0
+	for lv, dps := range s.measuredStageDPS {
+		if lv >= 90 || dps <= peakDPS {
+			continue
+		}
+		peakDPS = dps
+		peakLevel = lv
+	}
+	return stageDPSCmp{
+		CurrentLevel: currentLevel,
+		CurrentDPS:   currentDPS,
+		PeakLevel:    peakLevel,
+		PeakDPS:      peakDPS,
+		Weaker:       currentLevel >= 90 && currentDPS > 0 && peakLevel > 0 && peakDPS > currentDPS,
+	}
+}
+
+func (s *MCPSession) endgameWeakerThanMeasuredStage() bool {
+	return s.stageDPSComparison().Weaker
+}
+
+func (s *MCPSession) measuredStageDPSList() []map[string]any {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.measuredLevels) == 0 {
+		return nil
+	}
+	out := make([]map[string]any, 0, len(s.measuredLevels))
+	for _, lv := range s.measuredLevels {
+		row := map[string]any{"level": lv}
+		if s.measuredStageDPS != nil {
+			if dps, ok := s.measuredStageDPS[lv]; ok {
+				row["dps"] = dps
+			}
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+func (s *MCPSession) attachStageDPSFacts(out map[string]any) {
+	if s == nil || out == nil {
+		return
+	}
+	if rows := s.measuredStageDPSList(); len(rows) > 0 {
+		out["stageDPS"] = rows
+	}
+	cmp := s.stageDPSComparison()
+	if cmp.PeakLevel > 0 {
+		out["peakCampaignLevel"] = cmp.PeakLevel
+		out["peakCampaignDPS"] = cmp.PeakDPS
+	}
+	if cmp.Weaker {
+		out["endgameWeakerThanStage"] = true
+	}
 }
 
 func (s *MCPSession) measuredLevelList() []int {
@@ -486,6 +596,7 @@ func (s *MCPSession) appliedWindowJSON() map[string]any {
 		"items":             items,
 		"emptySlots":        emptyCoreSlots(snap),
 		"dps":               calc.DPS,
+		"speed":             calc.Speed,
 		"life":              calc.Life,
 		"energyShield":      calc.EnergyShield,
 		"effectiveHP":       calc.EffectiveHP,
@@ -498,6 +609,7 @@ func (s *MCPSession) appliedWindowJSON() map[string]any {
 		"block":             calc.Block,
 		"quoteTheseNumbers": calc.Available,
 	}
+	s.attachStageDPSFacts(out)
 	if _, tw := resolveClassName(snap.ClassName); tw != "" {
 		out["classTw"] = tw
 	}

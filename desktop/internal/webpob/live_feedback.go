@@ -437,6 +437,13 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 		}
 	}
 	cwarns := calcWarnings(snap, calc)
+	if s != nil && s.endgameWeakerThanMeasuredStage() {
+		cmp := s.stageDPSComparison()
+		cwarns = append(cwarns, map[string]any{
+			"reason":   "endgameWeakerThanStage",
+			"detailTw": fmt.Sprintf("目前 %d 級 DPS %.2f 低於已量測的 %d 級 DPS %.2f。終局比戰役階段弱，這套還沒完成。請繼續改裝備／天賦／輔助把 99 的輸出和防禦拉上去。", cmp.CurrentLevel, cmp.CurrentDPS, cmp.PeakLevel, cmp.PeakDPS),
+		})
+	}
 	if len(cwarns) > 0 {
 		out["calcWarnings"] = cwarns
 	} else {
@@ -493,6 +500,16 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 			out["hint"] = hint
 		}
 	}
+	if s != nil {
+		if extra := s.stageDPSWorkHint(); extra != "" {
+			prev := strings.TrimSpace(asString(out["hint"]))
+			if prev == "" {
+				out["hint"] = extra
+			} else if !strings.Contains(prev, "endgameWeakerThanStage") {
+				out["hint"] = prev + " " + extra
+			}
+		}
+	}
 	return out
 }
 
@@ -543,6 +560,8 @@ func liveFeedbackHint(empty []string, warns []map[string]any, calc LiveCalc, cwa
 			parts = append(parts, "calcWarnings：主技能頻率被冷卻或輔助壓垮（常見約 0.13/s）。立刻換掉加冷卻的輔助（例如新星投射物 II），再 webpob_calc；兩位數 DPS 不是完成的 90/99 配裝。")
 		} else if calcWarningHas(cwarns, "dpsTooLow") {
 			parts = append(parts, "calcWarnings：90/99 級主技能 DPS 只有兩位數。這套還沒完成，請改輔助／武器／天賦後再 calc。")
+		} else if calcWarningHas(cwarns, "endgameWeakerThanStage") {
+			parts = append(parts, "calcWarnings：終局 DPS 低於已量測戰役階段。這套還沒完成，繼續改裝備／天賦／輔助把 99 的輸出和防禦拉上去。")
 		} else {
 			parts = append(parts, "calcWarnings：主技能 DPS 為 0 或計算不可用。請核對武器底材、雙手武器是否重複佔 Weapon 2、主動技能是否啟用，不要把全 0 當成真實數字。")
 		}
@@ -1314,6 +1333,9 @@ func liveBuildIncomplete(s *MCPSession) bool {
 	if s.calcNeedsRefresh() {
 		return true
 	}
+	if s.endgameWeakerThanMeasuredStage() {
+		return true
+	}
 	return calc.Available && len(resGaps(calc)) > 0
 }
 
@@ -1400,6 +1422,9 @@ func incompleteBuildNudge(s *MCPSession) string {
 	}
 	if offenceLooksBroken(snap, calc) {
 		parts = append(parts, "主技能頻率或 DPS 不像完成的 90/99 配裝（常見約 0.13/s 或兩位數 DPS）。請檢查輔助裡誰加了冷卻，換成不鎖冷卻的輔助，再 webpob_calc。")
+	}
+	if extra := s.stageDPSWorkHint(); extra != "" {
+		parts = append(parts, extra)
 	}
 	if snap.Level >= 60 && displayedAscendancyCount(snap) == 0 {
 		parts = append(parts, "昇華還是 0/8，這套還沒完成。請用 webpob_edit_passives 把目前昇華的 notable 點上去，不要停。")
@@ -1498,7 +1523,18 @@ func (s *MCPSession) inspectWorkHint() string {
 	if hint := campaignGearHint(s.live()); hint != "" {
 		parts = append(parts, hint)
 	}
+	if extra := s.stageDPSWorkHint(); extra != "" {
+		parts = append(parts, extra)
+	}
 	return strings.Join(parts, " ")
+}
+
+func (s *MCPSession) stageDPSWorkHint() string {
+	if s == nil || !s.endgameWeakerThanMeasuredStage() {
+		return ""
+	}
+	cmp := s.stageDPSComparison()
+	return fmt.Sprintf("endgameWeakerThanStage=true：目前 %d 級 DPS %.2f 低於已量測的 %d 級 DPS %.2f。終局比戰役階段弱，這套還沒完成。請繼續改裝備／天賦／輔助把 99 的輸出和防禦拉上去。appliedWindow 含能量護盾、格擋、護甲、有效生命。", cmp.CurrentLevel, cmp.CurrentDPS, cmp.PeakLevel, cmp.PeakDPS)
 }
 
 func joinInts(vals []int, sep string) string {
@@ -1573,6 +1609,7 @@ func (s *MCPSession) attachSessionProgress(out map[string]any) {
 	if unmeasured := s.unmeasuredRouteStages(); len(unmeasured) > 0 {
 		out["unmeasuredRouteStages"] = unmeasured
 	}
+	s.attachStageDPSFacts(out)
 	if work := s.inspectWorkHint(); work != "" {
 		prev := strings.TrimSpace(asString(out["hint"]))
 		if prev == "" {
@@ -1589,7 +1626,10 @@ func (s *MCPSession) afterCapWorkNote() string {
 	}
 	parts := []string{"工具輪次已到上限，工具仍然可用。不要再寫同一件已裝備物品（progress=false／noop 不是進度；currentItem 是這格目前的裝備，格子沒有變）。"}
 	if win := s.appliedWindowJSON(); len(win) > 0 {
-		parts = append(parts, "對玩家說明用 appliedWindow：DPS "+strconv.FormatFloat(asFloat(win["dps"]), 'f', 2, 64)+"，抗性 "+strconv.Itoa(asInt(win["fireRes"]))+"/"+strconv.Itoa(asInt(win["coldRes"]))+"/"+strconv.Itoa(asInt(win["lightningRes"]))+"/"+strconv.Itoa(asInt(win["chaosRes"]))+"，天賦 "+strconv.Itoa(asInt(win["allocatedPassives"]))+"/"+strconv.Itoa(asInt(win["passiveBudget"]))+"，昇華 "+strconv.Itoa(asInt(win["ascendancyUsed"]))+"/8。不要引用 stale calc。")
+		parts = append(parts, "對玩家說明用 appliedWindow：DPS "+strconv.FormatFloat(asFloat(win["dps"]), 'f', 2, 64)+"，生命 "+strconv.FormatFloat(asFloat(win["life"]), 'f', 0, 64)+"，能量護盾 "+strconv.FormatFloat(asFloat(win["energyShield"]), 'f', 0, 64)+"，護甲 "+strconv.FormatFloat(asFloat(win["armour"]), 'f', 0, 64)+"，閃避 "+strconv.FormatFloat(asFloat(win["evasion"]), 'f', 0, 64)+"，格擋 "+strconv.FormatFloat(asFloat(win["block"]), 'f', 0, 64)+"%，有效生命 "+strconv.FormatFloat(asFloat(win["effectiveHP"]), 'f', 0, 64)+"，抗性 "+strconv.Itoa(asInt(win["fireRes"]))+"/"+strconv.Itoa(asInt(win["coldRes"]))+"/"+strconv.Itoa(asInt(win["lightningRes"]))+"/"+strconv.Itoa(asInt(win["chaosRes"]))+"，天賦 "+strconv.Itoa(asInt(win["allocatedPassives"]))+"/"+strconv.Itoa(asInt(win["passiveBudget"]))+"，昇華 "+strconv.Itoa(asInt(win["ascendancyUsed"]))+"/8。不要引用 stale calc。")
+	}
+	if extra := s.stageDPSWorkHint(); extra != "" {
+		parts = append(parts, extra)
 	}
 	if s.calcNeedsRefresh() {
 		parts = append(parts, "上次寫入後還沒 webpob_apply＋webpob_calc。不要引用 stale calc 的 DPS／抗性。先 apply 再 calc，或用 appliedWindow。")

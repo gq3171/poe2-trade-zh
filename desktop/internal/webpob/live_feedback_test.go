@@ -1171,6 +1171,9 @@ func TestModelSystemPromptCoversSlotsCalcAndSkillTags(t *testing.T) {
 		"skillGroups",
 		"suggestedBases",
 		"unknownBase",
+		"appliedWindow",
+		"stageDPS",
+		"endgameWeakerThanStage",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("system prompt missing %q", want)
@@ -2196,5 +2199,217 @@ func TestEditPassivesReturningToEarlierTreeIsRepeated(t *testing.T) {
 	}
 	if !sameNodeSet(sess.live().Nodes, away) {
 		t.Fatalf("cycle must not be applied, nodes=%v", sess.live().Nodes)
+	}
+}
+
+func livePromptRouteArgs() map[string]any {
+	return map[string]any{
+		"stages": []any{
+			map[string]any{"level": 12, "plan": "十字弓過渡"},
+			map[string]any{"level": 30, "plan": "換成擲彈"},
+			map[string]any{"level": 55, "plan": "中期擲彈"},
+			map[string]any{"level": 75, "plan": "後期戰役"},
+			map[string]any{"level": 99, "plan": "終局擲彈"},
+		},
+	}
+}
+
+func liveRoute99ReadySnap(t *testing.T) Snapshot {
+	t.Helper()
+	item := func(slot, name, base string, mods ...string) Item {
+		lines := []string{"Rarity: Rare", name, base, "--------"}
+		lines = append(lines, mods...)
+		return Item{Slot: slot, Lines: lines}
+	}
+	nodes := make([]int, 100)
+	for i := range nodes {
+		nodes[i] = 4000 + i
+	}
+	asc := ascendancyNodeIDs("Witchhunter", true)
+	if len(asc) < 8 {
+		t.Fatalf("need 8 witchhunter ascendancy nodes, got %d", len(asc))
+	}
+	return Snapshot{
+		Name:       "流亡估價師配裝",
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Level:      99,
+		Nodes:      append(append([]int{50986}, nodes...), asc[:8]...),
+		Skills: []SkillGroup{{Gems: []Gem{
+			{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade", Level: 20},
+			{SkillID: "poe2_addedfiredamagesupport", NameSpec: "Fire Attunement", Level: 20},
+		}}},
+		Items: []Item{
+			item("Weapon 1", "破城弩", "Siege Crossbow"),
+			item("Helmet", "鬥士之冠", "Gladiatorial Helm", "+70 to maximum Life"),
+			item("Body Armour", "瓦爾胸甲", "Vaal Cuirass", "+80 to maximum Life"),
+			item("Gloves", "黑鋼護手", "Blacksteel Gauntlets", "+40 to maximum Life"),
+			item("Boots", "黑鋼脛甲", "Blacksteel Sabatons", "+25% to Fire Resistance"),
+			item("Amulet", "黃金護符", "Gold Amulet", "+80 to maximum Life"),
+			item("Ring 1", "金戒指", "Gold Ring", "+24% to Fire Resistance"),
+			item("Ring 2", "三相戒指", "Prismatic Ring", "+24% to Cold Resistance"),
+			item("Belt", "厚重腰帶", "Heavy Belt", "+40 to maximum Life"),
+		},
+	}
+}
+
+func seedMeasuredRoute(t *testing.T, sess *MCPSession, endgameDPS float64) {
+	t.Helper()
+	sess.markWrotePage()
+	if out := sess.toolSetRoute(livePromptRouteArgs()); !asBool(out["ok"]) {
+		t.Fatalf("route: %#v", out)
+	}
+	sess.noteMeasuredStage(12, 210)
+	sess.noteMeasuredStage(30, 640)
+	sess.noteMeasuredStage(55, 1100)
+	sess.noteMeasuredStage(75, 1828)
+	sess.noteMeasuredStage(99, endgameDPS)
+}
+
+func weak99Calc() LiveCalc {
+	return LiveCalc{
+		Available:    true,
+		DPS:          1476.42,
+		Speed:        0.19,
+		Life:         2267,
+		EnergyShield: 0,
+		Armour:       503,
+		Evasion:      194,
+		Block:        0,
+		EffectiveHP:  5282,
+		FireRes:      75,
+		ColdRes:      75,
+		LightningRes: 75,
+		ChaosRes:     73,
+	}
+}
+
+func TestMeasuredStageDPSAttachedOnApply(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, weak99Calc())
+	sess := h.ensureMCP()
+	sess.setSnap(liveRoute99ReadySnap(t))
+	sess.markWrotePage()
+	if out := sess.toolSetRoute(livePromptRouteArgs()); !asBool(out["ok"]) {
+		t.Fatalf("route: %#v", out)
+	}
+	sess.noteMeasuredStage(12, 210)
+	sess.noteMeasuredStage(30, 640)
+	sess.noteMeasuredStage(55, 1100)
+	sess.noteMeasuredStage(75, 1828)
+	apply, err := sess.Call(ToolApply, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	win, _ := apply["appliedWindow"].(map[string]any)
+	if win == nil {
+		t.Fatalf("apply must attach appliedWindow, got %#v", apply)
+	}
+	if asFloat(win["dps"]) != 1476.42 {
+		t.Fatalf("appliedWindow dps: %#v", win["dps"])
+	}
+	if asFloat(win["energyShield"]) != 0 || asFloat(win["block"]) != 0 {
+		t.Fatalf("appliedWindow must include energyShield 0 and block 0, got %#v", win)
+	}
+	if asFloat(win["peakCampaignDPS"]) != 1828 || asInt(win["peakCampaignLevel"]) != 75 {
+		t.Fatalf("appliedWindow must compare against measured 75, got %#v", win)
+	}
+	if !asBool(win["endgameWeakerThanStage"]) {
+		t.Fatalf("99 DPS below 75 must set endgameWeakerThanStage, got %#v", win)
+	}
+	if !strings.Contains(fmt.Sprint(win["stageDPS"]), "1828") {
+		t.Fatalf("stageDPS must include the 75-level measurement, got %#v", win["stageDPS"])
+	}
+	if !liveBuildIncomplete(sess) {
+		t.Fatal("99 weaker than a measured campaign stage must keep the loop unfinished")
+	}
+	if title := h.finishedBannerTitle(sess.live(), "這套主技能是集束擲彈，DPS 1476 因為擲彈頻率低所以視窗數字偏低。"); title != "配裝尚未完成" {
+		t.Fatalf("banner must not say 配裝已完成 for a weak 99, got %s", title)
+	}
+	hint := asString(apply["hint"])
+	if !strings.Contains(hint, "endgameWeakerThanStage") {
+		t.Fatalf("apply facts must include the stage DPS comparison, got %s", hint)
+	}
+}
+
+func TestEndgameWeakerThanCampaignKeepsModelReply(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, weak99Calc())
+	sess := h.ensureMCP()
+	snap := liveRoute99ReadySnap(t)
+	sess.setSnap(snap)
+	if displayedPassiveCount(snap) < displayedPassiveBudget(99)*3/4 {
+		t.Fatalf("ready snap tree too short: %d/%d", displayedPassiveCount(snap), displayedPassiveBudget(99))
+	}
+	if displayedAscendancyCount(snap) < 8 {
+		t.Fatalf("ready snap ascendancy %d/8", displayedAscendancyCount(snap))
+	}
+	if left := campaignGearLeft(snap); len(left) > 0 {
+		t.Fatalf("ready snap still has campaign leftover: %#v", left)
+	}
+	seedMeasuredRoute(t, sess, 1476.42)
+	if !sess.routeStagesMeasured() {
+		t.Fatalf("campaign stages must be measured, got %v", sess.measuredLevelList())
+	}
+	if !liveBuildIncomplete(sess) {
+		t.Fatalf("99 DPS 1476 below 75 DPS 1828 must stay incomplete, empty=%v warns=%v affix=%v treeShort=%v leftover=%v",
+			emptyCoreSlots(snap), sessionSkillWarnings(sess, snap), itemAffixWarnings(snap), treeShortOfLevel("", snap), campaignGearLeft(snap))
+	}
+	explained := "這套主技能是集束擲彈。目前 DPS 1476.42，擲彈頻率低，實戰會比計算高。抗性 75/75/75。"
+	model := &scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		return ai.TurnResult{Content: explained}, nil
+	}}
+	play := sess.PlayWithModel(context.Background(), model, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if play.reply != explained {
+		t.Fatalf("must keep the model's own reply, got %s", play.reply)
+	}
+	if title := h.finishedBannerTitle(sess.live(), play.reply); title != "配裝尚未完成" {
+		t.Fatalf("banner must stay unfinished when 99 is weaker than 75, got %s", title)
+	}
+}
+
+func TestEndgameStrongerThanCampaignCanFinish(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	strong := weak99Calc()
+	strong.DPS = 92000
+	strong.Speed = 0.2
+	strong.EnergyShield = 400
+	strong.Block = 25
+	strong.Armour = 2400
+	h.ReportLiveCalc(0, 1, strong)
+	sess := h.ensureMCP()
+	snap := liveRoute99ReadySnap(t)
+	sess.setSnap(snap)
+	seedMeasuredRoute(t, sess, 92000)
+	if out := sess.toolSetBlueprint(validBlueprintArgs()); !asBool(out["ok"]) {
+		t.Fatalf("blueprint: %#v", out)
+	}
+	if liveBuildIncomplete(sess) {
+		t.Fatalf("99 stronger than 75 must be able to finish, empty=%v warns=%v affix=%v treeShort=%v leftover=%v calc=%v weaker=%v",
+			emptyCoreSlots(snap), sessionSkillWarnings(sess, snap), itemAffixWarnings(snap), treeShortOfLevel("", snap), campaignGearLeft(snap), sessionCalc(sess), sess.endgameWeakerThanMeasuredStage())
+	}
+	if title := h.finishedBannerTitle(sess.live(), "這套主技能是集束擲彈，終局 DPS 92000，生命與抗性見計算。"); title != "配裝已完成" {
+		t.Fatalf("stronger 99 must allow 配裝已完成, got %s", title)
 	}
 }
