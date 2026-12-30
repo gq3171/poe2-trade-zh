@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -442,6 +443,132 @@ func affixLegalRangeOnBase(line string, tags []string) string {
 	return strings.Join(affixLegalTiersOnBase(line, tags), "; ")
 }
 
+func rollCatalogStat(stat string) string {
+	s := strings.TrimSpace(stat)
+	if s == "" {
+		return ""
+	}
+	return affixCatalogRangeRe.ReplaceAllStringFunc(s, func(raw string) string {
+		rs := extractAffixRanges(raw)
+		if len(rs) == 0 {
+			return raw
+		}
+		mid := (rs[0][0] + rs[0][1]) / 2
+		out := formatAffixNum(mid)
+		if strings.Contains(raw, "+") && !strings.HasPrefix(out, "+") && !strings.HasPrefix(out, "-") {
+			out = "+" + out
+		}
+		return out
+	})
+}
+
+func affixRelatedScore(refused, candidate string) int {
+	rt := affixTemplate(refused)
+	ct := affixTemplate(candidate)
+	if rt == "" || ct == "" {
+		return 0
+	}
+	stripped := strings.ReplaceAll(rt, "toattacks", "")
+	stripped = strings.ReplaceAll(stripped, "toattack", "")
+	if stripped != rt && stripped != "" && (ct == stripped || strings.Contains(ct, stripped) || strings.Contains(stripped, ct)) {
+		return 100
+	}
+	score := 0
+	for _, kw := range []string{"firedamage", "colddamage", "lightningdamage", "physicaldamage", "chaosdamage", "maximumlife", "fireresistance", "coldresistance", "lightningresistance", "attackspeed", "armour", "evasion"} {
+		if strings.Contains(rt, kw) && strings.Contains(ct, kw) {
+			score += 80
+		}
+	}
+	return score
+}
+
+func legalRolledAffixesOnBase(base *ItemBase, refusedLine string, limit int) []string {
+	if base == nil || limit <= 0 {
+		return nil
+	}
+	ensureItemModCatalog()
+	tags := itemSpawnTags(base)
+	exclude := affixGroupOnBase(refusedLine, tags)
+	type hit struct {
+		group  string
+		rolled string
+		score  int
+		mag    float64
+	}
+	best := map[string]hit{}
+	itemModMu.Lock()
+	mods := itemModCatalog
+	itemModMu.Unlock()
+	for _, m := range mods {
+		if m == nil {
+			continue
+		}
+		k := strings.ToUpper(strings.TrimSpace(m.Kind))
+		if k != "P" && k != "S" {
+			continue
+		}
+		if !modSpawnsOn(m, tags) {
+			continue
+		}
+		g := strings.TrimSpace(m.Group)
+		if g != "" && g == exclude {
+			continue
+		}
+		if g == "" {
+			g = m.ID
+		}
+		stat := ""
+		for _, s := range m.Stats {
+			if strings.TrimSpace(s) != "" {
+				stat = s
+				break
+			}
+		}
+		if stat == "" {
+			continue
+		}
+		rolled := rollCatalogStat(stat)
+		if rolled == "" || affixLineIsCatalogRange(rolled) {
+			continue
+		}
+		mag := 0.0
+		for _, r := range extractAffixRanges(stat) {
+			mag += r[1]
+		}
+		score := affixRelatedScore(refusedLine, rolled)
+		prev, ok := best[g]
+		if !ok || mag > prev.mag || (mag == prev.mag && score > prev.score) {
+			best[g] = hit{group: g, rolled: rolled, score: score, mag: mag}
+		}
+	}
+	rows := make([]hit, 0, len(best))
+	for _, h := range best {
+		rows = append(rows, h)
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		if rows[i].score != rows[j].score {
+			return rows[i].score > rows[j].score
+		}
+		if rows[i].mag != rows[j].mag {
+			return rows[i].mag > rows[j].mag
+		}
+		return rows[i].rolled < rows[j].rolled
+	})
+	if len(rows) > limit {
+		rows = rows[:limit]
+	}
+	out := make([]string, 0, len(rows))
+	seen := map[string]bool{}
+	for _, h := range rows {
+		if seen[h.rolled] {
+			continue
+		}
+		seen[h.rolled] = true
+		out = append(out, h.rolled)
+	}
+	return out
+}
+
 func affixLegalTiersOnBase(line string, tags []string) []string {
 	tpl := affixTemplate(line)
 	mods := matchItemMods(line)
@@ -694,10 +821,14 @@ func itemAffixWarningsFor(it Item) []map[string]any {
 			}
 		} else if spawnHit && spawnWeight <= 0 && legal == "" {
 			detail += "第一個命中的生成權重是 " + spawnTag + "=" + strconv.Itoa(spawnWeight) + "（含 0 的排除，不是後面的正權重）。"
-			detail += "此底材骰不出這條詞綴家族。"
+			detail += "此底材骰不出這條詞綴家族。不要改同一個數字再送。"
 			legal = "none (spawn weight 0 on " + spawnTag + ")"
 		} else {
 			detail += "請改成這個底材能骰出的詞綴。"
+		}
+		alts := legalRolledAffixesOnBase(base, line, 8)
+		if len(alts) > 0 {
+			detail += "此底材可寫入的成品詞綴例如：" + strings.Join(alts, "；") + "。"
 		}
 		row := map[string]any{
 			"slot":     slot,
@@ -705,6 +836,9 @@ func itemAffixWarningsFor(it Item) []map[string]any {
 			"line":     line,
 			"reason":   "unobtainableAffix",
 			"detailTw": detail,
+		}
+		if len(alts) > 0 {
+			row["legalRolled"] = append([]string(nil), alts...)
 		}
 		if spawnHit && (legal == "" || strings.HasPrefix(legal, "none ")) {
 			row["spawnTag"] = spawnTag

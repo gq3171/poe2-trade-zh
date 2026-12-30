@@ -1179,6 +1179,7 @@ func TestModelSystemPromptCoversSlotsCalcAndSkillTags(t *testing.T) {
 		"defenseLayers",
 		"gearUnchangedFromStage",
 		"只改天賦不算這個階段重建",
+		"legalRolled",
 		"寒霜雙子",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
@@ -2712,5 +2713,91 @@ func TestThinDefenseKeepsBannerUnfinishedWhenDPSHigh(t *testing.T) {
 	}
 	if title := h.finishedBannerTitle(sess.live(), play.reply); title != "配裝尚未完成" {
 		t.Fatalf("banner must stay unfinished when 99 defense is thin, got %s", title)
+	}
+}
+
+func TestStaleApplyDoesNotQuoteOldWindowForPlayer(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{
+		Available: true, DPS: 1071.89, Life: 1387, EnergyShield: 0,
+		Armour: 268, Evasion: 7, Block: 0, EffectiveHP: 1147,
+		FireRes: -50, ColdRes: -20, LightningRes: -25, ChaosRes: 20,
+	})
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	kept := make([]Item, 0, len(snap.Items))
+	for _, it := range snap.Items {
+		if normalizeEquipmentSlot(it.Slot) == "Helmet" {
+			continue
+		}
+		kept = append(kept, it)
+	}
+	snap.Items = kept
+	sess.setSnap(snap)
+	sess.markWrotePage()
+	apply, err := sess.Call(ToolApply, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if win, _ := apply["appliedWindow"].(map[string]any); win != nil {
+		if !asBool(win["quoteTheseNumbers"]) {
+			t.Fatalf("fresh apply may quote its numbers, got %#v", win)
+		}
+	}
+	helm, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot":   "Helmet",
+		"base":   "Gladiatorial Helm",
+		"name":   "霜衛頭盔",
+		"rarity": "Rare",
+		"lines":  []any{"+70 to maximum Life"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(helm["ok"]) {
+		t.Fatalf("helmet write must succeed, got %#v", helm)
+	}
+	if !sess.calcNeedsRefresh() {
+		t.Fatal("write after apply must mark calc stale")
+	}
+	read, err := sess.Call(ToolReadBuild, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(read["calcStale"]) || asBool(read["quoteTheseNumbers"]) {
+		t.Fatalf("read after later write must not quote the old apply numbers, got %#v", read)
+	}
+	win, _ := read["appliedWindow"].(map[string]any)
+	if win == nil {
+		t.Fatalf("appliedWindow should still exist as a prior apply, got %#v", read)
+	}
+	if asBool(win["quoteTheseNumbers"]) {
+		t.Fatalf("stale appliedWindow must not quoteTheseNumbers, got %#v", win)
+	}
+	note := sess.afterCapWorkNote()
+	if !strings.Contains(note, "霜衛頭盔") {
+		t.Fatalf("after-cap facts must describe the helmet written after apply, got %s", note)
+	}
+	if strings.Contains(note, "對玩家說明用 appliedWindow") {
+		t.Fatalf("after-cap must not tell the model to quote the earlier apply, got %s", note)
+	}
+	if !strings.Contains(note, "不要報 appliedWindow") && !strings.Contains(note, "不是最後一次寫入後") {
+		t.Fatalf("after-cap must say the earlier apply is not the final window, got %s", note)
+	}
+	explained := "這套還沒做完。頭盔是霜衛頭盔，生命與抗性見目前視窗。"
+	model := &scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		return ai.TurnResult{Content: explained}, nil
+	}}
+	play := sess.PlayWithModel(context.Background(), model, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if play.reply != explained {
+		t.Fatalf("must keep the model's own reply, got %s", play.reply)
 	}
 }

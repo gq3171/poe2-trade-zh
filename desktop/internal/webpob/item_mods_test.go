@@ -368,3 +368,84 @@ func TestIdenticalEquippedItemIsNoop(t *testing.T) {
 		t.Fatalf("third identical write must stay a counted no-op, got %#v", third)
 	}
 }
+
+func siegeCrossbowFireToAttacksArgs() map[string]any {
+	return map[string]any{
+		"slot":   "Weapon 1",
+		"base":   "Siege Crossbow",
+		"name":   "假火焰弩",
+		"rarity": "Rare",
+		"lines":  []any{"Adds 20 to 30 Fire Damage to Attacks"},
+	}
+}
+
+func TestExcludedFireToAttacksOnSiegeCrossbowShowsRolledAlternatives(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	args := siegeCrossbowFireToAttacksArgs()
+	out, err := sess.Call(ToolEditEquipment, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("Fire Damage to Attacks on Siege Crossbow must be refused, got %#v", out)
+	}
+	if asString(out["reason"]) != "unobtainableAffix" {
+		t.Fatalf("reason=%v detail=%v", out["reason"], out["detailTw"])
+	}
+	if asString(out["illegalLine"]) != "Adds 20 to 30 Fire Damage to Attacks" {
+		t.Fatalf("illegalLine must be the refused affix, got %#v", out)
+	}
+	if asString(out["slot"]) != "Weapon 1" {
+		t.Fatalf("slot must be Weapon 1, got %#v", out)
+	}
+	rolled := fmt.Sprint(out["legalRolled"])
+	if !strings.Contains(rolled, "Fire Damage") {
+		t.Fatalf("legalRolled must include local Fire Damage, got %s", rolled)
+	}
+	if strings.Contains(strings.ToLower(rolled), "to attacks") {
+		t.Fatalf("legalRolled must not keep the excluded to-Attacks family, got %s", rolled)
+	}
+	if strings.Contains(asString(out["hint"]), "abortStuck") || asString(out["reason"]) == "blockedWrites" {
+		t.Fatalf("must not abort/block unobtainableAffix, got %#v", out)
+	}
+	var last map[string]any
+	for i := 0; i < 8; i++ {
+		again, err := sess.Call(ToolEditEquipment, args)
+		if err != nil {
+			t.Fatalf("repeated unobtainableAffix must still Call, i=%d err=%v", i, err)
+		}
+		if asString(again["reason"]) == "abortStuck" || asString(again["reason"]) == "blockedWrites" {
+			t.Fatalf("must not abort/block repeated unobtainableAffix, i=%d got %#v", i, again)
+		}
+		last = again
+	}
+	if !asBool(last["repeated"]) {
+		t.Fatalf("repeated unobtainableAffix must set repeated, got %#v", last)
+	}
+	if asString(last["illegalLine"]) == "" || fmt.Sprint(last["legalRolled"]) == "" {
+		t.Fatalf("repeated refusal must still show illegalLine and legalRolled, got %#v", last)
+	}
+	text := sess.runMCPTool(ToolEditEquipment, args, "")
+	if !strings.Contains(text, "Adds 20 to 30 Fire Damage to Attacks") {
+		t.Fatalf("tool text must name the illegal line, got %s", text)
+	}
+	if !strings.Contains(text, "legalRolled") && !strings.Contains(text, "Fire Damage") {
+		t.Fatalf("tool text must show legal rolled alternatives, got %s", text)
+	}
+	if strings.Contains(text, "abortStuck") || strings.Contains(text, "blockedWrites") {
+		t.Fatalf("tool text must not abort, got %s", text)
+	}
+	it := slotItem(sess.live(), "Weapon 1")
+	if strings.Contains(strings.Join(it.Lines, "\n"), "Fire Damage to Attacks") {
+		t.Fatalf("excluded fire-to-attacks must not be written: %#v", it.Lines)
+	}
+}

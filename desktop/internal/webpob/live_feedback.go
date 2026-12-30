@@ -549,7 +549,7 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 		calcJSON["quoteTheseNumbers"] = false
 		out["calcStale"] = true
 		out["quoteTheseNumbers"] = false
-		staleNote := "calcStale=true。這個 calc 的 DPS／抗性不是目前視窗。對玩家說明請用 appliedWindow 的數字（最後一次 apply 的視窗），或先 webpob_apply 再 webpob_calc。"
+		staleNote := "calcStale=true。這個 calc／appliedWindow 的 DPS／抗性不是最後一次寫入後的視窗。對玩家說明請用目前 items（含稀有名）／emptySlots／已配置天賦／昇華。數字要先 webpob_apply 再 webpob_calc，不要報更早一次 apply 的生命／抗性／空欄。"
 		prev := strings.TrimSpace(asString(out["hint"]))
 		if prev == "" {
 			out["hint"] = staleNote
@@ -1838,20 +1838,31 @@ func (s *MCPSession) afterCapWorkNote() string {
 	if s == nil {
 		return afterCapUnfinishedNudge
 	}
+	live := s.live()
 	parts := []string{"工具輪次已到上限，工具仍然可用。不要再寫同一件已裝備物品（progress=false／noop 不是進度；currentItem 是這格目前的裝備，格子沒有變）。"}
-	if win := s.appliedWindowJSON(); len(win) > 0 {
-		parts = append(parts, "對玩家說明用 appliedWindow：DPS "+strconv.FormatFloat(asFloat(win["dps"]), 'f', 2, 64)+"，生命 "+strconv.FormatFloat(asFloat(win["life"]), 'f', 0, 64)+"，能量護盾 "+strconv.FormatFloat(asFloat(win["energyShield"]), 'f', 0, 64)+"，護甲 "+strconv.FormatFloat(asFloat(win["armour"]), 'f', 0, 64)+"，閃避 "+strconv.FormatFloat(asFloat(win["evasion"]), 'f', 0, 64)+"，格擋 "+strconv.FormatFloat(asFloat(win["block"]), 'f', 0, 64)+"%，有效生命 "+strconv.FormatFloat(asFloat(win["effectiveHP"]), 'f', 0, 64)+"，抗性 "+strconv.Itoa(asInt(win["fireRes"]))+"/"+strconv.Itoa(asInt(win["coldRes"]))+"/"+strconv.Itoa(asInt(win["lightningRes"]))+"/"+strconv.Itoa(asInt(win["chaosRes"]))+"，天賦 "+strconv.Itoa(asInt(win["allocatedPassives"]))+"/"+strconv.Itoa(asInt(win["passiveBudget"]))+"，昇華 "+strconv.Itoa(asInt(win["ascendancyUsed"]))+"/8。不要引用 stale calc。")
+	compact := compactBuild(live)
+	parts = append(parts, "最後一次寫入後目前視窗 items："+fmt.Sprint(compact["items"])+"。emptySlots："+strings.Join(emptyCoreSlots(live), "、")+"。天賦 "+strconv.Itoa(displayedPassiveCount(live))+"/"+strconv.Itoa(displayedPassiveBudget(live.Level))+"，昇華 "+strconv.Itoa(displayedAscendancyCount(live))+"/8。")
+	if s.calcNeedsRefresh() {
+		parts = append(parts, "calcStale=true。appliedWindow 是更早一次 apply，不是最後一次寫入後的視窗。不要報 appliedWindow 的舊生命／抗性／空欄。對玩家說明用目前 items／emptySlots／天賦／昇華；數字要先 webpob_apply 再 webpob_calc。")
+	} else if win := s.appliedWindowJSON(); len(win) > 0 {
+		parts = append(parts, "對玩家說明用目前視窗數字：DPS "+strconv.FormatFloat(asFloat(win["dps"]), 'f', 2, 64)+"，生命 "+strconv.FormatFloat(asFloat(win["life"]), 'f', 0, 64)+"，能量護盾 "+strconv.FormatFloat(asFloat(win["energyShield"]), 'f', 0, 64)+"，護甲 "+strconv.FormatFloat(asFloat(win["armour"]), 'f', 0, 64)+"，閃避 "+strconv.FormatFloat(asFloat(win["evasion"]), 'f', 0, 64)+"，格擋 "+strconv.FormatFloat(asFloat(win["block"]), 'f', 0, 64)+"%，有效生命 "+strconv.FormatFloat(asFloat(win["effectiveHP"]), 'f', 0, 64)+"，抗性 "+strconv.Itoa(asInt(win["fireRes"]))+"/"+strconv.Itoa(asInt(win["coldRes"]))+"/"+strconv.Itoa(asInt(win["lightningRes"]))+"/"+strconv.Itoa(asInt(win["chaosRes"]))+"，天賦 "+strconv.Itoa(asInt(win["allocatedPassives"]))+"/"+strconv.Itoa(asInt(win["passiveBudget"]))+"，昇華 "+strconv.Itoa(asInt(win["ascendancyUsed"]))+"/8。")
+	} else {
+		parts = append(parts, "請 webpob_apply 再 webpob_calc 讀目前視窗 DPS／生命／能量護盾／護甲／閃避／格擋／有效生命／抗性。")
 	}
 	if extra := s.stageDPSWorkHint(); extra != "" {
 		parts = append(parts, extra)
 	}
-	if extra := endgameWindowWorkHint(s.live(), sessionCalc(s)); extra != "" {
+	if extra := endgameWindowWorkHint(live, sessionCalc(s)); extra != "" {
 		parts = append(parts, extra)
 	}
-	if s.calcNeedsRefresh() {
-		parts = append(parts, "上次寫入後還沒 webpob_apply＋webpob_calc。不要引用 stale calc 的 DPS／抗性。先 apply 再 calc，或用 appliedWindow。")
-	} else {
-		parts = append(parts, "請 webpob_calc 讀目前視窗 DPS／生命／能量護盾／護甲／閃避／格擋／有效生命／抗性。")
+	if empty := emptyCoreSlots(live); len(empty) > 0 {
+		parts = append(parts, "emptySlots 仍空："+strings.Join(empty, "、")+"。請 webpob_edit_equipment 填滿。")
+	}
+	if treeShortOfLevel("", live) && live.Level >= 20 {
+		parts = append(parts, "已配置天賦遠少於該等級預算。請 webpob_edit_passives 點完。")
+	}
+	if live.Level >= 60 && displayedAscendancyCount(live) == 0 {
+		parts = append(parts, "昇華還是 0/8。請 webpob_edit_passives 把昇華 notable 點上去。")
 	}
 	if s.hasLevelingRoute() {
 		parts = append(parts, "1–99 路線已寫入（階段 "+joinInts(s.routeLevelList(), "／")+"）。不要對玩家說路線還沒寫入。")
@@ -1861,10 +1872,10 @@ func (s *MCPSession) afterCapWorkNote() string {
 	} else if s.needsLevelingRoute() {
 		parts = append(parts, "請 webpob_set_route，再對每個戰役階段 webpob_edit_level 重建裝備／天賦／寶石後 calc。")
 	}
-	if hint := campaignGearHint(s.live()); hint != "" {
+	if hint := campaignGearHint(live); hint != "" {
 		parts = append(parts, hint)
 	}
-	parts = append(parts, "對玩家說明時用 items 視窗標籤（含稀有名，例如 寒霜雙子，不要只說底材 雙子十字弓）與 skillGroups 的官方繁中，數字用最新一次 apply＋calc。")
+	parts = append(parts, "對玩家說明時用最後一次寫入後的 items 視窗標籤（含稀有名，例如 寒霜雙子，不要只說底材 雙子十字弓）與 skillGroups 的官方繁中。數字用最新一次 apply＋calc，不要用更早一次 apply 的生命／抗性／空欄。")
 	return strings.Join(parts, " ")
 }
 

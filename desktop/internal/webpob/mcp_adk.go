@@ -158,6 +158,25 @@ func (s *MCPSession) runMCPTool(name string, args map[string]any, userMessage st
 			}
 			head += " 這次呼叫沒有被擋住。請改用 suggestedBases 裡目前等級可穿的英文底材，不要再用戰役手套。"
 			text = head + "\n" + text
+		} else if asString(out["reason"]) == "unobtainableAffix" {
+			n := asInt(out["repeatCount"])
+			head := "progress=false unobtainableAffix 詞綴不能寫入。"
+			if line := asString(out["illegalLine"]); line != "" {
+				head += " 非法詞綴是「" + line + "」。"
+			}
+			if cur := asString(out["currentItem"]); cur != "" {
+				head += " 目前這格是 " + cur + "。"
+			} else if asBool(out["currentEmpty"]) {
+				head += " 目前這格是空的。"
+			}
+			if names := legalRolledNames(out["legalRolled"]); names != "" {
+				head += " 請改用 legalRolled 成品詞綴，例如 " + names + "。"
+			}
+			if n > 0 {
+				head += " 同一條已重複 " + strconv.Itoa(n) + " 次，再送同一條也不會寫入。"
+			}
+			head += " 這次呼叫沒有被擋住。請改詞綴或先填 emptySlots 其他空欄、點天賦／昇華、webpob_apply 再 webpob_calc。"
+			text = head + "\n" + text
 		}
 		if h := asString(out["hint"]); h != "" {
 			text = strings.TrimSpace(text + "\n" + h)
@@ -165,7 +184,7 @@ func (s *MCPSession) runMCPTool(name string, args map[string]any, userMessage st
 		if asString(out["note"]) != "" {
 			text = strings.TrimSpace(text + "\n" + asString(out["note"]))
 		}
-		if name != ToolReadDesc && asString(out["reason"]) != "unknownBase" {
+		if name != ToolReadDesc && asString(out["reason"]) != "unknownBase" && asString(out["reason"]) != "unobtainableAffix" {
 			text += "\n不要再送同一組被拒詞綴。請改成 legalRange 列出的某一層裡的單一骰值，或填 emptySlots 其他空欄、點昇華、webpob_calc。"
 		}
 	}
@@ -356,17 +375,24 @@ func (s *MCPSession) speakOnceAboutLiveWindow(ctx context.Context, model ai.Chat
 	if strings.TrimSpace(message) != "" {
 		msgs = append(msgs, ai.TurnMessage{Role: "user", Content: message})
 	}
-	speak := "工具輪次已結束。請用官方繁中對玩家說明目前本機視窗這一套：機制、輔助、裝備名稱用 appliedWindow／items 裡的視窗標籤（含稀有名與括號內官方繁中），並講實際抽查過的 1–99。不要套固定模板。"
+	speak := "工具輪次已結束。請用官方繁中對玩家說明目前本機視窗最後一次寫入後這一套：裝備名稱用目前 items 視窗標籤（含稀有名），空欄用 emptySlots，天賦／昇華用已配置數字，並講實際抽查過的 1–99。不要套固定模板。"
 	if work := s.inspectWorkHint(); work != "" {
 		speak += " " + work
 	}
-	if win := s.appliedWindowJSON(); len(win) > 0 {
-		if raw, err := json.Marshal(win); err == nil {
-			speak += " 最後一次 apply 的視窗 appliedWindow=" + string(raw) + "。對玩家說明用這些 DPS／抗性／天賦／昇華，不要用 stale calc。"
+	live := s.live()
+	if compact := slimToolOut(compactBuild(live)); len(compact) > 0 {
+		delete(compact, "xml")
+		delete(compact, "notes")
+		if raw, err := json.Marshal(compact); err == nil {
+			speak += " 最後一次寫入後目前視窗 liveWindow=" + string(raw) + "。"
 		}
 	}
 	if s.calcNeedsRefresh() {
-		speak += " calcStale=true，不要報改動前的 DPS／抗性；用 appliedWindow。"
+		speak += " calcStale=true。appliedWindow 是更早一次 apply，不是最後一次寫入後的視窗。不要報 appliedWindow 的舊生命／抗性／空欄。對玩家說明用目前 items／emptySlots／天賦／昇華；數字要先 webpob_apply 再 webpob_calc。"
+	} else if win := s.appliedWindowJSON(); len(win) > 0 {
+		if raw, err := json.Marshal(win); err == nil {
+			speak += " 目前視窗數字 appliedWindow=" + string(raw) + "。對玩家說明用這些 DPS／抗性／天賦／昇華。"
+		}
 	}
 	msgs = append(msgs, ai.TurnMessage{Role: "user", Content: speak})
 	turn, err := model.ChatTurn(ctx, settings, msgs, nil)

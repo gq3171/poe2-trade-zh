@@ -580,6 +580,7 @@ func (s *MCPSession) appliedWindowJSON() map[string]any {
 	}
 	snap := cloneSnap(s.appliedSnap)
 	calc := s.appliedCalc
+	stale := s.wrotePage && s.calcStale
 	s.mu.Unlock()
 	items := make([]string, 0, len(snap.Items))
 	for _, it := range snap.Items {
@@ -607,7 +608,10 @@ func (s *MCPSession) appliedWindowJSON() map[string]any {
 		"armour":            calc.Armour,
 		"evasion":           calc.Evasion,
 		"block":             calc.Block,
-		"quoteTheseNumbers": calc.Available,
+		"quoteTheseNumbers": calc.Available && !stale,
+	}
+	if stale {
+		out["stale"] = true
 	}
 	s.attachStageDPSFacts(out)
 	out["resGaps"] = windowResGaps(snap, calc)

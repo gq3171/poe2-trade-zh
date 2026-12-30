@@ -862,6 +862,12 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 		if lr := asString(pick["legalRange"]); lr != "" {
 			out["legalRange"] = lr
 		}
+		if alts := pick["legalRolled"]; alts != nil {
+			out["legalRolled"] = alts
+		}
+		if line := asString(pick["line"]); line != "" {
+			out["illegalLine"] = line
+		}
 		if d := asString(pick["detailTw"]); d != "" {
 			out["detailTw"] = d
 		}
@@ -889,6 +895,27 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 				hint += " 同一底材已拒絕 " + strconv.Itoa(n) + " 次，再送也不會寫入。"
 			}
 			hint += " 這次呼叫沒有被擋住。請用 suggestedBases 裡目前等級可穿的英文底材，不要再用這個不存在的名字或戰役 lv0–16 手套。"
+			out["hint"] = hint
+		} else if asString(out["reason"]) == "unobtainableAffix" {
+			illegal := asString(out["illegalLine"])
+			hint := "詞綴不能寫入這個底材。"
+			if illegal != "" {
+				hint = "詞綴「" + illegal + "」不能寫入這個底材。"
+			}
+			if cur := asString(out["currentItem"]); cur != "" {
+				hint += " 目前這格是 " + cur + "。"
+			} else if asBool(out["currentEmpty"]) {
+				hint += " 目前這格是空的。"
+			}
+			if names := legalRolledNames(out["legalRolled"]); names != "" {
+				hint += " 請改用 legalRolled 裡該底材能骰出的成品詞綴，例如 " + names + "。不要把同一條再送一次。"
+			} else if lr := asString(out["legalRange"]); lr != "" && !strings.HasPrefix(lr, "none ") {
+				hint += " 請把數值改成 legalRange 列出的某一層裡的單一骰值。"
+			}
+			if n > 1 {
+				hint += " 同一條已拒絕 " + strconv.Itoa(n) + " 次，再送同一條也不會寫入。"
+			}
+			hint += " 這次呼叫沒有被擋住。請改詞綴，或先填 emptySlots 其他空欄、點天賦／昇華、webpob_apply 再 webpob_calc、webpob_set_route。"
 			out["hint"] = hint
 		} else if n > 1 {
 			out["hint"] = "這件物品剛才已經被拒絕 " + strconv.Itoa(n) + " 次，不要用同一組詞綴再寫。請把數值改成 legalRange 列出的某一層裡的單一骰值（不要寫 +(60-79) 這種層級範圍），或先填 emptySlots 裡的其他空欄、點天賦、webpob_calc。"
@@ -922,12 +949,44 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 	return out
 }
 
+func legalRolledNames(v any) string {
+	switch t := v.(type) {
+	case []string:
+		if len(t) == 0 {
+			return ""
+		}
+		n := len(t)
+		if n > 4 {
+			n = 4
+		}
+		return strings.Join(t[:n], "；")
+	case []any:
+		var parts []string
+		for _, x := range t {
+			if s := strings.TrimSpace(asString(x)); s != "" {
+				parts = append(parts, s)
+			}
+			if len(parts) >= 4 {
+				break
+			}
+		}
+		return strings.Join(parts, "；")
+	default:
+		return ""
+	}
+}
+
 func attachCurrentSlotFacts(out map[string]any, live Snapshot, slot string) {
 	if out == nil {
 		return
 	}
+	slot = normalizeEquipmentSlot(slot)
+	if slot != "" {
+		out["slot"] = slot
+	}
 	current := slotItem(live, slot)
 	if !itemSlotFilled(current) {
+		out["currentEmpty"] = true
 		return
 	}
 	if label := itemSlotLabel(current); label != "" {
