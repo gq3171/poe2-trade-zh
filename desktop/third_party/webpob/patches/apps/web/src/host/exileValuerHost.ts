@@ -476,6 +476,9 @@ type LiveCalcReport = {
   projectiles: number;
   hitDps: number;
   averageHit: number;
+  hitChance: number;
+  spirit: number;
+  spiritUnreserved: number;
 };
 
 function finiteNum(...vals: unknown[]): number {
@@ -499,12 +502,15 @@ function readCalcStats(state: {
       projectileCount?: number;
       projectiles?: number;
       averageHit?: number;
+      hitChance?: number;
       effectiveCooldownSec?: number;
       skillCooldown?: number;
       cooldown?: number;
       speedBreakdownMeta?: { effectiveCooldownSec?: number };
     };
     defence?: Record<string, unknown>;
+    spirit?: number;
+    spiritUnreserved?: number;
     life?: number;
     energyShield?: number;
     effectiveHitPool?: number;
@@ -538,6 +544,9 @@ function readCalcStats(state: {
     projectiles: finiteNum(off.projectileCount, off.projectiles),
     hitDps: finiteNum(off.hitDps),
     averageHit: finiteNum(off.averageHit),
+    hitChance: finiteNum(off.hitChance, def.hitChance),
+    spirit: finiteNum(def.spirit, calc.spirit),
+    spiritUnreserved: finiteNum(def.spiritUnreserved, calc.spiritUnreserved),
   };
 }
 
@@ -559,6 +568,9 @@ const emptyCalc = (): LiveCalcReport => ({
   projectiles: 0,
   hitDps: 0,
   averageHit: 0,
+  hitChance: 0,
+  spirit: 0,
+  spiritUnreserved: 0,
 });
 
 const exileValuerWaitForCalc = async (): Promise<LiveCalcReport> => {
@@ -618,6 +630,9 @@ const exileValuerReportCalc = async (seq: number): Promise<void> => {
         projectiles: calc.projectiles,
         hitDps: calc.hitDps,
         averageHit: calc.averageHit,
+        hitChance: calc.hitChance,
+        spirit: calc.spirit,
+        spiritUnreserved: calc.spiritUnreserved,
       }),
     });
   } catch {

@@ -360,6 +360,9 @@ func resolveItemBase(it Item, hint baseHint) (Item, *BaseResolution) {
 		from = hint.Name
 	}
 	hint.From = from
+	if isGenericJewelleryName(from) {
+		return it, &BaseResolution{Slot: hint.Slot, From: from, Reason: "unknown"}
+	}
 	to, reason := resolveBaseName(from, hint)
 	if reason == "wrongSlot" {
 		return it, &BaseResolution{Slot: hint.Slot, From: from, To: to, Reason: "wrongSlot"}
@@ -442,6 +445,11 @@ func resolveItemsForWrite(items []Item, hint baseHint) ([]Item, []map[string]any
 			}
 		}
 		issues := itemAffixWarningsFor(it)
+		if len(issues) == 0 {
+			issues = itemStageLevelWarnings(it, hint.Level)
+		} else {
+			issues = append(issues, itemStageLevelWarnings(it, hint.Level)...)
+		}
 		if len(issues) > 0 {
 			for _, w := range issues {
 				w["written"] = false
@@ -466,8 +474,25 @@ func attachResolvedBases(out map[string]any, resolved []map[string]any, warns []
 	}
 }
 
+func isGenericJewelleryName(s string) bool {
+	raw := tradify(strings.TrimSpace(s))
+	if raw == "" {
+		return false
+	}
+	switch strings.ToLower(raw) {
+	case "ring", "戒指",
+		"amulet", "護符", "护符", "項鍊", "项链",
+		"belt", "腰帶", "腰带":
+		return true
+	}
+	return false
+}
+
 func resolveBaseName(from string, hint baseHint) (string, string) {
 	from = strings.TrimSpace(from)
+	if isGenericJewelleryName(from) {
+		return "", "unknown"
+	}
 	if from == "" {
 		if !isExactGenericType(hint.Name) && wantedItemType(hint) == "" {
 			return "", "unknown"

@@ -850,7 +850,7 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 		pick := map[string]any{}
 		for _, w := range itemWarns {
 			switch asString(w["reason"]) {
-			case "wrongSlot", "unknownBase", "unobtainableAffix", "unrolledAffix", "tooManyPrefixes", "tooManySuffixes", "duplicateModGroup":
+			case "wrongSlot", "unknownBase", "unobtainableAffix", "unrolledAffix", "tooManyPrefixes", "tooManySuffixes", "duplicateModGroup", "affixTooHighIlvl", "itemLevelTooHigh":
 				pick = w
 			}
 			if len(pick) > 0 {
@@ -925,6 +925,13 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 				hint += " 同一條已拒絕 " + strconv.Itoa(n) + " 次，再送同一條也不會寫入。"
 			}
 			hint += " 這次呼叫沒有被擋住。請改詞綴，或先填 emptySlots 其他空欄、點天賦／昇華、webpob_apply 再 webpob_calc、webpob_set_route。"
+			out["hint"] = hint
+		} else if asString(out["reason"]) == "affixTooHighIlvl" || asString(out["reason"]) == "itemLevelTooHigh" {
+			hint := asString(out["detailTw"])
+			if hint == "" {
+				hint = "詞綴或物品等級高過目前角色等級，沒有寫入。"
+			}
+			hint += " 戰役階段請用該角色能掉的較低層詞綴與真實底材，不要把 ilvl 65 的擲彈傷害詞綴寫進 lv12／30／60。"
 			out["hint"] = hint
 		} else if n > 1 {
 			out["hint"] = "這件物品剛才已經被拒絕 " + strconv.Itoa(n) + " 次，不要用同一組詞綴再寫。請把數值改成 legalRange 列出的某一層裡的單一骰值（不要寫 +(60-79) 這種層級範圍），或先填 emptySlots 裡的其他空欄、點天賦、webpob_calc。"
@@ -1130,6 +1137,18 @@ func (s *MCPSession) toolEditGem(args map[string]any) map[string]any {
 		n := asInt(args["level"])
 		if n < 1 {
 			n = 1
+		}
+		wear := maxWearableGemLevel(live.Level)
+		if n > wear {
+			need := gemRequiredCharacterLevel(n)
+			out := toolFail(fmt.Sprintf("webpob_edit_gem refused: gem level %d exceeds what character level %d can equip (max %d, required character level %d). Do not set gem level to the character level.", n, live.Level, wear, need))
+			out["reason"] = "gemLevelTooHigh"
+			out["gemLevel"] = n
+			out["characterLevel"] = live.Level
+			out["wearableMax"] = wear
+			out["requiredCharacterLevel"] = need
+			out["hint"] = fmt.Sprintf("寶石等級 %d 這個角色等級 %d 裝備不了（上限 %d，需求角色等級 %d）。請改成 1–%d，不要把寶石等級設成角色等級。", n, live.Level, wear, need, wear)
+			return out
 		}
 		next.Skills[grpIdx].Gems[gemIdx].Level = n
 	}
@@ -1556,6 +1575,14 @@ func (s *MCPSession) toolCalc() map[string]any {
 	out["treeFitsLevel"] = fits
 	out["allocatedPassives"] = displayedPassiveCount(live)
 	out["passiveBudget"] = displayedPassiveBudget(live.Level)
+	out["unspentPassives"] = unspentPassiveCount(live)
+	out["unspentAscendancy"] = unspentAscendancyCount(live)
+	if unusedSpirit(live, calc) {
+		out["unusedSpirit"] = true
+	}
+	if under := underlinkedSkillGroups(live); len(under) > 0 {
+		out["underlinkedSkillGroups"] = under
+	}
 	s.attachStageFit(out, live)
 	if stale {
 		out["stale"] = true
@@ -1564,7 +1591,10 @@ func (s *MCPSession) toolCalc() map[string]any {
 	} else if !stageOK {
 		out["hint"] = stageProblemsHintFor(s.stageSetupProblemsHere(live))
 	} else {
-		out["hint"] = "自己看這次 calc 的輸出和防禦層。還沒拉起來就繼續改裝備／天賦再 apply+calc。筆記不是給玩家的回覆。"
+		out["hint"] = "自己看這次 calc 的輸出和防禦層。還沒拉起來就繼續改裝備／天賦再 apply+calc。視窗橫幅若是「配裝尚未完成」就還不能對玩家說這套已完成。筆記不是給玩家的回覆。"
+		if extra := unfinishedWindowWorkHint(live, calc); extra != "" {
+			out["hint"] = asString(out["hint"]) + " " + extra
+		}
 	}
 	if s != nil && s.needsLevelingRoute() && s.wroteNewPage() && !s.hasLevelingRoute() {
 		out["hasLevelingRoute"] = false

@@ -1,6 +1,7 @@
 package webpob
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -266,8 +267,11 @@ func TestEditCharacterLevel(t *testing.T) {
 	if after.Level != 72 {
 		t.Fatalf("level=%d", after.Level)
 	}
-	if skillSignature(before) != skillSignature(after) || !sameNodeSet(before.Nodes, after.Nodes) || itemSignature(before) != itemSignature(after) {
-		t.Fatal("level change must not wipe the BD")
+	if highestGemLevel(after) > maxWearableGemLevel(72) {
+		t.Fatalf("level 72 must cap gems to wearable max %d, got %d", maxWearableGemLevel(72), highestGemLevel(after))
+	}
+	if !sameNodeSet(before.Nodes, after.Nodes) || itemSignature(before) != itemSignature(after) {
+		t.Fatal("level change must not wipe the tree or items")
 	}
 	out, err = sess.Call(ToolEditLevel, map[string]any{})
 	if err != nil {
@@ -617,5 +621,63 @@ func TestNewBuildWitchStormweaverBecomesSorceress(t *testing.T) {
 	}
 	if !strings.Contains(xml, `classId="7"`) {
 		t.Fatalf("tree classId must be Sorceress 7:\n%s", xml)
+	}
+}
+
+func TestEditGemRefusesLevelAboveWearable(t *testing.T) {
+	h := NewHub()
+	sess := h.ensureMCP()
+	snap := sparkLiveSnap()
+	snap.Level = 30
+	sess.setSnap(snap)
+	out, err := sess.Call(ToolEditGem, map[string]any{"skill": "SparkPlayer", "level": 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("gem 30 at character 30 must be refused, got %#v", out)
+	}
+	if asString(out["reason"]) != "gemLevelTooHigh" {
+		t.Fatalf("reason=%v", out["reason"])
+	}
+	if asInt(out["wearableMax"]) != maxWearableGemLevel(30) {
+		t.Fatalf("wearableMax=%v want %d", out["wearableMax"], maxWearableGemLevel(30))
+	}
+	if sess.live().Skills[0].Gems[0].Level == 30 {
+		t.Fatal("refused gem level must not be written")
+	}
+}
+
+func TestEditEquipmentRefusesGenericRing(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(sparkLiveSnap())
+	out, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot": "Ring 1",
+		"base": "Ring",
+		"name": "測試戒指",
+		"lines": []any{
+			"Rarity: Rare",
+			"測試戒指",
+			"Ring",
+			"--------",
+			"+24% to Fire Resistance",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("generic Ring must be refused, got %#v", out)
+	}
+	if asString(out["reason"]) != "unknownBase" {
+		t.Fatalf("reason=%v", out["reason"])
+	}
+	suggest := fmt.Sprint(out["suggestedBases"])
+	if !strings.Contains(suggest, "Ruby") && !strings.Contains(suggest, "Gold") && !strings.Contains(suggest, "Sapphire") && !strings.Contains(suggest, "Iron") && !strings.Contains(suggest, "Amethyst") && !strings.Contains(suggest, "Prismatic") {
+		t.Fatalf("suggestedBases must list real ring bases, got %s", suggest)
 	}
 }

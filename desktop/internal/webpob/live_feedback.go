@@ -25,23 +25,26 @@ const speakWithoutCanned = "模型沒有說出判斷。本機視窗以目前這�
 
 // LiveCalc is the last number set the local WebPoB window reported.
 type LiveCalc struct {
-	Available    bool
-	DPS          float64
-	Life         float64
-	EnergyShield float64
-	EffectiveHP  float64
-	FireRes      float64
-	ColdRes      float64
-	LightningRes float64
-	ChaosRes     float64
-	Armour       float64
-	Evasion      float64
-	Block        float64
-	Speed        float64
-	Cooldown     float64
-	Projectiles  float64
-	HitDPS       float64
-	AverageHit   float64
+	Available        bool
+	DPS              float64
+	Life             float64
+	EnergyShield     float64
+	EffectiveHP      float64
+	FireRes          float64
+	ColdRes          float64
+	LightningRes     float64
+	ChaosRes         float64
+	Armour           float64
+	Evasion          float64
+	Block            float64
+	Speed            float64
+	Cooldown         float64
+	Projectiles      float64
+	HitDPS           float64
+	AverageHit       float64
+	HitChance        float64
+	Spirit           float64
+	UnreservedSpirit float64
 }
 
 func emptyCoreSlots(snap Snapshot) []string {
@@ -188,6 +191,32 @@ func highestGemLevel(snap Snapshot) int {
 	return best
 }
 
+// maxSkillGemLevel is the highest gem level PoE2 skill gems can reach.
+const maxSkillGemLevel = 20
+
+func gemRequiredCharacterLevel(gemLevel int) int {
+	if gemLevel <= 1 {
+		return 1
+	}
+	if gemLevel >= maxSkillGemLevel {
+		return 90
+	}
+	return 1 + (gemLevel-1)*89/19
+}
+
+func maxWearableGemLevel(charLevel int) int {
+	if charLevel < 1 {
+		charLevel = 1
+	}
+	max := 1
+	for n := 1; n <= maxSkillGemLevel; n++ {
+		if gemRequiredCharacterLevel(n) <= charLevel {
+			max = n
+		}
+	}
+	return max
+}
+
 func stageSetupProblems(snap Snapshot) []string {
 	lv := snap.Level
 	if lv < 1 {
@@ -202,8 +231,11 @@ func stageSetupProblems(snap Snapshot) []string {
 	if asc > maxAsc {
 		problems = append(problems, fmt.Sprintf("昇華 %d/8，等級 %d 最多 %d", asc, lv, maxAsc))
 	}
-	if gem := highestGemLevel(snap); gem > lv {
-		problems = append(problems, fmt.Sprintf("寶石等級 %d 高過角色等級 %d", gem, lv))
+	if gem := highestGemLevel(snap); gem > maxWearableGemLevel(lv) {
+		problems = append(problems, fmt.Sprintf("寶石等級 %d 超過角色等級 %d 能裝備的上限 %d（需求等級 %d）", gem, lv, maxWearableGemLevel(lv), gemRequiredCharacterLevel(gem)))
+	}
+	if lv >= 20 && treeShortOfLevel("", snap) {
+		problems = append(problems, fmt.Sprintf("已配置天賦 %d/%d 遠少於這等級預算，請 webpob_edit_passives 把這階段的點點完", displayedPassiveCount(snap), displayedPassiveBudget(lv)))
 	}
 	for _, it := range snap.Items {
 		if !itemSlotFilled(it) {
@@ -216,6 +248,18 @@ func stageSetupProblems(snap Snapshot) []string {
 		req := itemRequiredLevel(it)
 		if req > lv {
 			problems = append(problems, fmt.Sprintf("%s 需求等級 %d，角色只有 %d", slot, req, lv))
+			continue
+		}
+		if ilvl := itemDeclaredItemLevel(it); ilvl > lv {
+			problems = append(problems, fmt.Sprintf("%s 物品等級 %d 高過角色等級 %d", slot, ilvl, lv))
+			continue
+		}
+		if baseName := itemDeclaredBase(it.Lines); isGenericJewelleryName(baseName) {
+			problems = append(problems, fmt.Sprintf("%s 底材是泛稱 %s，請改用真實戒指／護符／腰帶底材", slot, baseName))
+			continue
+		}
+		if need := itemHighestAffixItemLevel(it); need > lv {
+			problems = append(problems, fmt.Sprintf("%s 有詞綴需要物品等級 %d，角色只有 %d", slot, need, lv))
 			continue
 		}
 		if leftover, base := campaignLeftoverItem(snap, it); leftover {
@@ -245,7 +289,7 @@ func stageProblemsHintFor(probs []string) string {
 	if len(probs) == 0 {
 		return ""
 	}
-	return "這次不算 1–99 抽查：" + strings.Join(probs, "；") + "。不要只再 edit_level／apply 終局裝。請立刻 webpob_edit_passives 把天賦收到 passiveBudget、remove 超過這階段上限的昇華、webpob_edit_gem 把寶石降到角色等級、把裝備換成接近該等級的底材（只改天賦不算重建），再 apply。終局裝、20 等寶石、滿昇華留在 lv12 不是過渡配裝；上一階段那一套裝備留在更高戰役等級也不算重建。"
+	return "這次不算 1–99 抽查：" + strings.Join(probs, "；") + "。不要只再 edit_level／apply 終局裝。請立刻 webpob_edit_passives 把這階段天賦與昇華點到接近 passiveBudget、webpob_edit_gem 把寶石降到該角色能裝備的等級（最高 20，不能把寶石等級設成角色等級）、把裝備換成接近該等級的真實底材與該階段能骰的詞綴（只改天賦不算重建），再 apply。終局裝、20 等寶石、滿昇華、ilvl 65 詞綴、泛稱 Ring 留在 lv12／30／60 不是過渡配裝；上一階段那一套裝備留在更高戰役等級也不算重建。"
 }
 
 func itemSlotFingerprint(it Item) string {
@@ -573,7 +617,10 @@ func endgameDefenseThin(snap Snapshot, calc LiveCalc) bool {
 	if calc.Life >= 3500 {
 		layers++
 	}
-	return layers == 0
+	if layers == 0 {
+		return true
+	}
+	return calc.Life+calc.EnergyShield < 3000
 }
 
 func liveCalcJSON(c LiveCalc) map[string]any {
@@ -582,24 +629,27 @@ func liveCalcJSON(c LiveCalc) map[string]any {
 
 func liveWindowCalcJSON(snap Snapshot, c LiveCalc) map[string]any {
 	return map[string]any{
-		"available":    c.Available,
-		"dps":          c.DPS,
-		"life":         c.Life,
-		"energyShield": c.EnergyShield,
-		"effectiveHP":  c.EffectiveHP,
-		"fireRes":      c.FireRes,
-		"coldRes":      c.ColdRes,
-		"lightningRes": c.LightningRes,
-		"chaosRes":     c.ChaosRes,
-		"armour":       c.Armour,
-		"evasion":      c.Evasion,
-		"block":        c.Block,
-		"speed":        c.Speed,
-		"cooldown":     c.Cooldown,
-		"projectiles":  c.Projectiles,
-		"hitDps":       c.HitDPS,
-		"averageHit":   c.AverageHit,
-		"resGaps":      windowResGaps(snap, c),
+		"available":        c.Available,
+		"dps":              c.DPS,
+		"life":             c.Life,
+		"energyShield":     c.EnergyShield,
+		"effectiveHP":      c.EffectiveHP,
+		"fireRes":          c.FireRes,
+		"coldRes":          c.ColdRes,
+		"lightningRes":     c.LightningRes,
+		"chaosRes":         c.ChaosRes,
+		"armour":           c.Armour,
+		"evasion":          c.Evasion,
+		"block":            c.Block,
+		"speed":            c.Speed,
+		"cooldown":         c.Cooldown,
+		"projectiles":      c.Projectiles,
+		"hitDps":           c.HitDPS,
+		"averageHit":       c.AverageHit,
+		"hitChance":        c.HitChance,
+		"spirit":           c.Spirit,
+		"spiritUnreserved": c.UnreservedSpirit,
+		"resGaps":          windowResGaps(snap, c),
 	}
 }
 
@@ -641,7 +691,7 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 	}
 	calcJSON := liveWindowCalcJSON(snap, calc)
 	if s != nil && s.calcNeedsRefresh() {
-		for _, k := range []string{"dps", "life", "energyShield", "effectiveHP", "fireRes", "coldRes", "lightningRes", "chaosRes", "armour", "evasion", "block", "speed", "hitDps", "averageHit", "resGaps"} {
+		for _, k := range []string{"dps", "life", "energyShield", "effectiveHP", "fireRes", "coldRes", "lightningRes", "chaosRes", "armour", "evasion", "block", "speed", "hitDps", "averageHit", "hitChance", "spirit", "spiritUnreserved", "resGaps"} {
 			delete(out, k)
 			delete(calcJSON, k)
 		}
@@ -673,8 +723,10 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 	}
 	out["allocatedPassives"] = displayedPassiveCount(snap)
 	out["passiveBudget"] = displayedPassiveBudget(snap.Level)
+	out["unspentPassives"] = unspentPassiveCount(snap)
 	out["ascendancyUsed"] = displayedAscendancyCount(snap)
 	out["ascendancyBudget"] = 8
+	out["unspentAscendancy"] = unspentAscendancyCount(snap)
 	if s != nil {
 		s.attachSessionProgress(out)
 	}
@@ -1169,6 +1221,18 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 	if endgameChaosOpen(snap, calc) {
 		add("chaosResGap", fmt.Sprintf("混沌抗只有 %.0f%%，未到 75%%。resGaps 有缺口，不可說無抗性缺口。", calc.ChaosRes))
 	}
+	if hitChanceLow(calc) {
+		add("hitChanceLow", fmt.Sprintf("命中率只有 %.0f%%。這套還沒完成，請用命中詞綴／天賦／輔助把命中率拉到 90%% 以上。", calc.HitChance))
+	}
+	if unusedSpirit(snap, calc) {
+		add("unusedSpirit", "精魂完全沒花（沒有之捷／光環／持續精魂技能）。請用 webpob_edit_active 掛 Herald／精魂技能，不要留 100 精魂空著。")
+	}
+	if snap.Level >= 20 && treeShortOfLevel("", snap) {
+		add("unspentPassives", fmt.Sprintf("已配置天賦 %d/%d，這階段還有大量未點天賦。請 webpob_edit_passives 把點花完，不要停。", displayedPassiveCount(snap), displayedPassiveBudget(snap.Level)))
+	}
+	if under := underlinkedSkillGroups(snap); len(under) > 0 {
+		add("underlinkedSupports", "副技能輔助還沒掛滿："+strings.Join(under, "、")+"。請用 webpob_edit_support 把符合機制的輔助補到該組。")
+	}
 	return out
 }
 
@@ -1184,7 +1248,7 @@ func calcWarningHas(warns []map[string]any, reason string) bool {
 func offenceLooksBroken(snap Snapshot, calc LiveCalc) bool {
 	for _, w := range calcWarnings(snap, calc) {
 		switch asString(w["reason"]) {
-		case "rateCollapsed", "cooldownSupport", "dpsTooLow", "endgameOutputLow", "chaosResGap":
+		case "rateCollapsed", "cooldownSupport", "dpsTooLow", "endgameOutputLow", "chaosResGap", "hitChanceLow", "unusedSpirit":
 			return true
 		}
 	}
@@ -1638,6 +1702,15 @@ func liveBuildIncomplete(s *MCPSession) bool {
 	if endgameDefenseThin(snap, calc) {
 		return true
 	}
+	if unusedSpirit(snap, calc) {
+		return true
+	}
+	if hitChanceLow(calc) {
+		return true
+	}
+	if len(underlinkedSkillGroups(snap)) > 0 {
+		return true
+	}
 	return calc.Available && len(windowResGaps(snap, calc)) > 0
 }
 
@@ -1652,6 +1725,9 @@ func incompleteBuildNudge(s *MCPSession) string {
 	}
 	if bare := bareSkillGroups(snap); len(bare) > 0 {
 		parts = append(parts, "副技能還沒掛輔助："+strings.Join(bare, "、")+"。請用 webpob_edit_support 補上符合機制的輔助。")
+	}
+	if under := underlinkedSkillGroups(snap); len(under) > 0 {
+		parts = append(parts, "副技能輔助還沒掛滿："+strings.Join(under, "、")+"。請用 webpob_edit_support 把該組輔助補齊。")
 	}
 	if left := campaignGearLeft(snap); len(left) > 0 {
 		parts = append(parts, campaignGearHint(snap))
@@ -1723,6 +1799,9 @@ func incompleteBuildNudge(s *MCPSession) string {
 		parts = append(parts, "抗性未到 75%（含混沌抗）。請改詞綴／天賦補抗，不可說無抗性缺口或四抗拉滿。")
 	}
 	if extra := endgameWindowWorkHint(snap, calc); extra != "" {
+		parts = append(parts, extra)
+	}
+	if extra := unfinishedWindowWorkHint(snap, calc); extra != "" {
 		parts = append(parts, extra)
 	}
 	if offenceLooksBroken(snap, calc) {
@@ -1829,7 +1908,7 @@ func (s *MCPSession) inspectWorkHint() string {
 		levels := s.routeLevelList()
 		parts = append(parts, "1–99 路線已寫入（階段 "+joinInts(levels, "／")+"）。不要對玩家說路線還沒寫入。")
 		if unmeasured := s.unmeasuredRouteStages(); len(unmeasured) > 0 {
-			parts = append(parts, "尚未重建抽查："+joinInts(unmeasured, "／")+"。每個列出的戰役階段都要把裝備／天賦／寶石改成該等級能用的（含武器／腰帶／護符／戒指），不要留 lv12 底材。")
+			parts = append(parts, "尚未重建抽查："+joinInts(unmeasured, "／")+"。每個列出的戰役階段都要把天賦／昇華點到接近該等級預算、寶石降到該角色能裝備的等級、裝備換成該等級真實底材與該階段能骰的詞綴（含武器／腰帶／護符／戒指，不要寫泛稱 Ring），不要留 lv12 底材或 ilvl 65 詞綴。")
 		} else if nLevel == 0 {
 			parts = append(parts, "路線已寫入但還沒對列出的階段 webpob_edit_level 重建再 calc。")
 		}
@@ -1855,6 +1934,9 @@ func (s *MCPSession) inspectWorkHint() string {
 	if extra := endgameWindowWorkHint(s.live(), sessionCalc(s)); extra != "" {
 		parts = append(parts, extra)
 	}
+	if extra := unfinishedWindowWorkHint(s.live(), sessionCalc(s)); extra != "" {
+		parts = append(parts, extra)
+	}
 	return strings.Join(parts, " ")
 }
 
@@ -1868,6 +1950,76 @@ func endgameWindowWorkHint(snap Snapshot, calc LiveCalc) string {
 	}
 	if endgameChaosOpen(snap, calc) {
 		parts = append(parts, fmt.Sprintf("resGaps.chaos：混沌抗 %.0f%%，未到 75%%。不可說無抗性缺口。", calc.ChaosRes))
+	}
+	return strings.Join(parts, " ")
+}
+
+func hitChanceLow(calc LiveCalc) bool {
+	return calc.Available && calc.HitChance > 0 && calc.HitChance < 90
+}
+
+func unusedSpirit(snap Snapshot, calc LiveCalc) bool {
+	if snap.Level < 40 {
+		return false
+	}
+	if spiritSkillEquipped(snap) {
+		return false
+	}
+	if calc.Available && calc.Spirit > 0 && calc.UnreservedSpirit >= calc.Spirit {
+		return true
+	}
+	return true
+}
+
+func spiritSkillEquipped(snap Snapshot) bool {
+	for _, grp := range snap.Skills {
+		for _, g := range grp.Gems {
+			if isSupportGem(g) || g.Disabled {
+				continue
+			}
+			info := LookupGem(g.SkillID)
+			if info == nil {
+				info = LookupGem(g.NameSpec)
+			}
+			blob := strings.ToLower(g.SkillID + " " + g.NameSpec)
+			if info != nil {
+				blob += " " + strings.ToLower(info.ID+" "+info.En+" "+info.ZhTw+" "+strings.Join(info.Tags, " "))
+			}
+			if strings.Contains(blob, "herald") || strings.Contains(blob, "之捷") ||
+				strings.Contains(blob, "aura") || strings.Contains(blob, "光環") || strings.Contains(blob, "光环") ||
+				strings.Contains(blob, "spirit") || strings.Contains(blob, "精魂") ||
+				strings.Contains(blob, "persistent") || strings.Contains(blob, "banner") {
+				return true
+			}
+			if info != nil {
+				for _, t := range info.Tags {
+					switch strings.ToLower(strings.TrimSpace(t)) {
+					case "herald", "aura", "spirit", "persistent", "banner":
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+func unfinishedWindowWorkHint(snap Snapshot, calc LiveCalc) string {
+	var parts []string
+	if unusedSpirit(snap, calc) {
+		parts = append(parts, "精魂完全沒花。請 webpob_edit_active 掛之捷／光環／持續精魂技能，不要留 100 精魂空著。視窗橫幅若是「配裝尚未完成」就還不能對玩家說這套已完成。")
+	}
+	if hitChanceLow(calc) {
+		parts = append(parts, fmt.Sprintf("命中率 %.0f%% 偏低。請用命中詞綴／天賦／輔助拉到 90%% 以上。", calc.HitChance))
+	}
+	if under := underlinkedSkillGroups(snap); len(under) > 0 {
+		parts = append(parts, "副技能輔助不足："+strings.Join(under, "、")+"。請把副技能輔助補齊。")
+	}
+	if snap.Level >= 20 && treeShortOfLevel("", snap) {
+		parts = append(parts, fmt.Sprintf("已配置天賦 %d/%d 遠少於這等級預算。請繼續 webpob_edit_passives 把這階段點完。", displayedPassiveCount(snap), displayedPassiveBudget(snap.Level)))
+	}
+	if snap.Level >= 90 && calc.Available && (endgameDefenseThin(snap, calc) || calc.Life+calc.EnergyShield < 3000) {
+		parts = append(parts, "視窗橫幅是「配裝尚未完成」時不要對玩家說配裝已完成；先把生命／能量護盾／有效生命與防禦層拉起來。")
 	}
 	return strings.Join(parts, " ")
 }

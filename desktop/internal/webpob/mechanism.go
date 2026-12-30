@@ -604,6 +604,8 @@ func (s *MCPSession) appliedWindowJSON() map[string]any {
 		"ascendancy":        snap.Ascendancy,
 		"allocatedPassives": displayedPassiveCount(snap),
 		"passiveBudget":     displayedPassiveBudget(snap.Level),
+		"unspentPassives":   unspentPassiveCount(snap),
+		"unspentAscendancy": unspentAscendancyCount(snap),
 		"ascendancyUsed":    displayedAscendancyCount(snap),
 		"ascendancyBudget":  8,
 		"items":             items,
@@ -620,6 +622,9 @@ func (s *MCPSession) appliedWindowJSON() map[string]any {
 		"armour":            calc.Armour,
 		"evasion":           calc.Evasion,
 		"block":             calc.Block,
+		"hitChance":         calc.HitChance,
+		"spirit":            calc.Spirit,
+		"spiritUnreserved":  calc.UnreservedSpirit,
 		"quoteTheseNumbers": calc.Available && !stale,
 	}
 	if stale {
@@ -635,6 +640,12 @@ func (s *MCPSession) appliedWindowJSON() map[string]any {
 	}
 	if endgameDefenseThin(snap, calc) {
 		out["endgameDefenseThin"] = true
+	}
+	if unusedSpirit(snap, calc) {
+		out["unusedSpirit"] = true
+	}
+	if hitChanceLow(calc) {
+		out["hitChanceLow"] = true
 	}
 	if _, tw := resolveClassName(snap.ClassName); tw != "" {
 		out["classTw"] = tw

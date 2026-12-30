@@ -40,7 +40,7 @@ const repeatedDeadWriteRetries = 8
 // einoMaxIterations. Tools stay off so this turn cannot eat the explanation.
 const speakOnceMaxAttempts = 3
 
-const afterCapUnfinishedNudge = "工具輪次已到上限，但本機配裝尚未完成。工具仍然可用。請立刻 webpob_apply 再 webpob_calc，用 webpob_set_route 寫 1–99 並對每個戰役階段 webpob_edit_level 重建再 calc，同時改詞綴把抗性與輸出／防禦拉上去。不要再寫同一件已裝備物品（progress=false／noop 不是進度；看 currentItem）。對玩家說明時用目前視窗 items 標籤（含稀有名）與 ascendancyTw，不要引用對話裡更早一次終局 apply 的數字，不要只唸底材官方譯名。"
+const afterCapUnfinishedNudge = "工具輪次已到上限，但本機配裝尚未完成。工具仍然可用。請立刻 webpob_apply 再 webpob_calc，用 webpob_set_route 寫 1–99 並對每個戰役階段 webpob_edit_level 把天賦／昇華點完、寶石改成該角色能裝備的等級、裝備換成該等級真實底材再 calc，同時改詞綴把抗性、命中、生命／能量護盾與精魂技能拉上去。不要再寫同一件已裝備物品（progress=false／noop 不是進度；看 currentItem）。視窗橫幅若是「配裝尚未完成」就還不能對玩家說這套已完成。對玩家說明時用目前視窗 items 標籤（含稀有名）與 ascendancyTw，不要引用對話裡更早一次終局 apply 的數字，不要只唸底材官方譯名。"
 
 func isMaxIterationsErr(err error) bool {
 	if err == nil {
@@ -588,7 +588,7 @@ func (s *MCPSession) speakOnceAboutLiveWindow(ctx context.Context, model ai.Chat
 	if strings.TrimSpace(message) != "" {
 		msgs = append(msgs, ai.TurnMessage{Role: "user", Content: message})
 	}
-	speak := "請用官方繁中對玩家說明目前本機視窗最後一次寫入後這一套：裝備名稱用目前 items 視窗標籤（含稀有名），空欄用 emptySlots，天賦／昇華用已配置數字。不要套固定模板。"
+	speak := "請用官方繁中對玩家說明目前本機視窗最後一次寫入後這一套：裝備名稱用目前 items 視窗標籤（含稀有名），空欄用 emptySlots，天賦／昇華用已配置數字。視窗橫幅若是「配裝尚未完成」，不要說這套已完成，要把還沒解決的警告講出來。不要套固定模板。"
 	if s.hasLevelingRoute() {
 		speak += " 並講實際抽查過的 1–99。"
 	} else if s.needsLevelingRoute() {

@@ -802,6 +802,11 @@ func TestWebPoBLicenseFilesAndHostPatch(t *testing.T) {
 			t.Errorf("host patch missing %q", want)
 		}
 	}
+	for _, want := range []string{"hitChance: calc.hitChance", "spirit: calc.spirit", "spiritUnreserved: calc.spiritUnreserved"} {
+		if !strings.Contains(src, want) {
+			t.Errorf("host patch missing %q", want)
+		}
+	}
 	if strings.Contains(src, "async function waitForCalc") || strings.Contains(src, "async function reportCalc") {
 		t.Error("host calc helpers must be uniquely named const arrows, not async function waitForCalc/reportCalc")
 	}
@@ -823,7 +828,7 @@ func TestWebPoBLicenseFilesAndHostPatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	js := string(bundle)
-	for _, want := range []string{"/api/webpob/pending", "/api/webpob/calc", "/api/webpob/apply-result", "__exileValuerWebPoB", "replaceBuild", "流亡估價師", "exileValuerGeneration", "generation=", `JSON.stringify({seq:e,generation:`, "switchGame(\"poe2\")", "exile-valuer-detail", "calcReady", "available:", "dps:", "exileValuerExportStore", "exileValuerReportApply", "exileValuerRefreshBanner", "treeSpecs:l.map", "activeFlaskSlots:(s||{}).activeFlaskSlots", "exile-valuer-detail-toggle", "max-height:1.5em", "text-overflow:ellipsis", "exile-valuer-viewport-fit", "#app", "h-screen", "100dvh", "height:100%!important", "min-height:0", "speed:t.speed", "cooldown:t.cooldown", "projectiles:t.projectiles"} {
+	for _, want := range []string{"/api/webpob/pending", "/api/webpob/calc", "/api/webpob/apply-result", "__exileValuerWebPoB", "replaceBuild", "流亡估價師", "exileValuerGeneration", "generation=", `JSON.stringify({seq:e,generation:`, "switchGame(\"poe2\")", "exile-valuer-detail", "calcReady", "available:", "dps:", "exileValuerExportStore", "exileValuerReportApply", "exileValuerRefreshBanner", "treeSpecs:l.map", "activeFlaskSlots:(s||{}).activeFlaskSlots", "exile-valuer-detail-toggle", "max-height:1.5em", "text-overflow:ellipsis", "exile-valuer-viewport-fit", "#app", "h-screen", "100dvh", "height:100%!important", "min-height:0", "speed:t.speed", "cooldown:t.cooldown", "projectiles:t.projectiles", "hitChance:t.hitChance", "spirit:t.spirit", "spiritUnreserved:t.spiritUnreserved"} {
 		if !strings.Contains(js, want) {
 			t.Errorf("embedded WebPoB bundle missing host bridge %q", want)
 		}

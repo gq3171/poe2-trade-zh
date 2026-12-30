@@ -1413,7 +1413,17 @@ func TestUnmeasuredRouteAndStaleCalcKeepLoop(t *testing.T) {
 	sess := h.ensureMCP()
 	wearable := filledMercenarySnap()
 	for i := range wearable.Items {
-		wearable.Items[i].Lines = append([]string{"Requires Level 1"}, wearable.Items[i].Lines...)
+		var lines []string
+		for _, ln := range wearable.Items[i].Lines {
+			if strings.Contains(ln, "increased Armour") || strings.Contains(ln, "increased Attack Speed") {
+				continue
+			}
+			lines = append(lines, ln)
+		}
+		wearable.Items[i].Lines = append([]string{"Requires Level 1"}, lines...)
+	}
+	for displayedPassiveCount(wearable) < 50 {
+		wearable.Nodes = append(wearable.Nodes, 8000+len(wearable.Nodes))
 	}
 	sess.setSnap(wearable)
 	sess.markWrotePage()
@@ -1477,14 +1487,18 @@ func TestUnmeasuredRouteAndStaleCalcKeepLoop(t *testing.T) {
 	if sess.routeStagesMeasured() {
 		t.Fatal("one measured campaign stage must not count as the whole 1–99 route")
 	}
-	if _, err := sess.Call(ToolEditEquipment, map[string]any{
+	eq, err := sess.Call(ToolEditEquipment, map[string]any{
 		"slot":   "Helmet",
-		"base":   "Gladiatorial Helm",
+		"base":   "Closed Helm",
 		"name":   "生命盔",
 		"rarity": "Rare",
-		"lines":  []any{"+80 to maximum Life"},
-	}); err != nil {
+		"lines":  []any{"+40 to maximum Life"},
+	})
+	if err != nil {
 		t.Fatal(err)
+	}
+	if !asBool(eq["ok"]) {
+		t.Fatalf("level-appropriate helm write at 45 must succeed, got %#v", eq)
 	}
 	if !sess.calcNeedsRefresh() {
 		t.Fatal("equipment edit after calc must mark calc stale")
@@ -2418,10 +2432,15 @@ func liveRoute99ReadySnap(t *testing.T) Snapshot {
 		Ascendancy: "Witchhunter",
 		Level:      99,
 		Nodes:      append(append([]int{50986}, nodes...), asc[:8]...),
-		Skills: []SkillGroup{{Gems: []Gem{
-			{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade", Level: 20},
-			{SkillID: "poe2_addedfiredamagesupport", NameSpec: "Fire Attunement", Level: 20},
-		}}},
+		Skills: []SkillGroup{
+			{Gems: []Gem{
+				{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade", Level: 20},
+				{SkillID: "poe2_addedfiredamagesupport", NameSpec: "Fire Attunement", Level: 20},
+			}},
+			{Gems: []Gem{
+				{SkillID: "HeraldOfAshPlayer", NameSpec: "Herald of Ash", Level: 20},
+			}},
+		},
 		Items: []Item{
 			item("Weapon 1", "破城弩", "Siege Crossbow"),
 			item("Helmet", "鬥士之冠", "Gladiatorial Helm", "+70 to maximum Life"),
@@ -2577,10 +2596,14 @@ func TestEndgameStrongerThanCampaignCanFinish(t *testing.T) {
 	strong := weak99Calc()
 	strong.DPS = 92000
 	strong.Speed = 0.2
+	strong.Life = 4000
 	strong.EnergyShield = 400
 	strong.Block = 25
 	strong.Armour = 2400
 	strong.ChaosRes = 75
+	strong.HitChance = 95
+	strong.Spirit = 100
+	strong.UnreservedSpirit = 30
 	h.ReportLiveCalc(0, 1, strong)
 	sess := h.ensureMCP()
 	snap := liveRoute99ReadySnap(t)
@@ -2712,15 +2735,20 @@ func midCampaignMercenarySnap(level int) Snapshot {
 	item := func(slot, name, base string) Item {
 		return Item{Slot: slot, Lines: []string{"Rarity: Rare", name, base}}
 	}
+	gemLv := maxWearableGemLevel(level)
+	nodes := make([]int, 28)
+	for i := range nodes {
+		nodes[i] = 100 + i
+	}
 	return Snapshot{
 		Name:       "流亡估價師配裝",
 		ClassName:  "Mercenary",
 		Ascendancy: "Witchhunter",
 		Level:      level,
-		Nodes:      []int{100, 101, 102, 103, 104, 105, 106, 107},
+		Nodes:      nodes,
 		Skills: []SkillGroup{{Gems: []Gem{
-			{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade", Level: 12},
-			{SkillID: "SupportRapidCastingPlayer", NameSpec: "Rapid Casting", Level: 12},
+			{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade", Level: gemLv},
+			{SkillID: "SupportRapidCastingPlayer", NameSpec: "Rapid Casting", Level: gemLv},
 		}}},
 		Items: []Item{
 			item("Weapon 1", "合金弩", "Alloy Crossbow"),
@@ -2975,5 +3003,200 @@ func TestStaleApplyDoesNotQuoteOldWindowForPlayer(t *testing.T) {
 	play := sess.PlayWithModel(context.Background(), model, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
 	if play.reply != explained {
 		t.Fatalf("must keep the model's own reply, got %s", play.reply)
+	}
+}
+
+func TestUnspentCampaignPassivesAreNotAFittedStage(t *testing.T) {
+	snap := Snapshot{
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Level:      30,
+		Nodes:      []int{50986, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109},
+		Skills:     []SkillGroup{{Gems: []Gem{{SkillID: "ExplosiveGrenadePlayer", Level: maxWearableGemLevel(30)}}}},
+	}
+	probs := stageSetupProblems(snap)
+	if len(probs) == 0 {
+		t.Fatal("11 passives at lv30 must not count as a rebuilt stage")
+	}
+	blob := strings.Join(probs, " ")
+	if !strings.Contains(blob, "已配置天賦") {
+		t.Fatalf("must name unspent passives, got %v", probs)
+	}
+	if stageFitsLevel(snap) {
+		t.Fatal("unspent lv30 tree must not fit")
+	}
+	snap.Level = 60
+	snap.Skills[0].Gems[0].Level = maxWearableGemLevel(60)
+	probs = stageSetupProblems(snap)
+	blob = strings.Join(probs, " ")
+	if !strings.Contains(blob, "已配置天賦") && !strings.Contains(blob, "昇華") {
+		t.Fatalf("lv60 with 11 passives and 0 ascendancy must be flagged, got %v", probs)
+	}
+}
+
+func TestGemThirtyAtCharacterThirtyIsAStageProblem(t *testing.T) {
+	snap := Snapshot{
+		ClassName: "Mercenary",
+		Level:     30,
+		Nodes:     make([]int, 28),
+		Skills:    []SkillGroup{{Gems: []Gem{{SkillID: "ExplosiveGrenadePlayer", Level: 30}}}},
+	}
+	for i := range snap.Nodes {
+		snap.Nodes[i] = 100 + i
+	}
+	probs := stageSetupProblems(snap)
+	blob := strings.Join(probs, " ")
+	if !strings.Contains(blob, "寶石等級 30") {
+		t.Fatalf("gem 30 at character 30 must be a stage problem, got %v", probs)
+	}
+}
+
+func TestUnusedSpiritAndLowHitChanceKeep99Incomplete(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	calc := LiveCalc{
+		Available: true, DPS: 13726, Life: 2166, EnergyShield: 0,
+		EffectiveHP: 6791, FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 75,
+		Armour: 2191, Evasion: 468, Block: 0, HitChance: 85, Spirit: 100, UnreservedSpirit: 100,
+	}
+	h.ReportLiveCalc(0, 1, calc)
+	sess := h.ensureMCP()
+	snap := liveRoute99ReadySnap(t)
+	snap.Skills = []SkillGroup{
+		{Gems: []Gem{
+			{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade", Level: 20},
+			{SkillID: "poe2_addedfiredamagesupport", NameSpec: "Fire Attunement", Level: 20},
+			{SkillID: "SupportRapidCastingPlayer", NameSpec: "Rapid Casting", Level: 20},
+			{SkillID: "Support concussive", NameSpec: "Concussive", Level: 20},
+			{SkillID: "SupportPayloadPlayer", NameSpec: "Payload", Level: 20},
+			{SkillID: "SupportFastForwardPlayer", NameSpec: "Fast Forward", Level: 20},
+		}},
+		{Gems: []Gem{
+			{SkillID: "OilGrenadePlayer", NameSpec: "Oil Grenade", Level: 20},
+			{SkillID: "SupportFieryDeathPlayer", NameSpec: "Fiery Death", Level: 20},
+		}},
+		{Gems: []Gem{
+			{SkillID: "FlashGrenadePlayer", NameSpec: "Flash Grenade", Level: 20},
+		}},
+	}
+	sess.setSnap(snap)
+	seedMeasuredRoute(t, sess, 13726)
+	if spiritSkillEquipped(snap) {
+		t.Fatal("fixture must not already have a spirit skill")
+	}
+	if !unusedSpirit(snap, calc) {
+		t.Fatal("100 unreserved spirit with no herald must count as unused")
+	}
+	if !hitChanceLow(calc) {
+		t.Fatal("85% hit chance must count as low")
+	}
+	if !endgameDefenseThin(snap, calc) {
+		t.Fatal("2166 life and 0 ES at 99 must stay thin even with 2191 armour")
+	}
+	if !liveBuildIncomplete(sess) {
+		t.Fatal("unfinished 99 banner conditions must keep leftover tools available")
+	}
+	warns := calcWarnings(snap, calc)
+	blob := fmt.Sprint(warns)
+	if !strings.Contains(blob, "unusedSpirit") || !strings.Contains(blob, "hitChanceLow") {
+		t.Fatalf("calcWarnings must name unused spirit and low hit chance, got %s", blob)
+	}
+	if under := underlinkedSkillGroups(snap); len(under) == 0 {
+		t.Fatal("oil grenade with 1 support and flash grenade with 0 must be underlinked")
+	}
+}
+
+func TestHighIlvlGrenadeAffixRefusedAtLevel12(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(Snapshot{ClassName: "Mercenary", Ascendancy: "Witchhunter", Level: 12, Skills: []SkillGroup{{Gems: []Gem{{SkillID: "ExplosiveGrenadePlayer"}}}}})
+	out, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot": "Weapon 1",
+		"base": "Makeshift Crossbow",
+		"name": "起步弩",
+		"lines": []any{
+			"Rarity: Rare",
+			"起步弩",
+			"Makeshift Crossbow",
+			"--------",
+			"Item Level: 65",
+			"--------",
+			"111% increased Grenade Damage",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("ilvl 65 grenade affix at lv12 must be refused, got %#v", out)
+	}
+	reason := asString(out["reason"])
+	if reason != "itemLevelTooHigh" && reason != "affixTooHighIlvl" && reason != "unobtainableAffix" {
+		t.Fatalf("reason=%q out=%#v", reason, out)
+	}
+}
+
+func TestGrenadeDamageAffixRefusedAtLevel12WithoutDeclaredIlvl(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(Snapshot{ClassName: "Mercenary", Ascendancy: "Witchhunter", Level: 12, Skills: []SkillGroup{{Gems: []Gem{{SkillID: "ExplosiveGrenadePlayer"}}}}})
+	out, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot": "Weapon 1",
+		"base": "Makeshift Crossbow",
+		"name": "起步弩",
+		"lines": []any{
+			"Rarity: Rare",
+			"起步弩",
+			"Makeshift Crossbow",
+			"--------",
+			"111% increased Grenade Damage",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("111%% grenade damage at lv12 must be refused even without Item Level, got %#v", out)
+	}
+	reason := asString(out["reason"])
+	if reason != "affixTooHighIlvl" && reason != "unobtainableAffix" {
+		t.Fatalf("reason=%q out=%#v", reason, out)
+	}
+}
+
+func TestLifeEightyIsWearableAtFortyFive(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(Snapshot{ClassName: "Mercenary", Level: 45})
+	out, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot":   "Helmet",
+		"base":   "Closed Helm",
+		"name":   "生命盔",
+		"rarity": "Rare",
+		"lines":  []any{"+80 to maximum Life"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("+80 life is catalog ilvl 38, wearable at 45, got %#v", out)
 	}
 }

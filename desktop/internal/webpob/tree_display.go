@@ -177,6 +177,22 @@ func displayedAscendancyCount(snap Snapshot) int {
 	return n
 }
 
+func unspentPassiveCount(snap Snapshot) int {
+	n := displayedPassiveBudget(snap.Level) - displayedPassiveCount(snap)
+	if n < 0 {
+		return 0
+	}
+	return n
+}
+
+func unspentAscendancyCount(snap Snapshot) int {
+	n := maxAscendancyForLevel(snap.Level) - displayedAscendancyCount(snap)
+	if n < 0 {
+		return 0
+	}
+	return n
+}
+
 // displayedPassiveBudget is the overview denominator (123 at level 99).
 func displayedPassiveBudget(level int) int {
 	if level < 1 {
@@ -290,11 +306,12 @@ func fitSnapshotToLevel(snap Snapshot) Snapshot {
 	if lv < 1 {
 		lv = 1
 	}
+	wear := maxWearableGemLevel(lv)
 	capGems := func(groups []SkillGroup) {
 		for i := range groups {
 			for j := range groups[i].Gems {
-				if groups[i].Gems[j].Level > lv {
-					groups[i].Gems[j].Level = lv
+				if groups[i].Gems[j].Level > wear {
+					groups[i].Gems[j].Level = wear
 				}
 			}
 		}

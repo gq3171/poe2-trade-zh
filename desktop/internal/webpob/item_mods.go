@@ -24,6 +24,7 @@ type ItemMod struct {
 	Affix      string
 	Kind       string
 	Group      string
+	Level      int
 	Stats      []string
 	StatsTW    []string
 	Weights    map[string]int
@@ -77,6 +78,7 @@ type itemModJSON struct {
 	A   string          `json:"a"`
 	T   string          `json:"t"`
 	G   string          `json:"g"`
+	Lv  int             `json:"lv"`
 	S   []string        `json:"s"`
 	Stw []string        `json:"stw"`
 	W   map[string]int  `json:"w"`
@@ -137,6 +139,7 @@ func setItemModCatalog(raw []byte) error {
 			Affix:      src.A,
 			Kind:       src.T,
 			Group:      strings.TrimSpace(src.G),
+			Level:      src.Lv,
 			Stats:      append([]string(nil), src.S...),
 			StatsTW:    append([]string(nil), src.Stw...),
 			Weights:    src.W,
@@ -740,6 +743,141 @@ func extractAffixRanges(s string) [][2]float64 {
 			continue
 		}
 		out = append(out, [2]float64{v, v})
+	}
+	return out
+}
+
+func itemDeclaredItemLevel(it Item) int {
+	for _, line := range it.Lines {
+		s := strings.TrimSpace(line)
+		low := strings.ToLower(s)
+		idx := -1
+		if i := strings.Index(low, "item level"); i >= 0 {
+			idx = i + len("item level")
+		} else if i := strings.Index(s, "物品等級"); i >= 0 {
+			idx = i + len("物品等級")
+		} else if i := strings.Index(s, "物品等级"); i >= 0 {
+			idx = i + len("物品等级")
+		}
+		if idx >= 0 {
+			if n := leadingInt(s[idx:]); n > 0 {
+				return n
+			}
+		}
+	}
+	return 0
+}
+
+func affixRequiredItemLevel(line string, tags []string) int {
+	tpl := affixTemplate(line)
+	if tpl == "" {
+		return 1
+	}
+	bestLv := 0
+	for _, m := range matchItemMods(line) {
+		if m == nil {
+			continue
+		}
+		k := strings.ToUpper(strings.TrimSpace(m.Kind))
+		if k != "P" && k != "S" {
+			continue
+		}
+		if !modSpawnsOn(m, tags) {
+			continue
+		}
+		covers := false
+		for _, stat := range append(append([]string(nil), m.Stats...), m.StatsTW...) {
+			if affixTemplate(stat) == tpl && affixIntervalFits(line, stat) {
+				covers = true
+				break
+			}
+		}
+		if !covers {
+			continue
+		}
+		lv := m.Level
+		if lv < 1 {
+			lv = 1
+		}
+		if bestLv == 0 || lv < bestLv {
+			bestLv = lv
+		}
+	}
+	if bestLv == 0 {
+		return 1
+	}
+	return bestLv
+}
+
+func itemHighestAffixItemLevel(it Item) int {
+	if skipAffixSlot(normalizeEquipmentSlot(it.Slot)) || itemRarityIsUnique(it.Lines) {
+		return 0
+	}
+	baseName := itemDeclaredBase(it.Lines)
+	if baseName == "" {
+		baseName = itemRareName(it.Lines)
+	}
+	base := LookupItemBase(baseName)
+	if base == nil {
+		return 0
+	}
+	tags := itemSpawnTags(base)
+	best := 0
+	for _, line := range itemExplicitModLines(it.Lines) {
+		if affixLineIsCatalogRange(line) {
+			continue
+		}
+		if n := affixRequiredItemLevel(line, tags); n > best {
+			best = n
+		}
+	}
+	return best
+}
+
+func itemStageLevelWarnings(it Item, charLevel int) []map[string]any {
+	if charLevel < 1 {
+		charLevel = 1
+	}
+	if skipAffixSlot(normalizeEquipmentSlot(it.Slot)) || itemRarityIsUnique(it.Lines) {
+		return nil
+	}
+	slot := normalizeEquipmentSlot(it.Slot)
+	var out []map[string]any
+	if ilvl := itemDeclaredItemLevel(it); ilvl > charLevel {
+		out = append(out, map[string]any{
+			"slot":              slot,
+			"line":              "Item Level: " + strconv.Itoa(ilvl),
+			"reason":            "itemLevelTooHigh",
+			"requiredItemLevel": ilvl,
+			"characterLevel":    charLevel,
+			"detailTw":          "物品等級 " + strconv.Itoa(ilvl) + " 高過目前角色等級 " + strconv.Itoa(charLevel) + "，不能寫入這個戰役階段。請用該等級能掉的底材／詞綴。",
+		})
+	}
+	baseName := itemDeclaredBase(it.Lines)
+	if baseName == "" {
+		baseName = itemRareName(it.Lines)
+	}
+	base := LookupItemBase(baseName)
+	if base == nil {
+		return out
+	}
+	tags := itemSpawnTags(base)
+	for _, line := range itemExplicitModLines(it.Lines) {
+		if affixLineIsCatalogRange(line) {
+			continue
+		}
+		need := affixRequiredItemLevel(line, tags)
+		if need > charLevel {
+			out = append(out, map[string]any{
+				"slot":              slot,
+				"base":              base.Name,
+				"line":              line,
+				"reason":            "affixTooHighIlvl",
+				"requiredItemLevel": need,
+				"characterLevel":    charLevel,
+				"detailTw":          "詞綴「" + line + "」大約需要物品等級 " + strconv.Itoa(need) + "，目前角色只有 " + strconv.Itoa(charLevel) + "。戰役階段請改用較低層級的單一骰值。",
+			})
+		}
 	}
 	return out
 }

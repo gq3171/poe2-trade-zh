@@ -228,7 +228,7 @@ func MCPTools() []map[string]any {
 			"remove":  map[string]any{"type": "boolean"},
 			"replace": map[string]any{"type": "string", "description": "Existing support on that group to swap out."},
 		}),
-		obj(ToolEditEquipment, OpLocal, "Local operation: put the item you named into one slot, or remove the item in a slot. Put requires the item (slot plus base/name/lines). Generic type names (十字弓, Crossbow, 頭盔) map to a real base wearable at the current character level (resolvedBases). Invented names (Driftwood Crossbow, Rusted Coif, Vaal Gauntlets, 精兵頭盔) are refused (unknownBase) with suggestedBases of real bases wearable at this character level (lv12 crossbows e.g. Makeshift/Tense/Sturdy; lv99 gloves e.g. Blacksteel Gauntlets/Vaal Wraps/Massive Mitts, not Stocky Mitts/Torn Gloves) — they are not replaced with Siege Crossbow / Gladiatorial Helm. A real catalog base that does not belong to that slot (Rough Greaves / Boots written to Helmet, Body Armour, Belt, Ring, or Amulet) is refused as wrongSlot with suggestedBases for that slot and is not written. The items list shows the calculated English base. Affixes must be obtainable on that base in the embedded PoE2 mod data. Spawn checks use ordered wk (first matching tag wins, including 0): ranged weapons cannot roll 20%+ local attack speed; str_armour cannot roll Armour and Evasion %. Write rolled values (Adds 100 to 180 Fire Damage, +72 to maximum Life), not catalog ranges such as +(60-79) or Adds (93-119) to (142-182). If an affix cannot exist on that base, a value is outside the embedded tier range, the line is still a catalog (lo-hi) range (unrolledAffix), prefix/suffix count exceeds the rarity limit (rare: 3 prefixes and 3 suffixes unless the item data says otherwise), or two explicits share the same mod group (json g), the item is not written; the result returns the reason (unobtainableAffix / unrolledAffix / tooManyPrefixes / tooManySuffixes / duplicateModGroup), illegalLine, legalRange, legalRolled (rolled lines that can spawn on that base), currentItem / currentEmpty for the slot, and spawnTag when a zero weight excluded it. Repeated unobtainableAffix still Call; change the line to a legalRolled example, do not resend the excluded family. Writing the same item already in that slot returns ok=false, progress=false, noop=true, repeated=true — that write is not progress; do not rewrite it; change the tree, other slots, calc, or the 1–99 route. After any real equipment change, webpob_apply then webpob_calc and look at both DPS and life / resists / armour / eHP. remove=true requires slot. Omitting the target returns an error.", map[string]any{
+		obj(ToolEditEquipment, OpLocal, "Local operation: put the item you named into one slot, or remove the item in a slot. Put requires the item (slot plus base/name/lines). Generic type names (十字弓, Crossbow, 頭盔) map to a real base wearable at the current character level (resolvedBases). Exact jewellery generics (Ring, 戒指, Amulet, Belt) are refused as unknownBase with suggestedBases — do not write the word Ring; use a real catalog base such as Ruby Ring / Gold Ring. Invented names (Driftwood Crossbow, Rusted Coif, Vaal Gauntlets, 精兵頭盔) are refused (unknownBase) with suggestedBases of real bases wearable at this character level (lv12 crossbows e.g. Makeshift/Tense/Sturdy; lv99 gloves e.g. Blacksteel Gauntlets/Vaal Wraps/Massive Mitts, not Stocky Mitts/Torn Gloves) — they are not replaced with Siege Crossbow / Gladiatorial Helm. An affix whose required item level is above the current character level (affixTooHighIlvl), or Item Level above the current character, is refused — campaign weapons at lv12/30/60 cannot take an ilvl-65 grenade-damage affix. A real catalog base that does not belong to that slot (Rough Greaves / Boots written to Helmet, Body Armour, Belt, Ring, or Amulet) is refused as wrongSlot with suggestedBases for that slot and is not written. The items list shows the calculated English base. Affixes must be obtainable on that base in the embedded PoE2 mod data. Spawn checks use ordered wk (first matching tag wins, including 0): ranged weapons cannot roll 20%+ local attack speed; str_armour cannot roll Armour and Evasion %. Write rolled values (Adds 100 to 180 Fire Damage, +72 to maximum Life), not catalog ranges such as +(60-79) or Adds (93-119) to (142-182). If an affix cannot exist on that base, a value is outside the embedded tier range, the line is still a catalog (lo-hi) range (unrolledAffix), prefix/suffix count exceeds the rarity limit (rare: 3 prefixes and 3 suffixes unless the item data says otherwise), or two explicits share the same mod group (json g), the item is not written; the result returns the reason (unobtainableAffix / unrolledAffix / tooManyPrefixes / tooManySuffixes / duplicateModGroup), illegalLine, legalRange, legalRolled (rolled lines that can spawn on that base), currentItem / currentEmpty for the slot, and spawnTag when a zero weight excluded it. Repeated unobtainableAffix still Call; change the line to a legalRolled example, do not resend the excluded family. Writing the same item already in that slot returns ok=false, progress=false, noop=true, repeated=true — that write is not progress; do not rewrite it; change the tree, other slots, calc, or the 1–99 route. After any real equipment change, webpob_apply then webpob_calc and look at both DPS and life / resists / armour / eHP. remove=true requires slot. Omitting the target returns an error.", map[string]any{
 			"slot":   map[string]any{"type": "string"},
 			"base":   map[string]any{"type": "string"},
 			"name":   map[string]any{"type": "string"},
@@ -236,7 +236,7 @@ func MCPTools() []map[string]any {
 			"item":   map[string]any{"type": "string", "description": "Full item paste if you prefer one block."},
 			"remove": map[string]any{"type": "boolean", "description": "Unequip the item in slot."},
 		}),
-		obj(ToolEditGem, OpLocal, "Local operation: update a gem (level, quality, enabled, count, stage, skillPart, statSet, minion/spectre). You must pass skill and at least one field to change. Pass group when the gem appears on more than one group. Other gems stay.", map[string]any{
+		obj(ToolEditGem, OpLocal, "Local operation: update a gem (level, quality, enabled, count, stage, skillPart, statSet, minion/spectre). You must pass skill and at least one field to change. Pass group when the gem appears on more than one group. Other gems stay. Gem level cannot exceed 20 and cannot exceed what the current character level can equip (required character level ≈ 1+(N-1)*89/19; gem 20 needs ~90). Do not set gem level to the character level (level 30 gem at character 30 is invalid). Campaign stages use a wearable gem level, then raise it when you return to 99.", map[string]any{
 			"skill":         map[string]any{"type": "string", "description": "Gem id or official name (active or support)."},
 			"group":         map[string]any{"type": "string", "description": "Active skill of the group, or main."},
 			"level":         map[string]any{"type": "integer"},
@@ -1210,8 +1210,10 @@ func compactBuild(s Snapshot) map[string]any {
 		"itemSets":          len(s.ItemSets),
 		"allocatedPassives": displayedPassiveCount(s),
 		"passiveBudget":     displayedPassiveBudget(s.Level),
+		"unspentPassives":   unspentPassiveCount(s),
 		"ascendancyUsed":    displayedAscendancyCount(s),
 		"ascendancyBudget":  8,
+		"unspentAscendancy": unspentAscendancyCount(s),
 		"treeFitsLevel":     treeFitsLevel(s),
 		"stageFitsLevel":    stageFitsLevel(s),
 		"emptySlots":        emptyCoreSlots(s),
@@ -1240,6 +1242,12 @@ func compactBuild(s Snapshot) map[string]any {
 	}
 	if bare := bareSkillGroups(s); len(bare) > 0 {
 		out["bareSkillGroups"] = bare
+	}
+	if under := underlinkedSkillGroups(s); len(under) > 0 {
+		out["underlinkedSkillGroups"] = under
+	}
+	if unusedSpirit(s, LiveCalc{}) {
+		out["unusedSpirit"] = true
 	}
 	return out
 }
@@ -1282,6 +1290,48 @@ func bareSkillGroups(s Snapshot) []string {
 			label = active.SkillID
 		}
 		out = append(out, label)
+	}
+	return out
+}
+
+func underlinkedSkillGroups(s Snapshot) []string {
+	var out []string
+	for i, grp := range s.Skills {
+		if i == 0 {
+			continue
+		}
+		var active Gem
+		sup := 0
+		for _, g := range grp.Gems {
+			if isSupportGem(g) {
+				sup++
+				continue
+			}
+			if active.SkillID == "" && active.NameSpec == "" {
+				active = g
+			}
+		}
+		if active.SkillID == "" && active.NameSpec == "" {
+			continue
+		}
+		if sup >= 3 {
+			continue
+		}
+		info := LookupGem(active.SkillID)
+		if info == nil {
+			info = LookupGem(active.NameSpec)
+		}
+		if !skillNeedsLinkedSupports(info, active) {
+			continue
+		}
+		label := gemNameTW(active)
+		if label == "" {
+			label = strings.TrimSpace(active.NameSpec)
+		}
+		if label == "" {
+			label = active.SkillID
+		}
+		out = append(out, fmt.Sprintf("%s（%d 輔助）", label, sup))
 	}
 	return out
 }
