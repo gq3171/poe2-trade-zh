@@ -7,6 +7,23 @@ import (
 	"poe2-price-checker/internal/ai"
 )
 
+func TestStripInvokeMarkup(t *testing.T) {
+	raw := "30／55／80 三個過渡階段還沒重建抽查，這是我接下來要補的。\n<invoke name=\"webpob_set_route\">\n{\"stages\":[{\"level\":12}]}\n</invoke>"
+	if !containsToolMarkup(raw) {
+		t.Fatal("raw <invoke name=\"webpob_set_route\"> must be detected as tool markup")
+	}
+	got, marked := cleanSpeak(raw)
+	if !marked {
+		t.Fatal("cleanSpeak must report that invoke markup was present")
+	}
+	if strings.Contains(got, "<invoke") || strings.Contains(got, "webpob_set_route") {
+		t.Fatalf("must strip invoke markup, got %q", got)
+	}
+	if !strings.Contains(got, "這是我接下來要補的") {
+		t.Fatalf("must keep the model's own sentence, got %q", got)
+	}
+}
+
 func TestStripDSMLAndWebPoBMarkup(t *testing.T) {
 	raw := "<｜DSML｜function_calls begin｜>\nDSML invoke webpob_apply {\"xml\":\"<Build/>\"}\n<tool_call>webpob_apply</tool_call>\nwebpob_calc {}"
 	if !containsToolMarkup(raw) {

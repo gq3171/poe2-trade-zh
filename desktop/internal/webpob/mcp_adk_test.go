@@ -266,6 +266,107 @@ func TestPassiveOscillationLeavesBudgetForRoute(t *testing.T) {
 	}
 }
 
+func TestRepeatedPassiveNoopLeavesBudgetForRoute(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	if einoMaxIterations != maxMCPTotalTurns {
+		t.Fatalf("must not raise MaxIterations, got %d want %d", einoMaxIterations, maxMCPTotalTurns)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	sess := h.ensureMCP()
+	live := mercenaryGrenadeSnap()
+	live.Nodes = append([]int(nil), mercenaryProjectile...)
+	sess.setSnap(live)
+	sess.markWrotePage()
+	explained := "這套主技能是爆炸擲彈。99 級生命與抗性見視窗。1–99 路線已寫入。"
+	sameAdd := intsAsAny([]int{11366, 11392, 6544, 14265})
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if alreadyCalled(messages, ToolSetRoute) {
+			return ai.TurnResult{Content: explained}, nil
+		}
+		if len(tools) == 0 {
+			return ai.TurnResult{Content: explained}, nil
+		}
+		blob := messageBlob(messages)
+		if strings.Contains(blob, `"repeated":true`) || strings.Contains(blob, `"noop":true`) {
+			return callTool(ToolSetRoute, livePromptRouteArgs()), nil
+		}
+		return callTool(ToolEditPassives, map[string]any{"add": sameAdd}), nil
+	}})
+	play := sess.PlayWithModel(context.Background(), h.AI, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if play.reply != explained && !strings.Contains(play.reply, "爆炸擲彈") {
+		t.Fatalf("must keep the model's own reply, got %s", play.reply)
+	}
+	nPassives := 0
+	sawRoute := false
+	for _, c := range sess.Calls() {
+		if c == "abortStuck" || c == "blockedWrites" || c == "unfinishedContinueNudge" || c == "stageNotRebuilt" {
+			t.Fatalf("must not reintroduce host gates, calls=%v", sess.Calls())
+		}
+		if c == ToolEditPassives {
+			nPassives++
+		}
+		if c == ToolSetRoute {
+			sawRoute = true
+		}
+	}
+	if nPassives > 2 {
+		t.Fatalf("repeated passive noops must not consume the ReAct loop, edit_passives=%d calls=%v", nPassives, sess.Calls())
+	}
+	if !sawRoute {
+		t.Fatalf("after a repeated passive noop the model must still set_route, calls=%v", sess.Calls())
+	}
+	if strings.Contains(play.reply, "<invoke") {
+		t.Fatalf("must not leak invoke markup, got %s", play.reply)
+	}
+}
+
+func TestParkedSpeechRestoresEndgameWindow(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{Available: true, DPS: 2547.29, Life: 2476, FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 75})
+	sess := h.ensureMCP()
+	end := filledMercenarySnap()
+	end.Level = 99
+	sess.setSnap(end)
+	sess.saveStageSnap(99, end)
+	camp := mercenaryGrenadeSnap()
+	camp.Level = 12
+	sess.setSnap(camp)
+	sess.markWrotePage()
+	if parked, _, endLv := sess.parkedOffEndgame(); !parked || endLv != 99 {
+		t.Fatalf("setup must be parked at 12 with a 99 snap, parked=%v end=%d", parked, endLv)
+	}
+	laterWork := "30／55／80 三個過渡階段還沒重建抽查，這是我接下來要補的。\n<invoke name=\"webpob_set_route\">{\"stages\":[{\"level\":12}]}</invoke>"
+	model := &scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		return ai.TurnResult{Content: laterWork}, nil
+	}}
+	play := sess.PlayWithModel(context.Background(), model, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if sess.live().Level < 90 {
+		t.Fatalf("window must return to the saved 99, got level %d", sess.live().Level)
+	}
+	if strings.Contains(play.reply, "<invoke") || strings.Contains(play.reply, "webpob_set_route") {
+		t.Fatalf("must strip invoke markup, got %s", play.reply)
+	}
+	if !strings.Contains(play.reply, "這是我接下來要補的") {
+		t.Fatalf("must keep the model's own sentence, got %s", play.reply)
+	}
+	if strings.Contains(play.reply, speakWithoutCanned) {
+		t.Fatalf("must not replace the reply with host text, got %s", play.reply)
+	}
+}
+
 func TestCompactBuildUsesOfficialZhTw(t *testing.T) {
 	if err := LoadBaseCatalogFromDisk(); err != nil {
 		t.Fatalf("load bases: %v", err)

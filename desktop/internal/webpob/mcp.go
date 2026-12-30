@@ -704,6 +704,52 @@ func passiveOpsABAB(a, b, c, d passiveOp) bool {
 // shrinkingPassiveOscillation is only add X / remove Y / add X / remove Y
 // ping-pong that would drop allocated passives. A later remove of a previously
 // seen id after other work still applies.
+func parsePassiveOp(args map[string]any) passiveOp {
+	return passiveOp{
+		add:    asInts(firstPresent(args, "add", "allocate")),
+		remove: asInts(firstPresent(args, "remove", "unallocate", "drop")),
+		set:    asInts(firstPresent(args, "nodes", "passives")),
+	}
+}
+
+func (s *MCPSession) lastPassiveOpSame(op passiveOp) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := len(s.recentPassiveOps)
+	if n == 0 {
+		return false
+	}
+	return s.recentPassiveOps[n-1].sameTargets(op)
+}
+
+// repeatingPassiveNoopArgs is the same webpob_edit_passives write that already
+// came back noop / oscillating / previously seen. Executing it again is not
+// progress; the Generate wrapper retries instead of spending a ReAct round.
+func (s *MCPSession) repeatingPassiveNoopArgs(args map[string]any) bool {
+	if s == nil || args == nil {
+		return false
+	}
+	op := parsePassiveOp(args)
+	if op.kind() == "" {
+		return false
+	}
+	if !s.lastPassiveOpSame(op) {
+		return false
+	}
+	live := s.live()
+	next := applyChosenPassives(live, op.set, op.add, op.remove)
+	if sameNodeSet(live.Nodes, next.Nodes) {
+		return true
+	}
+	if s.shrinkingPassiveOscillation(op, live, next) {
+		return true
+	}
+	return s.treeKeySeen(nodeSetKey(next.Nodes))
+}
+
 func (s *MCPSession) shrinkingPassiveOscillation(nextOp passiveOp, live, next Snapshot) bool {
 	if s == nil {
 		return false

@@ -1967,6 +1967,23 @@ func (s *MCPSession) parkedOffEndgame() (parked bool, liveLv, endLv int) {
 	return true, liveLv, endLv
 }
 
+func (s *MCPSession) restoreParkedEndgame() {
+	if s == nil {
+		return
+	}
+	parked, liveLv, endLv := s.parkedOffEndgame()
+	if !parked || endLv < 90 {
+		return
+	}
+	saved, ok := s.loadStageSnap(endLv)
+	if !ok {
+		return
+	}
+	s.saveStageSnap(liveLv, s.live())
+	saved.Level = endLv
+	s.setSnap(saved)
+}
+
 func (s *MCPSession) parkedOffEndgameNote() string {
 	parked, liveLv, endLv := s.parkedOffEndgame()
 	if !parked {

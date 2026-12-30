@@ -29,6 +29,11 @@ var afterCapMaxIterations = 12
 // einoMaxIterations, not afterCap, and does not inject a continue phrase.
 const leftoverUnfinishedAgents = 2
 
+// repeatedPassiveNoopRetries is how many extra Generate calls may follow a
+// repeated webpob_edit_passives noop in the same ReAct turn. It is not a
+// raise of einoMaxIterations and does not refuse the first write.
+const repeatedPassiveNoopRetries = 8
+
 // speakOnceMaxAttempts is how many ChatTurns wrap-up will ask the model to
 // speak after the ReAct budget is gone. It is not a raise of
 // einoMaxIterations. Tools stay off so this turn cannot eat the explanation.
@@ -266,27 +271,115 @@ func wrapUnfinishedSpeech(inner model.ToolCallingChatModel, sess *MCPSession) mo
 
 func (m *unfinishedSpeechModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
 	msg, err := m.inner.Generate(ctx, input, opts...)
-	if err != nil || msg == nil || len(msg.ToolCalls) > 0 {
+	if err != nil || msg == nil {
 		return msg, err
 	}
 	if m == nil || m.sess == nil || !liveBuildIncomplete(m.sess) {
-		return msg, err
+		return m.stripInvokeContent(msg), err
 	}
 	if ctx != nil && ctx.Err() != nil {
+		return m.stripInvokeContent(msg), err
+	}
+	msg, err = m.retryRepeatedPassiveNoops(ctx, input, msg, opts...)
+	if err != nil || msg == nil {
+		return msg, err
+	}
+	if len(msg.ToolCalls) > 0 {
 		return msg, err
 	}
 	next := append(append([]*schema.Message{}, input...), msg)
+	first := msg
 	for i := 0; i < leftoverUnfinishedAgents; i++ {
 		retry, rerr := m.inner.Generate(ctx, next, opts...)
 		if rerr != nil || retry == nil {
-			return msg, err
+			return m.stripInvokeContent(first), err
+		}
+		retry, rerr = m.retryRepeatedPassiveNoops(ctx, next, retry, opts...)
+		if rerr != nil || retry == nil {
+			return m.stripInvokeContent(first), err
 		}
 		if len(retry.ToolCalls) > 0 {
 			return retry, nil
 		}
 		next = append(next, retry)
+		if spokenText(schemaAssistantText(first)) == "" && spokenText(schemaAssistantText(retry)) != "" {
+			first = retry
+		}
 	}
-	return msg, err
+	return m.stripInvokeContent(first), err
+}
+
+func (m *unfinishedSpeechModel) onlyRepeatingPassiveNoops(msg *schema.Message) bool {
+	if m == nil || m.sess == nil || msg == nil || len(msg.ToolCalls) == 0 {
+		return false
+	}
+	for _, tc := range msg.ToolCalls {
+		if strings.TrimSpace(tc.Function.Name) != ToolEditPassives {
+			return false
+		}
+		args := map[string]any{}
+		raw := strings.TrimSpace(tc.Function.Arguments)
+		if raw != "" && raw != "null" {
+			_ = json.Unmarshal([]byte(raw), &args)
+		}
+		if !m.sess.repeatingPassiveNoopArgs(args) {
+			return false
+		}
+	}
+	return true
+}
+
+func (m *unfinishedSpeechModel) retryRepeatedPassiveNoops(ctx context.Context, input []*schema.Message, msg *schema.Message, opts ...model.Option) (*schema.Message, error) {
+	if !m.onlyRepeatingPassiveNoops(msg) {
+		return msg, nil
+	}
+	next := append(append([]*schema.Message{}, input...), m.withPassiveNoopResults(msg)...)
+	for i := 0; i < repeatedPassiveNoopRetries; i++ {
+		if ctx != nil && ctx.Err() != nil {
+			return msg, nil
+		}
+		retry, rerr := m.inner.Generate(ctx, next, opts...)
+		if rerr != nil || retry == nil {
+			return msg, nil
+		}
+		if !m.onlyRepeatingPassiveNoops(retry) {
+			return retry, nil
+		}
+		next = append(next, m.withPassiveNoopResults(retry)...)
+		msg = retry
+	}
+	return msg, nil
+}
+
+func (m *unfinishedSpeechModel) withPassiveNoopResults(msg *schema.Message) []*schema.Message {
+	if msg == nil {
+		return nil
+	}
+	out := []*schema.Message{msg}
+	body := `{"ok":false,"noop":true,"progress":false,"repeated":true,"reason":"noop"}`
+	for _, tc := range msg.ToolCalls {
+		id := strings.TrimSpace(tc.ID)
+		if id == "" {
+			id = "call_passives"
+		}
+		out = append(out, schema.ToolMessage(body, id, schema.WithToolName(tc.Function.Name)))
+	}
+	return out
+}
+
+func (m *unfinishedSpeechModel) stripInvokeContent(msg *schema.Message) *schema.Message {
+	if msg == nil {
+		return nil
+	}
+	text := schemaAssistantText(msg)
+	if !containsToolMarkup(text) {
+		return msg
+	}
+	cp := *msg
+	out, _ := cleanSpeak(text)
+	cp.Content = out
+	cp.MultiContent = nil
+	return &cp
 }
 
 func (m *unfinishedSpeechModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
@@ -419,6 +512,9 @@ func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, setti
 				extraSpoke = true
 			}
 		}
+		if !afterCap {
+			s.restoreParkedEndgame()
+		}
 		if spokenText(reply) == "" || (extraRan && !extraSpoke) {
 			if out := s.speakOnceAboutLiveWindow(ctx, model, settings, history, message); spokenText(out) != "" {
 				reply = out
@@ -426,6 +522,9 @@ func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, setti
 		}
 	} else if spokenText(reply) == "" && runErr != nil {
 		reply = "模型呼叫失敗：" + runErr.Error() + "。這不是本機規則配裝，也沒有假裝模型已經判斷。"
+	}
+	if !afterCap && !isMaxIterationsErr(runErr) {
+		s.restoreParkedEndgame()
 	}
 	kind, part := kindFromCalls(s.Calls())
 	return mcpPlayResult{
@@ -510,6 +609,9 @@ func (s *MCPSession) speakOnceAboutLiveWindow(ctx context.Context, model ai.Chat
 		}
 		out, _ := cleanSpeak(turn.Content)
 		out = scrubForbidden(out)
+		if containsToolMarkup(out) {
+			continue
+		}
 		if spokenText(out) != "" {
 			return out
 		}
