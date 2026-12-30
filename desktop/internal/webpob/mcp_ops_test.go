@@ -153,9 +153,10 @@ func TestEditSupportOnSpecifiedGroup(t *testing.T) {
 	seed.Skills = append(seed.Skills, SkillGroup{Gems: []Gem{{NameSpec: "Herald of Ash", SkillID: "HeraldOfAshPlayer", Level: 20}}})
 	sess.setSnap(seed)
 	before := sess.live()
+	const heraldSupport = "強化命中 I"
 	out, err := sess.Call(ToolEditSupport, map[string]any{
 		"skill":   "HeraldOfAshPlayer",
-		"support": "SupportHourglassPlayer",
+		"support": heraldSupport,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -165,11 +166,11 @@ func TestEditSupportOnSpecifiedGroup(t *testing.T) {
 	}
 	added := sess.live()
 	heraldIdx := skillGroupIndexByActive(added, "HeraldOfAshPlayer")
-	if heraldIdx < 0 || !groupHasGem(added.Skills[heraldIdx], "SupportHourglassPlayer") {
+	if heraldIdx < 0 || !groupHasGem(added.Skills[heraldIdx], gemIDFromQuery(heraldSupport)) {
 		t.Fatal("support must attach to the named extra group")
 	}
 	mainIdx := mainSkillGroupIndex(added)
-	if groupHasGem(added.Skills[mainIdx], "SupportHourglassPlayer") {
+	if groupHasGem(added.Skills[mainIdx], gemIDFromQuery(heraldSupport)) {
 		t.Fatal("support must not be appended to Skills[0] when another group was named")
 	}
 	if !groupHasGem(added.Skills[mainIdx], "SupportConsideredCastingPlayer") {
@@ -181,7 +182,7 @@ func TestEditSupportOnSpecifiedGroup(t *testing.T) {
 
 	out, err = sess.Call(ToolEditSupport, map[string]any{
 		"skill":   "HeraldOfAshPlayer",
-		"support": "SupportHourglassPlayer",
+		"support": heraldSupport,
 		"remove":  true,
 	})
 	if err != nil {
@@ -192,7 +193,7 @@ func TestEditSupportOnSpecifiedGroup(t *testing.T) {
 	}
 	removed := sess.live()
 	heraldIdx = skillGroupIndexByActive(removed, "HeraldOfAshPlayer")
-	if heraldIdx < 0 || groupHasGem(removed.Skills[heraldIdx], "SupportHourglassPlayer") {
+	if heraldIdx < 0 || groupHasGem(removed.Skills[heraldIdx], gemIDFromQuery(heraldSupport)) {
 		t.Fatal("support must be removed from the named group")
 	}
 	if !groupHasGem(removed.Skills[mainSkillGroupIndex(removed)], "SupportConsideredCastingPlayer") {
@@ -1105,5 +1106,116 @@ func TestAssembleFlaskUsesOfficialTraditionalChineseBase(t *testing.T) {
 	}
 	if !strings.Contains(label, "終極生命藥劑") && !strings.Contains(label, "Ultimate Life Flask") {
 		t.Fatalf("window label must show official flask name, got %q", label)
+	}
+}
+
+func TestEditSupportRefusesIncompatibleMinionInstabilityOnOilGrenade(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	snap.Skills = append(snap.Skills, SkillGroup{Gems: []Gem{
+		{SkillID: "OilGrenadePlayer", NameSpec: "Oil Grenade", Level: 20},
+	}})
+	sess.setSnap(snap)
+	before := sess.live()
+	out, err := sess.Call(ToolEditSupport, map[string]any{
+		"skill":   "燃油擲彈",
+		"support": "復仇之靈",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("incompatible support must not write as ok=true: %#v", out)
+	}
+	if asString(out["reason"]) != "incompatibleSupport" {
+		t.Fatalf("reason=%q want incompatibleSupport, got %#v", asString(out["reason"]), out)
+	}
+	if asString(out["mismatch"]) != "requireSkillTypes" {
+		t.Fatalf("mismatch=%q want requireSkillTypes, got %#v", asString(out["mismatch"]), out)
+	}
+	oilIdx := skillGroupIndexByActive(sess.live(), "燃油擲彈")
+	if oilIdx < 0 {
+		t.Fatal("oil grenade group missing")
+	}
+	if groupHasGem(sess.live().Skills[oilIdx], gemIDFromQuery("復仇之靈")) {
+		t.Fatal("復仇之靈 must not be written onto 燃油擲彈")
+	}
+	if !sameGemLoadout(before, sess.live()) {
+		t.Fatal("refused incompatible support must not change the loadout")
+	}
+	sug := jsonStrings(out["suggestedSupports"])
+	if n := len(sug); n < minSuggestedSupports || n > maxSuggestedSupports {
+		t.Fatalf("suggestedSupports want %d–%d names, got %d %#v", minSuggestedSupports, maxSuggestedSupports, n, sug)
+	}
+	oil := LookupGem("燃油擲彈")
+	if oil == nil {
+		oil = LookupGem("OilGrenadePlayer")
+	}
+	if oil == nil {
+		t.Fatal("oil grenade gem missing from catalog")
+	}
+	for _, name := range sug {
+		if strings.Contains(name, "復仇之靈") {
+			t.Fatalf("suggestedSupports must not include the incompatible gem, got %v", sug)
+		}
+		info := resolveGem(name)
+		if info == nil {
+			t.Fatalf("suggestedSupports %q is not a real gem", name)
+		}
+		if mismatch := supportIncompatibleWith(info, oil); mismatch != "" {
+			t.Fatalf("suggested support %q is still incompatible (%s)", name, mismatch)
+		}
+	}
+}
+
+func TestEditSupportRepeatedToggleRefusedOnThirdAdd(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	argsAdd := map[string]any{"skill": "爆炸擲彈", "support": "承載"}
+	argsRemove := map[string]any{"skill": "爆炸擲彈", "support": "承載", "remove": true}
+	mustOK := func(step string, args map[string]any) {
+		t.Helper()
+		out, err := sess.Call(ToolEditSupport, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !asBool(out["ok"]) {
+			t.Fatalf("%s must succeed, got %#v", step, out)
+		}
+	}
+	mustOK("add 1", argsAdd)
+	mustOK("remove 1", argsRemove)
+	mustOK("add 2", argsAdd)
+	mustOK("remove 2", argsRemove)
+	out, err := sess.Call(ToolEditSupport, argsAdd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("third add after two add/remove cycles must be refused, got %#v", out)
+	}
+	if asString(out["reason"]) != "repeatedSupportToggle" {
+		t.Fatalf("reason=%q want repeatedSupportToggle, got %#v", asString(out["reason"]), out)
+	}
+	idx := skillGroupIndexByActive(sess.live(), "爆炸擲彈")
+	if idx < 0 || groupHasGem(sess.live().Skills[idx], gemIDFromQuery("承載")) {
+		t.Fatal("third add must not write 承載 back onto 爆炸擲彈")
+	}
+	sug := jsonStrings(out["suggestedSupports"])
+	if n := len(sug); n < minSuggestedSupports || n > maxSuggestedSupports {
+		t.Fatalf("suggestedSupports want %d–%d names, got %d %#v", minSuggestedSupports, maxSuggestedSupports, n, sug)
+	}
+	for _, name := range sug {
+		if strings.Contains(name, "承載") {
+			t.Fatalf("suggestedSupports must not re-offer the ping-ponged support, got %v", sug)
+		}
 	}
 }

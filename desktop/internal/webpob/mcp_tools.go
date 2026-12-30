@@ -761,6 +761,8 @@ func (s *MCPSession) toolEditSupport(args map[string]any) map[string]any {
 	replaceFrom := firstArg(args, "replace", "from")
 	next := live
 	title := "輔助"
+	active := groupActiveInfo(live.Skills[idx])
+	activeID := groupActiveID(live.Skills[idx])
 	if remove {
 		next = dropSupportAt(live, idx, gemIDFromQuery(query))
 		title = "去掉輔助"
@@ -785,10 +787,7 @@ func (s *MCPSession) toolEditSupport(args map[string]any) map[string]any {
 			attachCompatibleSupports(out, live, idx)
 			return out
 		}
-		if replaceFrom != "" {
-			next = dropSupportAt(next, idx, gemIDFromQuery(replaceFrom))
-		}
-		if supportSocketedInOtherGroup(next, g.SkillID, idx) && !supportAllowsDuplicate(info) {
+		if supportSocketedInOtherGroup(live, g.SkillID, idx) && !supportAllowsDuplicate(info) {
 			name := displayNameTW(info)
 			return map[string]any{
 				"ok":        false,
@@ -798,6 +797,19 @@ func (s *MCPSession) toolEditSupport(args map[string]any) map[string]any {
 				"supportTw": name,
 				"detailTw":  "輔助「" + name + "」已經插在另一個技能組。PoE2 同一顆輔助寶石不能同時插在兩個技能組（除非資料允許重複）。這次沒有寫入。",
 			}
+		}
+		if !groupHasGem(live.Skills[idx], g.SkillID) {
+			if mismatch := supportIncompatibleWith(info, active); mismatch != "" {
+				s.noteFailedSupport(query)
+				return incompatibleSupportResult(live, idx, active, info, mismatch)
+			}
+			if s.supportAddRemoveCycles(activeID, g.SkillID) >= 2 {
+				s.noteFailedSupport(query)
+				return repeatedSupportToggleResult(live, idx, active, info)
+			}
+		}
+		if replaceFrom != "" {
+			next = dropSupportAt(next, idx, gemIDFromQuery(replaceFrom))
 		}
 		if !groupHasGem(next.Skills[idx], g.SkillID) {
 			next = appendSupportAt(next, idx, g)
@@ -809,6 +821,11 @@ func (s *MCPSession) toolEditSupport(args map[string]any) map[string]any {
 		return supportNoopResult(live, idx, query, remove)
 	}
 	s.setSnap(next)
+	if remove {
+		s.noteSupportToggle(activeID, gemIDFromQuery(query), "remove")
+	} else {
+		s.noteSupportToggle(activeID, gemIDFromQuery(query), "add")
+	}
 	s.noteTitle(title)
 	out := compactBuild(next)
 	out["ok"] = true
@@ -943,6 +960,22 @@ func groupActiveID(grp SkillGroup) string {
 		}
 	}
 	return ""
+}
+
+func groupActiveInfo(grp SkillGroup) *GemInfo {
+	for _, g := range grp.Gems {
+		if isSupportGem(g) {
+			continue
+		}
+		info := LookupGem(g.SkillID)
+		if info == nil {
+			info = LookupGem(g.NameSpec)
+		}
+		if info != nil {
+			return info
+		}
+	}
+	return nil
 }
 
 func groupHasGem(grp SkillGroup, skillID string) bool {
@@ -2267,11 +2300,12 @@ func attachCompatibleSupports(out map[string]any, live Snapshot, groupIdx int) {
 			break
 		}
 	}
-	names := compatibleSupportNames(skill, 8)
+	names := compatibleSupportNames(skill, maxSuggestedSupports)
 	if len(names) == 0 {
 		return
 	}
 	out["compatibleSupports"] = names
+	out["suggestedSupports"] = append([]string(nil), names...)
 	prev := strings.TrimSpace(asString(out["hint"]))
 	hint := "請改用這些真實輔助：" + strings.Join(names, "、")
 	if prev == "" {
@@ -2279,6 +2313,113 @@ func attachCompatibleSupports(out map[string]any, live Snapshot, groupIdx int) {
 	} else if !strings.Contains(prev, "真實輔助") {
 		out["hint"] = prev + " " + hint
 	}
+}
+
+const (
+	minSuggestedSupports = 5
+	maxSuggestedSupports = 8
+)
+
+func incompatibleSupportResult(live Snapshot, idx int, skill, sup *GemInfo, mismatch string) map[string]any {
+	skillTw := displayNameTW(skill)
+	supTw := displayNameTW(sup)
+	if skillTw == "" {
+		skillTw = "這個技能"
+	}
+	if supTw == "" {
+		supTw = "這顆輔助"
+	}
+	if mismatch == "" {
+		mismatch = "requireSkillTypes"
+	}
+	out := toolFail("webpob_edit_support refused: " + supTw + " is incompatible with " + skillTw + " (" + mismatch + "). Not written.")
+	out["ok"] = false
+	out["reason"] = "incompatibleSupport"
+	out["mismatch"] = mismatch
+	if skill != nil {
+		out["skill"] = skill.ID
+		out["skillTw"] = skillTw
+	}
+	if sup != nil {
+		out["support"] = sup.ID
+		out["supportTw"] = supTw
+	}
+	out["detailTw"] = "輔助「" + supTw + "」與主動技能「" + skillTw + "」不相容（" + mismatch + "）。這次沒有寫入。請立刻改用 suggestedSupports 裡的相容輔助，不要加了再拿掉。"
+	out["hint"] = asString(out["detailTw"])
+	attachCompatibleSupports(out, live, idx)
+	return out
+}
+
+func repeatedSupportToggleResult(live Snapshot, idx int, skill, sup *GemInfo) map[string]any {
+	skillTw := displayNameTW(skill)
+	supTw := displayNameTW(sup)
+	if skillTw == "" {
+		skillTw = "這個技能"
+	}
+	if supTw == "" {
+		supTw = "這顆輔助"
+	}
+	out := toolFail("webpob_edit_support refused: " + supTw + " on " + skillTw + " was added and removed twice. A third add is refused.")
+	out["ok"] = false
+	out["reason"] = "repeatedSupportToggle"
+	if skill != nil {
+		out["skill"] = skill.ID
+		out["skillTw"] = skillTw
+	}
+	if sup != nil {
+		out["support"] = sup.ID
+		out["supportTw"] = supTw
+	}
+	out["detailTw"] = "輔助「" + supTw + "」在「" + skillTw + "」上已經加過又拿掉兩次。第三次加入已拒絕。請改用 suggestedSupports 裡其他相容輔助，不要再對同一顆來回 add/remove。"
+	out["hint"] = asString(out["detailTw"])
+	attachCompatibleSupports(out, live, idx)
+	dropSuggestedSupportName(out, supTw, displayNameTW(sup), asString(out["support"]))
+	return out
+}
+
+func dropSuggestedSupportName(out map[string]any, names ...string) {
+	if out == nil {
+		return
+	}
+	deny := map[string]bool{}
+	for _, n := range names {
+		n = strings.ToLower(strings.TrimSpace(n))
+		if n != "" {
+			deny[n] = true
+		}
+	}
+	if len(deny) == 0 {
+		return
+	}
+	filter := func(key string) {
+		raw, _ := out[key].([]string)
+		if raw == nil {
+			if list, ok := out[key].([]any); ok {
+				for _, x := range list {
+					if s, ok := x.(string); ok {
+						raw = append(raw, s)
+					}
+				}
+			}
+		}
+		if len(raw) == 0 {
+			return
+		}
+		kept := make([]string, 0, len(raw))
+		for _, n := range raw {
+			if deny[strings.ToLower(n)] {
+				continue
+			}
+			kept = append(kept, n)
+		}
+		if len(kept) > 0 {
+			out[key] = kept
+		} else {
+			delete(out, key)
+		}
+	}
+	filter("compatibleSupports")
+	filter("suggestedSupports")
 }
 
 func compatibleSupportNames(skill *GemInfo, limit int) []string {

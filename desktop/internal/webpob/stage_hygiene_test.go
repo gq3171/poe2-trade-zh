@@ -160,6 +160,12 @@ func TestWrapUpPromptForbidsContinueSimplifiedEnglish(t *testing.T) {
 	if !strings.Contains(wrapUpSpeakGuard, "宝石") || !strings.Contains(wrapUpSpeakGuard, "珠宝") {
 		t.Fatalf("wrap-up must forbid Simplified 宝石/珠宝, got %q", wrapUpSpeakGuard)
 	}
+	if !strings.Contains(wrapUpSpeakGuard, "等于") {
+		t.Fatalf("wrap-up must forbid Simplified 等于, got %q", wrapUpSpeakGuard)
+	}
+	if !strings.Contains(wrapUpSpeakGuard, "等於") {
+		t.Fatalf("wrap-up must prefer Traditional 等於, got %q", wrapUpSpeakGuard)
+	}
 	if !strings.Contains(wrapUpSpeakGuard, "hammer") {
 		t.Fatalf("wrap-up must forbid stray English hammer, got %q", wrapUpSpeakGuard)
 	}
@@ -172,6 +178,9 @@ func TestWrapUpPromptForbidsContinueSimplifiedEnglish(t *testing.T) {
 	note := sess.closingWindowSpeakNote()
 	if !strings.Contains(note, "要我繼續") || !strings.Contains(note, "烏鋼鎧靴") {
 		t.Fatalf("closing note must include wrap-up style rules, got %s", note)
+	}
+	if !strings.Contains(note, "等於") || !strings.Contains(note, "等于") {
+		t.Fatalf("closing note must prefer 等於 and forbid 等于, got %s", note)
 	}
 }
 

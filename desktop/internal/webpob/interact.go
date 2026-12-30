@@ -153,6 +153,9 @@ func supportMatches(sup, skill *GemInfo) bool {
 }
 
 func supportExcluded(sup, skill *GemInfo) bool {
+	if sup == nil || skill == nil {
+		return false
+	}
 	for _, ex := range sup.ExcTypes {
 		switch strings.ToLower(ex) {
 		case "not", "and", "or":
@@ -163,6 +166,19 @@ func supportExcluded(sup, skill *GemInfo) bool {
 		}
 	}
 	return false
+}
+
+func supportIncompatibleWith(sup, skill *GemInfo) string {
+	if sup == nil || skill == nil {
+		return ""
+	}
+	if supportExcluded(sup, skill) {
+		return "excludeSkillTypes"
+	}
+	if len(supportReqTypes(sup)) > 0 && !supportMatches(sup, skill) {
+		return "requireSkillTypes"
+	}
+	return ""
 }
 
 func judgeMechanic(mod, other *GemInfo) (Judgment, bool) {

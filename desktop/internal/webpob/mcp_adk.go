@@ -36,7 +36,7 @@ const leftoverMarkupSpeechNote = "上一則助手訊息只有 <invoke> / <tool_c
 
 const closingNoToolsSpeak = "這一輪工具已關閉，不能再呼叫任何工具。禁止輸出 <invoke>、<tool_call>、<function_call> 或 webpob_ 標記。必須用官方繁中寫一段根據目前視窗實際狀態的說明（裝備用 items 標籤含稀有名、天賦／昇華用已配置數字、數字用 calc／appliedWindow），不要套固定模板。"
 
-const wrapUpSpeakGuard = "結尾禁止問「要我繼續」或請玩家再說一次。禁止簡體字（寶石不要寫成宝石、珠寶不要寫成珠宝、藥劑不要寫成药剂）。禁止夾雜英文詞如 hammer。裝備名稱必須逐字抄自視窗標籤（例如 烏鋼鎧靴、重革腰帶），不要自己翻譯。"
+const wrapUpSpeakGuard = "結尾禁止問「要我繼續」或請玩家再說一次。禁止簡體字（寶石不要寫成宝石、珠寶不要寫成珠宝、藥劑不要寫成药剂、等於不要寫成等于）。數值比較請用「等於」。禁止夾雜英文詞如 hammer。裝備名稱必須逐字抄自視窗標籤（例如 烏鋼鎧靴、重革腰帶），不要自己翻譯。"
 
 // repeatedDeadWriteRetries is how many extra Generate calls may follow a
 // repeated webpob_edit_passives noop, identical refused equipment write,

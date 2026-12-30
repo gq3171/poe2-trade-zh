@@ -134,6 +134,8 @@ type MCPSession struct {
 	failedToolStreakName string
 	failedToolStreak     int
 	failedToolLastReason string
+	supportToggleLast    map[string]string
+	supportToggleCycles  map[string]int
 }
 
 // passiveOp is one webpob_edit_passives attempt. Add 11366 then remove 14934
@@ -232,7 +234,7 @@ func MCPTools() []map[string]any {
 			"remove":  map[string]any{"type": "boolean", "description": "Remove this extra skill group."},
 			"replace": map[string]any{"type": "string", "description": "Existing extra skill to replace with skill."},
 		}),
-		obj(ToolEditSupport, OpLocal, "Local operation: add, replace, or remove a support on the skill group you name. You must pass support and skill (the group). Omitting either returns an error. Supports attach to that group, not Skills[0] by default. If the same support gem is already socketed in another skill group and PoE2 does not allow duplicates, the write is refused with reason duplicateSupport. If a linked support's requireSkillTypes do not match the active skill, the result includes skillWarnings so you can replace the dead support. If Str/Dex/Int support limits overflow (e.g. 智慧輔助 6/1 at Int 7), the result includes supportIntLimit with the exact 1-call fix: webpob_edit_attribute nodeIds attr=int to convert N Attribute Choice nodes, or swap those supports to Str/Dex — do not strip every support one by one.", map[string]any{
+		obj(ToolEditSupport, OpLocal, "Local operation: add, replace, or remove a support on the skill group you name. You must pass support and skill (the group). Omitting either returns an error. Supports attach to that group, not Skills[0] by default. If the same support gem is already socketed in another skill group and PoE2 does not allow duplicates, the write is refused with reason duplicateSupport. If a support's requireSkillTypes or excludeSkillTypes do not match the active skill, the write is refused (ok=false, reason incompatibleSupport) BEFORE it is socketed, with suggestedSupports of 5–8 compatible gems for that exact skill — never written as ok=true with skillWarnings. If the same (skill, support) pair has already been added and removed twice this session, a third add is refused (repeatedSupportToggle) with suggestedSupports. Already-socketed mismatches still appear as skillWarnings on read_build so you can replace them. If Str/Dex/Int support limits overflow (e.g. 智慧輔助 6/1 at Int 7), the result includes supportIntLimit with the exact 1-call fix: webpob_edit_attribute nodeIds attr=int to convert N Attribute Choice nodes, or swap those supports to Str/Dex — do not strip every support one by one.", map[string]any{
 			"support": map[string]any{"type": "string", "description": "Support gem id or official name you chose."},
 			"skill":   map[string]any{"type": "string", "description": "Active skill of the group this support attaches to, or main."},
 			"remove":  map[string]any{"type": "boolean"},
@@ -890,7 +892,10 @@ func (s *MCPSession) noteFailedToolCall(name string, args, out map[string]any) {
 		}
 		if comps := out["compatibleSupports"]; comps != nil {
 			body["compatibleSupports"] = comps
-			body["hint"] = "這次呼叫與稍早失敗的相同，沒有寫入。請改用 compatibleSupports 裡的真實輔助，或改做其他有效動作，不要再送同一個失敗呼叫。"
+			body["hint"] = "這次呼叫與稍早失敗的相同，沒有寫入。請改用 compatibleSupports／suggestedSupports 裡的真實輔助，或改做其他有效動作，不要再送同一個失敗呼叫。"
+		}
+		if sug := out["suggestedSupports"]; sug != nil {
+			body["suggestedSupports"] = sug
 		}
 		if matches := out["closestMatches"]; matches != nil {
 			body["closestMatches"] = matches
@@ -931,7 +936,7 @@ func (s *MCPSession) noteFailedToolCall(name string, args, out map[string]any) {
 		"hint":     "同一個工具已連續失敗 3 次以上（參數即使不同也算）。請停止再呼叫這個工具，改用其他有效動作：用 closestMatches／已知真實名稱 webpob_new_build／webpob_edit_support／webpob_set_route 建立或更新配裝，不要再枚舉不存在的名稱。",
 	}
 	if name == ToolEditSupport {
-		consec["hint"] = "同一個工具已連續失敗 3 次以上（輔助名稱即使不同也算）。請直接從 compatibleSupports 選真實輔助名稱，或改做 webpob_apply／webpob_calc／webpob_edit_passives／webpob_edit_equipment，不要再枚舉不存在的羅馬數字名稱。"
+		consec["hint"] = "同一個工具已連續失敗 3 次以上（輔助名稱即使不同也算）。請直接從 suggestedSupports／compatibleSupports 選真實輔助名稱，或改做 webpob_apply／webpob_calc／webpob_edit_passives／webpob_edit_equipment，不要再枚舉不存在的羅馬數字名稱。"
 	}
 	if name == ToolEditAttribute {
 		consec["hint"] = "同一個工具已連續失敗 3 次以上（nodeId 即使不同也算）。請只用 allocatedAttributeChoiceNodes 裡已配置的屬性旅行節點（Attribute Choice／屬性），或改做 webpob_edit_passives／webpob_calc／webpob_edit_equipment，不要再猜不存在的敏捷節點 id。"
@@ -942,6 +947,9 @@ func (s *MCPSession) noteFailedToolCall(name string, args, out map[string]any) {
 		}
 		if comps := out["compatibleSupports"]; comps != nil {
 			consec["compatibleSupports"] = comps
+		}
+		if sug := out["suggestedSupports"]; sug != nil {
+			consec["suggestedSupports"] = sug
 		}
 		if maxTier := asString(out["maxTier"]); maxTier != "" {
 			consec["maxTier"] = maxTier
@@ -1021,7 +1029,7 @@ func consecutiveRetryTool(name string) bool {
 
 func supportGuessFailure(reason string) bool {
 	switch strings.TrimSpace(reason) {
-	case "unknownSupport", "notASupport", "noOp", "duplicateSupport":
+	case "unknownSupport", "notASupport", "noOp", "duplicateSupport", "incompatibleSupport", "repeatedSupportToggle":
 		return true
 	default:
 		return false
@@ -1181,6 +1189,47 @@ func (s *MCPSession) toolCallCount(name string) int {
 		}
 	}
 	return n
+}
+
+func supportToggleKey(skillID, supportID string) string {
+	return strings.ToLower(strings.TrimSpace(skillID)) + "|" + strings.ToLower(strings.TrimSpace(supportID))
+}
+
+func (s *MCPSession) supportAddRemoveCycles(skillID, supportID string) int {
+	if s == nil {
+		return 0
+	}
+	key := supportToggleKey(skillID, supportID)
+	if key == "|" {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.supportToggleCycles[key]
+}
+
+func (s *MCPSession) noteSupportToggle(skillID, supportID, action string) {
+	if s == nil {
+		return
+	}
+	key := supportToggleKey(skillID, supportID)
+	action = strings.ToLower(strings.TrimSpace(action))
+	if key == "|" || (action != "add" && action != "remove") {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.supportToggleLast == nil {
+		s.supportToggleLast = map[string]string{}
+	}
+	if s.supportToggleCycles == nil {
+		s.supportToggleCycles = map[string]int{}
+	}
+	last := s.supportToggleLast[key]
+	if action == "remove" && last == "add" {
+		s.supportToggleCycles[key]++
+	}
+	s.supportToggleLast[key] = action
 }
 
 func (s *MCPSession) noteFailedSupport(query string) {
