@@ -633,12 +633,22 @@ func (s *MCPSession) toolEditSupport(args map[string]any) map[string]any {
 		info := resolveGem(query)
 		if info == nil {
 			s.noteFailedSupport(query)
-			return toolFail(unknownSupportHint(query))
+			out := toolFail(unknownSupportHint(query))
+			out["reason"] = "unknownSupport"
+			attachCompatibleSupports(out, live, idx)
+			return out
 		}
 		g := gemFromInfo(info)
 		if g.SkillID == "" || !isSupportGem(g) {
 			s.noteFailedSupport(query)
-			return toolFail("webpob_edit_support requires a support gem you chose. 這不是資料庫缺少官方繁中名稱。請改用官方繁中名稱。")
+			label := displayNameTW(info)
+			if label == "" {
+				label = query
+			}
+			out := toolFail("webpob_edit_support refused: " + label + " is an active skill, not a support gem. Use webpob_edit_active / webpob_edit_skill for actives.")
+			out["reason"] = "notASupport"
+			attachCompatibleSupports(out, live, idx)
+			return out
 		}
 		if replaceFrom != "" {
 			next = dropSupportAt(next, idx, gemIDFromQuery(replaceFrom))
@@ -841,6 +851,9 @@ func replaceActiveInGroup(s Snapshot, idx int, main Gem) Snapshot {
 
 func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 	live := s.live()
+	if bad := malformedEquipmentArgs(args); bad != nil {
+		return bad
+	}
 	if asBool(args["remove"]) {
 		slot := normalizeEquipmentSlot(firstArg(args, "slot"))
 		if slot == "" {
@@ -882,7 +895,7 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 		pick := map[string]any{}
 		for _, w := range itemWarns {
 			switch asString(w["reason"]) {
-			case "wrongSlot", "unknownBase", "unobtainableAffix", "unrolledAffix", "tooManyPrefixes", "tooManySuffixes", "duplicateModGroup", "affixTooHighIlvl", "itemLevelTooHigh":
+			case "wrongSlot", "unknownBase", "unobtainableAffix", "unrolledAffix", "tooManyPrefixes", "tooManySuffixes", "duplicateModGroup", "affixTooHighIlvl", "itemLevelTooHigh", "rawBaseStat":
 				pick = w
 			}
 			if len(pick) > 0 {
@@ -957,6 +970,14 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 				hint += " 同一條已拒絕 " + strconv.Itoa(n) + " 次，再送同一條也不會寫入。"
 			}
 			hint += " 這次呼叫沒有被擋住。請改詞綴，或先填 emptySlots 其他空欄、點天賦／昇華、webpob_apply 再 webpob_calc、webpob_set_route。"
+			out["hint"] = hint
+		} else if asString(out["reason"]) == "rawBaseStat" {
+			illegal := asString(out["illegalLine"])
+			hint := "底材固有數值不能當詞綴寫入。"
+			if illegal != "" {
+				hint = "「" + illegal + "」是底材固有數值，不是可骰詞綴，沒有寫入。"
+			}
+			hint += " 請刪掉 attacks per second／傷害區間／暴擊率這類底材行，改寫 legalRolled 成品詞綴。"
 			out["hint"] = hint
 		} else if asString(out["reason"]) == "affixTooHighIlvl" || asString(out["reason"]) == "itemLevelTooHigh" {
 			hint := asString(out["detailTw"])
@@ -1647,6 +1668,9 @@ func (s *MCPSession) toolCalc() map[string]any {
 			out["hint"] = prev + " " + extra
 		}
 	}
+	if warns := calcWarnings(live, calc); len(warns) > 0 {
+		out["calcWarnings"] = warns
+	}
 	return out
 }
 
@@ -1668,6 +1692,7 @@ func (s *MCPSession) toolApply() map[string]any {
 	c.Source = "mcp"
 	c.XML = xml
 	c.TitleTW = applyBannerTitle(s, live, sessionCalc(s), reply)
+	c.DetailTW = applyBannerDetail(c.TitleTW, goal, reply)
 	if push := s.hub.beginRun("mcp", ChatNote, []Command{c}); push != nil {
 		push()
 	}
@@ -1678,6 +1703,7 @@ func (s *MCPSession) toolApply() map[string]any {
 		}
 	}
 	c.TitleTW = applyBannerTitle(s, live, calc, reply)
+	c.DetailTW = applyBannerDetail(c.TitleTW, goal, reply)
 	s.hub.updateCommandBanner(c.Seq, c.TitleTW, c.DetailTW)
 	back := ParseSnapshot(xml)
 	fits := treeFitsLevel(live)
@@ -1692,16 +1718,23 @@ func (s *MCPSession) toolApply() map[string]any {
 		"operation":     OpLocal,
 		"applied":       true,
 		"titleTw":       c.TitleTW,
+		"detailTw":      c.DetailTW,
 		"readBack":      slimToolOut(compactBuild(back)),
 		"calc":          liveWindowCalcJSON(live, calc),
 		"treeFitsLevel": fits,
 		"level":         live.Level,
 	}
 	s.attachStageFit(out, live)
+	if warns := calcWarnings(live, calc); len(warns) > 0 {
+		out["calcWarnings"] = warns
+	}
 	if !stageOK {
 		out["hint"] = stageProblemsHintFor(s.stageSetupProblemsHere(live))
 	} else {
 		out["hint"] = "這次 apply 已帶目前視窗 calc，這個等級算抽查過。自己看輸出和防禦層。還沒拉起來就繼續改再 apply。量完改回終局。筆記不是給玩家的回覆。"
+		if extra := unfinishedWindowWorkHint(live, calc); extra != "" {
+			out["hint"] = asString(out["hint"]) + " " + extra
+		}
 	}
 	return out
 }
@@ -1778,6 +1811,58 @@ func findSupportByName(query string) *GemInfo {
 		}
 	}
 	return nil
+}
+
+func attachCompatibleSupports(out map[string]any, live Snapshot, groupIdx int) {
+	if out == nil || groupIdx < 0 || groupIdx >= len(live.Skills) {
+		return
+	}
+	var skill *GemInfo
+	for _, g := range live.Skills[groupIdx].Gems {
+		if isSupportGem(g) {
+			continue
+		}
+		skill = LookupGem(g.SkillID)
+		if skill == nil {
+			skill = LookupGem(g.NameSpec)
+		}
+		if skill != nil {
+			break
+		}
+	}
+	names := compatibleSupportNames(skill, 8)
+	if len(names) == 0 {
+		return
+	}
+	out["compatibleSupports"] = names
+	prev := strings.TrimSpace(asString(out["hint"]))
+	hint := "請改用這些真實輔助：" + strings.Join(names, "、")
+	if prev == "" {
+		out["hint"] = hint
+	} else if !strings.Contains(prev, "真實輔助") {
+		out["hint"] = prev + " " + hint
+	}
+}
+
+func compatibleSupportNames(skill *GemInfo, limit int) []string {
+	rows := compatibleSupports(skill, limit)
+	if len(rows) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(rows))
+	seen := map[string]bool{}
+	for _, row := range rows {
+		name := strings.TrimSpace(asString(row["zhTw"]))
+		if name == "" {
+			name = strings.TrimSpace(asString(row["en"]))
+		}
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	return out
 }
 
 func unknownSupportHint(query string) string {
@@ -1918,6 +2003,58 @@ func resolveAscendancy(s string) (string, string) {
 	return orig, orig
 }
 
+func isRarityWord(s string) bool {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "rare", "magic", "normal", "unique", "稀有", "魔法", "普通", "傳奇", "传奇":
+		return true
+	default:
+		return false
+	}
+}
+
+func malformedEquipmentArgs(args map[string]any) map[string]any {
+	if asBool(args["remove"]) {
+		return nil
+	}
+	slot := normalizeEquipmentSlot(firstArg(args, "slot"))
+	base := firstArg(args, "base", "baseType")
+	if base == "" {
+		typ := firstArg(args, "type")
+		if typ != "" && !isRarityWord(typ) {
+			base = typ
+		}
+	}
+	itemPaste := strings.TrimSpace(asString(args["item"]))
+	lines := asStrings(args["lines"])
+	hasItem := len(itemsFromModel(firstPresent(args, "item", "equipment"))) > 0
+	aliases := equipmentAliasKeys(args)
+	valid := slot != "" && (base != "" || itemPaste != "" || len(lines) > 0 || hasItem)
+	if valid {
+		return nil
+	}
+	out := toolFail("webpob_edit_equipment refused: unrecognized or missing required arguments (slot plus base/lines/item). Did not write a blank item.")
+	out["reason"] = "malformedArgs"
+	out["expectedKeys"] = []string{"slot", "base", "name", "lines", "item", "remove"}
+	if len(aliases) > 0 {
+		out["unrecognizedKeys"] = aliases
+	}
+	out["hint"] = "必須傳 slot 和真實底材英文名 base（或 item 全文／lines）。不要用 itemName／baseName／mods 這種別名；缺參數或別名不會寫入空白戒指。"
+	return out
+}
+
+func equipmentAliasKeys(args map[string]any) []string {
+	if args == nil {
+		return nil
+	}
+	var out []string
+	for _, k := range []string{"itemName", "item_name", "baseName", "base_name", "mods", "affixes", "explicitMods"} {
+		if _, ok := args[k]; ok {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
 func itemFromModel(v any) Item {
 	switch t := v.(type) {
 	case nil:
@@ -1930,15 +2067,24 @@ func itemFromModel(v any) Item {
 		return Item{Slot: "Weapon 1", Lines: splitItemLines(block)}
 	case map[string]any:
 		slot := normalizeEquipmentSlot(asString(t["slot"]))
-		if slot == "" {
-			slot = "Weapon 1"
-		}
 		if raw := strings.TrimSpace(asString(t["item"])); raw != "" {
+			if slot == "" {
+				slot = "Weapon 1"
+			}
 			return Item{Slot: slot, Lines: splitItemLines(raw)}
 		}
 		name := strings.TrimSpace(asString(firstPresent(t, "name", "title")))
-		base := strings.TrimSpace(asString(firstPresent(t, "base", "baseType", "type")))
+		base := strings.TrimSpace(asString(firstPresent(t, "base", "baseType")))
 		rarity := strings.TrimSpace(asString(t["rarity"]))
+		if typ := strings.TrimSpace(asString(t["type"])); typ != "" {
+			if isRarityWord(typ) {
+				if rarity == "" {
+					rarity = typ
+				}
+			} else if base == "" {
+				base = typ
+			}
+		}
 		given := asStrings(t["lines"])
 		if name == "" && base == "" && len(given) == 0 {
 			return Item{}

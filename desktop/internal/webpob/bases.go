@@ -27,6 +27,9 @@ type ItemBase struct {
 	CritChance   float64
 	TwoHanded    bool
 	Implicit     string
+	Str          int
+	Dex          int
+	Int          int
 }
 
 type BaseResolution struct {
@@ -215,6 +218,15 @@ func setBaseCatalog(raw []byte, i18n map[string]string) error {
 		}
 		if len(src.RQ) > 0 {
 			b.Level = int(src.RQ[0])
+		}
+		if len(src.RQ) > 1 {
+			b.Str = int(src.RQ[1])
+		}
+		if len(src.RQ) > 2 {
+			b.Dex = int(src.RQ[2])
+		}
+		if len(src.RQ) > 3 {
+			b.Int = int(src.RQ[3])
 		}
 		if len(src.A) > 0 {
 			b.Armour = int(src.A[0])

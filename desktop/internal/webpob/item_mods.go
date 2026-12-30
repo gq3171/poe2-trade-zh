@@ -307,7 +307,45 @@ func skipAffixLine(line string) bool {
 	if strings.HasPrefix(s, "需求") || strings.HasPrefix(s, "品質") || strings.HasPrefix(s, "物品等級") {
 		return true
 	}
+	if isRawBaseStatLine(s) {
+		return true
+	}
 	return !isItemModLine(s)
+}
+
+var (
+	reAttacksPerSecond = regexp.MustCompile(`(?i)^\d+(\.\d+)?\s+attacks?\s+per\s+second$`)
+	reRawDamageRange   = regexp.MustCompile(`(?i)^\d+(\.\d+)?\s*[-–]\s*\d+(\.\d+)?\s+(physical|fire|cold|lightning|chaos)?\s*damage$`)
+	reRawCritChance    = regexp.MustCompile(`(?i)^\d+(\.\d+)?%\s+critical\s+strike\s+chance$`)
+)
+
+func isRawBaseStatLine(line string) bool {
+	s := strings.TrimSpace(line)
+	if s == "" {
+		return false
+	}
+	low := strings.ToLower(s)
+	if strings.Contains(low, "increased") || strings.Contains(low, "reduced") ||
+		strings.Contains(low, "more ") || strings.Contains(low, "less ") ||
+		strings.HasPrefix(low, "adds ") || strings.HasPrefix(low, "added ") {
+		return false
+	}
+	if reAttacksPerSecond.MatchString(low) || strings.HasPrefix(low, "attacks per second:") {
+		return true
+	}
+	if reRawDamageRange.MatchString(low) {
+		return true
+	}
+	if reRawCritChance.MatchString(low) || strings.HasPrefix(low, "critical strike chance:") {
+		return true
+	}
+	switch {
+	case strings.HasPrefix(low, "armour:"), strings.HasPrefix(low, "armor:"),
+		strings.HasPrefix(low, "evasion"), strings.HasPrefix(low, "energy shield:"),
+		strings.HasPrefix(low, "weapon range"), strings.HasPrefix(low, "block chance:"):
+		return true
+	}
+	return false
 }
 
 func itemWriteFingerprint(it Item) string {
@@ -916,6 +954,18 @@ func itemAffixWarningsFor(it Item) []map[string]any {
 	tags := itemSpawnTags(base)
 	var out []map[string]any
 	explicits := itemExplicitModLines(it.Lines)
+	for _, line := range it.Lines {
+		if !isRawBaseStatLine(line) {
+			continue
+		}
+		out = append(out, map[string]any{
+			"slot":     slot,
+			"base":     base.Name,
+			"line":     strings.TrimSpace(line),
+			"reason":   "rawBaseStat",
+			"detailTw": "「" + strings.TrimSpace(line) + "」是底材固有數值，不是可骰詞綴，不能當 lines 寫入。請刪掉這一行，改寫該底材能骰出的成品詞綴。",
+		})
+	}
 	for _, line := range explicits {
 		if affixLineIsCatalogRange(line) {
 			tiers := affixLegalTiersOnBase(line, tags)

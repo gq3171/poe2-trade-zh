@@ -124,6 +124,9 @@ type MCPSession struct {
 	appliedSnap      Snapshot
 	appliedCalc      LiveCalc
 	hasAppliedWindow bool
+	failedToolCounts map[string]int
+	failedToolLast   map[string]string
+	failedToolOrder  []string
 }
 
 // passiveOp is one webpob_edit_passives attempt. Add 11366 then remove 14934
@@ -553,6 +556,7 @@ func (s *MCPSession) Call(name string, args map[string]any) (map[string]any, err
 	}
 	out["tool"] = name
 	if !asBool(out["ok"]) {
+		s.noteFailedToolCall(name, args, out)
 		if _, has := out["receivedKeys"]; !has {
 			out["receivedKeys"] = rec["keys"]
 			out["receivedEmpty"] = rec["empty"]
@@ -790,6 +794,108 @@ func equipmentItemFromArgs(args map[string]any) Item {
 
 func (s *MCPSession) repeatingDeadEquipmentArgs(args map[string]any) bool {
 	return s.deadEquipmentKind(args) != ""
+}
+
+func toolCallFingerprint(name string, args map[string]any) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return ""
+	}
+	keys := make([]string, 0, len(args))
+	for k := range args {
+		if strings.HasPrefix(k, "_") {
+			continue
+		}
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	rec := make(map[string]any, len(keys))
+	for _, k := range keys {
+		rec[k] = args[k]
+	}
+	raw, _ := json.Marshal(rec)
+	return name + "|" + string(raw)
+}
+
+func (s *MCPSession) noteFailedToolCall(name string, args, out map[string]any) {
+	fp := toolCallFingerprint(name, args)
+	if s == nil || fp == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failedToolCounts == nil {
+		s.failedToolCounts = map[string]int{}
+	}
+	if s.failedToolLast == nil {
+		s.failedToolLast = map[string]string{}
+	}
+	s.failedToolCounts[fp]++
+	s.failedToolOrder = append(s.failedToolOrder, fp)
+	const keep = 24
+	if len(s.failedToolOrder) > keep {
+		s.failedToolOrder = s.failedToolOrder[len(s.failedToolOrder)-keep:]
+	}
+	body := map[string]any{
+		"ok":       false,
+		"progress": false,
+		"repeated": true,
+		"reason":   "repeatedFailedCall",
+		"tool":     name,
+		"hint":     "這次呼叫與稍早失敗的相同，沒有寫入。請改做其他有效動作，不要再送同一個失敗呼叫。",
+	}
+	if out != nil {
+		if r := asString(out["reason"]); r != "" {
+			body["reason"] = r
+			body["repeated"] = true
+		}
+		if err := asString(out["error"]); err != "" {
+			body["error"] = err
+		}
+		if comps := out["compatibleSupports"]; comps != nil {
+			body["compatibleSupports"] = comps
+			body["hint"] = "這次呼叫與稍早失敗的相同，沒有寫入。請改用 compatibleSupports 裡的真實輔助，或改做其他有效動作，不要再送同一個失敗呼叫。"
+		}
+		if d := asString(out["detailTw"]); d != "" {
+			body["detailTw"] = d
+		}
+		if h := asString(out["hint"]); h != "" && asString(body["hint"]) == "這次呼叫與稍早失敗的相同，沒有寫入。請改做其他有效動作，不要再送同一個失敗呼叫。" {
+			body["hint"] = h + " 不要再送同一個失敗呼叫。"
+		}
+	}
+	raw, _ := json.Marshal(body)
+	s.failedToolLast[fp] = string(raw)
+}
+
+func (s *MCPSession) repeatingFailedToolArgs(name string, args map[string]any) bool {
+	fp := toolCallFingerprint(name, args)
+	if s == nil || fp == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failedToolCounts[fp] > 0 {
+		return true
+	}
+	return failedToolABAB(s.failedToolOrder, fp)
+}
+
+func failedToolABAB(hist []string, next string) bool {
+	n := len(hist)
+	if n < 3 || next == "" {
+		return false
+	}
+	return hist[n-3] == hist[n-1] && hist[n-2] == next && hist[n-1] != next
+}
+
+func (s *MCPSession) lastFailedToolJSON(name string, args map[string]any) string {
+	fp := toolCallFingerprint(name, args)
+	if s == nil || fp == "" {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.failedToolLast[fp]
 }
 
 // deadEquipmentKind is a repeated refused write, an identical equipped no-op,

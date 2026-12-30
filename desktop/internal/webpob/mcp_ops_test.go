@@ -786,3 +786,115 @@ func TestEditActiveAllowsOilGrenadeAt40(t *testing.T) {
 		t.Fatalf("Oil Grenade at character 40 must be allowed, got %#v", out)
 	}
 }
+
+func TestEditSupportUnknownReturnsCompatibleSupports(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+
+	active, err := sess.Call(ToolEditSupport, map[string]any{
+		"skill":   "Explosive Grenade",
+		"support": "分裂彈藥",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(active["ok"]) {
+		t.Fatalf("active skill used as support must fail, got %#v", active)
+	}
+	if asString(active["reason"]) != "notASupport" {
+		t.Fatalf("reason=%q want notASupport, got %#v", asString(active["reason"]), active)
+	}
+	comps := jsonStrings(active["compatibleSupports"])
+	if len(comps) == 0 {
+		t.Fatalf("must list real compatible supports, got %#v", active)
+	}
+	for _, name := range comps {
+		if strings.Contains(name, "分裂彈藥") {
+			t.Fatalf("compatibleSupports must not include the active skill, got %v", comps)
+		}
+	}
+
+	unknown, err := sess.Call(ToolEditSupport, map[string]any{
+		"skill":   "Explosive Grenade",
+		"support": "InventedSupportXYZ",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(unknown["ok"]) {
+		t.Fatalf("unknown support must fail, got %#v", unknown)
+	}
+	if asString(unknown["reason"]) != "unknownSupport" {
+		t.Fatalf("reason=%q want unknownSupport, got %#v", asString(unknown["reason"]), unknown)
+	}
+	if len(jsonStrings(unknown["compatibleSupports"])) == 0 {
+		t.Fatalf("unknown support must still list compatibleSupports, got %#v", unknown)
+	}
+}
+
+func TestMalformedEquipmentArgsRejected(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	before := len(sess.live().Items)
+
+	out, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot":     "Ring 1",
+		"itemName": "金戒指",
+		"mods":     []any{"+20 to maximum Life"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("malformed args must not write, got %#v", out)
+	}
+	if asString(out["reason"]) != "malformedArgs" {
+		t.Fatalf("reason=%q want malformedArgs, got %#v", asString(out["reason"]), out)
+	}
+	nameOnly, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot": "Ring 1",
+		"name": "Gold Ring",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(nameOnly["ok"]) {
+		t.Fatalf("name without base must not write a blank ring, got %#v", nameOnly)
+	}
+	if len(sess.live().Items) != before {
+		t.Fatalf("malformed writes must not add items, before=%d after=%d", before, len(sess.live().Items))
+	}
+}
+
+func TestRawBaseStatLineRejected(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	out, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot":   "Weapon 1",
+		"base":   "Siege Crossbow",
+		"rarity": "Rare",
+		"lines":  []any{"1.80 attacks per Second", "Adds 8 to 12 Physical Damage"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("raw base stat line must not write, got %#v", out)
+	}
+	if asString(out["reason"]) != "rawBaseStat" {
+		t.Fatalf("reason=%q want rawBaseStat, got %#v", asString(out["reason"]), out)
+	}
+}

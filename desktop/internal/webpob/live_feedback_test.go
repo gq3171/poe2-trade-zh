@@ -3338,4 +3338,59 @@ func TestApplyTitleStaysUnfinishedWhenDPSIsZero(t *testing.T) {
 	if title := h.finishedBannerTitle(sess.live(), "這套主技能是爆炸擲彈，生命與抗性見計算。"); title == "配裝已完成" {
 		t.Fatalf("banner with DPS 0 must stay unfinished, got %s", title)
 	}
+	if strings.Contains(asString(out["detailTw"]), "做好配裝") {
+		t.Fatalf("unfinished banner must not say 做好配裝, got %#v", out["detailTw"])
+	}
+}
+
+func TestUnmetItemAttributesSurfaceInCalc(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{Available: true, DPS: 906, Life: 1800, Str: 61, Dex: 16, Int: 42})
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	snap.Items = []Item{{
+		Slot:  "Weapon 1",
+		Lines: assembleItemLines("RARE", "Crafted Item", "Siege Crossbow", []string{"Adds 8 to 12 Physical Damage"}),
+	}}
+	sess.setSnap(snap)
+	out := sess.toolCalc()
+	blob := fmt.Sprintf("%v", out["calcWarnings"])
+	if !strings.Contains(blob, "力量不足（目前 61，需求 89）") {
+		t.Fatalf("must name strength deficit, got %s", blob)
+	}
+	if !strings.Contains(blob, "敏捷不足（目前 16，需求 89）") {
+		t.Fatalf("must name dexterity deficit, got %s", blob)
+	}
+}
+
+func TestSupportAttributeLimitSurfaceInCalc(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{Available: true, DPS: 906, Life: 1800, Str: 61, Dex: 16, Int: 42})
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	snap.Skills = []SkillGroup{{Gems: []Gem{
+		{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade"},
+		{SkillID: "RapidAttacksSupport", NameSpec: "Rapid Attacks I"},
+		{SkillID: "AmmoConservationSupport", NameSpec: "Ammo Conservation I"},
+		{SkillID: "BlindSupport", NameSpec: "Blind I"},
+		{SkillID: "AdhesiveGrenadesSupport", NameSpec: "Adhesive Grenades I"},
+		{SkillID: "AlignmentSupport", NameSpec: "Alignment I"},
+	}}}
+	sess.setSnap(snap)
+	out := sess.toolCalc()
+	blob := fmt.Sprintf("%v", out["calcWarnings"])
+	if !strings.Contains(blob, "敏捷輔助上限超出（5/3）") {
+		t.Fatalf("must name dex support limit, got %s", blob)
+	}
 }

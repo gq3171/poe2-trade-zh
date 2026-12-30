@@ -1709,3 +1709,60 @@ func TestPlayWithModelTimeoutIsErrorNotStaleReply(t *testing.T) {
 		t.Fatal("must not return stale intermediate assistant text on timeout")
 	}
 }
+
+func TestRepeatedFailedSupportLeavesBudgetForRoute(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if einoMaxIterations != maxMCPTotalTurns {
+		t.Fatalf("must not raise MaxIterations, got %d want %d", einoMaxIterations, maxMCPTotalTurns)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{Available: true, DPS: 906, Life: 1800, Str: 61, Dex: 16, Int: 42, FireRes: 20, ColdRes: 20, LightningRes: 20})
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	sess.markWrotePage()
+	explained := "輔助名稱不對，我改寫 1–99 路線並補屬性。"
+	flip := 0
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if alreadyCalled(messages, ToolSetRoute) {
+			return ai.TurnResult{Content: explained}, nil
+		}
+		if len(tools) == 0 {
+			return ai.TurnResult{Content: explained}, nil
+		}
+		blob := messageBlob(messages)
+		if strings.Contains(blob, `"repeated":true`) || strings.Contains(blob, "compatibleSupports") && strings.Contains(blob, "不要再送同一個失敗呼叫") {
+			return callTool(ToolSetRoute, livePromptRouteArgs()), nil
+		}
+		flip++
+		if flip%2 == 1 {
+			return callTool(ToolEditSupport, map[string]any{"skill": "Explosive Grenade", "support": "分裂彈藥"}), nil
+		}
+		return callTool(ToolEditSupport, map[string]any{"skill": "Explosive Grenade", "support": "InventedSupportXYZ"}), nil
+	}})
+	play := sess.PlayWithModel(context.Background(), h.AI, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if strings.Contains(play.reply, speakWithoutCanned) {
+		t.Fatalf("must not fill canned host text, got %s", play.reply)
+	}
+	nSupport := 0
+	sawRoute := false
+	for _, c := range sess.Calls() {
+		if c == "abortStuck" || c == "blockedWrites" || c == "unfinishedContinueNudge" || c == "stageNotRebuilt" {
+			t.Fatalf("must not reintroduce host gates, calls=%v", sess.Calls())
+		}
+		if c == ToolEditSupport {
+			nSupport++
+		}
+		if c == ToolSetRoute {
+			sawRoute = true
+		}
+	}
+	if nSupport > 4 {
+		t.Fatalf("repeated failed edit_support must not consume the ReAct loop, edit_support=%d calls=%v", nSupport, sess.Calls())
+	}
+	if !sawRoute {
+		t.Fatalf("after repeated failed supports the model must still set_route, calls=%v", sess.Calls())
+	}
+}

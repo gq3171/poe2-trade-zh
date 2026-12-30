@@ -32,7 +32,8 @@ const leftoverUnfinishedAgents = 2
 
 // repeatedDeadWriteRetries is how many extra Generate calls may follow a
 // repeated webpob_edit_passives noop, identical refused equipment write,
-// equipment no-op, or ABAB slot flip in the same ReAct turn. It is not a
+// equipment no-op, ABAB slot flip, or any repeated identical failed tool
+// call (including edit_support ABAB) in the same ReAct turn. It is not a
 // raise of einoMaxIterations and does not refuse the first write.
 const repeatedDeadWriteRetries = 8
 
@@ -452,15 +453,19 @@ func (m *unfinishedSpeechModel) deadWriteToolCall(tc schema.ToolCall) bool {
 	if m == nil || m.sess == nil {
 		return false
 	}
+	name := strings.TrimSpace(tc.Function.Name)
 	args := parseSchemaToolArgs(tc)
-	switch strings.TrimSpace(tc.Function.Name) {
+	switch name {
 	case ToolEditPassives:
-		return m.sess.repeatingPassiveNoopArgs(args)
+		if m.sess.repeatingPassiveNoopArgs(args) {
+			return true
+		}
 	case ToolEditEquipment:
-		return m.sess.repeatingDeadEquipmentArgs(args)
-	default:
-		return false
+		if m.sess.repeatingDeadEquipmentArgs(args) {
+			return true
+		}
 	}
+	return m.sess.repeatingFailedToolArgs(name, args)
 }
 
 func (m *unfinishedSpeechModel) onlyRepeatingDeadWrites(msg *schema.Message) bool {
@@ -508,8 +513,12 @@ func (m *unfinishedSpeechModel) withDeadWriteResults(msg *schema.Message) []*sch
 			id = "call_dead"
 		}
 		body := `{"ok":false,"noop":true,"progress":false,"repeated":true,"reason":"noop"}`
-		if strings.TrimSpace(tc.Function.Name) == ToolEditEquipment {
-			switch m.sess.deadEquipmentKind(parseSchemaToolArgs(tc)) {
+		name := strings.TrimSpace(tc.Function.Name)
+		args := parseSchemaToolArgs(tc)
+		if stored := m.sess.lastFailedToolJSON(name, args); stored != "" {
+			body = stored
+		} else if name == ToolEditEquipment {
+			switch m.sess.deadEquipmentKind(args) {
 			case "unobtainableAffix":
 				body = `{"ok":false,"progress":false,"repeated":true,"reason":"unobtainableAffix"}`
 			case "oscillating":
@@ -517,6 +526,8 @@ func (m *unfinishedSpeechModel) withDeadWriteResults(msg *schema.Message) []*sch
 			default:
 				body = `{"ok":false,"noop":true,"progress":false,"repeated":true,"reason":"noop"}`
 			}
+		} else {
+			body = `{"ok":false,"progress":false,"repeated":true,"reason":"repeatedFailedCall","hint":"這次呼叫與稍早失敗的相同，沒有寫入。請改做其他有效動作，不要再送同一個失敗呼叫。"}`
 		}
 		out = append(out, schema.ToolMessage(body, id, schema.WithToolName(tc.Function.Name)))
 	}

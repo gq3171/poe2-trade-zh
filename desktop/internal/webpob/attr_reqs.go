@@ -1,0 +1,195 @@
+package webpob
+
+import (
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+const supportAttributeLimit = 3
+
+var reFlatAttribute = regexp.MustCompile(`(?i)^\+?(\d+)\s+to\s+(all\s+attributes|strength|dexterity|intelligence)\b`)
+
+func classBaseAttributes(class string) (str, dex, intel int) {
+	switch strings.ToLower(strings.TrimSpace(class)) {
+	case "mercenary", "duelist":
+		return 11, 11, 7
+	case "warrior", "marauder":
+		return 15, 7, 7
+	case "ranger", "huntress":
+		return 7, 15, 7
+	case "monk", "shadow":
+		return 7, 11, 11
+	case "witch", "sorceress":
+		return 7, 7, 15
+	case "druid", "templar":
+		return 11, 7, 11
+	default:
+		return 7, 7, 7
+	}
+}
+
+func liveAttributesReported(calc LiveCalc) bool {
+	return calc.Str > 0 || calc.Dex > 0 || calc.Int > 0
+}
+
+func characterAttributes(snap Snapshot, calc LiveCalc) (str, dex, intel int) {
+	if calc.Str > 0 || calc.Dex > 0 || calc.Int > 0 {
+		return calc.Str, calc.Dex, calc.Int
+	}
+	str, dex, intel = classBaseAttributes(snap.ClassName)
+	str += 5 * len(snap.AttrStr)
+	dex += 5 * len(snap.AttrDex)
+	intel += 5 * len(snap.AttrInt)
+	for _, it := range snap.Items {
+		s, d, i := itemFlatAttributes(it.Lines)
+		str += s
+		dex += d
+		intel += i
+	}
+	return str, dex, intel
+}
+
+func itemFlatAttributes(lines []string) (str, dex, intel int) {
+	for _, line := range itemExplicitModLines(lines) {
+		m := reFlatAttribute.FindStringSubmatch(strings.TrimSpace(line))
+		if len(m) < 3 {
+			continue
+		}
+		n, _ := strconv.Atoi(m[1])
+		switch strings.ToLower(m[2]) {
+		case "strength":
+			str += n
+		case "dexterity":
+			dex += n
+		case "intelligence":
+			intel += n
+		case "all attributes":
+			str += n
+			dex += n
+			intel += n
+		}
+	}
+	return str, dex, intel
+}
+
+func itemAttributeNeed(it Item) (name string, str, dex, intel int) {
+	base := LookupItemBase(itemCatalogBase(it))
+	if base == nil {
+		return "", 0, 0, 0
+	}
+	label := itemSlotLabel(it)
+	if label == "" {
+		label = base.Name
+	}
+	return label, base.Str, base.Dex, base.Int
+}
+
+func unmetAttributeWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
+	haveStr, haveDex, haveInt := characterAttributes(snap, calc)
+	var out []map[string]any
+	add := func(reason, detail string, have, need int, which string) {
+		out = append(out, map[string]any{
+			"reason":   reason,
+			"detailTw": detail,
+			"have":     have,
+			"need":     need,
+			"attr":     which,
+		})
+	}
+	for _, it := range snap.Items {
+		if !itemSlotFilled(it) {
+			continue
+		}
+		label, needStr, needDex, needInt := itemAttributeNeed(it)
+		if label == "" {
+			continue
+		}
+		if needStr > haveStr {
+			add("unmetStrength", fmt.Sprintf("力量不足（目前 %d，需求 %d）：%s 需要 %d 力量。請點力量旅行節點或改詞綴／底材。", haveStr, needStr, label, needStr), haveStr, needStr, "str")
+		}
+		if needDex > haveDex {
+			add("unmetDexterity", fmt.Sprintf("敏捷不足（目前 %d，需求 %d）：%s 需要 %d 敏捷。請點敏捷旅行節點或改詞綴／底材。", haveDex, needDex, label, needDex), haveDex, needDex, "dex")
+		}
+		if needInt > haveInt {
+			add("unmetIntelligence", fmt.Sprintf("智慧不足（目前 %d，需求 %d）：%s 需要 %d 智慧。請點智慧旅行節點或改詞綴／底材。", haveInt, needInt, label, needInt), haveInt, needInt, "int")
+		}
+	}
+	out = append(out, supportAttributeLimitWarnings(snap)...)
+	return out
+}
+
+func supportGemColor(g Gem) string {
+	info := LookupGem(g.SkillID)
+	if info == nil {
+		info = LookupGem(g.NameSpec)
+	}
+	if info == nil || !strings.EqualFold(info.Cat, "support") {
+		return ""
+	}
+	c := strings.ToLower(strings.TrimSpace(info.Color))
+	switch c {
+	case "red", "str", "strength":
+		return "str"
+	case "green", "dex", "dexterity":
+		return "dex"
+	case "blue", "int", "intelligence":
+		return "int"
+	case "white":
+		return "white"
+	}
+	if info.AttrStr >= info.AttrDex && info.AttrStr >= info.AttrInt && info.AttrStr > 0 {
+		return "str"
+	}
+	if info.AttrDex >= info.AttrInt && info.AttrDex > 0 {
+		return "dex"
+	}
+	if info.AttrInt > 0 {
+		return "int"
+	}
+	return ""
+}
+
+func supportAttributeCounts(snap Snapshot) (str, dex, intel int) {
+	for _, grp := range snap.Skills {
+		for _, g := range grp.Gems {
+			if g.Disabled {
+				continue
+			}
+			switch supportGemColor(g) {
+			case "str":
+				str++
+			case "dex":
+				dex++
+			case "int":
+				intel++
+			}
+		}
+	}
+	return str, dex, intel
+}
+
+func supportAttributeLimitWarnings(snap Snapshot) []map[string]any {
+	strN, dexN, intN := supportAttributeCounts(snap)
+	var out []map[string]any
+	add := func(reason, detail, which string, have int) {
+		out = append(out, map[string]any{
+			"reason":   reason,
+			"detailTw": detail,
+			"have":     have,
+			"limit":    supportAttributeLimit,
+			"attr":     which,
+		})
+	}
+	if strN > supportAttributeLimit {
+		add("supportStrLimit", fmt.Sprintf("力量輔助上限超出（%d/%d）。請拿掉多餘的紅色／力量輔助，或改用其他屬性輔助。", strN, supportAttributeLimit), "str", strN)
+	}
+	if dexN > supportAttributeLimit {
+		add("supportDexLimit", fmt.Sprintf("敏捷輔助上限超出（%d/%d）。請拿掉多餘的綠色／敏捷輔助，或改用其他屬性輔助。", dexN, supportAttributeLimit), "dex", dexN)
+	}
+	if intN > supportAttributeLimit {
+		add("supportIntLimit", fmt.Sprintf("智慧輔助上限超出（%d/%d）。請拿掉多餘的藍色／智慧輔助，或改用其他屬性輔助。", intN, supportAttributeLimit), "int", intN)
+	}
+	return out
+}

@@ -32,6 +32,10 @@ type GemInfo struct {
 	ItemLines  []string
 	Ascendancy string
 	Cls        []string
+	Color      string
+	AttrStr    int
+	AttrDex    int
+	AttrInt    int
 }
 
 type gemFile struct {
@@ -39,21 +43,23 @@ type gemFile struct {
 }
 
 type gemJSON struct {
-	ID       string   `json:"id"`
-	En       string   `json:"en"`
-	Zh       string   `json:"zh"`
-	ZhTw     string   `json:"zhTw"`
-	Cat      string   `json:"cat"`
-	Tier     int      `json:"tier"`
-	Tags     []string `json:"tags"`
-	Stypes   []string `json:"stypes"`
-	ReqTypes []string `json:"reqTypes"`
-	ExcTypes []string `json:"excTypes"`
-	AltIDs   []string `json:"altIds"`
-	Desc     string   `json:"desc"`
-	DescZhTw string   `json:"descZhTw"`
-	St       []string `json:"st"`
-	Cls      []string `json:"cls"`
+	ID       string    `json:"id"`
+	En       string    `json:"en"`
+	Zh       string    `json:"zh"`
+	ZhTw     string    `json:"zhTw"`
+	Cat      string    `json:"cat"`
+	Tier     int       `json:"tier"`
+	Tags     []string  `json:"tags"`
+	Stypes   []string  `json:"stypes"`
+	ReqTypes []string  `json:"reqTypes"`
+	ExcTypes []string  `json:"excTypes"`
+	AltIDs   []string  `json:"altIds"`
+	Desc     string    `json:"desc"`
+	DescZhTw string    `json:"descZhTw"`
+	St       []string  `json:"st"`
+	Cls      []string  `json:"cls"`
+	Color    string    `json:"color"`
+	Attr     []float64 `json:"attr"`
 }
 
 var (
@@ -133,6 +139,16 @@ func setGemCatalog(raw []byte) error {
 			DescZhTw:  strings.TrimSpace(src.DescZhTw),
 			StatLines: append([]string(nil), src.St...),
 			Cls:       append([]string(nil), src.Cls...),
+			Color:     strings.ToLower(strings.TrimSpace(src.Color)),
+		}
+		if len(src.Attr) > 0 {
+			g.AttrStr = int(src.Attr[0])
+		}
+		if len(src.Attr) > 1 {
+			g.AttrDex = int(src.Attr[1])
+		}
+		if len(src.Attr) > 2 {
+			g.AttrInt = int(src.Attr[2])
 		}
 		g.SkillIDs = gemSkillIDs(g)
 		out = append(out, g)

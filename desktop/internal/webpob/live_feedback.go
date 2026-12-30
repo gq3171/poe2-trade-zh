@@ -45,6 +45,9 @@ type LiveCalc struct {
 	HitChance        float64
 	Spirit           float64
 	UnreservedSpirit float64
+	Str              int
+	Dex              int
+	Int              int
 }
 
 func emptyCoreSlots(snap Snapshot) []string {
@@ -738,6 +741,9 @@ func liveWindowCalcJSON(snap Snapshot, c LiveCalc) map[string]any {
 		"hitChance":        c.HitChance,
 		"spirit":           c.Spirit,
 		"spiritUnreserved": c.UnreservedSpirit,
+		"str":              c.Str,
+		"dex":              c.Dex,
+		"int":              c.Int,
 		"resGaps":          windowResGaps(snap, c),
 	}
 }
@@ -780,7 +786,7 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 	}
 	calcJSON := liveWindowCalcJSON(snap, calc)
 	if s != nil && s.calcNeedsRefresh() {
-		for _, k := range []string{"dps", "life", "energyShield", "effectiveHP", "fireRes", "coldRes", "lightningRes", "chaosRes", "armour", "evasion", "block", "speed", "hitDps", "averageHit", "hitChance", "spirit", "spiritUnreserved", "resGaps"} {
+		for _, k := range []string{"dps", "life", "energyShield", "effectiveHP", "fireRes", "coldRes", "lightningRes", "chaosRes", "armour", "evasion", "block", "speed", "hitDps", "averageHit", "hitChance", "spirit", "spiritUnreserved", "str", "dex", "int", "resGaps"} {
 			delete(out, k)
 			delete(calcJSON, k)
 		}
@@ -1341,6 +1347,9 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 	if over := overTierSkillNames(snap); len(over) > 0 {
 		add("gemTierTooHigh", strings.Join(over, "；")+"。請換成目前角色能解鎖的技能。")
 	}
+	for _, w := range unmetAttributeWarnings(snap, calc) {
+		out = append(out, w)
+	}
 	return out
 }
 
@@ -1354,10 +1363,15 @@ func calcWarningHas(warns []map[string]any, reason string) bool {
 }
 
 func offenceLooksBroken(snap Snapshot, calc LiveCalc) bool {
+	liveAttrs := liveAttributesReported(calc)
 	for _, w := range calcWarnings(snap, calc) {
 		switch asString(w["reason"]) {
-		case "rateCollapsed", "cooldownSupport", "dpsTooLow", "dpsZero", "endgameOutputLow", "chaosResGap", "hitChanceLow", "unusedSpirit":
+		case "rateCollapsed", "cooldownSupport", "dpsTooLow", "dpsZero", "endgameOutputLow", "chaosResGap", "hitChanceLow", "unusedSpirit", "supportStrLimit", "supportDexLimit", "supportIntLimit":
 			return true
+		case "unmetStrength", "unmetDexterity", "unmetIntelligence":
+			if liveAttrs {
+				return true
+			}
 		}
 	}
 	return false
@@ -1786,6 +1800,9 @@ func liveBuildIncomplete(s *MCPSession) bool {
 	if calc.DPS <= 0 {
 		return true
 	}
+	if liveAttributesReported(calc) && len(unmetAttributeWarnings(snap, calc)) > 0 {
+		return true
+	}
 	if offenceLooksBroken(snap, calc) {
 		return true
 	}
@@ -2134,6 +2151,11 @@ func unfinishedWindowWorkHint(snap Snapshot, calc LiveCalc) string {
 	}
 	if snap.Level >= 90 && calc.Available && (endgameDefenseThin(snap, calc) || calc.Life+calc.EnergyShield < 3000) {
 		parts = append(parts, "視窗橫幅是「配裝尚未完成」時不要對玩家說配裝已完成；先把生命／能量護盾／有效生命與防禦層拉起來。")
+	}
+	for _, w := range unmetAttributeWarnings(snap, calc) {
+		if d := asString(w["detailTw"]); d != "" {
+			parts = append(parts, d)
+		}
 	}
 	return strings.Join(parts, " ")
 }
