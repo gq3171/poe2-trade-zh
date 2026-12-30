@@ -1,0 +1,251 @@
+package webpob
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+
+	"github.com/cloudwego/eino/adk"
+	"github.com/cloudwego/eino/components/tool"
+	"github.com/cloudwego/eino/compose"
+	"github.com/cloudwego/eino/schema"
+
+	"poe2-price-checker/internal/ai"
+)
+
+func webpobGenModelInput(_ context.Context, instruction string, input *adk.AgentInput) ([]*schema.Message, error) {
+	n := 0
+	if instruction != "" {
+		n++
+	}
+	if input != nil {
+		n += len(input.Messages)
+	}
+	msgs := make([]*schema.Message, 0, n)
+	if instruction != "" {
+		msgs = append(msgs, schema.SystemMessage(instruction))
+	}
+	if input != nil {
+		msgs = append(msgs, input.Messages...)
+	}
+	return msgs, nil
+}
+
+func chatHistoryToSchema(history []ChatMessage) []*schema.Message {
+	if len(history) == 0 {
+		return nil
+	}
+	if len(history) > maxChatHistoryMsgs {
+		history = history[len(history)-maxChatHistoryMsgs:]
+	}
+	out := []*schema.Message{schema.SystemMessage(followUpHistoryPreamble)}
+	for _, m := range history {
+		text := strings.TrimSpace(m.Text)
+		if text == "" {
+			continue
+		}
+		if m.Role == "user" {
+			out = append(out, schema.UserMessage(text))
+			continue
+		}
+		out = append(out, schema.AssistantMessage(text, nil))
+	}
+	return out
+}
+
+type mcpADKTool struct {
+	sess        *MCPSession
+	def         ai.ToolDef
+	userMessage string
+}
+
+func (t *mcpADKTool) Info(_ context.Context) (*schema.ToolInfo, error) {
+	return ai.ToolInfo(t.def), nil
+}
+
+func (t *mcpADKTool) InvokableRun(_ context.Context, argumentsInJSON string, _ ...tool.Option) (string, error) {
+	if t == nil || t.sess == nil {
+		return "", errors.New("no MCP session")
+	}
+	args := map[string]any{}
+	raw := strings.TrimSpace(argumentsInJSON)
+	if raw != "" && raw != "null" {
+		if err := json.Unmarshal([]byte(raw), &args); err != nil {
+			args = map[string]any{"_parseError": err.Error(), "_raw": raw}
+		}
+		if args == nil {
+			args = map[string]any{}
+		}
+	}
+	return t.sess.runMCPTool(t.def.Name, args, t.userMessage), nil
+}
+
+func (s *MCPSession) adkTools(userMessage string) []tool.BaseTool {
+	defs := mcpToolDefs()
+	out := make([]tool.BaseTool, 0, len(defs))
+	for _, def := range defs {
+		out = append(out, &mcpADKTool{sess: s, def: def, userMessage: userMessage})
+	}
+	return out
+}
+
+func (s *MCPSession) runMCPTool(name string, args map[string]any, userMessage string) string {
+	s.liveStatus(toolStatusTW(name))
+	out, callErr := s.Call(name, args)
+	text := ""
+	if callErr != nil {
+		text = callErr.Error()
+	} else {
+		raw, _ := json.Marshal(slimToolOut(out))
+		text = string(raw)
+	}
+	if hint := requestedLevelHint(userMessage, s.live()); hint != "" {
+		text = strings.TrimSpace(text + "\n" + hint)
+	}
+	if asBool(out["repeated"]) {
+		if h := asString(out["hint"]); h != "" {
+			text = strings.TrimSpace(text + "\n" + h)
+		}
+		if asBool(out["noop"]) {
+			text += "\n這格沒有變。不要再寫同一件。請改天賦／昇華、補副技能、webpob_apply 再 webpob_calc，或改其他欄位。"
+		} else {
+			text += "\n不要再送同一組被拒詞綴。請改成 legalRange 列出的某一層裡的單一骰值，或填 emptySlots 其他空欄、點昇華、webpob_calc。"
+		}
+	}
+	return text
+}
+
+func schemaAssistantText(msg *schema.Message) string {
+	if msg == nil {
+		return ""
+	}
+	if strings.TrimSpace(msg.Content) != "" {
+		return msg.Content
+	}
+	var b strings.Builder
+	for _, p := range msg.AssistantGenMultiContent {
+		if p.Type == schema.ChatMessagePartTypeText {
+			b.WriteString(p.Text)
+		}
+	}
+	if b.Len() > 0 {
+		return b.String()
+	}
+	for _, p := range msg.MultiContent {
+		if p.Type == schema.ChatMessagePartTypeText {
+			b.WriteString(p.Text)
+		}
+	}
+	return b.String()
+}
+
+func (s *MCPSession) playWithEinoADK(ctx context.Context, model ai.ChatModel, settings ai.Settings, history []ChatMessage, message string) mcpPlayResult {
+	cm, err := ai.ToolCallingModel(ctx, model, settings)
+	if err != nil {
+		return mcpPlayResult{
+			model:  true,
+			titles: s.Titles(),
+			calls:  s.Calls(),
+			reply:  "模型呼叫失敗：" + err.Error() + "。這不是本機規則配裝，也沒有假裝模型已經判斷。",
+		}
+	}
+	agent, err := adk.NewChatModelAgent(ctx, &adk.ChatModelAgentConfig{
+		Name:        "webpob",
+		Description: "本機 WebPoB 配裝 Agent",
+		Instruction: modelSystemPrompt,
+		Model:       cm,
+		ToolsConfig: adk.ToolsConfig{
+			ToolsNodeConfig: compose.ToolsNodeConfig{
+				Tools:               s.adkTools(message),
+				ExecuteSequentially: true,
+			},
+		},
+		GenModelInput: webpobGenModelInput,
+		MaxIterations: maxMCPTotalTurns,
+		Middlewares: []adk.AgentMiddleware{{
+			BeforeChatModel: func(context.Context, *adk.ChatModelAgentState) error {
+				s.liveRound()
+				s.liveStatus("正在思考流派方向…")
+				return nil
+			},
+		}},
+	})
+	if err != nil {
+		return mcpPlayResult{
+			model:  true,
+			titles: s.Titles(),
+			calls:  s.Calls(),
+			reply:  "模型呼叫失敗：" + err.Error() + "。這不是本機規則配裝，也沒有假裝模型已經判斷。",
+		}
+	}
+
+	in := make([]*schema.Message, 0, 8)
+	if ctxJSON := currentBuildContext(s.live()); ctxJSON != "" {
+		in = append(in, schema.SystemMessage("目前本機視窗裡的配裝（請接續這套與這段對話，不要重來）："+ctxJSON))
+	}
+	in = append(in, chatHistoryToSchema(history)...)
+	in = append(in, schema.UserMessage(message))
+
+	s.liveStatus("正在思考流派方向…")
+	runner := adk.NewRunner(ctx, adk.RunnerConfig{Agent: agent})
+	iter := runner.Run(ctx, in)
+
+	var reply string
+	var lastSpoken string
+	var runErr error
+	sawMarkup := false
+	for {
+		ev, ok := iter.Next()
+		if !ok {
+			break
+		}
+		if ev == nil {
+			continue
+		}
+		if ev.Err != nil {
+			runErr = ev.Err
+			continue
+		}
+		if ev.Output == nil || ev.Output.MessageOutput == nil {
+			continue
+		}
+		msg, msgErr := ev.Output.MessageOutput.GetMessage()
+		if msgErr != nil || msg == nil || msg.Role != schema.Assistant {
+			continue
+		}
+		content, marked := cleanSpeak(schemaAssistantText(msg))
+		if marked {
+			sawMarkup = true
+		}
+		if spokenText(content) != "" {
+			lastSpoken = content
+			if len(msg.ToolCalls) == 0 {
+				reply = content
+			}
+		}
+	}
+	if spokenText(reply) == "" {
+		reply = lastSpoken
+	}
+	reply, marked := cleanSpeak(reply)
+	if marked {
+		sawMarkup = true
+	}
+	if sawMarkup && spokenText(reply) == "" {
+		reply = lastSpoken
+	}
+	reply = scrubForbidden(reply)
+	if spokenText(reply) == "" && runErr != nil {
+		reply = "模型呼叫失敗：" + runErr.Error() + "。這不是本機規則配裝，也沒有假裝模型已經判斷。"
+	}
+	kind, part := kindFromCalls(s.Calls())
+	return mcpPlayResult{
+		kind:   kind,
+		part:   part,
+		titles: s.Titles(),
+		calls:  s.Calls(),
+		reply:  reply,
+		model:  true,
+	}
+}

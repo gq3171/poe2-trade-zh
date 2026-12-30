@@ -1099,16 +1099,15 @@ func (a *desktopApp) presentWebPoBWindow() {
 	if a.webpobHwnd == 0 {
 		return
 	}
-	fitW, fitH := fitOverlaySizeDPI(webpobWidth, webpobHeight, overlayDPIForWindow(a.webpobHwnd))
-	cx, cy := centerWindowCoords(fitW, fitH)
-	procSetWindowPos.Call(
-		a.webpobHwnd,
-		hwndTop,
-		uintptr(cx), uintptr(cy),
-		uintptr(fitW), uintptr(fitH),
-		swpShowWind,
-	)
-	procShowWindow.Call(a.webpobHwnd, swShow)
+	// Chat submit (Enter) reopens this window. Keep the user's current
+	// width, height, position, and maximized state. Never apply the
+	// default 1280×860 size on a window that already exists.
+	iconic, _, _ := procIsIconic.Call(a.webpobHwnd)
+	if iconic != 0 {
+		procShowWindow.Call(a.webpobHwnd, swRestore)
+	} else {
+		procShowWindow.Call(a.webpobHwnd, swShow)
+	}
 	procSetForegroundWindow.Call(a.webpobHwnd)
 	if a.webpobWV != nil {
 		_ = a.webpobWV.Show()

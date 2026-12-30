@@ -302,6 +302,17 @@ func (s *Server) handleWindowAction(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func keepOrSetSecret(current string, incoming *string) string {
+	if incoming == nil {
+		return current
+	}
+	trimmed := strings.TrimSpace(*incoming)
+	if trimmed == "" || strings.Contains(trimmed, "****") {
+		return current
+	}
+	return trimmed
+}
+
 func maskAPIKey(key string) string {
 	k := strings.TrimSpace(key)
 	if k == "" {
@@ -454,10 +465,19 @@ func configResponseMap(cfg config.Config, includeVersion bool) map[string]any {
 		"aiProvider":             cfg.AIProvider,
 		"aiBaseURL":              cfg.AIBaseURL,
 		"aiAPIKey":               "",
-		"aiAPIKeyMasked":         maskAPIKey(cfg.AIAPIKey),
-		"aiAPIKeyConfigured":     strings.TrimSpace(cfg.AIAPIKey) != "",
-		"aiModel":                cfg.AIModel,
-		"aiConfigured":           cfg.IsAIConfigured(),
+		"aiAPIKeyMasked":           maskAPIKey(cfg.AIAPIKey),
+		"aiAPIKeyConfigured":       strings.TrimSpace(cfg.AIAPIKey) != "",
+		"aiModel":                  cfg.AIModel,
+		"aiConfigured":             cfg.IsAIConfigured(),
+		"aiAccessKeyMasked":        maskAPIKey(cfg.AIAccessKey),
+		"aiAccessKeyConfigured":    strings.TrimSpace(cfg.AIAccessKey) != "",
+		"aiSecretKeyConfigured":    strings.TrimSpace(cfg.AISecretKey) != "",
+		"aiSessionTokenConfigured": strings.TrimSpace(cfg.AISessionToken) != "",
+		"aiRegion":                 cfg.AIRegion,
+		"aiAPIVersion":             cfg.AIAPIVersion,
+		"aiVertexProject":          cfg.AIVertexProject,
+		"aiVertexRegion":           cfg.AIVertexRegion,
+		"aiVertexJSONConfigured":   strings.TrimSpace(cfg.AIVertexJSON) != "",
 		"aiAutoSelectMods":       cfg.AutoSelectModsEnabled(),
 		"arbWatchMinutes":        config.ClampArbWatchMinutes(cfg.ArbWatchMinutes),
 		"arbWatchMinMinutes":     config.MinArbWatchMinutes,
@@ -495,6 +515,14 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		AIAPIKey          *string         `json:"aiAPIKey"`
 		ClearAPIKey       bool            `json:"clearApiKey"`
 		AIModel           *string         `json:"aiModel"`
+		AIAccessKey       *string         `json:"aiAccessKey"`
+		AISecretKey       *string         `json:"aiSecretKey"`
+		AISessionToken    *string         `json:"aiSessionToken"`
+		AIRegion          *string         `json:"aiRegion"`
+		AIAPIVersion      *string         `json:"aiAPIVersion"`
+		AIVertexProject   *string         `json:"aiVertexProject"`
+		AIVertexRegion    *string         `json:"aiVertexRegion"`
+		AIVertexJSON      *string         `json:"aiVertexJSON"`
 		AIAutoSelectMods  *bool           `json:"aiAutoSelectMods"`
 		ArbWatchMinutes   *int            `json:"arbWatchMinutes"`
 		PoeLogPath        *string         `json:"poeLogPath"`
@@ -502,7 +530,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		ArbCapitalChaos   json.RawMessage `json:"arbCapitalChaos"`
 		ArbCapitalDivine  json.RawMessage `json:"arbCapitalDivine"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&payload); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&payload); err != nil {
 		writeJSONErr(w, http.StatusBadRequest, "設定格式錯誤", false)
 		return
 	}
@@ -543,6 +571,22 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	if payload.AIModel != nil {
 		cur.AIModel = *payload.AIModel
 	}
+	cur.AIAccessKey = keepOrSetSecret(cur.AIAccessKey, payload.AIAccessKey)
+	cur.AISecretKey = keepOrSetSecret(cur.AISecretKey, payload.AISecretKey)
+	cur.AISessionToken = keepOrSetSecret(cur.AISessionToken, payload.AISessionToken)
+	if payload.AIRegion != nil {
+		cur.AIRegion = strings.TrimSpace(*payload.AIRegion)
+	}
+	if payload.AIAPIVersion != nil {
+		cur.AIAPIVersion = strings.TrimSpace(*payload.AIAPIVersion)
+	}
+	if payload.AIVertexProject != nil {
+		cur.AIVertexProject = strings.TrimSpace(*payload.AIVertexProject)
+	}
+	if payload.AIVertexRegion != nil {
+		cur.AIVertexRegion = strings.TrimSpace(*payload.AIVertexRegion)
+	}
+	cur.AIVertexJSON = keepOrSetSecret(cur.AIVertexJSON, payload.AIVertexJSON)
 	if payload.AIAutoSelectMods != nil {
 		v := *payload.AIAutoSelectMods
 		cur.AIAutoSelectMods = &v
@@ -608,14 +652,26 @@ func (s *Server) handleAITest(w http.ResponseWriter, r *http.Request) {
 	settings := ai.FromConfig(config.LoadConfig())
 	savedBaseURL := settings.BaseURL
 	var override struct {
-		Provider string `json:"provider"`
-		BaseURL  string `json:"baseURL"`
-		APIKey   string `json:"apiKey"`
-		Model    string `json:"model"`
-		HasKey   bool   `json:"hasKeyOverride"`
+		Provider      string `json:"provider"`
+		BaseURL       string `json:"baseURL"`
+		APIKey        string `json:"apiKey"`
+		Model         string `json:"model"`
+		HasKey        bool   `json:"hasKeyOverride"`
+		AccessKey     string `json:"accessKey"`
+		SecretKey     string `json:"secretKey"`
+		SessionToken  string `json:"sessionToken"`
+		Region        string `json:"region"`
+		APIVersion    string `json:"apiVersion"`
+		VertexProject string `json:"vertexProject"`
+		VertexRegion  string `json:"vertexRegion"`
+		VertexJSON    string `json:"vertexJSON"`
+		HasAccessKey  bool   `json:"hasAccessKeyOverride"`
+		HasSecretKey  bool   `json:"hasSecretKeyOverride"`
+		HasSession    bool   `json:"hasSessionTokenOverride"`
+		HasVertexJSON bool   `json:"hasVertexJSONOverride"`
 	}
 	if r.Body != nil {
-		body, _ := io.ReadAll(io.LimitReader(r.Body, 16<<10))
+		body, _ := io.ReadAll(io.LimitReader(r.Body, 64<<10))
 		if len(body) > 0 && json.Unmarshal(body, &override) == nil {
 			if override.Provider != "" {
 				settings.Provider = override.Provider
@@ -625,12 +681,38 @@ func (s *Server) handleAITest(w http.ResponseWriter, r *http.Request) {
 					settings.APIKey = ""
 				}
 				settings.BaseURL = override.BaseURL
+			} else if override.Provider != "" {
+				settings.BaseURL = strings.TrimSpace(override.BaseURL)
 			}
 			if override.APIKey != "" || override.HasKey {
 				settings.APIKey = override.APIKey
 			}
 			if override.Model != "" {
 				settings.Model = override.Model
+			}
+			if override.AccessKey != "" || override.HasAccessKey {
+				settings.AccessKey = override.AccessKey
+			}
+			if override.SecretKey != "" || override.HasSecretKey {
+				settings.SecretKey = override.SecretKey
+			}
+			if override.SessionToken != "" || override.HasSession {
+				settings.SessionToken = override.SessionToken
+			}
+			if override.Region != "" {
+				settings.Region = override.Region
+			}
+			if override.APIVersion != "" {
+				settings.APIVersion = override.APIVersion
+			}
+			if override.VertexProject != "" {
+				settings.VertexProject = override.VertexProject
+			}
+			if override.VertexRegion != "" {
+				settings.VertexRegion = override.VertexRegion
+			}
+			if override.VertexJSON != "" || override.HasVertexJSON {
+				settings.VertexJSON = override.VertexJSON
 			}
 		}
 	}

@@ -44,6 +44,7 @@ var (
 	procGetForegroundWindow           = modUser32.NewProc("GetForegroundWindow")
 	procGetParent                     = modUser32.NewProc("GetParent")
 	procIsWindow                      = modUser32.NewProc("IsWindow")
+	procIsIconic                      = modUser32.NewProc("IsIconic")
 	procSetForegroundWindow           = modUser32.NewProc("SetForegroundWindow")
 	procBringWindowToTop              = modUser32.NewProc("BringWindowToTop")
 	procGetWindowTextW                = modUser32.NewProc("GetWindowTextW")

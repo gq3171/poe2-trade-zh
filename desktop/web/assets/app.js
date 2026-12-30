@@ -29,6 +29,23 @@
     openrouter: { label: 'OpenRouter', baseURL: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4o-mini' },
     ollama: { label: '本地 Ollama (免 Key)', baseURL: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b' },
     custom: { label: '自訂中轉 / Custom', baseURL: '', model: '' },
+    claude: { label: 'Claude (Anthropic)', baseURL: 'https://api.anthropic.com', model: 'claude-sonnet-4-5' },
+    'claude-bedrock': { label: 'Claude（AWS Bedrock）', baseURL: '', model: 'anthropic.claude-sonnet-4-5-20250929-v1:0', region: 'us-west-2' },
+    'claude-vertex': { label: 'Claude（Google Vertex）', baseURL: '', model: 'claude-sonnet-4-5@20250929', vertexRegion: 'us-east5' },
+    azure: { label: 'Azure OpenAI', baseURL: 'https://YOUR_RESOURCE.openai.azure.com', model: 'gpt-4o-mini', apiVersion: '2024-06-01' },
+    ark: { label: '火山方舟 / 豆包', baseURL: 'https://ark.cn-beijing.volces.com/api/v3', model: 'doubao-seed-1-6-250615', region: 'cn-beijing' },
+    arkbot: { label: '火山方舟 Bot', baseURL: 'https://ark.cn-beijing.volces.com/api/v3', model: '', region: 'cn-beijing' },
+    qianfan: { label: '百度千帆', baseURL: '', model: 'ernie-4.0-8k' },
+  };
+
+  const AI_FIELD_SETS = {
+    baseURL: ['deepseek', 'openai', 'xai', 'gemini', 'qwen', 'glm', 'openrouter', 'ollama', 'custom', 'claude', 'azure', 'ark', 'arkbot'],
+    apiKey: ['deepseek', 'openai', 'xai', 'gemini', 'qwen', 'glm', 'openrouter', 'ollama', 'custom', 'claude', 'azure', 'ark', 'arkbot'],
+    accessKey: ['claude-bedrock', 'qianfan', 'ark', 'arkbot'],
+    sessionToken: ['claude-bedrock'],
+    region: ['claude-bedrock', 'ark', 'arkbot'],
+    apiVersion: ['azure'],
+    vertex: ['claude-vertex'],
   };
 
   const state = {
@@ -54,6 +71,15 @@
     aiAPIKeyConfigured: false,
     aiModel: 'deepseek-chat',
     aiConfigured: false,
+    aiAccessKeyMasked: '',
+    aiAccessKeyConfigured: false,
+    aiSecretKeyConfigured: false,
+    aiSessionTokenConfigured: false,
+    aiRegion: '',
+    aiAPIVersion: '',
+    aiVertexProject: '',
+    aiVertexRegion: '',
+    aiVertexJSONConfigured: false,
     aiBusy: false,
     aiAdvice: null,
     aiAutoSelected: false,
@@ -430,6 +456,37 @@
         : 'sk-...';
     }
     if (mod) mod.value = state.aiModel || '';
+    const access = document.getElementById('setting-ai-access-key');
+    const secret = document.getElementById('setting-ai-secret-key');
+    const session = document.getElementById('setting-ai-session-token');
+    const region = document.getElementById('setting-ai-region');
+    const apiVer = document.getElementById('setting-ai-api-version');
+    const vProj = document.getElementById('setting-ai-vertex-project');
+    const vReg = document.getElementById('setting-ai-vertex-region');
+    const vJSON = document.getElementById('setting-ai-vertex-json');
+    if (access) {
+      access.value = '';
+      access.placeholder = state.aiAccessKeyConfigured
+        ? ('已設定（' + (state.aiAccessKeyMasked || '****') + '），留空表示維持原值')
+        : 'Access Key';
+    }
+    if (secret) {
+      secret.value = '';
+      secret.placeholder = state.aiSecretKeyConfigured ? '已設定，留空表示維持原值' : 'Secret Key';
+    }
+    if (session) {
+      session.value = '';
+      session.placeholder = state.aiSessionTokenConfigured ? '已設定，留空表示維持原值' : '暫時憑證時才需要';
+    }
+    if (region) region.value = state.aiRegion || '';
+    if (apiVer) apiVer.value = state.aiAPIVersion || '';
+    if (vProj) vProj.value = state.aiVertexProject || '';
+    if (vReg) vReg.value = state.aiVertexRegion || '';
+    if (vJSON) {
+      vJSON.value = '';
+      vJSON.placeholder = state.aiVertexJSONConfigured ? '已設定服務帳戶 JSON，留空表示維持原值' : '貼上服務帳戶 JSON，留空維持原設定';
+    }
+    syncAIProviderFields(prov ? prov.value : state.aiProvider);
     const autoSel = document.getElementById('setting-ai-autoselect');
     if (autoSel) autoSel.checked = state.aiAutoSelectMods !== false;
     const watchInp = document.getElementById('setting-arb-watch');
@@ -437,6 +494,38 @@
     const watchMins = clampArbWatchMinutes(state.arbWatchMinutes);
     if (watchInp) watchInp.value = String(watchMins);
     if (watchVal) watchVal.textContent = watchMins + ' 分鐘';
+  }
+
+  function showAIRow(id, on) {
+    const el = document.getElementById(id);
+    if (el) el.style.display = on ? '' : 'none';
+  }
+
+  function syncAIProviderFields(provider) {
+    const p = provider || 'custom';
+    const has = (set) => (AI_FIELD_SETS[set] || []).indexOf(p) >= 0;
+    showAIRow('setting-ai-baseurl-row', has('baseURL'));
+    showAIRow('setting-ai-key-row', has('apiKey'));
+    showAIRow('setting-ai-access-row', has('accessKey'));
+    showAIRow('setting-ai-secret-row', has('accessKey'));
+    showAIRow('setting-ai-session-row', has('sessionToken'));
+    showAIRow('setting-ai-region-row', has('region'));
+    showAIRow('setting-ai-apiversion-row', has('apiVersion'));
+    showAIRow('setting-ai-vertex-project-row', has('vertex'));
+    showAIRow('setting-ai-vertex-region-row', has('vertex'));
+    showAIRow('setting-ai-vertex-json-row', has('vertex'));
+    const accessLabel = document.getElementById('setting-ai-access-label');
+    const secretLabel = document.getElementById('setting-ai-secret-label');
+    if (p === 'claude-bedrock') {
+      if (accessLabel) accessLabel.textContent = 'AWS Access Key';
+      if (secretLabel) secretLabel.textContent = 'AWS Secret Access Key';
+    } else if (p === 'qianfan') {
+      if (accessLabel) accessLabel.textContent = '百度千帆 Access Key';
+      if (secretLabel) secretLabel.textContent = '百度千帆 Secret Key';
+    } else {
+      if (accessLabel) accessLabel.textContent = 'Access Key';
+      if (secretLabel) secretLabel.textContent = 'Secret Key';
+    }
   }
 
   function clampArbWatchMinutes(n) {
@@ -518,6 +607,15 @@
         state.aiAPIKeyConfigured = !!data.aiAPIKeyConfigured;
         state.aiModel = data.aiModel || '';
         state.aiConfigured = !!data.aiConfigured;
+        state.aiAccessKeyMasked = data.aiAccessKeyMasked || '';
+        state.aiAccessKeyConfigured = !!data.aiAccessKeyConfigured;
+        state.aiSecretKeyConfigured = !!data.aiSecretKeyConfigured;
+        state.aiSessionTokenConfigured = !!data.aiSessionTokenConfigured;
+        state.aiRegion = data.aiRegion || '';
+        state.aiAPIVersion = data.aiAPIVersion || '';
+        state.aiVertexProject = data.aiVertexProject || '';
+        state.aiVertexRegion = data.aiVertexRegion || '';
+        state.aiVertexJSONConfigured = !!data.aiVertexJSONConfigured;
         if (typeof data.aiAutoSelectMods === 'boolean') state.aiAutoSelectMods = data.aiAutoSelectMods;
         if (typeof data.aiAutoSelectMods === 'boolean') state.aiAutoSelectMods = data.aiAutoSelectMods;
         if (typeof data.arbWatchMinutes === 'number') pushArbWatchMinutes(data.arbWatchMinutes);
@@ -2459,9 +2557,16 @@
       const preset = AI_PRESETS[provSel.value];
       if (!preset) return;
       if (provSel.value !== 'custom') {
-        if (baseInp) baseInp.value = preset.baseURL;
-        if (modInp) modInp.value = preset.model;
+        if (baseInp) baseInp.value = preset.baseURL || '';
+        if (modInp) modInp.value = preset.model || '';
+        const regionInp = document.getElementById('setting-ai-region');
+        const apiVerInp = document.getElementById('setting-ai-api-version');
+        const vRegInp = document.getElementById('setting-ai-vertex-region');
+        if (regionInp && preset.region) regionInp.value = preset.region;
+        if (apiVerInp && preset.apiVersion) apiVerInp.value = preset.apiVersion;
+        if (vRegInp && preset.vertexRegion) vRegInp.value = preset.vertexRegion;
       }
+      syncAIProviderFields(provSel.value);
       setSettingsStatus('', false);
     });
 
@@ -2489,6 +2594,18 @@
             apiKey: keyInp ? keyInp.value.trim() : '',
             hasKeyOverride: !!(keyInp && keyInp.value.trim()),
             model: modInp ? modInp.value.trim() : '',
+            accessKey: document.getElementById('setting-ai-access-key') ? document.getElementById('setting-ai-access-key').value.trim() : '',
+            secretKey: document.getElementById('setting-ai-secret-key') ? document.getElementById('setting-ai-secret-key').value.trim() : '',
+            sessionToken: document.getElementById('setting-ai-session-token') ? document.getElementById('setting-ai-session-token').value.trim() : '',
+            region: document.getElementById('setting-ai-region') ? document.getElementById('setting-ai-region').value.trim() : '',
+            apiVersion: document.getElementById('setting-ai-api-version') ? document.getElementById('setting-ai-api-version').value.trim() : '',
+            vertexProject: document.getElementById('setting-ai-vertex-project') ? document.getElementById('setting-ai-vertex-project').value.trim() : '',
+            vertexRegion: document.getElementById('setting-ai-vertex-region') ? document.getElementById('setting-ai-vertex-region').value.trim() : '',
+            vertexJSON: document.getElementById('setting-ai-vertex-json') ? document.getElementById('setting-ai-vertex-json').value.trim() : '',
+            hasAccessKeyOverride: !!(document.getElementById('setting-ai-access-key') && document.getElementById('setting-ai-access-key').value.trim()),
+            hasSecretKeyOverride: !!(document.getElementById('setting-ai-secret-key') && document.getElementById('setting-ai-secret-key').value.trim()),
+            hasSessionTokenOverride: !!(document.getElementById('setting-ai-session-token') && document.getElementById('setting-ai-session-token').value.trim()),
+            hasVertexJSONOverride: !!(document.getElementById('setting-ai-vertex-json') && document.getElementById('setting-ai-vertex-json').value.trim()),
           }),
         });
         const data = await resp.json();
@@ -2517,6 +2634,14 @@
           aiBaseURL: baseInp ? baseInp.value.trim() : '',
           aiAPIKey: keyInp ? keyInp.value.trim() : '',
           aiModel: modInp ? modInp.value.trim() : '',
+          aiAccessKey: document.getElementById('setting-ai-access-key') ? document.getElementById('setting-ai-access-key').value.trim() : '',
+          aiSecretKey: document.getElementById('setting-ai-secret-key') ? document.getElementById('setting-ai-secret-key').value.trim() : '',
+          aiSessionToken: document.getElementById('setting-ai-session-token') ? document.getElementById('setting-ai-session-token').value.trim() : '',
+          aiRegion: document.getElementById('setting-ai-region') ? document.getElementById('setting-ai-region').value.trim() : '',
+          aiAPIVersion: document.getElementById('setting-ai-api-version') ? document.getElementById('setting-ai-api-version').value.trim() : '',
+          aiVertexProject: document.getElementById('setting-ai-vertex-project') ? document.getElementById('setting-ai-vertex-project').value.trim() : '',
+          aiVertexRegion: document.getElementById('setting-ai-vertex-region') ? document.getElementById('setting-ai-vertex-region').value.trim() : '',
+          aiVertexJSON: document.getElementById('setting-ai-vertex-json') ? document.getElementById('setting-ai-vertex-json').value.trim() : '',
           aiAutoSelectMods: document.getElementById('setting-ai-autoselect') ? document.getElementById('setting-ai-autoselect').checked : true,
           arbWatchMinutes: clampArbWatchMinutes(document.getElementById('setting-arb-watch') ? document.getElementById('setting-arb-watch').value : state.arbWatchMinutes),
           poeLogPath: document.getElementById('setting-poe-log') ? document.getElementById('setting-poe-log').value.trim() : '',
@@ -2542,6 +2667,19 @@
         }
         state.aiModel = data.aiModel || '';
         state.aiConfigured = !!data.aiConfigured;
+        state.aiAccessKeyMasked = data.aiAccessKeyMasked || '';
+        state.aiAccessKeyConfigured = !!data.aiAccessKeyConfigured;
+        state.aiSecretKeyConfigured = !!data.aiSecretKeyConfigured;
+        state.aiSessionTokenConfigured = !!data.aiSessionTokenConfigured;
+        state.aiRegion = data.aiRegion || '';
+        state.aiAPIVersion = data.aiAPIVersion || '';
+        state.aiVertexProject = data.aiVertexProject || '';
+        state.aiVertexRegion = data.aiVertexRegion || '';
+        state.aiVertexJSONConfigured = !!data.aiVertexJSONConfigured;
+        ['setting-ai-access-key', 'setting-ai-secret-key', 'setting-ai-session-token', 'setting-ai-vertex-json'].forEach((id) => {
+          const el = document.getElementById(id);
+          if (el) el.value = '';
+        });
         if (typeof data.arbWatchMinutes === 'number') {
           pushArbWatchMinutes(data.arbWatchMinutes);
           const watchInp = document.getElementById('setting-arb-watch');

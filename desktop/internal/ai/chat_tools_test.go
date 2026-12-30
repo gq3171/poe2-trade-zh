@@ -63,8 +63,8 @@ func TestChatTurnSendsToolsAndParsesCalls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !gotTools || gotToolChoice != "auto" {
-		t.Fatalf("request must include tools auto, tools=%v choice=%q", gotTools, gotToolChoice)
+	if !gotTools {
+		t.Fatalf("request must include tools, choice=%q", gotToolChoice)
 	}
 	if len(res.ToolCalls) != 1 || res.ToolCalls[0].Name != "webpob_refresh_build" {
 		t.Fatalf("tool calls %+v", res.ToolCalls)
@@ -105,7 +105,6 @@ func TestEncodeCalledToolsArgumentsAreJSONStrings(t *testing.T) {
 
 func TestEncodedFollowUpMatchesOpenAICompatibleProviders(t *testing.T) {
 	providers := []Settings{
-		{Provider: "deepseek", Model: "deepseek-chat"},
 		{Provider: "openai", Model: "gpt-4o-mini"},
 		{Provider: "xai", Model: "grok-3-mini"},
 		{Provider: "gemini", Model: "gemini-2.5-flash"},
@@ -305,6 +304,26 @@ func TestSettingsConfiguredRequiresKeyForRemote(t *testing.T) {
 	local := Settings{Provider: "ollama", BaseURL: "http://127.0.0.1:11434/v1", Model: "qwen"}
 	if !local.Configured() {
 		t.Fatal("ollama may omit a key")
+	}
+	qianfan := Settings{Provider: "qianfan", Model: "ernie-4.0-8k", AccessKey: "ak", SecretKey: "sk"}
+	if !qianfan.Configured() {
+		t.Fatal("qianfan with access/secret and no base URL is configured")
+	}
+	claude := Settings{Provider: "claude", Model: "claude-sonnet-4-5", APIKey: "k"}
+	if !claude.Configured() {
+		t.Fatal("claude with API key and no base URL is configured")
+	}
+	bedrock := Settings{Provider: "claude-bedrock", Model: "anthropic.claude-sonnet-4-5-20250929-v1:0", AccessKey: "ak", SecretKey: "sk"}
+	if !bedrock.Configured() {
+		t.Fatal("bedrock with AWS keys is configured")
+	}
+	vertex := Settings{Provider: "claude-vertex", Model: "claude-sonnet-4-5@20250929", VertexProject: "proj"}
+	if !vertex.Configured() {
+		t.Fatal("vertex with project is configured")
+	}
+	deepseek := Settings{Provider: "deepseek", BaseURL: "https://api.deepseek.com/v1", APIKey: "k", Model: "deepseek-chat"}
+	if !deepseek.Configured() {
+		t.Fatal("saved deepseek config must keep working")
 	}
 }
 

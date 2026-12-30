@@ -570,18 +570,14 @@ func TestPlayWithModelContinuesAfterCheckFirstAnnouncement(t *testing.T) {
 		return exploreBySpeech(messages, tools)
 	}})
 	res := h.StartChat(speech, "")
-	if !sawNudge {
-		t.Fatal("text-only 先確認 announcement must get the autonomous-loop reminder, not stop")
+	if sawNudge {
+		t.Fatal("Eino ReAct must not inject an autonomous-loop reminder after text-only speech")
 	}
-	if turns < 2 {
-		t.Fatalf("must not return the announcement on the first text-only turn, turns=%d", turns)
+	if turns != 1 {
+		t.Fatalf("text-only speech ends the ReAct loop, turns=%d", turns)
 	}
-	joined := strings.Join(res.Tools, ",")
-	if !strings.Contains(joined, ToolReadDesc) && !strings.Contains(joined, ToolNewBuild) {
-		t.Fatalf("must call tools after the announcement, tools=%v reply=%s", res.Tools, res.Reply)
-	}
-	if strings.TrimSpace(res.Reply) == "目前工作階段只有 1 級女巫和火牆。我來設計一套從 1 級到 99 級都強、範圍大的流派。先確認幾個關鍵技能的官方敘述。" {
-		t.Fatal("must not return the check-first announcement as the final player reply")
+	if strings.TrimSpace(res.Reply) != "目前工作階段只有 1 級女巫和火牆。我來設計一套從 1 級到 99 級都強、範圍大的流派。先確認幾個關鍵技能的官方敘述。" {
+		t.Fatalf("player reply is the model's own announcement, got %s", res.Reply)
 	}
 }
 

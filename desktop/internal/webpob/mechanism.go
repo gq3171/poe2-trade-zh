@@ -378,18 +378,22 @@ func (s *MCPSession) routeStagesMeasured() bool {
 	measured := append([]int(nil), s.measuredLevels...)
 	route := s.route
 	s.mu.Unlock()
+	needed := 0
+	matched := 0
 	for _, st := range routeStages(route) {
 		lv := asInt(st["level"])
 		if lv <= 0 || lv >= 90 {
 			continue
 		}
+		needed++
 		for _, m := range measured {
 			if m == lv {
-				return true
+				matched++
+				break
 			}
 		}
 	}
-	return false
+	return needed > 0 && matched == needed
 }
 
 func (s *MCPSession) markBuildDirty() {

@@ -98,7 +98,7 @@
         </label>
 
         <section class="settings-section" id="settings-ai-section">
-          <div class="section-label">✨ AI 估價大模型（OpenAI 相容介面）</div>
+          <div class="section-label">✨ AI 估價大模型</div>
 
           <label class="field-group">
             <span>服務商預設</span>
@@ -112,20 +112,60 @@
               <option value="openrouter">OpenRouter</option>
               <option value="ollama">本地 Ollama (免 Key)</option>
               <option value="custom">自訂中轉 / Custom</option>
+              <option value="claude">Claude (Anthropic)</option>
+              <option value="claude-bedrock">Claude（AWS Bedrock）</option>
+              <option value="claude-vertex">Claude（Google Vertex）</option>
+              <option value="azure">Azure OpenAI</option>
+              <option value="ark">火山方舟 / 豆包</option>
+              <option value="arkbot">火山方舟 Bot</option>
+              <option value="qianfan">百度千帆</option>
             </select>
           </label>
 
-          <label class="field-group">
+          <label class="field-group" id="setting-ai-baseurl-row">
             <span>Base URL</span>
             <input id="setting-ai-baseurl" type="text" class="input-ctrl" placeholder="https://api.deepseek.com/v1" autocomplete="off" />
           </label>
 
-          <label class="field-group">
+          <label class="field-group" id="setting-ai-key-row">
             <span>API Key（僅儲存在本機，絕不寫入日誌）</span>
             <div class="key-input-wrap">
               <input id="setting-ai-key" type="password" class="input-ctrl" placeholder="sk-...（Ollama 可留空）" autocomplete="off" />
               <button id="btn-toggle-key" class="icon-btn tiny" type="button" title="顯示／隱藏 API Key">👁</button>
             </div>
+          </label>
+
+          <label class="field-group" id="setting-ai-access-row">
+            <span id="setting-ai-access-label">Access Key</span>
+            <input id="setting-ai-access-key" type="password" class="input-ctrl" placeholder="Access Key" autocomplete="off" />
+          </label>
+          <label class="field-group" id="setting-ai-secret-row">
+            <span id="setting-ai-secret-label">Secret Key</span>
+            <input id="setting-ai-secret-key" type="password" class="input-ctrl" placeholder="Secret Key" autocomplete="off" />
+          </label>
+          <label class="field-group" id="setting-ai-session-row">
+            <span>Session Token（選填）</span>
+            <input id="setting-ai-session-token" type="password" class="input-ctrl" placeholder="暫時憑證時才需要" autocomplete="off" />
+          </label>
+          <label class="field-group" id="setting-ai-region-row">
+            <span>Region</span>
+            <input id="setting-ai-region" type="text" class="input-ctrl" placeholder="us-west-2" autocomplete="off" />
+          </label>
+          <label class="field-group" id="setting-ai-apiversion-row">
+            <span>API Version</span>
+            <input id="setting-ai-api-version" type="text" class="input-ctrl" placeholder="2024-06-01" autocomplete="off" />
+          </label>
+          <label class="field-group" id="setting-ai-vertex-project-row">
+            <span>Google Cloud 專案 ID</span>
+            <input id="setting-ai-vertex-project" type="text" class="input-ctrl" placeholder="your-gcp-project" autocomplete="off" />
+          </label>
+          <label class="field-group" id="setting-ai-vertex-region-row">
+            <span>Vertex Region</span>
+            <input id="setting-ai-vertex-region" type="text" class="input-ctrl" placeholder="us-east5" autocomplete="off" />
+          </label>
+          <label class="field-group" id="setting-ai-vertex-json-row">
+            <span>服務帳戶 JSON（選填，僅本機）</span>
+            <textarea id="setting-ai-vertex-json" class="input-ctrl ai-json-input" placeholder="貼上服務帳戶 JSON，留空維持原設定" autocomplete="off"></textarea>
           </label>
 
           <label class="field-group">

@@ -82,6 +82,23 @@ func TestFullConfigPersistAndOpacityClamp(t *testing.T) {
 		t.Fatal("ollama without API key should count as configured")
 	}
 
+	qianfan := Config{
+		Hotkey:      "Ctrl+3",
+		Opacity:     93,
+		AIProvider:  "qianfan",
+		AIModel:     "ernie-4.0-8k",
+		AIAccessKey: "ak",
+		AISecretKey: "sk",
+	}
+	if !qianfan.IsAIConfigured() {
+		t.Fatal("qianfan with access/secret and no base URL should count as configured")
+	}
+	deepseek := Default()
+	deepseek.AIAPIKey = "sk-keep"
+	if !deepseek.IsAIConfigured() {
+		t.Fatal("default DeepSeek with API key must stay configured")
+	}
+
 	// File permission check (0600)
 	info, err := os.Stat(filepath.Join(dir, "config.json"))
 	if err != nil {

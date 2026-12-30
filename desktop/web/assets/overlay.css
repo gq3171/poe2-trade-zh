@@ -1265,6 +1265,15 @@ html, body {
   border-color: var(--gold);
 }
 
+.ai-json-input {
+  height: 72px;
+  padding: 6px 8px;
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
 .key-input-wrap {
   display: flex;
   align-items: center;

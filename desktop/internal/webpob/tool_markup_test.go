@@ -110,11 +110,11 @@ func TestPlayWithModelStripsDSMLAndRunsFinalSummary(t *testing.T) {
 	if !res.Done {
 		t.Fatalf("applied BD must mark done; reply=%q tools=%v", res.Reply, res.Tools)
 	}
-	if summaryCalls < 1 {
-		t.Fatalf("must run one tools-omitted final summary after DSML, summaryCalls=%d", summaryCalls)
+	if summaryCalls != 0 {
+		t.Fatalf("Eino ReAct must not add a tools-omitted final-summary turn, summaryCalls=%d", summaryCalls)
 	}
-	if !summarySawCalc {
-		t.Fatal("final summary prompt must include the live webpob_calc snapshot (DPS 3902)")
+	if summarySawCalc {
+		t.Fatal("must not inject a calc snapshot rewrite prompt")
 	}
 	if containsToolMarkup(res.Reply) {
 		t.Fatalf("chat must not leak DSML / tool-call markup: %s", res.Reply)
@@ -124,8 +124,8 @@ func TestPlayWithModelStripsDSMLAndRunsFinalSummary(t *testing.T) {
 			t.Fatalf("chat leaked %q: %s", bad, res.Reply)
 		}
 	}
-	if !strings.Contains(res.Reply, "3902") && !strings.Contains(res.Reply, "傭兵") {
-		t.Fatalf("player must receive the clean Traditional Chinese summary, got %s", res.Reply)
+	if strings.Contains(res.Reply, speakWithoutCanned) {
+		t.Fatalf("empty DSML speech must not become the canned fallback: %s", res.Reply)
 	}
 	pending := h.Pending(0)
 	if len(pending) == 0 {

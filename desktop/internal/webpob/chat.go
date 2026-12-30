@@ -537,20 +537,10 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 		kind = classifyChange(prevSnap, snap)
 	}
 	reply, _ := cleanSpeak(play.reply)
-	if spokenText(reply) == "" {
-		if t := spokenText(play.reply); t != "" {
-			reply = t
-		} else {
-			reply = speakWithoutCanned
-		}
-	}
 	reply = scrubForbidden(reply)
 	reply, _ = cleanSpeak(reply)
 
 	applied := !isPlaceholderStart(snap)
-	if applied && strings.Contains(reply, "模型呼叫失敗") {
-		reply = speakWithoutCanned
-	}
 	xml := ""
 	windowSnap := Snapshot{}
 	if applied {
@@ -558,32 +548,18 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 		if lost := xmlReadBackLost(snap, xml); len(lost) > 0 {
 			applied = false
 			xml = ""
-			fact := "本機配裝視窗沒有更新：寫入前 XML 讀回對不上 " + formatDiffList(lost) + "。這次沒有寫入，不能當成已改好。"
-			reply = h.speakWindowTruth(postCtx, model, settings, reply, fact)
 		}
 	}
 	if applied {
 		h.setChatStatus("正在寫入本機配裝視窗並核對…")
-		reply = h.alignReplyToSnap(postCtx, model, settings, reply, snap)
 		written := cloneSnap(snap)
 		report, cmd, applyOK := h.pushAndWaitApply(written, goal, reply)
 		if !applyOK {
 			applied = false
-			err := strings.TrimSpace(report.Error)
-			if err == "" {
-				err = "import/replace failed"
-			}
-			if report.Timeout {
-				err = "視窗沒有回報套用結果"
-			}
-			fact := "本機配裝視窗沒有更新：" + err + "。不能當成已改好。"
-			reply = h.speakWindowTruth(postCtx, model, settings, reply, fact)
 		} else {
 			windowSnap = report.Snap
 			if isPlaceholderStart(windowSnap) {
 				applied = false
-				fact := "本機配裝視窗沒有更新，仍是起始配裝。" + windowHeldTW(windowSnap) + "不能當成已改好。"
-				reply = h.speakWindowTruth(postCtx, model, settings, reply, fact)
 			} else {
 				for cycle := 0; cycle < 2 && treeMostlyDropped(written, windowSnap); cycle++ {
 					sess.setSnap(windowSnap)
@@ -607,28 +583,9 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 					windowSnap = report.Snap
 				}
 				goal = fillDisplayNames(goal, windowSnap)
-				aligned := h.alignReplyToSnap(postCtx, model, settings, reply, windowSnap)
-				if isCannedWindowHeld(aligned) && !isCannedWindowHeld(reply) && !replyNeedsWindowRewrite(reply, windowSnap) {
-					aligned = reply
-				}
-				if aligned != reply {
-					reply = aligned
-				}
-				calc := h.waitFreshCalc(0)
-				reply = alignReplyToLatestCalc(reply, calc)
 				reply = tidyBrokenReplyPunct(scrubForbidden(reply))
 				h.updateCommandBanner(cmd.Seq, h.finishedBannerTitle(windowSnap, reply), finishedDetailTW(windowSnap, goal, reply, kind, followUp))
 			}
-		}
-	} else {
-		heldSnap := snap
-		if isPlaceholderStart(heldSnap) && !isPlaceholderStart(prevSnap) {
-			heldSnap = prevSnap
-		}
-		if claimsWindowUpdated(reply) || len(replyNamesAbsentFromWindow(reply, heldSnap)) > 0 {
-			held := windowHeldTW(heldSnap)
-			fact := "本機配裝視窗沒有更新，仍是起始配裝。" + held + "不能當成已改好。"
-			reply = h.speakWindowTruth(postCtx, model, settings, reply, fact)
 		}
 	}
 	cancel()

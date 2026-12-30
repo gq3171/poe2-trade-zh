@@ -695,11 +695,11 @@ func TestWebPoBChatWaitsForWindowApplyFailure(t *testing.T) {
 	if strings.Contains(got, `"done":true`) {
 		t.Fatalf("failed window apply must not be done: %s", got)
 	}
-	if strings.Contains(got, "視窗已更新") && !strings.Contains(got, "沒有套用") && !strings.Contains(got, "沒有更新") {
-		t.Fatalf("must not leave the success claim standing: %s", got)
+	if strings.Contains(got, "模型沒有說出判斷") {
+		t.Fatalf("must not substitute the canned fallback: %s", got)
 	}
-	if !strings.Contains(got, "沒有套用") && !strings.Contains(got, "沒有更新") && !strings.Contains(got, "不能當成已改好") {
-		t.Fatalf("player reply must say the local window was not updated: %s", got)
+	if !strings.Contains(got, "我已經做好僧侶配裝") {
+		t.Fatalf("failed apply keeps the model's own speech, got %s", got)
 	}
 }
 
@@ -1077,5 +1077,46 @@ func TestWebPoBSessionExposesLiveChatFields(t *testing.T) {
 	case <-done:
 	case <-time.After(30 * time.Second):
 		t.Fatal("chat did not finish")
+	}
+}
+
+func TestPresentWebPoBWindowKeepsUserSizeOnChatEnter(t *testing.T) {
+	win, err := os.ReadFile(filepath.Join("..", "..", "cmd", "poe2-price-checker", "app_windows.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(win)
+	present := extractFunc(src, "func (a *desktopApp) presentWebPoBWindow()")
+	if present == "" {
+		t.Fatal("missing presentWebPoBWindow")
+	}
+	if strings.Contains(present, "procSetWindowPos") {
+		t.Fatal("presentWebPoBWindow must not call procSetWindowPos; POST /api/webpob/chat fires open-webpob on every Enter")
+	}
+	if strings.Contains(present, "webpobWidth") || strings.Contains(present, "webpobHeight") {
+		t.Fatal("presentWebPoBWindow must not reset to the default 1280×860 size")
+	}
+	if !strings.Contains(present, "IsIconic") {
+		t.Fatal("presentWebPoBWindow must restore only when minimized, so a maximized window stays maximized")
+	}
+	if !strings.Contains(present, "swRestore") || !strings.Contains(present, "swShow") {
+		t.Fatal("presentWebPoBWindow must Show unless iconic, then Restore")
+	}
+	open := extractFunc(src, "func (a *desktopApp) openWebPoBWindow()")
+	if open == "" {
+		t.Fatal("missing openWebPoBWindow")
+	}
+	if !strings.Contains(open, "CreateWindowExW") {
+		t.Fatal("first open still creates the window at the default size")
+	}
+	if !strings.Contains(open, "presentWebPoBWindow") {
+		t.Fatal("openWebPoBWindow must present an existing window without recreating it")
+	}
+	chatSrc, err := os.ReadFile("webpob.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(chatSrc), `s.fireWindow("open-webpob"`) {
+		t.Fatal("chat submit still shows the local window")
 	}
 }

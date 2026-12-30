@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -21,18 +20,34 @@ const RequestTimeout = 35 * time.Second
 
 // Settings holds the effective LLM connection parameters for a single call.
 type Settings struct {
-	Provider string `json:"provider"`
-	BaseURL  string `json:"baseURL"`
-	APIKey   string `json:"apiKey"`
-	Model    string `json:"model"`
+	Provider      string `json:"provider"`
+	BaseURL       string `json:"baseURL"`
+	APIKey        string `json:"apiKey"`
+	Model         string `json:"model"`
+	AccessKey     string `json:"accessKey,omitempty"`
+	SecretKey     string `json:"secretKey,omitempty"`
+	SessionToken  string `json:"sessionToken,omitempty"`
+	Region        string `json:"region,omitempty"`
+	APIVersion    string `json:"apiVersion,omitempty"`
+	VertexProject string `json:"vertexProject,omitempty"`
+	VertexRegion  string `json:"vertexRegion,omitempty"`
+	VertexJSON    string `json:"vertexJSON,omitempty"`
 }
 
 func FromConfig(c config.Config) Settings {
 	return Settings{
-		Provider: c.AIProvider,
-		BaseURL:  c.AIBaseURL,
-		APIKey:   c.AIAPIKey,
-		Model:    c.AIModel,
+		Provider:      c.AIProvider,
+		BaseURL:       c.AIBaseURL,
+		APIKey:        c.AIAPIKey,
+		Model:         c.AIModel,
+		AccessKey:     c.AIAccessKey,
+		SecretKey:     c.AISecretKey,
+		SessionToken:  c.AISessionToken,
+		Region:        c.AIRegion,
+		APIVersion:    c.AIAPIVersion,
+		VertexProject: c.AIVertexProject,
+		VertexRegion:  c.AIVertexRegion,
+		VertexJSON:    c.AIVertexJSON,
 	}
 }
 
@@ -387,10 +402,11 @@ type chatResponse struct {
 	} `json:"error,omitempty"`
 }
 
-// Client invokes any OpenAI-compatible /chat/completions endpoint.
+// Client invokes configured LLM providers through Eino model components.
 type Client struct {
 	HTTPClient *http.Client
 	Logf       func(format string, args ...any)
+	extra      *extraStore
 }
 
 func NewClient() *Client {
@@ -399,6 +415,7 @@ func NewClient() *Client {
 			Timeout:   RequestTimeout,
 			Transport: meta.NewSystemProxyTransport(10 * time.Second),
 		},
+		extra: newExtraStore(),
 	}
 }
 
@@ -440,108 +457,73 @@ func buildEndpoint(baseURL string) (string, error) {
 	return u + "/chat/completions", nil
 }
 
-func validateSettings(s Settings) (string, error) {
-	ep, err := buildEndpoint(s.BaseURL)
-	if err != nil {
-		return "", err
-	}
+func validateSettings(s Settings) error {
 	if strings.TrimSpace(s.Model) == "" {
-		return "", errors.New("請先在設定中填寫模型名稱 (Model)")
+		return errors.New("請先在設定中填寫模型名稱 (Model)")
 	}
-	if !isLocalEndpoint(s.Provider, s.BaseURL) && strings.TrimSpace(s.APIKey) == "" {
-		return "", errors.New("請先在設定中填寫 API Key（本地 Ollama 除外）")
+	p := strings.ToLower(strings.TrimSpace(s.Provider))
+	switch p {
+	case "ollama":
+		if strings.TrimSpace(s.BaseURL) == "" {
+			return errors.New("請先在設定中填寫 AI Base URL")
+		}
+		_, err := buildEndpoint(s.BaseURL)
+		return err
+	case "qianfan":
+		if strings.TrimSpace(s.AccessKey) == "" || strings.TrimSpace(s.SecretKey) == "" {
+			return errors.New("請先在設定中填寫百度千帆 Access Key 與 Secret Key")
+		}
+		return nil
+	case "claude":
+		if strings.TrimSpace(s.APIKey) == "" {
+			return errors.New("請先在設定中填寫 API Key")
+		}
+		return nil
+	case "claude-bedrock":
+		if strings.TrimSpace(s.AccessKey) == "" || strings.TrimSpace(s.SecretKey) == "" {
+			return errors.New("請先在設定中填寫 AWS Access Key 與 Secret Access Key")
+		}
+		return nil
+	case "claude-vertex":
+		if strings.TrimSpace(s.VertexProject) == "" {
+			return errors.New("請先在設定中填寫 Google Cloud 專案 ID")
+		}
+		return nil
+	case "azure":
+		if strings.TrimSpace(s.APIKey) == "" {
+			return errors.New("請先在設定中填寫 API Key")
+		}
+		_, err := buildAzureEndpoint(s.BaseURL)
+		return err
+	case "ark", "arkbot":
+		if strings.TrimSpace(s.APIKey) == "" && (strings.TrimSpace(s.AccessKey) == "" || strings.TrimSpace(s.SecretKey) == "") {
+			return errors.New("請先在設定中填寫 Ark API Key，或 Access Key 與 Secret Key")
+		}
+		return nil
+	default:
+		if _, err := buildEndpoint(s.BaseURL); err != nil {
+			return err
+		}
+		if !isLocalEndpoint(s.Provider, s.BaseURL) && strings.TrimSpace(s.APIKey) == "" {
+			return errors.New("請先在設定中填寫 API Key（本地 Ollama 除外）")
+		}
+		return nil
 	}
-	return ep, nil
 }
 
-func (c *Client) doChat(ctx context.Context, s Settings, reqBody chatRequest) (string, string, int64, error) {
-	msg, model, latency, err := c.chatOnce(ctx, s, reqBody)
-	return msg.Content, model, latency, err
-}
-
-func (c *Client) chatOnce(ctx context.Context, s Settings, reqBody chatRequest) (chatMessage, string, int64, error) {
-	ep, err := validateSettings(s)
-	if err != nil {
-		return chatMessage{}, s.Model, 0, err
+func buildAzureEndpoint(baseURL string) (string, error) {
+	u := strings.TrimSpace(baseURL)
+	if u == "" {
+		return "", errors.New("請先在設定中填寫 Azure OpenAI 端點（例如 https://your-resource.openai.azure.com）")
 	}
-
-	raw, err := json.Marshal(reqBody)
-	if err != nil {
-		return chatMessage{}, s.Model, 0, err
+	parsed, err := url.Parse(u)
+	if err != nil || parsed.Host == "" {
+		return "", errors.New("Base URL 格式錯誤，請填寫完整網址")
 	}
-
-	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, RequestTimeout)
-		defer cancel()
+	if strings.ToLower(parsed.Scheme) != "https" {
+		return "", errors.New("Azure OpenAI 必須使用 https://")
 	}
-
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, ep, bytes.NewReader(raw))
-	if err != nil {
-		return chatMessage{}, s.Model, 0, fmt.Errorf("建立請求失敗：%w", err)
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Accept", "application/json")
-	if key := strings.TrimSpace(s.APIKey); key != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+key)
-	}
-
-	hc := c.HTTPClient
-	if hc == nil {
-		hc = &http.Client{Timeout: RequestTimeout}
-	}
-
-	start := time.Now()
-	resp, err := hc.Do(httpReq)
-	latency := time.Since(start).Milliseconds()
-	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) || strings.Contains(strings.ToLower(err.Error()), "timeout") {
-			return chatMessage{}, s.Model, latency, errors.New("AI 服務連線逾時（35 秒），請檢查網路或更換模型")
-		}
-		return chatMessage{}, s.Model, latency, fmt.Errorf("無法連線至 AI 服務：%v", sanitizeErr(err, s.APIKey))
-	}
-	defer resp.Body.Close()
-
-	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	if err != nil {
-		return chatMessage{}, s.Model, latency, fmt.Errorf("讀取 AI 回應失敗：%v", err)
-	}
-
-	var parsed chatResponse
-	_ = json.Unmarshal(respBytes, &parsed)
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		detail := ""
-		if parsed.Error != nil && parsed.Error.Message != "" {
-			detail = "：" + truncate(sanitizeString(parsed.Error.Message, s.APIKey), 140)
-		}
-		switch resp.StatusCode {
-		case http.StatusUnauthorized:
-			return chatMessage{}, s.Model, latency, errors.New("API Key 無效或未授權 (HTTP 401)" + detail)
-		case http.StatusForbidden:
-			return chatMessage{}, s.Model, latency, errors.New("無權限存取此模型或區域受限 (HTTP 403)" + detail)
-		case http.StatusNotFound:
-			return chatMessage{}, s.Model, latency, errors.New("找不到指定的模型或端點，請確認 Base URL 與 Model 名稱 (HTTP 404)" + detail)
-		case http.StatusTooManyRequests:
-			return chatMessage{}, s.Model, latency, errors.New("API 請求頻率超限或帳戶餘額不足 (HTTP 429)" + detail)
-		default:
-			msg := fmt.Sprintf("AI 服務回傳 HTTP %d%s", resp.StatusCode, detail)
-			if resp.StatusCode >= 500 && resp.StatusCode <= 599 {
-				return chatMessage{}, s.Model, latency, &httpStatusError{code: resp.StatusCode, msg: msg}
-			}
-			return chatMessage{}, s.Model, latency, errors.New(msg)
-		}
-	}
-
-	if len(parsed.Choices) == 0 {
-		return chatMessage{}, s.Model, latency, errors.New("AI 服務未回傳任何內容 (choices 為空)")
-	}
-
-	modelUsed := parsed.Model
-	if modelUsed == "" {
-		modelUsed = s.Model
-	}
-	return parsed.Choices[0].Message, modelUsed, latency, nil
+	return u, nil
 }
 
 type httpStatusError struct {
@@ -565,7 +547,10 @@ func isTransientHTTPStatus(err error) bool {
 		return se.code >= 500 && se.code <= 599
 	}
 	msg := err.Error()
-	for _, code := range []string{"HTTP 500", "HTTP 502", "HTTP 503", "HTTP 504"} {
+	for _, code := range []string{
+		"HTTP 500", "HTTP 502", "HTTP 503", "HTTP 504",
+		"status code: 500", "status code: 502", "status code: 503", "status code: 504",
+	} {
 		if strings.Contains(msg, code) {
 			return true
 		}

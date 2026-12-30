@@ -1,0 +1,286 @@
+package ai
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+)
+
+// extraStore keeps Gemini-style tool_calls[].extra_content across Eino's
+// OpenAI-compatible client, which does not round-trip that field itself.
+type extraStore struct {
+	mu   sync.Mutex
+	byID map[string]json.RawMessage
+}
+
+func newExtraStore() *extraStore {
+	return &extraStore{byID: map[string]json.RawMessage{}}
+}
+
+func (s *extraStore) put(id string, raw json.RawMessage) {
+	id = strings.TrimSpace(id)
+	raw = bytes.TrimSpace(raw)
+	if s == nil || id == "" || len(raw) == 0 || string(raw) == "null" {
+		return
+	}
+	s.mu.Lock()
+	if s.byID == nil {
+		s.byID = map[string]json.RawMessage{}
+	}
+	s.byID[id] = append(json.RawMessage(nil), raw...)
+	s.mu.Unlock()
+}
+
+func (s *extraStore) get(id string) json.RawMessage {
+	id = strings.TrimSpace(id)
+	if s == nil || id == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if raw, ok := s.byID[id]; ok {
+		return append(json.RawMessage(nil), raw...)
+	}
+	return nil
+}
+
+// einoTransport is the HTTP stack Eino model components use: system proxy,
+// empty-Authorization stripping for Ollama, extra_content echo, and flattening
+// of array message content into a string so OpenAI-compatible replies stay readable.
+type einoTransport struct {
+	base      http.RoundTripper
+	stripAuth bool
+	extra     *extraStore
+}
+
+func (t *einoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if t == nil {
+		return http.DefaultTransport.RoundTrip(req)
+	}
+	if t.stripAuth && strings.TrimSpace(req.Header.Get("Authorization")) == "Bearer" {
+		req.Header.Del("Authorization")
+	}
+	if t.stripAuth {
+		if v := strings.TrimSpace(req.Header.Get("Authorization")); v == "Bearer " || v == "Bearer" {
+			req.Header.Del("Authorization")
+		}
+	}
+	if req.Body != nil && req.GetBody == nil {
+		raw, err := io.ReadAll(req.Body)
+		_ = req.Body.Close()
+		if err == nil {
+			raw = injectExtraContent(raw, t.extra)
+			req.Body = io.NopCloser(bytes.NewReader(raw))
+			req.ContentLength = int64(len(raw))
+			req.GetBody = func() (io.ReadCloser, error) {
+				return io.NopCloser(bytes.NewReader(raw)), nil
+			}
+		}
+	} else if req.GetBody != nil {
+		rc, err := req.GetBody()
+		if err == nil && rc != nil {
+			raw, _ := io.ReadAll(rc)
+			_ = rc.Close()
+			raw = injectExtraContent(raw, t.extra)
+			req.Body = io.NopCloser(bytes.NewReader(raw))
+			req.ContentLength = int64(len(raw))
+			req.GetBody = func() (io.ReadCloser, error) {
+				return io.NopCloser(bytes.NewReader(raw)), nil
+			}
+		}
+	}
+
+	base := t.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	resp, err := base.RoundTrip(req)
+	if err != nil || resp == nil || resp.Body == nil {
+		return resp, err
+	}
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	_ = resp.Body.Close()
+	if readErr != nil {
+		return resp, readErr
+	}
+	body = captureExtraAndFlattenContent(body, t.extra)
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	resp.ContentLength = int64(len(body))
+	return resp, nil
+}
+
+func injectExtraContent(raw []byte, store *extraStore) []byte {
+	if len(bytes.TrimSpace(raw)) == 0 || raw[0] != '{' {
+		return raw
+	}
+	var root map[string]any
+	if json.Unmarshal(raw, &root) != nil {
+		return raw
+	}
+	msgs, _ := root["messages"].([]any)
+	changed := false
+	for _, item := range msgs {
+		m, _ := item.(map[string]any)
+		if m == nil {
+			continue
+		}
+		if coerceMessageContent(m) {
+			changed = true
+		}
+		calls, _ := m["tool_calls"].([]any)
+		for _, c := range calls {
+			tc, _ := c.(map[string]any)
+			if tc == nil {
+				continue
+			}
+			if coerceToolCallArguments(tc) {
+				changed = true
+			}
+			id, _ := tc["id"].(string)
+			if extra := store.get(id); len(extra) > 0 {
+				var v any
+				if json.Unmarshal(extra, &v) == nil {
+					tc["extra_content"] = v
+					changed = true
+				}
+			}
+		}
+	}
+	if !changed {
+		return raw
+	}
+	out, err := json.Marshal(root)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
+func captureExtraAndFlattenContent(raw []byte, store *extraStore) []byte {
+	trim := bytes.TrimSpace(raw)
+	if len(trim) == 0 || trim[0] != '{' {
+		return raw
+	}
+	var root map[string]any
+	if json.Unmarshal(raw, &root) != nil {
+		return raw
+	}
+	changed := false
+	if id, _ := root["id"].(string); strings.TrimSpace(id) == "" {
+		root["id"] = "chatcmpl-local"
+		changed = true
+	}
+	if _, ok := root["object"].(string); !ok {
+		root["object"] = "chat.completion"
+		changed = true
+	}
+	if _, ok := root["created"]; !ok {
+		root["created"] = int64(1)
+		changed = true
+	}
+	choices, _ := root["choices"].([]any)
+	for _, item := range choices {
+		ch, _ := item.(map[string]any)
+		if ch == nil {
+			continue
+		}
+		msg, _ := ch["message"].(map[string]any)
+		if msg == nil {
+			continue
+		}
+		if coerceMessageContent(msg) {
+			changed = true
+		}
+		if role, _ := msg["role"].(string); strings.TrimSpace(role) == "" {
+			msg["role"] = "assistant"
+			changed = true
+		}
+		calls, _ := msg["tool_calls"].([]any)
+		for _, c := range calls {
+			tc, _ := c.(map[string]any)
+			if tc == nil {
+				continue
+			}
+			if coerceToolCallArguments(tc) {
+				changed = true
+			}
+			id, _ := tc["id"].(string)
+			if extra, ok := tc["extra_content"]; ok && extra != nil {
+				if rawExtra, err := json.Marshal(extra); err == nil {
+					store.put(id, rawExtra)
+				}
+			}
+		}
+	}
+	if !changed {
+		return raw
+	}
+	out, err := json.Marshal(root)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
+func coerceMessageContent(m map[string]any) bool {
+	if m == nil {
+		return false
+	}
+	switch v := m["content"].(type) {
+	case string:
+		return false
+	case nil:
+		m["content"] = ""
+		return true
+	case []any:
+		var b strings.Builder
+		for _, p := range v {
+			switch part := p.(type) {
+			case string:
+				b.WriteString(part)
+			case map[string]any:
+				if t, ok := part["text"].(string); ok {
+					b.WriteString(t)
+				}
+			}
+		}
+		m["content"] = b.String()
+		return true
+	default:
+		raw, err := json.Marshal(v)
+		if err != nil {
+			m["content"] = ""
+			return true
+		}
+		m["content"] = string(raw)
+		return true
+	}
+}
+
+func coerceToolCallArguments(tc map[string]any) bool {
+	if tc == nil {
+		return false
+	}
+	fn, _ := tc["function"].(map[string]any)
+	if fn == nil {
+		return false
+	}
+	switch args := fn["arguments"].(type) {
+	case string:
+		return false
+	case nil:
+		fn["arguments"] = "{}"
+		return true
+	default:
+		raw, err := json.Marshal(args)
+		if err != nil {
+			fn["arguments"] = "{}"
+			return true
+		}
+		fn["arguments"] = string(raw)
+		return true
+	}
+}

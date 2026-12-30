@@ -55,20 +55,13 @@ type TurnResult struct {
 }
 
 // Configured reports whether these settings are enough to invoke an LLM.
-// Local Ollama may omit an API key; remote providers may not.
 func (s Settings) Configured() bool {
-	if strings.TrimSpace(s.BaseURL) == "" || strings.TrimSpace(s.Model) == "" {
-		return false
-	}
-	if isLocalEndpoint(s.Provider, s.BaseURL) {
-		return true
-	}
-	return strings.TrimSpace(s.APIKey) != ""
+	return validateSettings(s) == nil
 }
 
 var _ ChatModel = (*Client)(nil)
 
-// ChatTurn sends the conversation and tool list to the configured model.
+// ChatTurn sends the conversation and tool list through the Eino chat-model component.
 // The caller executes any tool calls and feeds results back in a later turn.
 func (c *Client) ChatTurn(ctx context.Context, s Settings, messages []TurnMessage, tools []ToolDef) (TurnResult, error) {
 	if c == nil {
@@ -78,35 +71,10 @@ func (c *Client) ChatTurn(ctx context.Context, s Settings, messages []TurnMessag
 	if len(tools) > 0 {
 		maxTok = 8192
 	}
-	req := chatRequest{
-		Model:       s.Model,
-		Messages:    encodeTurnMessages(messages),
-		MaxTokens:   maxTok,
-		Temperature: 0.3,
-	}
-	if len(tools) > 0 {
-		req.Tools = encodeToolDefs(tools)
-		req.ToolChoice = "auto"
-	}
-	msg, model, _, err := c.chatOnce(ctx, s, req)
-	if err != nil && isTransientHTTPStatus(err) {
-		if waitErr := sleepCtx(ctx, chatTurnRetryWait); waitErr == nil {
-			msg, model, _, err = c.chatOnce(ctx, s, req)
-		}
-	}
-	if err != nil {
-		return TurnResult{}, err
-	}
-	calls := decodeToolCalls(msg.ToolCalls)
-	if strings.TrimSpace(msg.Content) == "" && len(calls) == 0 {
-		return TurnResult{}, ErrEmptyTurn
-	}
-	return TurnResult{
-		Content:          msg.Content,
-		ToolCalls:        calls,
-		Model:            model,
-		ReasoningContent: msg.ReasoningContent,
-	}, nil
+	return c.generateTurn(ctx, s, messages, tools, modelCallOpts{
+		maxTokens:   maxTok,
+		temperature: 0.3,
+	})
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) error {

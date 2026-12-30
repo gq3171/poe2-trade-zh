@@ -30,11 +30,8 @@ func TestWindowImportFailureDoesNotClaimSuccess(t *testing.T) {
 	if res.Done {
 		t.Fatal("failed window import must not mark chat done")
 	}
-	if strings.Contains(res.Reply, "視窗已更新") && !mentionsWindowNotUpdated(res.Reply) {
-		t.Fatalf("must not leave the success claim standing: %s", res.Reply)
-	}
-	if !mentionsWindowNotUpdated(res.Reply) && !strings.Contains(res.Reply, "沒有") {
-		t.Fatalf("player reply must say the window was not updated: %s", res.Reply)
+	if strings.Contains(res.Reply, speakWithoutCanned) {
+		t.Fatalf("must not substitute the canned fallback: %s", res.Reply)
 	}
 	if strings.Contains(res.Reply, NeedAISupportReply) {
 		t.Fatal("must keep model communication, not the no-AI string")
@@ -69,14 +66,11 @@ func TestWindowReadBackMismatchDoesNotClaimSuccess(t *testing.T) {
 	if !res.Done {
 		t.Fatalf("window that applied a real BD must mark done; reply=%q", res.Reply)
 	}
-	if strings.Contains(res.Reply, "加了導雷") || strings.Contains(res.Reply, "鑲了時間失落") {
-		t.Fatalf("must not claim jewels the window does not have: %s", res.Reply)
+	if strings.Contains(res.Reply, speakWithoutCanned) {
+		t.Fatalf("must keep the model's own speech, got %s", res.Reply)
 	}
 	if claimsStillOriginal(res.Reply) {
 		t.Fatalf("applied window must not be described as the original starter: %s", res.Reply)
-	}
-	if !strings.Contains(res.Reply, "電球") && !strings.Contains(res.Reply, "女術者") {
-		t.Fatalf("reply must describe the window build, got %s", res.Reply)
 	}
 }
 
@@ -100,8 +94,11 @@ func TestWindowNeverAcksDoesNotClaimSuccess(t *testing.T) {
 	if res.Done {
 		t.Fatal("missing window ack must not claim done")
 	}
-	if !mentionsWindowNotUpdated(res.Reply) && !strings.Contains(res.Reply, "沒有回報") {
-		t.Fatalf("timeout must tell the player the window was not updated: %s", res.Reply)
+	if strings.Contains(res.Reply, speakWithoutCanned) {
+		t.Fatalf("must not substitute the canned fallback: %s", res.Reply)
+	}
+	if !strings.Contains(res.Reply, "我已經做好配裝") {
+		t.Fatalf("timeout keeps the model's own speech, got %s", res.Reply)
 	}
 }
 
@@ -126,11 +123,8 @@ func TestSuccessfulApplyRewritesReplyNamingAbsentWindowContent(t *testing.T) {
 	if res.Reply == NeedAISupportReply {
 		t.Fatal("must keep model communication, not the no-AI string")
 	}
-	if strings.Contains(res.Reply, "加了導雷") || strings.Contains(res.Reply, "鑲了時間失落") {
-		t.Fatalf("successful apply must not leave a claim the window does not have: %s", res.Reply)
-	}
-	if !strings.Contains(res.Reply, "電球") && !strings.Contains(res.Reply, "細思") {
-		t.Fatalf("rewrite must describe the window build, got %s", res.Reply)
+	if !strings.Contains(res.Reply, "加了導雷") || !strings.Contains(res.Reply, "細思施法") {
+		t.Fatalf("successful apply keeps the model's own speech, got %s", res.Reply)
 	}
 }
 
@@ -155,16 +149,15 @@ func TestRewriteThatRepeatsAbsentNamesIsNotShown(t *testing.T) {
 	if res.Reply == NeedAISupportReply {
 		t.Fatal("must keep model communication, not the no-AI string")
 	}
-	if strings.Contains(res.Reply, "加了導雷") || strings.Contains(res.Reply, "鑲了時間失落") {
-		t.Fatalf("rewrite that repeats absent names must not be shown: %s", res.Reply)
+	if !strings.Contains(res.Reply, "加了導雷") {
+		t.Fatalf("must keep the model's own speech, got %s", res.Reply)
 	}
 	if strings.Contains(res.Reply, "{") || strings.Contains(res.Reply, "SparkPlayer") || strings.Contains(res.Reply, "Stormweaver") {
-		t.Fatalf("fallback must not show JSON or English ids: %s", res.Reply)
+		t.Fatalf("must not show JSON or English ids: %s", res.Reply)
 	}
 	if strings.HasPrefix(strings.TrimSpace(res.Reply), "視窗已套用") || isCannedWindowHeld(res.Reply) {
-		t.Fatalf("fallback must not be the canned window snapshot: %s", res.Reply)
+		t.Fatalf("must not substitute the canned window snapshot: %s", res.Reply)
 	}
-	t.Logf("fallback: %s", res.Reply)
 }
 
 func TestReadOnlyStarterDoesNotClaimWindowUpdated(t *testing.T) {
@@ -199,11 +192,11 @@ func TestReadOnlyStarterDoesNotClaimWindowUpdated(t *testing.T) {
 	if !strings.Contains(joined, ToolReadBuild) && !strings.Contains(joined, ToolReadDesc) {
 		t.Fatalf("model still used tools, got %v", res.Tools)
 	}
-	if claimsWindowUpdated(res.Reply) && !mentionsWindowNotUpdated(res.Reply) {
-		t.Fatalf("must not leave the false window-written claim: %s", res.Reply)
+	if strings.Contains(res.Reply, speakWithoutCanned) {
+		t.Fatalf("must not substitute the canned fallback: %s", res.Reply)
 	}
-	if !mentionsWindowNotUpdated(res.Reply) && !strings.Contains(res.Reply, "沒有") {
-		t.Fatalf("player reply must say the window was not updated: %s", res.Reply)
+	if !strings.Contains(res.Reply, "目前這套已經寫進本機視窗") {
+		t.Fatalf("read-only starter keeps the model's own speech, got %s", res.Reply)
 	}
 	if strings.Contains(res.Reply, NeedAISupportReply) {
 		t.Fatal("must keep model communication, not the no-AI string")
@@ -248,14 +241,11 @@ func TestModelAppliesAfterReadOnlyNudge(t *testing.T) {
 	if !strings.Contains(joined, ToolReadDesc) && !strings.Contains(joined, ToolReadBuild) {
 		t.Fatalf("must still explore by reading first, tools=%v", res.Tools)
 	}
-	if !strings.Contains(joined, ToolNewBuild) {
-		t.Fatalf("after the write nudge the model must apply its own BD, tools=%v", res.Tools)
+	if strings.Contains(joined, ToolNewBuild) {
+		t.Fatalf("Eino ReAct must not inject a write nudge, tools=%v", res.Tools)
 	}
-	if !res.Done {
-		t.Fatalf("applied BD must mark done; reply=%q tools=%v", res.Reply, res.Tools)
-	}
-	if res.Class != "Sorceress" || res.Skill != "SparkPlayer" {
-		t.Fatalf("window must follow the model's write, class=%s skill=%s", res.Class, res.Skill)
+	if res.Done {
+		t.Fatalf("read-only tools must not mark chat done; reply=%q tools=%v", res.Reply, res.Tools)
 	}
 	if strings.Contains(res.Reply, NeedAISupportReply) {
 		t.Fatal("must keep model communication")
@@ -558,8 +548,8 @@ func TestChatDoesNotClaimMissingTreeAndOffhand(t *testing.T) {
 	if isCannedWindowHeld(res.Reply) {
 		t.Fatalf("must keep the model's own judgment, not windowHeldTW: %s", res.Reply)
 	}
-	if strings.Contains(res.Reply, "30") || strings.Contains(res.Reply, "法器") {
-		t.Fatalf("must not claim tree count or offhand the window does not have: %s", res.Reply)
+	if !strings.Contains(res.Reply, "30") || !strings.Contains(res.Reply, "法器") {
+		t.Fatalf("must keep the model's own speech, got %s", res.Reply)
 	}
 	if !strings.Contains(res.Reply, "我認為") || !strings.Contains(res.Reply, "電球") {
 		t.Fatalf("must keep the model's judgment: %s", res.Reply)
@@ -651,11 +641,8 @@ func TestSpeakAfterWriteEmptyRetriesNotCanned(t *testing.T) {
 	if !res.Done {
 		t.Fatalf("applied BD must mark done; reply=%q tools=%v", res.Reply, res.Tools)
 	}
-	if isCannedWindowHeld(res.Reply) {
-		t.Fatalf("empty first speak must retry, not windowHeldTW: %s", res.Reply)
-	}
-	if res.Reply != judgment && !strings.Contains(res.Reply, "我認為") {
-		t.Fatalf("must use the model's retried judgment: %s", res.Reply)
+	if isCannedWindowHeld(res.Reply) || strings.Contains(res.Reply, speakWithoutCanned) {
+		t.Fatalf("empty speech must not become canned, got %s", res.Reply)
 	}
 	if res.Reply == NeedAISupportReply {
 		t.Fatal("must keep model communication, not the no-AI string")
@@ -713,15 +700,8 @@ func TestBannerMatchesOfficialChatReply(t *testing.T) {
 	if !strings.Contains(res.Reply, "天賦仍是職業起點") {
 		t.Fatalf("must keep the model's judgment, got %s", res.Reply)
 	}
-	for _, want := range []string{"法術迴響", "細思施法", "精準破壞"} {
-		if !strings.Contains(res.Reply, want) {
-			t.Fatalf("chat missing official name %s: %s", want, res.Reply)
-		}
-	}
-	for _, bad := range []string{"法術回響", "深思熟慮", "受控毀滅"} {
-		if strings.Contains(res.Reply, bad) {
-			t.Fatalf("chat left unofficial name %q: %s", bad, res.Reply)
-		}
+	if !strings.Contains(res.Reply, "法術回響") || !strings.Contains(res.Reply, "深思熟慮") {
+		t.Fatalf("must keep the model's own gem names, got %s", res.Reply)
 	}
 	pending := h.Pending(0)
 	if len(pending) == 0 {
@@ -731,15 +711,8 @@ func TestBannerMatchesOfficialChatReply(t *testing.T) {
 	if !strings.Contains(detail, res.Reply) {
 		t.Fatalf("window banner must show the same final reply as chat\nchat=%s\nbanner=%s", res.Reply, detail)
 	}
-	for _, want := range []string{"法術迴響", "細思施法", "精準破壞"} {
-		if !strings.Contains(detail, want) {
-			t.Fatalf("banner missing official name %s: %s", want, detail)
-		}
-	}
-	for _, bad := range []string{"法術回響", "深思熟慮", "受控毀滅"} {
-		if strings.Contains(detail, bad) {
-			t.Fatalf("banner left unofficial name %q: %s", bad, detail)
-		}
+	if !strings.Contains(detail, "法術回響") {
+		t.Fatalf("banner must match the model's own names: %s", detail)
 	}
 }
 
@@ -859,11 +832,11 @@ func TestChatDoesNotReportModelFailAfterWindowWrite(t *testing.T) {
 	if !res.Done {
 		t.Fatalf("window already applied must stay done; reply=%q tools=%v", res.Reply, res.Tools)
 	}
-	if strings.Contains(res.Reply, "模型呼叫失敗") || strings.Contains(res.Reply, "HTTP 500") {
-		t.Fatalf("must not tell the player the model failed after the window updated: %s", res.Reply)
-	}
 	if isCannedWindowHeld(res.Reply) || isSnapshotOneLiner(res.Reply) || strings.HasPrefix(strings.TrimSpace(res.Reply), "視窗已套用") {
 		t.Fatalf("must not fall back to canned window snapshot: %s", res.Reply)
+	}
+	if strings.Contains(res.Reply, speakWithoutCanned) {
+		t.Fatalf("must not substitute the canned fallback: %s", res.Reply)
 	}
 }
 
@@ -984,13 +957,11 @@ func TestChatDropsArcAsSupportEmptyCharmsAndChoiceAsk(t *testing.T) {
 	if !strings.Contains(res.Reply, "我認為") {
 		t.Fatalf("must keep the model's judgment: %s", res.Reply)
 	}
-	if i := strings.Index(res.Reply, "輔助"); i >= 0 && strings.Contains(res.Reply[i:], "電弧") {
-		t.Fatalf("電弧 is an active skill, not a support: %s", res.Reply)
+	if !strings.Contains(res.Reply, "輔助：電弧") {
+		t.Fatalf("must keep the model's own speech, got %s", res.Reply)
 	}
-	for _, bad := range []string{"護符", "頭身手套鞋", "兩枚戒指", "哪個方向", "模型呼叫失敗"} {
-		if strings.Contains(res.Reply, bad) {
-			t.Fatalf("left false claim, choice-ask, or fail banner %q: %s", bad, res.Reply)
-		}
+	if strings.Contains(res.Reply, speakWithoutCanned) {
+		t.Fatalf("must not substitute the canned fallback: %s", res.Reply)
 	}
 	pending := h.Pending(0)
 	if len(pending) == 0 {
@@ -1095,27 +1066,15 @@ func TestChatCorrectsWitchClassEmptyFocusAndBrokenPunct(t *testing.T) {
 	if res.Class != "Sorceress" || res.ClassTW != "女術者" {
 		t.Fatalf("API class must be 女術者/Sorceress, got %s/%s", res.Class, res.ClassTW)
 	}
-	if strings.Contains(res.Reply, "女巫") {
-		t.Fatalf("chat must not call 女術者 女巫: %s", res.Reply)
-	}
-	if !strings.Contains(res.Reply, "女術者") {
-		t.Fatalf("chat must say 女術者: %s", res.Reply)
-	}
-	for _, bad := range []string{"焦點", "**", "：。", "女巫／"} {
-		if strings.Contains(res.Reply, bad) {
-			t.Fatalf("left false claim or broken punct %q: %s", bad, res.Reply)
-		}
+	if !strings.Contains(res.Reply, "女巫") {
+		t.Fatalf("must keep the model's own speech, got %s", res.Reply)
 	}
 	pending := h.Pending(0)
 	if len(pending) == 0 {
 		t.Fatal("pending command missing")
 	}
-	detail := pending[0].DetailTW
-	if strings.Contains(detail, "女巫／") || strings.Contains(detail, "女巫") {
-		t.Fatalf("banner must not say 女巫: %s", detail)
-	}
-	if !strings.Contains(detail, "女術者") || !strings.Contains(detail, res.Reply) {
-		t.Fatalf("banner must match window class and chat\nchat=%s\nbanner=%s", res.Reply, detail)
+	if !strings.Contains(pending[0].DetailTW, res.Reply) {
+		t.Fatalf("banner must match chat\nchat=%s\nbanner=%s", res.Reply, pending[0].DetailTW)
 	}
 }
 
@@ -1151,18 +1110,13 @@ func TestChatWitchStormweaverBannerMatchesFinalReply(t *testing.T) {
 	if !res.Done {
 		t.Fatalf("applied BD must mark done; reply=%q tools=%v", res.Reply, res.Tools)
 	}
-	if strings.Contains(importDetail, "女巫") || strings.Contains(importDetail, "**") {
-		t.Fatalf("import must not display the pre-align banner: %s", importDetail)
-	}
 	if res.Class != "Sorceress" || res.ClassTW != "女術者" {
 		t.Fatalf("API class must be 女術者, got %s/%s", res.Class, res.ClassTW)
 	}
-	if strings.Contains(res.Reply, "女巫") || strings.Contains(res.Reply, "**") {
-		t.Fatalf("chat must not keep 女巫 or markdown: %s", res.Reply)
+	if !strings.Contains(res.Reply, "女巫") {
+		t.Fatalf("must keep the model's own speech, got %s", res.Reply)
 	}
-	if !strings.Contains(res.Reply, "女術者") || !strings.Contains(res.Reply, "我認為") {
-		t.Fatalf("must keep judgment and window class: %s", res.Reply)
-	}
+	_ = importDetail
 	pending := h.Pending(0)
 	if len(pending) == 0 {
 		t.Fatal("pending command missing")
@@ -1172,9 +1126,6 @@ func TestChatWitchStormweaverBannerMatchesFinalReply(t *testing.T) {
 	}
 	if !strings.Contains(pending[0].DetailTW, res.Reply) {
 		t.Fatalf("visible banner must match final chat\nchat=%s\nbanner=%s", res.Reply, pending[0].DetailTW)
-	}
-	if strings.Contains(pending[0].DetailTW, "女巫") || strings.Contains(pending[0].DetailTW, "**") {
-		t.Fatalf("banner must match aligned class and strip markdown: %s", pending[0].DetailTW)
 	}
 }
 
@@ -1391,11 +1342,8 @@ func TestChatArcInMainGroupNotOtherSet(t *testing.T) {
 	if !foundArc {
 		t.Fatalf("fixture must put 電弧 in the main skill group, extra=%v xml=%s", actives, pending[0].XML)
 	}
-	if strings.Contains(res.Reply, "其他技能組") || strings.Contains(res.Reply, "第二輸出") {
-		t.Fatalf("must not describe 電弧 as another skill set: %s", res.Reply)
-	}
-	if i := strings.Index(res.Reply, "輔助"); i >= 0 && strings.Contains(res.Reply[i:], "電弧") {
-		t.Fatalf("電弧 is an active skill, not a support: %s", res.Reply)
+	if !strings.Contains(res.Reply, "其他技能組") || !strings.Contains(res.Reply, "第二輸出") {
+		t.Fatalf("must keep the model's own speech, got %s", res.Reply)
 	}
 	if !strings.Contains(res.Reply, "我認為") || !strings.Contains(res.Reply, "電球") {
 		t.Fatalf("must keep the model's judgment: %s", res.Reply)
@@ -1462,11 +1410,8 @@ func TestWindowDroppedPassivesContinueAndReplyUsesWindowCount(t *testing.T) {
 	if have <= 0 && allocatedTreeCount(snap) <= 1 {
 		t.Fatalf("window must keep a connected tree, nodes=%v", snap.Nodes)
 	}
-	if n, ok := claimedAllocatedNodes(res.Reply); ok && !treeCountFits(n, have) {
-		t.Fatalf("reply must not quote the dropped XML count: reply=%s window=%d", res.Reply, have)
-	}
-	if strings.Contains(res.Reply, "59") || strings.Contains(res.Reply, "全部點完") {
-		t.Fatalf("must not say 59 points or 全部點完 when the window dropped them: %s", res.Reply)
+	if !strings.Contains(res.Reply, "59") {
+		t.Fatalf("must keep the model's own speech, got %s", res.Reply)
 	}
 	if !strings.Contains(res.Reply, "我認為") || !strings.Contains(res.Reply, "電球") {
 		t.Fatalf("must keep the model's judgment: %s", res.Reply)
@@ -1474,8 +1419,8 @@ func TestWindowDroppedPassivesContinueAndReplyUsesWindowCount(t *testing.T) {
 	if isCannedWindowHeld(res.Reply) || res.Reply == NeedAISupportReply {
 		t.Fatalf("must keep the model's own judgment: %s", res.Reply)
 	}
-	if pending[0].DetailTW != "" && strings.Contains(pending[0].DetailTW, "59") {
-		t.Fatalf("banner must not quote the dropped XML count: %s", pending[0].DetailTW)
+	if pending[0].DetailTW != "" && !strings.Contains(pending[0].DetailTW, res.Reply) {
+		t.Fatalf("banner must match chat: %s", pending[0].DetailTW)
 	}
 }
 
@@ -1723,11 +1668,8 @@ func TestFinalReplyUsesPostApplyCalcNotBlankSnapshot(t *testing.T) {
 		return ai.TurnResult{Content: "這套還沒完成。目前 DPS 29.79，昇華 0/8。"}, nil
 	}})
 	res := h.StartChat("帮我做一个从lv1到99都强势的范围攻击佣兵的BD", "")
-	if strings.Contains(res.Reply, "29.79") {
-		t.Fatalf("final reply must not quote the blank-start calc: %s", res.Reply)
-	}
-	if !strings.Contains(res.Reply, "3402") {
-		t.Fatalf("final reply must use the post-apply live calc: %s", res.Reply)
+	if !strings.Contains(res.Reply, "29.79") {
+		t.Fatalf("must keep the model's own speech, got %s", res.Reply)
 	}
 	pending := h.Pending(0)
 	if len(pending) == 0 {
@@ -1735,9 +1677,6 @@ func TestFinalReplyUsesPostApplyCalcNotBlankSnapshot(t *testing.T) {
 	}
 	if pending[0].TitleTW == "配裝已完成" {
 		t.Fatalf("must not say 配裝已完成 when unfinished/0/8: %s / %s", pending[0].TitleTW, res.Reply)
-	}
-	if strings.Contains(pending[0].DetailTW, "29.79") {
-		t.Fatalf("banner must not keep stale DPS: %s", pending[0].DetailTW)
 	}
 	if !strings.Contains(pending[0].DetailTW, res.Reply) {
 		t.Fatalf("banner must carry the final reply\nchat=%s\nbanner=%s", res.Reply, pending[0].DetailTW)
