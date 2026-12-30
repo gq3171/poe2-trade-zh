@@ -1,6 +1,7 @@
 package webpob
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 
@@ -31,6 +32,11 @@ type LiveCalc struct {
 	Armour       float64
 	Evasion      float64
 	Block        float64
+	Speed        float64
+	Cooldown     float64
+	Projectiles  float64
+	HitDPS       float64
+	AverageHit   float64
 }
 
 func emptyCoreSlots(snap Snapshot) []string {
@@ -205,6 +211,11 @@ func liveCalcJSON(c LiveCalc) map[string]any {
 		"armour":       c.Armour,
 		"evasion":      c.Evasion,
 		"block":        c.Block,
+		"speed":        c.Speed,
+		"cooldown":     c.Cooldown,
+		"projectiles":  c.Projectiles,
+		"hitDps":       c.HitDPS,
+		"averageHit":   c.AverageHit,
 		"resGaps":      resGaps(c),
 	}
 }
@@ -289,7 +300,13 @@ func liveFeedbackHint(empty []string, warns []map[string]any, calc LiveCalc, cwa
 		}
 	}
 	if len(cwarns) > 0 {
-		parts = append(parts, "calcWarnings：主技能 DPS 為 0 或計算不可用。請核對武器底材、雙手武器是否重複佔 Weapon 2、主動技能是否啟用，不要把全 0 當成真實數字。")
+		if calcWarningHas(cwarns, "rateCollapsed") || calcWarningHas(cwarns, "cooldownSupport") {
+			parts = append(parts, "calcWarnings：主技能頻率被冷卻或輔助壓垮（常見約 0.13/s）。立刻換掉加冷卻的輔助（例如新星投射物 II），再 webpob_calc；兩位數 DPS 不是完成的 90/99 配裝。")
+		} else if calcWarningHas(cwarns, "dpsTooLow") {
+			parts = append(parts, "calcWarnings：90/99 級主技能 DPS 只有兩位數。這套還沒完成，請改輔助／武器／天賦後再 calc。")
+		} else {
+			parts = append(parts, "calcWarnings：主技能 DPS 為 0 或計算不可用。請核對武器底材、雙手武器是否重複佔 Weapon 2、主動技能是否啟用，不要把全 0 當成真實數字。")
+		}
 	}
 	if len(unknown) > 0 {
 		parts = append(parts, "unknownItemBases：有裝備底材不在 WebPoB 資料庫，武器傷害／護甲會是 0。請改用真實 PoE2 底材（見 resolvedBases）。")
@@ -370,9 +387,6 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 	if mainID == "" {
 		return nil
 	}
-	if calc.Available && calc.DPS > 0 {
-		return nil
-	}
 	var out []map[string]any
 	add := func(reason, detail string) {
 		out = append(out, map[string]any{
@@ -381,7 +395,8 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 			"skill":    mainID,
 		})
 	}
-	if !calc.Available || !calcLooksLive(calc) {
+	liveNums := calc.Available && calcLooksLive(calc)
+	if !liveNums {
 		add("calcUnavailable", "視窗尚未回報有效計算（或全是 0）。請等 webpob_apply 後的新 calc，不要把全 0 說成真實數字。")
 	}
 	if !calc.Available || calc.DPS == 0 {
@@ -396,7 +411,42 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 	if !slotFilledNormalized(snap, "Weapon 1") {
 		add("missingWeapon", "主手是空的，攻擊技能 DPS 會是 0。請放真實 PoE2 底材。")
 	}
+	if calc.Available && calc.Speed > 0 && calc.Speed <= 0.25 {
+		add("rateCollapsed", fmt.Sprintf("主技能頻率約 %.2f/s，像被冷卻鎖死（例如 8 秒冷卻 → 0.13/s）。這不是完成的 90/99 配裝。請檢查輔助裡誰加了冷卻（例如新星投射物 II），換成不鎖冷卻的輔助，再 webpob_calc。", calc.Speed))
+	}
+	if cds := cooldownSupportsOnMain(snap); len(cds) > 0 {
+		add("cooldownSupport", "主技能掛了會加上冷卻的輔助："+strings.Join(cds, "、")+"。這會把攻速／施速壓垮（常見到約 0.13/s）。立刻換掉，不要把兩位數 DPS 當成完成。")
+	}
+	if calc.Available && calc.DPS > 0 && calc.DPS < 100 && snap.Level >= 90 {
+		add("dpsTooLow", fmt.Sprintf("角色已是 %d 級但主技能 DPS 只有 %.0f（兩位數）。這套還沒完成，不要停。", snap.Level, calc.DPS))
+	}
 	return out
+}
+
+func calcWarningHas(warns []map[string]any, reason string) bool {
+	for _, w := range warns {
+		if asString(w["reason"]) == reason {
+			return true
+		}
+	}
+	return false
+}
+
+func offenceLooksBroken(snap Snapshot, calc LiveCalc) bool {
+	for _, w := range calcWarnings(snap, calc) {
+		switch asString(w["reason"]) {
+		case "rateCollapsed", "cooldownSupport", "dpsTooLow":
+			return true
+		}
+	}
+	return false
+}
+
+func sessionCalc(s *MCPSession) LiveCalc {
+	if s == nil || s.hub == nil {
+		return LiveCalc{}
+	}
+	return s.hub.liveCalc()
 }
 
 func twoHandedDuplicated(snap Snapshot) bool {
@@ -570,9 +620,9 @@ func liveBuildIncomplete(s *MCPSession) bool {
 	if treeIsOnlyClassStart(snap) && snap.Level >= 20 {
 		return true
 	}
-	calc := LiveCalc{}
-	if s.hub != nil {
-		calc = s.hub.liveCalc()
+	calc := sessionCalc(s)
+	if offenceLooksBroken(snap, calc) {
+		return true
 	}
 	return calc.Available && len(resGaps(calc)) > 0
 }
@@ -589,12 +639,12 @@ func incompleteBuildNudge(s *MCPSession) string {
 	if warns := skillWarnings(snap); len(warns) > 0 {
 		parts = append(parts, "有輔助寶石的 requireSkillTypes 與主動技能不符，請換成真正匹配技能標籤與機制的輔助。")
 	}
-	calc := LiveCalc{}
-	if s.hub != nil {
-		calc = s.hub.liveCalc()
-	}
+	calc := sessionCalc(s)
 	if calc.Available && len(resGaps(calc)) > 0 {
 		parts = append(parts, "抗性未到 75%。請改詞綴／天賦補抗，不可說四抗拉滿。")
+	}
+	if offenceLooksBroken(snap, calc) {
+		parts = append(parts, "主技能頻率或 DPS 不像完成的 90/99 配裝（常見約 0.13/s 或兩位數 DPS）。請檢查輔助裡誰加了冷卻，換成不鎖冷卻的輔助，再 webpob_calc。")
 	}
 	if treeIsOnlyClassStart(snap) {
 		parts = append(parts, allocateTreeNudge)

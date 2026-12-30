@@ -41,6 +41,8 @@ func (s *MCPSession) dispatchTool(name string, args map[string]any) (map[string]
 		return s.toolReadDescription(args), nil
 	case ToolJudgePair:
 		return s.toolJudgePair(args), nil
+	case ToolStudyBuilds:
+		return s.toolStudyBuilds(args), nil
 	case ToolCalc:
 		return s.toolCalc(), nil
 	case ToolApply:

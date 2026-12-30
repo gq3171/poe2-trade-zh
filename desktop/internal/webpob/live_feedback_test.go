@@ -417,6 +417,83 @@ func TestApplyReturnsFreshCalcAndDpsZeroWarning(t *testing.T) {
 	}
 }
 
+func galvanicNovaSnap() Snapshot {
+	return Snapshot{
+		Name:       "流亡估價師配裝",
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Level:      90,
+		Nodes:      []int{100, 101, 102, 103, 104, 105, 106, 107, 200, 201, 202},
+		Skills: []SkillGroup{{Gems: []Gem{
+			{SkillID: "GalvanicShardsPlayer", NameSpec: "Galvanic Shards"},
+			{SkillID: "poe2_novaprojectilestwosupport", NameSpec: "Nova Projectiles II"},
+		}}},
+		Items: []Item{
+			{Slot: "Weapon 1", Lines: []string{"Rarity: Rare", "風暴之弩", "Siege Crossbow"}},
+			{Slot: "Helmet", Lines: []string{"Rarity: Rare", "Gladiatorial Helm"}},
+			{Slot: "Body Armour", Lines: []string{"Rarity: Rare", "Hermit Garb"}},
+			{Slot: "Gloves", Lines: []string{"Rarity: Rare", "Firm Bracers"}},
+			{Slot: "Boots", Lines: []string{"Rarity: Rare", "Bound Boots"}},
+			{Slot: "Belt", Lines: []string{"Rarity: Rare", "Wide Belt"}},
+			{Slot: "Amulet", Lines: []string{"Rarity: Rare", "Gold Amulet"}},
+			{Slot: "Ring 1", Lines: []string{"Rarity: Rare", "Ruby Ring"}},
+			{Slot: "Ring 2", Lines: []string{"Rarity: Rare", "Sapphire Ring"}},
+		},
+	}
+}
+
+func TestCalcFeedbackIncludesRateCooldownAndCollapsedWarning(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{
+		Available:    true,
+		DPS:          18,
+		HitDPS:       17,
+		AverageHit:   132,
+		Speed:        0.13,
+		Cooldown:     8,
+		Projectiles:  16,
+		Life:         1757,
+		EnergyShield: 50,
+		FireRes:      70,
+		ColdRes:      70,
+		LightningRes: 70,
+	})
+	sess := h.ensureMCP()
+	sess.setSnap(galvanicNovaSnap())
+
+	got, err := sess.Call(ToolCalc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asFloat(got["speed"]) != 0.13 || asFloat(got["cooldown"]) != 8 || asFloat(got["projectiles"]) != 16 {
+		t.Fatalf("calc must report speed/cooldown/projectiles: %#v", got)
+	}
+	nested, _ := got["calc"].(map[string]any)
+	if nested == nil || asFloat(nested["speed"]) != 0.13 {
+		t.Fatalf("nested calc missing speed: %#v", got["calc"])
+	}
+	reasons := map[string]bool{}
+	for _, w := range asWarningMaps(got["calcWarnings"]) {
+		reasons[asString(w["reason"])] = true
+	}
+	if !reasons["rateCollapsed"] {
+		t.Fatalf("0.13/s must warn rateCollapsed: %#v", got["calcWarnings"])
+	}
+	if !reasons["cooldownSupport"] {
+		t.Fatalf("Nova Projectiles II must warn cooldownSupport: %#v", got["calcWarnings"])
+	}
+	if !reasons["dpsTooLow"] {
+		t.Fatalf("level 90 DPS 18 must warn dpsTooLow: %#v", got["calcWarnings"])
+	}
+	if reasons["dpsZero"] {
+		t.Fatalf("non-zero DPS must not warn dpsZero: %#v", got["calcWarnings"])
+	}
+}
+
 func TestModelSystemPromptCoversSlotsCalcAndSkillTags(t *testing.T) {
 	for _, want := range []string{
 		"tags／skillTypes",
@@ -432,6 +509,11 @@ func TestModelSystemPromptCoversSlotsCalcAndSkillTags(t *testing.T) {
 		"resolvedBases",
 		"雙手武器只放 Weapon 1",
 		"dpsZero",
+		"webpob_study_builds",
+		"不要複製天梯成品",
+		"0.13",
+		"rateCollapsed",
+		"cooldownSupport",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("system prompt missing %q", want)

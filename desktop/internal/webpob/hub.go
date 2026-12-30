@@ -15,36 +15,36 @@ const DefaultStepDelay = 1400 * time.Millisecond
 const maxChatActivity = 8
 
 type Hub struct {
-	mu             sync.Mutex
-	steps          []Command
-	applied        int
-	running        bool
-	generation     int
-	plan           int
-	source         string
-	noteTw         string
-	cancel         context.CancelFunc
-	onPush         func()
-	agentGoal      Goal
-	lastDPS        float64
-	lastDPSValid   bool
-	lastCalc       LiveCalc
-	lastCalcGen    int
-	calcWaiters    map[int][]chan LiveCalc
-	chat           []ChatMessage
-	reply          string
-	lastSnap       Snapshot
-	mcp            *MCPSession
-	AI             ai.ChatModel
-	AISettings     func() ai.Settings
-	windowApply    func(Command) ApplyReport
-	applyTimeout   time.Duration
-	applyWaiters   map[applyWaitKey]chan ApplyReport
-	chatRunning    bool
-	chatStartedAt  int64
-	chatStatusTw   string
-	chatRound      int
-	chatActivity   []string
+	mu            sync.Mutex
+	steps         []Command
+	applied       int
+	running       bool
+	generation    int
+	plan          int
+	source        string
+	noteTw        string
+	cancel        context.CancelFunc
+	onPush        func()
+	agentGoal     Goal
+	lastDPS       float64
+	lastDPSValid  bool
+	lastCalc      LiveCalc
+	lastCalcGen   int
+	calcWaiters   map[int][]chan LiveCalc
+	chat          []ChatMessage
+	reply         string
+	lastSnap      Snapshot
+	mcp           *MCPSession
+	AI            ai.ChatModel
+	AISettings    func() ai.Settings
+	windowApply   func(Command) ApplyReport
+	applyTimeout  time.Duration
+	applyWaiters  map[applyWaitKey]chan ApplyReport
+	chatRunning   bool
+	chatStartedAt int64
+	chatStatusTw  string
+	chatRound     int
+	chatActivity  []string
 }
 
 func NewHub() *Hub {
@@ -591,7 +591,8 @@ func calcLooksLive(c LiveCalc) bool {
 	}
 	return c.DPS != 0 || c.Life != 0 || c.EnergyShield != 0 || c.EffectiveHP != 0 ||
 		c.Armour != 0 || c.Evasion != 0 || c.Block != 0 ||
-		c.FireRes != 0 || c.ColdRes != 0 || c.LightningRes != 0 || c.ChaosRes != 0
+		c.FireRes != 0 || c.ColdRes != 0 || c.LightningRes != 0 || c.ChaosRes != 0 ||
+		c.Speed != 0 || c.Cooldown != 0 || c.Projectiles != 0 || c.HitDPS != 0 || c.AverageHit != 0
 }
 
 func (h *Hub) waitFreshCalc(timeout time.Duration) LiveCalc {

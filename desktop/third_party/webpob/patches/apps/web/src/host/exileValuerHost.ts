@@ -471,6 +471,11 @@ type LiveCalcReport = {
   armour: number;
   evasion: number;
   block: number;
+  speed: number;
+  cooldown: number;
+  projectiles: number;
+  hitDps: number;
+  averageHit: number;
 };
 
 function finiteNum(...vals: unknown[]): number {
@@ -484,7 +489,21 @@ function finiteNum(...vals: unknown[]): number {
 function readCalcStats(state: {
   calcReady?: boolean;
   calc?: {
-    offence?: { fullDps?: number; totalDps?: number; hitDps?: number };
+    offence?: {
+      fullDps?: number;
+      totalDps?: number;
+      hitDps?: number;
+      speed?: number;
+      attackRate?: number;
+      castRate?: number;
+      projectileCount?: number;
+      projectiles?: number;
+      averageHit?: number;
+      effectiveCooldownSec?: number;
+      skillCooldown?: number;
+      cooldown?: number;
+      speedBreakdownMeta?: { effectiveCooldownSec?: number };
+    };
     defence?: Record<string, unknown>;
     life?: number;
     energyShield?: number;
@@ -500,6 +519,8 @@ function readCalcStats(state: {
 }): Omit<LiveCalcReport, 'available'> {
   const def = state.calc?.defence ?? {};
   const calc = state.calc ?? {};
+  const off = calc.offence ?? {};
+  const meta = off.speedBreakdownMeta ?? {};
   return {
     dps: readCalcDps(state),
     life: finiteNum(def.life, calc.life),
@@ -512,6 +533,11 @@ function readCalcStats(state: {
     armour: finiteNum(def.armour, calc.armour),
     evasion: finiteNum(def.evasion, calc.evasion),
     block: finiteNum(def.blockChance, def.block, calc.blockChance),
+    speed: finiteNum(off.speed, off.attackRate, off.castRate),
+    cooldown: finiteNum(off.effectiveCooldownSec, meta.effectiveCooldownSec, off.skillCooldown, off.cooldown),
+    projectiles: finiteNum(off.projectileCount, off.projectiles),
+    hitDps: finiteNum(off.hitDps),
+    averageHit: finiteNum(off.averageHit),
   };
 }
 
@@ -528,6 +554,11 @@ const emptyCalc = (): LiveCalcReport => ({
   armour: 0,
   evasion: 0,
   block: 0,
+  speed: 0,
+  cooldown: 0,
+  projectiles: 0,
+  hitDps: 0,
+  averageHit: 0,
 });
 
 const exileValuerWaitForCalc = async (): Promise<LiveCalcReport> => {
@@ -582,6 +613,11 @@ const exileValuerReportCalc = async (seq: number): Promise<void> => {
         armour: calc.armour,
         evasion: calc.evasion,
         block: calc.block,
+        speed: calc.speed,
+        cooldown: calc.cooldown,
+        projectiles: calc.projectiles,
+        hitDps: calc.hitDps,
+        averageHit: calc.averageHit,
       }),
     });
   } catch {

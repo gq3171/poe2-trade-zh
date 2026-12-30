@@ -73,6 +73,11 @@ func (s *Server) handleWebPoBAPI(w http.ResponseWriter, r *http.Request) {
 			Armour       float64 `json:"armour"`
 			Evasion      float64 `json:"evasion"`
 			Block        float64 `json:"block"`
+			Speed        float64 `json:"speed"`
+			Cooldown     float64 `json:"cooldown"`
+			Projectiles  float64 `json:"projectiles"`
+			HitDPS       float64 `json:"hitDps"`
+			AverageHit   float64 `json:"averageHit"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&payload); err != nil || payload.Seq <= 0 {
 			writeJSONErr(w, http.StatusBadRequest, "無效的計算回報", false)
@@ -91,6 +96,11 @@ func (s *Server) handleWebPoBAPI(w http.ResponseWriter, r *http.Request) {
 			Armour:       payload.Armour,
 			Evasion:      payload.Evasion,
 			Block:        payload.Block,
+			Speed:        payload.Speed,
+			Cooldown:     payload.Cooldown,
+			Projectiles:  payload.Projectiles,
+			HitDPS:       payload.HitDPS,
+			AverageHit:   payload.AverageHit,
 		})
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "seq": payload.Seq, "available": payload.Available})
 	case r.Method == http.MethodPost && rest == "open":

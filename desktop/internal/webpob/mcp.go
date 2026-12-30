@@ -61,6 +61,7 @@ const (
 	ToolEditItemSet        = "webpob_edit_item_set"
 	ToolEditConfig         = "webpob_edit_config"
 	ToolEditPlanner        = "webpob_edit_planner"
+	ToolStudyBuilds        = "webpob_study_builds"
 )
 
 type jsonRPCRequest struct {
@@ -234,7 +235,14 @@ func MCPTools() []map[string]any {
 			"left":  map[string]any{"type": "string"},
 			"right": map[string]any{"type": "string"},
 		}),
-		obj(ToolCalc, OpInspect, "Inspect: read the last local WebPoB calculation when the window has reported one (dps, life, energyShield, effectiveHP, fire/cold/lightning/chaos res, armour, evasion, block, resGaps, emptySlots). Equipped items whose base is not in WebPoB's catalog are listed as unknownItemBases (those contribute 0 weapon damage / 0 armour). Does not edit the build.", nil),
+		obj(ToolStudyBuilds, OpInspect, "Inspect only: study how real high-level builds use a mechanic. Pass the research direction you chose (class, ascendancy, skill, playstyle). Returns mechanic analysis (why the setup works, which supports amplify or hurt the skill, long cooldowns, uncommon combinations) plus local gem-description notes. Does NOT return a PoB code and does NOT import a ladder build. After studying, design a NEW build and verify with webpob_read_description and webpob_calc. If poe.ninja is unreachable, the tool says so honestly; continue from embedded descriptions and do not invent sample builds.", map[string]any{
+			"class":      map[string]any{"type": "string", "description": "Class you are researching, e.g. Mercenary."},
+			"ascendancy": map[string]any{"type": "string", "description": "Ascendancy you are researching, e.g. Witchhunter."},
+			"skill":      map[string]any{"type": "string", "description": "Core skill id or official name you are researching."},
+			"playstyle":  map[string]any{"type": "string", "description": "Playstyle or mechanic, e.g. clear, boss, grenade, projectile."},
+			"direction":  map[string]any{"type": "string", "description": "Free-text research direction if class/skill are not enough."},
+		}),
+		obj(ToolCalc, OpInspect, "Inspect: read the last local WebPoB calculation when the window has reported one (dps, speed, cooldown, projectiles, life, energyShield, effectiveHP, fire/cold/lightning/chaos res, armour, evasion, block, resGaps, emptySlots). Equipped items whose base is not in WebPoB's catalog are listed as unknownItemBases (those contribute 0 weapon damage / 0 armour). If speed is collapsed (~0.13/s) or a support added a cooldown, calcWarnings tell you to replace that support. Does not edit the build.", nil),
 		obj(ToolApply, OpLocal, "Show the current session build in the local WebPoB window as one finished XML snapshot. Transport is a full XML; that is not a global redo. Fails if the XML would drop stored fields (field-by-field read-back). Chat waits for the window store export after import. Reports unknownItemBases if an equipped item's base is not a real WebPoB type.", nil),
 		obj(ToolUndo, OpLocal, "Undo the last build-changing MCP edit in this session (WebPoB store undo). Does not change inspect-only reads.", nil),
 		obj(ToolRedo, OpLocal, "Redo the last undone build-changing MCP edit in this session (WebPoB store redo).", nil),
