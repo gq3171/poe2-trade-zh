@@ -174,3 +174,201 @@ func TestWrapUpPromptForbidsContinueSimplifiedEnglish(t *testing.T) {
 		t.Fatalf("closing note must include wrap-up style rules, got %s", note)
 	}
 }
+
+func TestWrapUpReadsFreshWindowCalcNotSeededSaved(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	h := NewHub()
+	saved := LiveCalc{Available: true, DPS: 420, Life: 2500, EffectiveHP: 8073, Armour: 1000}
+	fresh := LiveCalc{Available: true, DPS: 526.61, Life: 2550, EffectiveHP: 8117, Armour: 1100, FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 40}
+	h.ReportLiveCalc(0, 1, saved)
+	h.SetPushHandler(func() {
+		steps, _, _, gen, _, _, _ := h.snapshot()
+		seq := 1
+		if len(steps) > 0 {
+			seq = steps[0].Seq
+		}
+		h.ReportLiveCalc(gen, seq, fresh)
+	})
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	snap.Jewels = map[int]int{111: 1, 222: 2, 333: 3, 444: 4}
+	snap.Items = append(snap.Items,
+		Item{ID: 1, Slot: "Jewel Socket 111", Lines: []string{"Rarity: RARE", "赤紅珠寶", "Ruby"}},
+		Item{ID: 2, Slot: "Jewel Socket 222", Lines: []string{"Rarity: RARE", "翠綠珠寶", "Emerald"}},
+		Item{ID: 3, Slot: "Jewel Socket 333", Lines: []string{"Rarity: RARE", "藍寶石珠寶", "Sapphire"}},
+		Item{ID: 4, Slot: "Jewel Socket 444", Lines: []string{"Rarity: RARE", "時間紅寶石", "Time-Lost Ruby"}},
+		Item{ID: 5, Slot: "", Lines: []string{"Rarity: RARE", "倉庫珠寶", "Ruby"}},
+	)
+	sess.saveStageSnap(99, snap)
+	sess.saveStageCalc(99, saved)
+	lv12 := snap
+	lv12.Level = 12
+	sess.setSnap(lv12)
+	sess.markCalcFresh()
+	sess.prepareEndgameWrapUp()
+	notes := sess.live().Notes
+	head, _ := splitAutoWindowNotes(notes)
+	if strings.Contains(head, "420") {
+		t.Fatalf("wrap-up notes must not quote stale apply-cache DPS 420, got %q", notes)
+	}
+	if !strings.Contains(head, "527") && !strings.Contains(head, "526") {
+		t.Fatalf("wrap-up notes must quote live window DPS 526.61, got %q", notes)
+	}
+	if !strings.Contains(head, "8117") {
+		t.Fatalf("wrap-up notes must quote live eHP 8117, got %q", notes)
+	}
+	if !strings.Contains(head, "已鑲珠寶 4") {
+		t.Fatalf("wrap-up notes must count equipped jewels only, got %q", notes)
+	}
+	speak := sess.closingWindowSpeakNote()
+	if strings.Contains(speak, "倉庫珠寶") {
+		t.Fatalf("wrap-up prompt must not list stash jewels, got %s", speak)
+	}
+	if !strings.Contains(speak, "DPS 527") || !strings.Contains(speak, "有效生命 8117") {
+		t.Fatalf("wrap-up prompt must quote live window DPS/eHP, got %s", speak)
+	}
+}
+
+func TestCrossbowQuiverRefusedOnEditEquipment(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	snap.Items = []Item{{
+		Slot:  "Weapon 1",
+		Lines: assembleItemLines("RARE", "圍城之弩", "Siege Crossbow", []string{"18% increased Attack Speed"}),
+	}}
+	sess.setSnap(snap)
+	out, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot": "Weapon 2",
+		"base": "Visceral Quiver",
+		"name": "內臟箭袋",
+		"lines": []any{
+			"Rarity: RARE",
+			"內臟箭袋",
+			"Visceral Quiver",
+			"+20 to maximum Life",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("Crossbow + Quiver must be refused, got %#v", out)
+	}
+	reason := asString(out["reason"])
+	if reason != "crossbowNoQuiver" && reason != "twoHandedOffhand" {
+		t.Fatalf("reason=%q want crossbowNoQuiver, got %#v", reason, out)
+	}
+	blob := asString(out["detailTw"]) + asString(out["hint"]) + asString(out["error"])
+	if !strings.Contains(blob, "十字弓") || !strings.Contains(blob, "箭袋") {
+		t.Fatalf("refuse text must name Crossbow + Quiver, got %s", blob)
+	}
+	if itemSlotFilled(slotItem(sess.live(), "Weapon 2")) {
+		t.Fatal("Weapon 2 must stay empty after refused quiver write")
+	}
+}
+
+func TestSupportIntLimitHintIsOneCallAttributeFix(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	var intSupports []Gem
+	for _, g := range allGems() {
+		if g == nil || !strings.EqualFold(g.Cat, "support") {
+			continue
+		}
+		c := strings.ToLower(strings.TrimSpace(g.Color))
+		if c != "blue" && c != "int" && c != "intelligence" {
+			continue
+		}
+		id := playerSkillID(g)
+		if id == "" {
+			id = g.ID
+		}
+		intSupports = append(intSupports, Gem{SkillID: id, NameSpec: g.En, Level: 20})
+		if len(intSupports) >= 6 {
+			break
+		}
+	}
+	if len(intSupports) < 6 {
+		t.Fatalf("need 6 int supports from catalog, got %d", len(intSupports))
+	}
+	snap := mercenaryGrenadeSnap()
+	snap.Nodes = append(append([]int(nil), snap.Nodes...), 1207, 2847, 3446)
+	main := Gem{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade", Level: 20}
+	full := append([]Gem{main}, intSupports...)
+	snap.Skills = []SkillGroup{{Gems: full}}
+	calc := LiveCalc{Available: true, DPS: 500, Life: 2000, Str: 50, Dex: 50, Int: 7}
+	warns := supportAttributeLimitWarnings(snap, calc)
+	var hit map[string]any
+	for _, w := range warns {
+		if asString(w["reason"]) == "supportIntLimit" {
+			hit = w
+			break
+		}
+	}
+	if hit == nil {
+		t.Fatalf("must flag supportIntLimit at Int 7 with 6 blue supports, got %#v", warns)
+	}
+	detail := asString(hit["detailTw"])
+	if !strings.Contains(detail, "6/1") && !strings.Contains(detail, "6／1") {
+		t.Fatalf("must show 6/1 overflow, got %q", detail)
+	}
+	if !strings.Contains(detail, "webpob_edit_attribute") && !strings.Contains(detail, "換成其他屬性輔助") {
+		t.Fatalf("must give 1-call edit_attribute Int fix or swap to Str/Dex, got %q", detail)
+	}
+	if ids, _ := hit["nodeIds"].([]int); len(ids) > 0 && !strings.Contains(detail, "attr=int") {
+		t.Fatalf("when Attribute Choice nodes exist, must pass attr=int, got %q", detail)
+	}
+	if !strings.Contains(detail, "不要一顆一顆") {
+		t.Fatalf("must tell the Agent not to strip supports one by one, got %q", detail)
+	}
+	h := NewHub()
+	h.ReportLiveCalc(0, 1, calc)
+	sess := h.ensureMCP()
+	editSnap := snap
+	editSnap.Skills = []SkillGroup{{Gems: append([]Gem{main}, intSupports[:5]...)}}
+	sess.setSnap(editSnap)
+	sess.markCalcFresh()
+	out, err := sess.Call(ToolEditSupport, map[string]any{
+		"skill":   "Explosive Grenade",
+		"support": intSupports[5].SkillID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob := asString(out["hint"])
+	for _, w := range warningMaps(out["calcWarnings"]) {
+		blob += asString(w["detailTw"])
+	}
+	if !strings.Contains(blob, "webpob_edit_attribute") && !strings.Contains(blob, "輔助上限超出") {
+		t.Fatalf("edit_support must surface the 1-call Int fix, got %#v", out)
+	}
+}
+
+func TestTwoPhasePromptPacesLevels(t *testing.T) {
+	if !strings.Contains(modelSystemPrompt, "65 輪") {
+		t.Fatalf("phase 1 must pace ~65 rounds, got snippet missing")
+	}
+	if !strings.Contains(modelSystemPrompt, "混沌抗 75%") {
+		t.Fatalf("phase 1 must require Chaos res 75%%")
+	}
+	if !strings.Contains(modelSystemPrompt, "單顆彈丸") {
+		t.Fatalf("phase 1 must warn against settling on ~500 single-pellet DPS")
+	}
+	if !strings.Contains(modelSystemPrompt, "Lv.30 大約 12 輪") || !strings.Contains(modelSystemPrompt, "Lv.60 大約 12 輪") {
+		t.Fatalf("phase 2 must spend ~12 rounds each on 30 and 60")
+	}
+	if !strings.Contains(modelSystemPrompt, "必須 apply") {
+		t.Fatalf("phase 2 must require apply on campaign stages")
+	}
+}

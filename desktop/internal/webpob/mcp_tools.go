@@ -260,6 +260,8 @@ func (s *MCPSession) toolNewBuild(args map[string]any) map[string]any {
 		Skill: info,
 		Level: next.Level,
 	})
+	incoming, offWarns := dropIllegalOffhands(incoming)
+	itemWarns = append(itemWarns, offWarns...)
 	written := map[string]bool{}
 	for _, it := range incoming {
 		if it.Slot == "" || len(it.Lines) == 0 {
@@ -1077,6 +1079,19 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 	if it.Slot == "" || len(it.Lines) == 0 {
 		return toolFail("webpob_edit_equipment requires the item you chose (slot plus base/name/lines). Slot alone is not enough.")
 	}
+	if normalizeEquipmentSlot(it.Slot) == "Weapon 2" {
+		if w := illegalOffhandWarning(slotItem(live, "Weapon 1"), it); w != nil {
+			out := toolFail("webpob_edit_equipment refused: " + asString(w["detailTw"]))
+			out["reason"] = asString(w["reason"])
+			out["detailTw"] = asString(w["detailTw"])
+			out["hint"] = asString(w["detailTw"])
+			attachCurrentSlotFacts(out, live, it.Slot)
+			compact := compactBuild(live)
+			out["items"] = compact["items"]
+			out["emptySlots"] = emptyCoreSlots(live)
+			return out
+		}
+	}
 	fixed, resolved, itemWarns := resolveItemsForWrite([]Item{it}, baseHint{
 		Class: live.ClassName,
 		Skill: LookupGem(mainSkillID(live)),
@@ -1093,7 +1108,7 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 		pick := map[string]any{}
 		for _, w := range itemWarns {
 			switch asString(w["reason"]) {
-			case "uniqueNameOnRare", "uniqueOnlyMod", "wrongSlot", "unknownBase", "unobtainableAffix", "invalidAffixFormat", "unrolledAffix", "tooManyPrefixes", "tooManySuffixes", "duplicateModGroup", "affixTooHighIlvl", "itemLevelTooHigh", "itemReqLevelTooHigh", "rawBaseStat":
+			case "uniqueNameOnRare", "uniqueOnlyMod", "wrongSlot", "unknownBase", "unobtainableAffix", "invalidAffixFormat", "unrolledAffix", "tooManyPrefixes", "tooManySuffixes", "duplicateModGroup", "affixTooHighIlvl", "itemLevelTooHigh", "itemReqLevelTooHigh", "rawBaseStat", "twoHandedOffhand", "crossbowNoQuiver":
 				pick = w
 			}
 			if len(pick) > 0 {
@@ -1165,7 +1180,13 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 			if hint == "" {
 				hint = "前綴／後綴數量超過稀有上限，沒有寫入。"
 			}
-			hint += " 請照 前綴 n/3 與 後綴 n/3 的分類拿掉多餘的那一側，不要把同一組 6 前綴再送一次。"
+			hint += " 立刻拿掉多餘那一側再送一次，不要改其他欄、不要把同一組再送。"
+			out["hint"] = hint
+		} else if asString(out["reason"]) == "twoHandedOffhand" || asString(out["reason"]) == "crossbowNoQuiver" {
+			hint := asString(out["detailTw"])
+			if hint == "" {
+				hint = "主手是雙手武器或十字弓，不能再寫 Weapon 2 箭袋／副手。沒有寫入。"
+			}
 			out["hint"] = hint
 		} else if asString(out["reason"]) == "uniqueOnlyMod" || asString(out["reason"]) == "uniqueNameOnRare" {
 			hint := asString(out["detailTw"])
@@ -1198,7 +1219,7 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 			if n > 1 {
 				hint += " 同一條已拒絕 " + strconv.Itoa(n) + " 次，再送同一條也不會寫入。"
 			}
-			hint += " 這次呼叫沒有被擋住。請改詞綴，或先填 emptySlots 其他空欄、點天賦／昇華、webpob_apply 再 webpob_calc、webpob_set_route。"
+			hint += " 立刻把 illegalLine 換成 legalRolled 其中一條再送一次。"
 			out["hint"] = hint
 		} else if asString(out["reason"]) == "rawBaseStat" {
 			illegal := asString(out["illegalLine"])
@@ -1214,9 +1235,11 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 				hint = "詞綴、物品等級或底材需求等級高過目前角色等級，沒有寫入。"
 			}
 			if names := suggestedBaseNames(warningMaps(out["suggestedBases"])); names != "" && asString(out["reason"]) == "itemReqLevelTooHigh" {
-				hint += " 角色等級 " + strconv.Itoa(live.Level) + " 可穿的真實底材例如 " + names + "。"
+				hint += " 立刻改用 suggestedBases 例如 " + names + "。"
+			} else if names := legalRolledNames(out["legalRolled"]); names != "" {
+				hint += " 立刻改用這個等級能骰的 legalRolled，例如 " + names + "。"
 			}
-			hint += " 戰役階段請用該角色能掉、能穿的較低層詞綴與真實底材，不要把需求等級 40 的戒指或 ilvl 65 的擲彈傷害詞綴寫進 lv12／30。"
+			hint += " 不要再送同一條高 ilvl／高需求詞綴。"
 			out["hint"] = hint
 		} else if n > 1 {
 			out["hint"] = "這件物品剛才已經被拒絕 " + strconv.Itoa(n) + " 次，不要用同一組詞綴再寫。請把數值改成 legalRange 列出的某一層裡的單一骰值（不要寫 +(60-79) 這種層級範圍），或先填 emptySlots 裡的其他空欄、點天賦、webpob_calc。"
@@ -1224,6 +1247,19 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 		return out
 	}
 	it = fixed[0]
+	if normalizeEquipmentSlot(it.Slot) == "Weapon 2" {
+		if w := illegalOffhandWarning(slotItem(live, "Weapon 1"), it); w != nil {
+			out := toolFail("webpob_edit_equipment refused: " + asString(w["detailTw"]))
+			out["reason"] = asString(w["reason"])
+			out["detailTw"] = asString(w["detailTw"])
+			out["hint"] = asString(w["detailTw"])
+			attachCurrentSlotFacts(out, live, it.Slot)
+			compact := compactBuild(live)
+			out["items"] = compact["items"]
+			out["emptySlots"] = emptyCoreSlots(live)
+			return out
+		}
+	}
 	fp := itemWriteFingerprint(it)
 	if itemWriteFingerprint(slotItem(live, it.Slot)) == fp && fp != "" {
 		n := s.noteWrittenItem(fp)

@@ -352,6 +352,9 @@ func TestApplyBannerDetailIsOneLineUnmetDex(t *testing.T) {
 	if !strings.Contains(got, "敏捷不足") || !strings.Contains(got, "44") {
 		t.Fatalf("window banner must warn unmet dex, got %q", got)
 	}
+	if strings.Contains(got, "。。") {
+		t.Fatalf("banner must not double ideographic periods, got %q", got)
+	}
 	reply := "The user wants more dexterity. 這套還沒完成，攻城十字弓需要 89 敏捷。"
 	if strings.Contains(got, reply) {
 		t.Fatalf("banner must not paste the player reply, got %q", got)

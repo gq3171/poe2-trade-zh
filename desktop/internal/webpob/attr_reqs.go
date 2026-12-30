@@ -302,6 +302,9 @@ func unmetAttributeStatusLine(snap Snapshot, calc LiveCalc) string {
 	if len(parts) == 0 {
 		return ""
 	}
+	for i, p := range parts {
+		parts[i] = strings.TrimRight(strings.TrimSpace(p), "。.")
+	}
 	return strings.Join(parts, "。") + "。"
 }
 
@@ -362,24 +365,116 @@ func supportAttributeLimitWarnings(snap Snapshot, calc LiveCalc) []map[string]an
 	dexCap := supportAttributeCapacity(haveDex)
 	intCap := supportAttributeCapacity(haveInt)
 	var out []map[string]any
-	add := func(reason, detail, which string, have, limit, attr int) {
-		out = append(out, map[string]any{
+	add := func(reason, which, label string, have, limit, attr int) {
+		need := have - limit
+		if need < 1 {
+			need = 1
+		}
+		ids := supportLimitAttributeNodeIDs(snap, which, need)
+		detail := fmt.Sprintf("%s輔助上限超出（%d/%d；目前%s %d）", label, have, limit, label, attr)
+		if len(ids) > 0 {
+			detail += fmt.Sprintf("：一次 webpob_edit_attribute nodeIds=[%s] attr=%s 把 %d 個屬性旅行節點改成%s即可（每點 +5 %s，上限從 %d 升到 %d）。或立刻把多的%s輔助換成其他屬性輔助。不要一顆一顆拔輔助。", joinInts(ids, ","), which, len(ids), label, label, limit, limit+len(ids), label)
+		} else {
+			detail += fmt.Sprintf("：樹上沒有可改的屬性旅行節點時，立刻把多的%s輔助換成其他屬性輔助。不要一顆一顆拔。", label)
+		}
+		w := map[string]any{
 			"reason":   reason,
 			"detailTw": detail,
 			"have":     have,
 			"limit":    limit,
 			"current":  attr,
 			"attr":     which,
-		})
+			"need":     need,
+		}
+		if len(ids) > 0 {
+			w["nodeIds"] = ids
+			w["allocatedAttributeChoiceNodes"] = ids
+		}
+		out = append(out, w)
 	}
 	if strN > strCap {
-		add("supportStrLimit", fmt.Sprintf("力量輔助上限超出（%d/%d；目前力量 %d）。請拿掉多餘的紅色／力量輔助，或改用其他屬性輔助。", strN, strCap, haveStr), "str", strN, strCap, haveStr)
+		add("supportStrLimit", "str", "力量", strN, strCap, haveStr)
 	}
 	if dexN > dexCap {
-		add("supportDexLimit", fmt.Sprintf("敏捷輔助上限超出（%d/%d；目前敏捷 %d）。請拿掉多餘的綠色／敏捷輔助，或改用其他屬性輔助。", dexN, dexCap, haveDex), "dex", dexN, dexCap, haveDex)
+		add("supportDexLimit", "dex", "敏捷", dexN, dexCap, haveDex)
 	}
 	if intN > intCap {
-		add("supportIntLimit", fmt.Sprintf("智慧輔助上限超出（%d/%d；目前智慧 %d）。請拿掉多餘的藍色／智慧輔助，或改用其他屬性輔助。", intN, intCap, haveInt), "int", intN, intCap, haveInt)
+		add("supportIntLimit", "int", "智慧", intN, intCap, haveInt)
 	}
 	return out
+}
+
+func supportLimitAttributeNodeIDs(snap Snapshot, attr string, need int) []int {
+	if need < 1 {
+		need = 1
+	}
+	unset := unsetAttributeChoiceNodeIDs(snap)
+	picked := append([]int(nil), unset...)
+	if len(picked) >= need {
+		return picked[:need]
+	}
+	seen := map[int]bool{}
+	for _, id := range picked {
+		seen[id] = true
+	}
+	for _, id := range allocatedAttributeChoiceNodeIDs(snap) {
+		if seen[id] {
+			continue
+		}
+		if nodeAttributeOverride(snap, id) == attr {
+			continue
+		}
+		picked = append(picked, id)
+		seen[id] = true
+		if len(picked) >= need {
+			break
+		}
+	}
+	if len(picked) > need {
+		return picked[:need]
+	}
+	return picked
+}
+
+func attachSupportLimitFix(out map[string]any, snap Snapshot, calc LiveCalc) {
+	if out == nil {
+		return
+	}
+	warns := supportAttributeLimitWarnings(snap, calc)
+	if len(warns) == 0 {
+		return
+	}
+	var parts []string
+	var ids []int
+	attr := ""
+	for _, w := range warns {
+		d := strings.TrimSpace(asString(w["detailTw"]))
+		if d != "" {
+			parts = append(parts, d)
+		}
+		if attr == "" {
+			attr = asString(w["attr"])
+		}
+		if raw, ok := w["nodeIds"].([]int); ok {
+			ids = append(ids, raw...)
+		}
+	}
+	if len(parts) == 0 {
+		return
+	}
+	hint := strings.Join(parts, " ")
+	prev := strings.TrimSpace(asString(out["hint"]))
+	if prev == "" {
+		out["hint"] = hint
+	} else if !strings.Contains(prev, "輔助上限超出") {
+		out["hint"] = hint + " " + prev
+	}
+	if len(ids) > 0 {
+		if out["allocatedAttributeChoiceNodes"] == nil {
+			out["allocatedAttributeChoiceNodes"] = ids
+		}
+		if attr != "" {
+			out["supportLimitAttr"] = attr
+		}
+	}
 }

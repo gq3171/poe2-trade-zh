@@ -609,11 +609,12 @@ func (s *MCPSession) attachStageFit(out map[string]any, snap Snapshot) {
 }
 
 func typeBlocksOffhand(t string) bool {
-	switch t {
-	case "Crossbow", "Staff", "Quarterstaff", "Two Hand Mace", "Two Hand Sword", "Two Hand Axe":
+	low := strings.ToLower(strings.TrimSpace(t))
+	switch low {
+	case "crossbow", "staff", "quarterstaff", "two hand mace", "two hand sword", "two hand axe":
 		return true
 	default:
-		return false
+		return strings.Contains(low, "crossbow")
 	}
 }
 
@@ -654,10 +655,10 @@ func offhandPermitted(main, off Item) bool {
 	}
 	mb := itemBaseOf(main)
 	ob := itemBaseOf(off)
-	if mb != nil && mb.Type == "Bow" {
-		return ob != nil && ob.Type == "Quiver"
+	if mb != nil && strings.EqualFold(mb.Type, "Bow") {
+		return ob != nil && strings.EqualFold(ob.Type, "Quiver")
 	}
-	if mb != nil && (typeBlocksOffhand(mb.Type) || mb.TwoHanded) {
+	if mb != nil && (typeBlocksOffhand(mb.Type) || (mb.TwoHanded && !strings.EqualFold(mb.Type, "Bow"))) {
 		return false
 	}
 	if weaponBlocksOffhand(Snapshot{Items: []Item{{Slot: "Weapon 1", Lines: main.Lines}}}) {
@@ -676,6 +677,82 @@ func sanitizeTwoHandedOffhand(s Snapshot) Snapshot {
 		return s
 	}
 	return removeItemSlot(s, "Weapon 2")
+}
+
+func itemLooksLikeQuiver(it Item) bool {
+	if b := itemBaseOf(it); b != nil && strings.EqualFold(b.Type, "Quiver") {
+		return true
+	}
+	blob := strings.ToLower(strings.Join(it.Lines, "\n") + " " + it.Slot)
+	return strings.Contains(blob, "quiver") || strings.Contains(blob, "箭袋")
+}
+
+func itemLooksLikeCrossbow(it Item) bool {
+	if b := itemBaseOf(it); b != nil && typeBlocksOffhand(b.Type) && strings.Contains(strings.ToLower(b.Type), "crossbow") {
+		return true
+	}
+	blob := strings.ToLower(strings.Join(it.Lines, "\n"))
+	return strings.Contains(blob, "crossbow") || strings.Contains(blob, "十字弓") || strings.Contains(blob, "十字弩")
+}
+
+func illegalOffhandWarning(main, off Item) map[string]any {
+	if offhandPermitted(main, off) {
+		return nil
+	}
+	mainName := itemCatalogBase(main)
+	if mainName == "" {
+		mainName = itemDeclaredBase(main.Lines)
+	}
+	offName := itemCatalogBase(off)
+	if offName == "" {
+		offName = itemDeclaredBase(off.Lines)
+	}
+	reason := "twoHandedOffhand"
+	detail := "主手是雙手武器，PoE2 不能再裝備副手。Weapon 1 已是 " + mainName + "，不要再寫 Weapon 2（" + offName + "）。雙手武器只放 Weapon 1。"
+	if itemLooksLikeCrossbow(main) && itemLooksLikeQuiver(off) {
+		reason = "crossbowNoQuiver"
+		detail = "十字弓是雙手武器，PoE2 不能裝備箭袋。Weapon 1 已是 " + mainName + "，不要再寫 Weapon 2（" + offName + "）。十字弓只放 Weapon 1，箭袋只能配弓。"
+	} else if itemLooksLikeCrossbow(main) {
+		reason = "crossbowNoQuiver"
+		detail = "十字弓是雙手武器，PoE2 不能裝備副手／箭袋。Weapon 1 已是 " + mainName + "，不要再寫 Weapon 2（" + offName + "）。"
+	}
+	return map[string]any{
+		"reason":   reason,
+		"slot":     "Weapon 2",
+		"detailTw": detail,
+		"from":     offName,
+		"to":       "",
+	}
+}
+
+func dropIllegalOffhands(items []Item) ([]Item, []map[string]any) {
+	if len(items) == 0 {
+		return items, nil
+	}
+	var main Item
+	for _, it := range items {
+		if normalizeEquipmentSlot(it.Slot) == "Weapon 1" {
+			main = it
+			break
+		}
+	}
+	if !itemSlotFilled(main) {
+		return items, nil
+	}
+	kept := make([]Item, 0, len(items))
+	var warns []map[string]any
+	for _, it := range items {
+		if normalizeEquipmentSlot(it.Slot) != "Weapon 2" {
+			kept = append(kept, it)
+			continue
+		}
+		if w := illegalOffhandWarning(main, it); w != nil {
+			warns = append(warns, w)
+			continue
+		}
+		kept = append(kept, it)
+	}
+	return kept, warns
 }
 
 func resGaps(c LiveCalc) map[string]float64 {
@@ -976,6 +1053,7 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 			}
 		}
 	}
+	attachSupportLimitFix(out, snap, calc)
 	return out
 }
 
@@ -3343,6 +3421,9 @@ func (s *MCPSession) closingWindowSpeakNote() string {
 	}
 	var items []string
 	for _, it := range live.Items {
+		if !itemCountsAsEquippedGear(live, it) {
+			continue
+		}
 		if name := itemWindowLabel(it); name != "" {
 			items = append(items, name)
 		}
@@ -3360,6 +3441,7 @@ func (s *MCPSession) closingWindowSpeakNote() string {
 		b.WriteString("這個等級還沒有對應的新 calc，不要引用其他等級的 DPS／生命／抗性。")
 	}
 	fmt.Fprintf(&b, "天賦 %d/%d。昇華點 %d/%d。", displayedPassiveCount(live), displayedPassiveBudget(live.Level), displayedAscendancyCount(live), maxAscendancyForLevel(live.Level))
+	fmt.Fprintf(&b, "已鑲珠寶 %d 顆（只計已配置珠寶孔，不含倉庫未鑲）。", equippedJewelCount(live))
 	if len(skills) > 0 {
 		b.WriteString("技能組：" + strings.Join(skills, "；") + "。")
 	}
@@ -3385,6 +3467,51 @@ func (s *MCPSession) closingWindowSpeakNote() string {
 	b.WriteString("對玩家說明時，Lv.99 只能用上面等級 99 的那一行數字與裝備名，不要把 Lv.12 的 DPS／生命／藥劑講成 99，也不要把 鍛造十字弓 講成 圍城十字弓、把 中魔力藥劑 講成 終極魔力藥劑。不要引用對話裡更早一次 apply 的防禦或抗性。")
 	b.WriteString("裝備名稱必須逐字抄自上面視窗標籤（例如 烏鋼鎧靴、重革腰帶），不要自己翻譯或寫英文 hammer。禁止簡體（寶石不要寫成宝石、珠寶不要寫成珠宝）。結尾禁止問「要我繼續」或請玩家再說一次。")
 	return b.String()
+}
+
+func equippedJewelCount(snap Snapshot) int {
+	seen := map[int]bool{}
+	n := 0
+	for _, id := range snap.Jewels {
+		if id <= 0 || seen[id] {
+			continue
+		}
+		seen[id] = true
+		n++
+	}
+	return n
+}
+
+func looksLikeJewelItem(it Item) bool {
+	if b := itemBaseOf(it); isJewelItemBase(b) {
+		return true
+	}
+	blob := strings.ToLower(strings.Join(it.Lines, "\n"))
+	for _, k := range []string{"jewel", "珠寶", "ruby", "emerald", "sapphire", "diamond", "timelost", "time-lost"} {
+		if strings.Contains(blob, k) {
+			return true
+		}
+	}
+	return strings.Contains(strings.ToLower(it.Slot), "jewel")
+}
+
+func itemCountsAsEquippedGear(snap Snapshot, it Item) bool {
+	slot := strings.TrimSpace(it.Slot)
+	if isFlaskOrCharmSlot(slot) {
+		return false
+	}
+	if looksLikeJewelItem(it) || slot == "" && skipAffixSlot(slot) {
+		if it.ID <= 0 {
+			return false
+		}
+		for _, id := range snap.Jewels {
+			if id == it.ID {
+				return true
+			}
+		}
+		return false
+	}
+	return itemSlotFilled(it)
 }
 
 func wrapUpFlaskLabels(snap Snapshot) string {
@@ -3444,6 +3571,9 @@ func formatStageSpeakLine(lv int, snap Snapshot, calc LiveCalc) string {
 	fmt.Fprintf(&b, "、天賦 %d/%d", displayedPassiveCount(snap), displayedPassiveBudget(lv))
 	var items []string
 	for _, it := range snap.Items {
+		if !itemCountsAsEquippedGear(snap, it) {
+			continue
+		}
 		if name := itemWindowLabel(it); name != "" {
 			items = append(items, name)
 		}
@@ -3617,6 +3747,7 @@ func liveWindowNotes(snap Snapshot, calc LiveCalc) string {
 		b.WriteString("這個等級還沒有對應的新 calc。")
 	}
 	fmt.Fprintf(&b, "天賦 %d/%d。昇華 %d/%d。", displayedPassiveCount(snap), displayedPassiveBudget(snap.Level), displayedAscendancyCount(snap), maxAscendancyForLevel(snap.Level))
+	fmt.Fprintf(&b, "已鑲珠寶 %d 顆。", equippedJewelCount(snap))
 	if id := mainSkillID(snap); id != "" {
 		label := id
 		if info := LookupGem(id); info != nil {
@@ -3664,11 +3795,17 @@ func splitAutoWindowNotes(s string) (auto, rest string) {
 }
 
 func (s *MCPSession) refreshWrapUpNotes() {
+	s.refreshWrapUpNotesWith(LiveCalc{})
+}
+
+func (s *MCPSession) refreshWrapUpNotesWith(calc LiveCalc) {
 	if s == nil {
 		return
 	}
 	live := s.live()
-	calc := sessionCalc(s)
+	if !calcLooksLive(calc) {
+		calc = sessionCalc(s)
+	}
 	if !calcLooksLive(calc) {
 		if known := s.lastKnownCalc(); calcLooksLive(known) {
 			calc = known
@@ -3722,9 +3859,9 @@ func (s *MCPSession) applyRestoredSnapshot(snap Snapshot, saved LiveCalc) LiveCa
 	if push := s.hub.beginRun("mcp", ChatNote, []Command{c}); push != nil {
 		push()
 	}
-	if calcLooksLive(saved) {
-		s.hub.ReportLiveCalc(s.hub.Generation(), c.Seq, saved)
-	}
+	// Do not seed the hub with the saved apply-cache calc. The window
+	// recalculates after XML restore; wait for those live numbers so
+	// notes / wrap-up never quote stale DPS/eHP (420 vs 526.61).
 	calc := s.hub.waitFreshCalc(0)
 	if !calcLooksLive(calc) && calcLooksLive(saved) {
 		calc = saved
@@ -3807,15 +3944,14 @@ func (s *MCPSession) prepareEndgameWrapUp() bool {
 	}
 	dirty := s.calcNeedsRefresh() && s.live().Level >= 90
 	restored := s.ensureEndgameWrapUp()
-	refreshed := false
+	var calc LiveCalc
 	if restored {
-		refreshed = true
+		calc = sessionCalc(s)
 	} else if dirty {
-		calc := s.refreshWrapUpCalc()
-		refreshed = calcLooksLive(calc)
+		calc = s.refreshWrapUpCalc()
 	}
-	s.refreshWrapUpNotes()
-	return refreshed
+	s.refreshWrapUpNotesWith(calc)
+	return restored || calcLooksLive(calc)
 }
 
 func (s *MCPSession) parkedOffEndgameNote() string {

@@ -358,6 +358,9 @@ func oneLineBanner(s string) string {
 	s = strings.ReplaceAll(s, "\r\n", " ")
 	s = strings.ReplaceAll(s, "\n", " ")
 	s = reMultiSpace.ReplaceAllString(s, " ")
+	for strings.Contains(s, "。。") {
+		s = strings.ReplaceAll(s, "。。", "。")
+	}
 	return strings.TrimSpace(s)
 }
 
