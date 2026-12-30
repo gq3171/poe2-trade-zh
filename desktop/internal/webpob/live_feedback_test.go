@@ -1169,6 +1169,8 @@ func TestModelSystemPromptCoversSlotsCalcAndSkillTags(t *testing.T) {
 		"stageFitsLevel",
 		"treeWarnings",
 		"skillGroups",
+		"suggestedBases",
+		"unknownBase",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("system prompt missing %q", want)
@@ -2066,6 +2068,60 @@ func TestSpeechOnlyDoesNotEndTheLoop(t *testing.T) {
 	}
 	if strings.Contains(play.reply, "副手那一格") && !strings.Contains(play.reply, "爆炸擲彈") {
 		t.Fatalf("must not stop on the unfinished next-step sentence, got %s", play.reply)
+	}
+}
+
+func TestSpeechStopsWhenLiveBuildIsComplete(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{
+		Available: true, DPS: 6596, Life: 1908, EnergyShield: 70,
+		EffectiveHP: 4500, FireRes: 75, ColdRes: 75, LightningRes: 75,
+		Armour: 1205, Evasion: 288,
+	})
+	sess := h.ensureMCP()
+	snap := filledMercenarySnap()
+	snap.Level = 19
+	snap.Skills = []SkillGroup{{Gems: []Gem{
+		{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade", Level: 19, Quality: 0},
+	}}}
+	for i := range snap.Items {
+		if strings.Contains(strings.Join(snap.Items[i].Lines, "\n"), "increased Attack Speed") {
+			var lines []string
+			for _, ln := range snap.Items[i].Lines {
+				if !strings.Contains(ln, "increased Attack Speed") {
+					lines = append(lines, ln)
+				}
+			}
+			snap.Items[i].Lines = lines
+		}
+	}
+	sess.setSnap(snap)
+	if liveBuildIncomplete(sess) {
+		t.Fatalf("setup must be a finished live window, empty=%v warns=%v treeShort=%v",
+			emptyCoreSlots(snap), sessionSkillWarnings(sess, snap), treeShortOfLevel("", snap))
+	}
+	n := 0
+	explained := "這套主技能是爆炸擲彈。生命與抗性見計算。1 到 19 用十字弓過渡。"
+	model := &scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		n++
+		if n > 1 {
+			t.Fatalf("finished live build must stop without consuming the turn cap, turns=%d", n)
+		}
+		return ai.TurnResult{Content: explained}, nil
+	}}
+	play := sess.PlayWithModel(context.Background(), model, testAISettings(), nil, "幫我看一下這套傭兵")
+	if n != 1 {
+		t.Fatalf("must stop after one speech when the window is finished, turns=%d", n)
+	}
+	if play.reply != explained && !strings.Contains(play.reply, "爆炸擲彈") {
+		t.Fatalf("must keep the model's explanation, got %s", play.reply)
 	}
 }
 

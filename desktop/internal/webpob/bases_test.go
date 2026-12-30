@@ -1,6 +1,7 @@
 package webpob
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -21,7 +22,7 @@ func TestGenericCrossbowAndHelmetResolveToRealBases(t *testing.T) {
 		"level":      99,
 		"equipment": []any{
 			map[string]any{"slot": "Weapon 1", "rarity": "Rare", "name": "爆炸擲彈弩", "base": "十字弓"},
-			map[string]any{"slot": "Helmet", "rarity": "Rare", "name": "精兵之冠", "base": "精兵頭盔", "lines": []any{"+80 最大生命"}},
+			map[string]any{"slot": "Helmet", "rarity": "Rare", "name": "精兵之冠", "base": "頭盔", "lines": []any{"+80 最大生命"}},
 		},
 	})
 	if err != nil {
@@ -62,8 +63,8 @@ func TestGenericCrossbowAndHelmetResolveToRealBases(t *testing.T) {
 	if strings.Contains(strings.Join(weapon.Lines, "\n"), "\n十字弓\n") || itemDeclaredBase(weapon.Lines) == "十字弓" {
 		t.Fatalf("generic 十字弓 must not remain in item text: %q", weapon.Lines)
 	}
-	if itemDeclaredBase(helm.Lines) == "精兵頭盔" {
-		t.Fatalf("invented 精兵頭盔 must not remain: %q", helm.Lines)
+	if itemDeclaredBase(helm.Lines) == "頭盔" {
+		t.Fatalf("generic 頭盔 must not remain: %q", helm.Lines)
 	}
 
 	xml := RenderXML(live)
@@ -78,7 +79,7 @@ func TestGenericCrossbowAndHelmetResolveToRealBases(t *testing.T) {
 	edit, err := sess.Call(ToolEditEquipment, map[string]any{
 		"slot": "Helmet",
 		"name": "精兵之冠",
-		"base": "精兵頭盔",
+		"base": "頭盔",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -96,7 +97,112 @@ func TestGenericCrossbowAndHelmetResolveToRealBases(t *testing.T) {
 		}
 	}
 	if LookupItemBase(helmBase) == nil {
-		t.Fatalf("edit_equipment 精兵頭盔 must still resolve, got %q", helmBase)
+		t.Fatalf("edit_equipment 頭盔 must still resolve, got %q", helmBase)
+	}
+}
+
+func TestUnknownInventedBaseIsNotReplacedWithEndgame(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(Snapshot{ClassName: "Mercenary", Ascendancy: "Witchhunter", Level: 12, Skills: []SkillGroup{{Gems: []Gem{{SkillID: "ExplosiveGrenadePlayer"}}}}})
+
+	out, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot": "Weapon 1",
+		"name": "漂流木十字弓",
+		"base": "Driftwood Crossbow",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("Driftwood Crossbow must not be written: %#v", out)
+	}
+	if asString(out["reason"]) != "unknownBase" {
+		t.Fatalf("reason=%v want unknownBase, out=%#v", out["reason"], out)
+	}
+	blob := asString(out["detailTw"]) + fmt.Sprint(out["suggestedBases"])
+	for _, want := range []string{"Makeshift Crossbow", "Tense Crossbow", "Sturdy Crossbow"} {
+		if !strings.Contains(blob, want) {
+			t.Fatalf("must name wearable crossbows, missing %s in %s %#v", want, blob, out["suggestedBases"])
+		}
+	}
+	if strings.Contains(blob, "Siege Crossbow") && strings.Contains(asString(out["to"]), "Siege") {
+		t.Fatalf("must not auto-replace with Siege Crossbow: %#v", out)
+	}
+	if w := slotItem(sess.live(), "Weapon 1"); itemSlotFilled(w) {
+		if b := LookupItemBase(itemDeclaredBase(w.Lines)); b != nil && b.Name == "Siege Crossbow" {
+			t.Fatalf("window must not hold Siege Crossbow after refused Driftwood: %q", w.Lines)
+		}
+	}
+
+	helm, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot": "Helmet",
+		"name": "生鏽頭巾",
+		"base": "Rusted Coif",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(helm["ok"]) || asString(helm["reason"]) != "unknownBase" {
+		t.Fatalf("Rusted Coif must be refused unknownBase, got %#v", helm)
+	}
+	if strings.Contains(fmt.Sprint(helm["suggestedBases"])+asString(helm["to"]), "Gladiatorial Helm") && asString(helm["to"]) == "Gladiatorial Helm" {
+		t.Fatalf("must not auto-replace Rusted Coif with Gladiatorial Helm: %#v", helm)
+	}
+}
+
+func TestGenericCrossbowAtLevel12PicksWearableBase(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	out, err := sess.Call(ToolNewBuild, map[string]any{
+		"class":      "Mercenary",
+		"ascendancy": "Witchhunter",
+		"skill":      "ExplosiveGrenadePlayer",
+		"level":      12,
+		"equipment": []any{
+			map[string]any{"slot": "Weapon 1", "rarity": "Rare", "name": "漂流木十字弓", "base": "十字弓"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("new_build: %#v", out)
+	}
+	w := slotItem(sess.live(), "Weapon 1")
+	base := LookupItemBase(itemDeclaredBase(w.Lines))
+	if base == nil || base.Type != "Crossbow" {
+		t.Fatalf("十字弓 must resolve to a real Crossbow, got %q (%+v)", itemDeclaredBase(w.Lines), base)
+	}
+	if base.Level > 12 {
+		t.Fatalf("level 12 must not receive req %d %s", base.Level, base.Name)
+	}
+	if base.Name == "Siege Crossbow" {
+		t.Fatal("must not pick Siege Crossbow at level 12")
+	}
+	shown := ""
+	for _, label := range jsonStrings(out["items"]) {
+		if strings.HasPrefix(label, "Weapon 1:") {
+			shown = label
+		}
+	}
+	if !strings.Contains(shown, base.Name) {
+		t.Fatalf("items must show the calculated base %s, got %q (items=%v)", base.Name, shown, out["items"])
+	}
+	if strings.Contains(shown, "漂流木") && !strings.Contains(shown, base.Name) {
+		t.Fatalf("must not show only the rare name: %s", shown)
 	}
 }
 

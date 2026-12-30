@@ -18,7 +18,7 @@ func tenChineseGear() []any {
 		map[string]any{"slot": "Amulet", "rarity": "Rare", "name": "風暴護符", "base": "Gold Amulet", "lines": []any{"+40% 冰冷抗性", "+80 最大生命"}},
 		map[string]any{"slot": "Ring 1", "rarity": "Rare", "name": "余燼戒指", "base": "Ruby Ring", "lines": []any{"+24% 火焰抗性", "+80 最大生命"}},
 		map[string]any{"slot": "ring2", "rarity": "Unique", "name": "靜電指環", "base": "Sapphire Ring", "lines": []any{"+40% 冰冷抗性"}},
-		map[string]any{"slot": "Belt", "rarity": "Rare", "name": "堅韌腰帶", "base": "Leather Belt", "lines": []any{"+25% 混沌抗性", "+40 最大生命"}},
+		map[string]any{"slot": "Belt", "rarity": "Rare", "name": "堅韌腰帶", "base": "Rawhide Belt", "lines": []any{"+25% 混沌抗性", "+40 最大生命"}},
 	}
 }
 

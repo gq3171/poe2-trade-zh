@@ -852,6 +852,9 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 		if r := asString(pick["reason"]); r != "" {
 			out["reason"] = r
 		}
+		if sb := pick["suggestedBases"]; sb != nil {
+			out["suggestedBases"] = sb
+		}
 		if lr := asString(pick["legalRange"]); lr != "" {
 			out["legalRange"] = lr
 		}
@@ -886,7 +889,9 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 	s.noteWrittenItem(fp)
 	next := upsertItem(live, it)
 	title := "裝備"
-	if len(it.Lines) >= 2 {
+	if n := itemCatalogBase(it); n != "" {
+		title = "裝備：" + n
+	} else if len(it.Lines) >= 2 {
 		title = "裝備：" + it.Lines[1]
 	}
 	s.setSnap(next)

@@ -24,7 +24,7 @@ const modelSystemPrompt = `你是專業的《流亡黯道 2》BD 研究大師，
 - webpob_edit_skill：只設主技能，必須傳 skill。其他技能組留下。
 - webpob_edit_active：加、換或拿掉非主技能組（光環、位移、詛咒等）。必須傳 skill；remove 拿掉該組；replace 指定要換掉的那一組。不要動主技能、天賦、裝備和其他組。
 - webpob_edit_support：在你指定的技能組上加、換或拿掉輔助。必須傳 support 和 skill（掛在哪一組）。缺了就回錯誤，不要預設掛到第一組。
-- webpob_edit_equipment：局部換裝備，必須傳你選的物品；remove=true 並傳 slot 可卸下該格。
+- webpob_edit_equipment：局部換裝備，必須傳你選的物品；remove=true 並傳 slot 可卸下該格。泛稱（十字弓／頭盔）會改成目前角色等級可穿的真實底材。不存在的名字（Driftwood Crossbow、Rusted Coif、精兵頭盔）會拒絕（unknownBase）並在 suggestedBases 列出可穿底材（lv12 十字弓例如 Makeshift／Tense／Sturdy Crossbow），不會默默換成圍城十字弓或角鬥頭盔。items 顯示實際計算用的英文底材。
 - webpob_edit_gem：改寶石欄位（level、quality、enabled、count、stage、skillPart、statSet、minion／幽魂盟友）。必須傳 skill 與至少一個欄位。
 - webpob_edit_level：設定角色等級，必須傳 level。不會重做天賦／昇華／寶石／裝備；treeFitsLevel 只看天賦預算，stageFitsLevel 還看昇華、寶石等級與裝備需求。
 - webpob_edit_meta：改名稱、武器組、次要昇華等，不抹掉技能與裝備。
@@ -138,7 +138,8 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 			}
 			rememberSpeech(content)
 			unwritten := isPlaceholderStart(s.live()) && !callsWroteBuild(s.Calls())
-			if !lastTurn {
+			unfinished := unwritten || liveBuildIncomplete(s)
+			if !lastTurn && unfinished {
 				if spokenText(content) == "" || unwritten {
 					if !unwritten {
 						emptySpeaks++
@@ -157,14 +158,12 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 						ReasoningContent: turn.ReasoningContent,
 					})
 				}
-				nudge := lastRoundSpeakNudge
+				nudge := incompleteBuildNudge(s)
 				if unwritten {
 					if !nudgedAutonomous {
 						nudgedAutonomous = true
 					}
 					nudge = autonomousActNudge
-				} else if isCannedWindowHeld(content) || isSnapshotOneLiner(content) {
-					nudge = rejectCannedNudge
 				}
 				if fact := speakBuildContext(s.live()); fact != "" && !unwritten {
 					nudge += " 目前視窗：" + fact

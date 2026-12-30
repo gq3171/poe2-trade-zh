@@ -2,7 +2,9 @@ package webpob
 
 import (
 	"encoding/json"
+	"fmt"
 	"io/fs"
+	"sort"
 	"strings"
 	"sync"
 	"unicode"
@@ -380,7 +382,9 @@ func resolveItemsForWrite(items []Item, hint baseHint) ([]Item, []map[string]any
 	var resolved []map[string]any
 	var warns []map[string]any
 	for _, it := range items {
-		it, res := resolveItemBase(it, hint)
+		slotHint := hint
+		slotHint.Slot = normalizeEquipmentSlot(it.Slot)
+		it, res := resolveItemBase(it, slotHint)
 		if res != nil {
 			row := map[string]any{
 				"slot":   res.Slot,
@@ -392,19 +396,39 @@ func resolveItemsForWrite(items []Item, hint baseHint) ([]Item, []map[string]any
 				resolved = append(resolved, row)
 			}
 			if res.Reason == "auto" || res.Reason == "unknown" {
+				suggest := suggestWearableBases(slotHint, 8)
 				detail := "底材「" + res.From + "」不是 WebPoB 可計算的真實底材。"
-				if res.To != "" {
-					detail += "已改成 " + res.To + "，請之後沿用這個英文底材名。"
-				} else {
-					detail += "武器傷害／護甲會是 0。請改用真實 PoE2 底材。"
+				if res.Reason == "unknown" {
+					detail += "沒有改寫成高需求底材。"
+					if names := suggestedBaseNames(suggest); names != "" {
+						if slotHint.Level > 0 {
+							detail += fmt.Sprintf("角色等級 %d 可穿的真實底材例如 %s。請用其中一個英文底材名再寫。", slotHint.Level, names)
+						} else {
+							detail += "真實底材例如 " + names + "。請用其中一個英文底材名再寫。"
+						}
+					} else {
+						detail += "請改用嵌入資料裡的真實 PoE2 英文底材。"
+					}
+				} else if res.To != "" {
+					detail += "已改成目前等級可穿的 " + res.To + "，請之後沿用這個英文底材名。"
 				}
-				warns = append(warns, map[string]any{
+				w := map[string]any{
 					"slot":     res.Slot,
 					"from":     res.From,
 					"to":       res.To,
 					"reason":   res.Reason,
 					"detailTw": detail,
-				})
+				}
+				if res.Reason == "unknown" {
+					w["reason"] = "unknownBase"
+					if len(suggest) > 0 {
+						w["suggestedBases"] = suggest
+					}
+				}
+				warns = append(warns, w)
+			}
+			if res.Reason == "unknown" {
+				continue
 			}
 		}
 		issues := itemAffixWarningsFor(it)
@@ -435,7 +459,10 @@ func attachResolvedBases(out map[string]any, resolved []map[string]any, warns []
 func resolveBaseName(from string, hint baseHint) (string, string) {
 	from = strings.TrimSpace(from)
 	if from == "" {
-		picked := pickHighLevelBase(hint)
+		if !isExactGenericType(hint.Name) && wantedItemType(hint) == "" {
+			return "", "unknown"
+		}
+		picked := pickWearableBase(hint)
 		if picked == nil {
 			return "", "unknown"
 		}
@@ -447,26 +474,59 @@ func resolveBaseName(from string, hint baseHint) (string, string) {
 	if b := lookupBaseLoose(from); b != nil {
 		return b.Name, "mapped"
 	}
-	picked := pickHighLevelBase(hint)
-	if picked == nil {
-		return "", "unknown"
+	if isExactGenericType(from) {
+		picked := pickWearableBase(hint)
+		if picked == nil {
+			return "", "unknown"
+		}
+		return picked.Name, "auto"
 	}
-	return picked.Name, "auto"
+	if stripped := stripExpertPrefix(from); stripped != from {
+		picked := pickWearableBase(hint)
+		if picked == nil {
+			return "", "unknown"
+		}
+		return picked.Name, "auto"
+	}
+	return "", "unknown"
 }
 
-func pickHighLevelBase(hint baseHint) *ItemBase {
+func isExactGenericType(s string) bool {
+	raw := tradify(strings.TrimSpace(s))
+	if raw == "" {
+		return false
+	}
+	low := strings.ToLower(raw)
+	for _, a := range genericTypeAliases {
+		for _, n := range a.needles {
+			if low == strings.ToLower(n) || raw == n {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func pickWearableBase(hint baseHint) *ItemBase {
 	ensureBaseCatalog()
 	wantType := wantedItemType(hint)
 	if wantType == "" {
 		return nil
 	}
 	wantTags := wantedArmourTags(hint)
+	maxLv := hint.Level
+	if maxLv <= 0 {
+		maxLv = 99
+	}
 	baseMu.Lock()
 	defer baseMu.Unlock()
 	var best *ItemBase
 	bestScore := -1 << 20
 	for _, b := range baseCatalog {
 		if b == nil || !strings.EqualFold(b.Type, wantType) {
+			continue
+		}
+		if b.Level > maxLv {
 			continue
 		}
 		sc := scoreItemBase(b, hint, wantTags)
@@ -476,6 +536,75 @@ func pickHighLevelBase(hint baseHint) *ItemBase {
 		}
 	}
 	return best
+}
+
+func suggestWearableBases(hint baseHint, limit int) []map[string]any {
+	ensureBaseCatalog()
+	wantType := wantedItemType(hint)
+	if wantType == "" {
+		return nil
+	}
+	if limit <= 0 {
+		limit = 8
+	}
+	maxLv := hint.Level
+	baseMu.Lock()
+	var wear []*ItemBase
+	for _, b := range baseCatalog {
+		if b == nil || !strings.EqualFold(b.Type, wantType) {
+			continue
+		}
+		if hasBaseTag(b, "runeforged") || hasBaseTag(b, "cannon") {
+			continue
+		}
+		if maxLv > 0 && b.Level > maxLv {
+			continue
+		}
+		wear = append(wear, b)
+	}
+	baseMu.Unlock()
+	sort.Slice(wear, func(i, j int) bool {
+		if wear[i].Level != wear[j].Level {
+			return wear[i].Level < wear[j].Level
+		}
+		return wear[i].Name < wear[j].Name
+	})
+	if len(wear) > limit {
+		wear = wear[:limit]
+	}
+	out := make([]map[string]any, 0, len(wear))
+	for _, b := range wear {
+		out = append(out, map[string]any{
+			"name":  b.Name,
+			"level": b.Level,
+			"type":  b.Type,
+		})
+	}
+	return out
+}
+
+func suggestedBaseNames(rows []map[string]any) string {
+	names := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if n := asString(row["name"]); n != "" {
+			names = append(names, n)
+		}
+	}
+	return strings.Join(names, "、")
+}
+
+func itemCatalogBase(it Item) string {
+	base := itemDeclaredBase(it.Lines)
+	if b := LookupItemBase(base); b != nil {
+		return b.Name
+	}
+	if b := LookupItemBase(itemRareName(it.Lines)); b != nil {
+		return b.Name
+	}
+	if base != "" {
+		return base
+	}
+	return itemRareName(it.Lines)
 }
 
 func wantedItemType(hint baseHint) string {
