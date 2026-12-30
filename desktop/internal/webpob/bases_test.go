@@ -256,3 +256,80 @@ func TestLocalizedBaseMapsToCanonicalEnglish(t *testing.T) {
 		t.Fatalf("exact English base must stay: %+v", keep)
 	}
 }
+
+func TestBootsBaseRefusedOnWrongSlots(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(Snapshot{ClassName: "Mercenary", Ascendancy: "Witchhunter", Level: 12, Skills: []SkillGroup{{Gems: []Gem{{SkillID: "ExplosiveGrenadePlayer"}}}}})
+	for _, slot := range []string{"Helmet", "Body Armour", "Belt", "Ring 2", "Amulet"} {
+		out, err := sess.Call(ToolEditEquipment, map[string]any{
+			"slot": slot,
+			"name": "粗製" + slot,
+			"base": "Rough Greaves",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if asBool(out["ok"]) {
+			t.Fatalf("Rough Greaves must not write to %s: %#v", slot, out)
+		}
+		if asString(out["reason"]) != "wrongSlot" {
+			t.Fatalf("%s reason=%v want wrongSlot, out=%#v", slot, out["reason"], out)
+		}
+		if it := slotItem(sess.live(), slot); itemSlotFilled(it) {
+			t.Fatalf("%s must stay empty after refused Rough Greaves, got %q", slot, it.Lines)
+		}
+	}
+	ok, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot": "Boots",
+		"name": "粗製脛甲",
+		"base": "Rough Greaves",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(ok["ok"]) {
+		t.Fatalf("Rough Greaves must still write to Boots: %#v", ok)
+	}
+}
+
+func TestCampaignGearFlaggedAfterEditLevel99(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(Snapshot{
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Level:      12,
+		Skills:     []SkillGroup{{Gems: []Gem{{SkillID: "ExplosiveGrenadePlayer"}}}},
+		Items: []Item{
+			{Slot: "Boots", Lines: []string{"Rarity: RARE", "粗製脛甲", "Rough Greaves"}},
+			{Slot: "Weapon 1", Lines: []string{"Rarity: RARE", "拼湊十字弓", "Makeshift Crossbow"}},
+		},
+	})
+	out, err := sess.Call(ToolEditLevel, map[string]any{"level": 99})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("edit_level 99: %#v", out)
+	}
+	blob := fmt.Sprint(out["campaignGear"]) + asString(out["hint"])
+	if !strings.Contains(blob, "Rough Greaves") || !strings.Contains(blob, "Makeshift Crossbow") {
+		t.Fatalf("campaign leftover must be named, got %#v", out)
+	}
+	if !strings.Contains(asString(out["hint"]), "終局底材") {
+		t.Fatalf("hint must tell the model to replace campaign gear before gems: %#v", out)
+	}
+}

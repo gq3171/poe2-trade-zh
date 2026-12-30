@@ -839,7 +839,7 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 		pick := map[string]any{}
 		for _, w := range itemWarns {
 			switch asString(w["reason"]) {
-			case "unobtainableAffix", "unrolledAffix", "tooManyPrefixes", "tooManySuffixes", "duplicateModGroup":
+			case "wrongSlot", "unknownBase", "unobtainableAffix", "unrolledAffix", "tooManyPrefixes", "tooManySuffixes", "duplicateModGroup":
 				pick = w
 			}
 			if len(pick) > 0 {
@@ -1076,6 +1076,16 @@ func (s *MCPSession) toolEditLevel(args map[string]any) map[string]any {
 	if probs := stageSetupProblems(next); len(probs) > 0 {
 		out["stageProblems"] = probs
 		out["hint"] = stageProblemsHint(next)
+	}
+	if left := campaignGearLeft(next); len(left) > 0 {
+		out["campaignGear"] = left
+		if hint := campaignGearHint(next); hint != "" {
+			if asString(out["hint"]) != "" {
+				out["hint"] = asString(out["hint"]) + "\n" + hint
+			} else {
+				out["hint"] = hint
+			}
+		}
 	}
 	return out
 }

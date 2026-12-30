@@ -14,6 +14,19 @@ import (
 	"poe2-price-checker/internal/ai"
 )
 
+var einoMaxIterations = maxMCPTotalTurns
+
+func isMaxIterationsErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, adk.ErrExceedMaxIterations) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "exceeds max iterations") || strings.Contains(msg, "max iterations")
+}
+
 func webpobGenModelInput(_ context.Context, instruction string, input *adk.AgentInput) ([]*schema.Message, error) {
 	n := 0
 	if instruction != "" {
@@ -103,6 +116,9 @@ func (s *MCPSession) runMCPTool(name string, args map[string]any, userMessage st
 	if hint := requestedLevelHint(userMessage, s.live()); hint != "" {
 		text = strings.TrimSpace(text + "\n" + hint)
 	}
+	if hint := campaignGearHint(s.live()); hint != "" {
+		text = strings.TrimSpace(text + "\n" + hint)
+	}
 	if asBool(out["repeated"]) {
 		if h := asString(out["hint"]); h != "" {
 			text = strings.TrimSpace(text + "\n" + h)
@@ -162,7 +178,7 @@ func (s *MCPSession) playWithEinoADK(ctx context.Context, model ai.ChatModel, se
 			},
 		},
 		GenModelInput: webpobGenModelInput,
-		MaxIterations: maxMCPTotalTurns,
+		MaxIterations: einoMaxIterations,
 		Middlewares: []adk.AgentMiddleware{{
 			BeforeChatModel: func(context.Context, *adk.ChatModelAgentState) error {
 				s.liveRound()
@@ -236,7 +252,11 @@ func (s *MCPSession) playWithEinoADK(ctx context.Context, model ai.ChatModel, se
 		reply = lastSpoken
 	}
 	reply = scrubForbidden(reply)
-	if spokenText(reply) == "" && runErr != nil {
+	if isMaxIterationsErr(runErr) {
+		if spokenText(reply) == "" {
+			reply = s.speakOnceAboutLiveWindow(ctx, model, settings, history, message)
+		}
+	} else if spokenText(reply) == "" && runErr != nil {
 		reply = "模型呼叫失敗：" + runErr.Error() + "。這不是本機規則配裝，也沒有假裝模型已經判斷。"
 	}
 	kind, part := kindFromCalls(s.Calls())
@@ -248,4 +268,34 @@ func (s *MCPSession) playWithEinoADK(ctx context.Context, model ai.ChatModel, se
 		reply:  reply,
 		model:  true,
 	}
+}
+
+func (s *MCPSession) speakOnceAboutLiveWindow(ctx context.Context, model ai.ChatModel, settings ai.Settings, history []ChatMessage, message string) string {
+	if model == nil {
+		return ""
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	msgs := []ai.TurnMessage{{Role: "system", Content: modelSystemPrompt}}
+	if ctxJSON := currentBuildContext(s.live()); ctxJSON != "" {
+		msgs = append(msgs, ai.TurnMessage{
+			Role:    "system",
+			Content: "目前本機視窗裡的配裝：" + ctxJSON,
+		})
+	}
+	msgs = appendChatHistory(msgs, history)
+	if strings.TrimSpace(message) != "" {
+		msgs = append(msgs, ai.TurnMessage{Role: "user", Content: message})
+	}
+	msgs = append(msgs, ai.TurnMessage{
+		Role:    "user",
+		Content: "工具輪次已結束。請用官方繁中對玩家說明目前本機視窗這一套。不要套固定模板。",
+	})
+	turn, err := model.ChatTurn(ctx, settings, msgs, nil)
+	if err != nil {
+		return ""
+	}
+	out, _ := cleanSpeak(turn.Content)
+	return scrubForbidden(out)
 }

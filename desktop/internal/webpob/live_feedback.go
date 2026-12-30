@@ -1143,6 +1143,53 @@ func warningMaps(v any) []map[string]any {
 	}
 }
 
+func campaignGearLeft(snap Snapshot) []map[string]any {
+	if snap.Level < 80 {
+		return nil
+	}
+	var out []map[string]any
+	for _, it := range snap.Items {
+		if !itemSlotFilled(it) {
+			continue
+		}
+		slot := normalizeEquipmentSlot(it.Slot)
+		switch slot {
+		case "Helmet", "Body Armour", "Gloves", "Boots", "Weapon 1", "Weapon 2":
+		default:
+			continue
+		}
+		b := itemBaseOf(it)
+		if b == nil || b.Level > 16 {
+			continue
+		}
+		out = append(out, map[string]any{
+			"slot":      slot,
+			"base":      b.Name,
+			"baseLevel": b.Level,
+		})
+	}
+	return out
+}
+
+func campaignGearHint(snap Snapshot) string {
+	left := campaignGearLeft(snap)
+	if len(left) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(left))
+	for _, row := range left {
+		slot := asString(row["slot"])
+		base := asString(row["base"])
+		if slot != "" && base != "" {
+			parts = append(parts, slot+"："+base)
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "角色等級 " + strconv.Itoa(snap.Level) + " 仍穿戰役底材（" + strings.Join(parts, "、") + "）。先 webpob_edit_equipment 換成終局底材，不要把剩餘輪次花在升寶石上。"
+}
+
 func liveBuildIncomplete(s *MCPSession) bool {
 	if s == nil {
 		return false
@@ -1150,6 +1197,9 @@ func liveBuildIncomplete(s *MCPSession) bool {
 	snap := s.live()
 	if isPlaceholderStart(snap) || strings.TrimSpace(snap.ClassName) == "" {
 		return false
+	}
+	if len(campaignGearLeft(snap)) > 0 {
+		return true
 	}
 	if len(emptyCoreSlots(snap)) > 0 {
 		return true

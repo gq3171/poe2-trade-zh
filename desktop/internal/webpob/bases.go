@@ -361,6 +361,9 @@ func resolveItemBase(it Item, hint baseHint) (Item, *BaseResolution) {
 	}
 	hint.From = from
 	to, reason := resolveBaseName(from, hint)
+	if reason == "wrongSlot" {
+		return it, &BaseResolution{Slot: hint.Slot, From: from, To: to, Reason: "wrongSlot"}
+	}
 	if to == "" {
 		if LookupItemBase(from) != nil {
 			return it, nil
@@ -395,10 +398,15 @@ func resolveItemsForWrite(items []Item, hint baseHint) ([]Item, []map[string]any
 			if res.To != "" {
 				resolved = append(resolved, row)
 			}
-			if res.Reason == "auto" || res.Reason == "unknown" {
+			if res.Reason == "auto" || res.Reason == "unknown" || res.Reason == "wrongSlot" {
 				suggest := suggestWearableBases(slotHint, 8)
 				detail := "底材「" + res.From + "」不是 WebPoB 可計算的真實底材。"
-				if res.Reason == "unknown" {
+				if res.Reason == "wrongSlot" {
+					detail = "底材「" + res.From + "」不屬於欄位 " + res.Slot + "，沒有寫入。"
+					if names := suggestedBaseNames(suggest); names != "" {
+						detail += "這個欄位的真實底材例如 " + names + "。請用屬於該欄的英文底材名再寫。"
+					}
+				} else if res.Reason == "unknown" {
 					detail += "沒有改寫成高需求底材。"
 					if names := suggestedBaseNames(suggest); names != "" {
 						if slotHint.Level > 0 {
@@ -421,13 +429,15 @@ func resolveItemsForWrite(items []Item, hint baseHint) ([]Item, []map[string]any
 				}
 				if res.Reason == "unknown" {
 					w["reason"] = "unknownBase"
+				}
+				if res.Reason == "unknown" || res.Reason == "wrongSlot" {
 					if len(suggest) > 0 {
 						w["suggestedBases"] = suggest
 					}
 				}
 				warns = append(warns, w)
 			}
-			if res.Reason == "unknown" {
+			if res.Reason == "unknown" || res.Reason == "wrongSlot" {
 				continue
 			}
 		}
@@ -469,9 +479,15 @@ func resolveBaseName(from string, hint baseHint) (string, string) {
 		return picked.Name, "auto"
 	}
 	if b := LookupItemBase(from); b != nil {
+		if !baseFitsSlot(b, hint.Slot) {
+			return b.Name, "wrongSlot"
+		}
 		return b.Name, "exact"
 	}
 	if b := lookupBaseLoose(from); b != nil {
+		if !baseFitsSlot(b, hint.Slot) {
+			return b.Name, "wrongSlot"
+		}
 		return b.Name, "mapped"
 	}
 	if isExactGenericType(from) {
@@ -605,6 +621,62 @@ func itemCatalogBase(it Item) string {
 		return base
 	}
 	return itemRareName(it.Lines)
+}
+
+func baseFitsSlot(b *ItemBase, slot string) bool {
+	if b == nil {
+		return false
+	}
+	slot = normalizeEquipmentSlot(slot)
+	if slot == "" {
+		return true
+	}
+	t := strings.TrimSpace(b.Type)
+	switch slot {
+	case "Helmet":
+		return strings.EqualFold(t, "Helmet")
+	case "Body Armour":
+		return strings.EqualFold(t, "Body Armour")
+	case "Gloves":
+		return strings.EqualFold(t, "Gloves")
+	case "Boots":
+		return strings.EqualFold(t, "Boots")
+	case "Belt":
+		return strings.EqualFold(t, "Belt")
+	case "Amulet":
+		return strings.EqualFold(t, "Amulet")
+	case "Ring 1", "Ring 2":
+		return strings.EqualFold(t, "Ring")
+	case "Weapon 1":
+		return isMainHandType(t)
+	case "Weapon 2":
+		return isOffHandType(t)
+	default:
+		return true
+	}
+}
+
+func isMainHandType(t string) bool {
+	switch t {
+	case "Crossbow", "Bow", "Wand", "Staff", "Quarterstaff", "Spear", "Dagger", "Claw", "Flail", "Sceptre", "Talisman",
+		"One Hand Axe", "One Hand Mace", "One Hand Sword",
+		"Two Hand Axe", "Two Hand Mace", "Two Hand Sword",
+		"Trap", "Transcendent Limb":
+		return true
+	default:
+		return false
+	}
+}
+
+func isOffHandType(t string) bool {
+	switch t {
+	case "Shield", "Focus", "Quiver",
+		"Dagger", "Claw", "Wand", "Sceptre", "Flail",
+		"One Hand Axe", "One Hand Mace", "One Hand Sword":
+		return true
+	default:
+		return false
+	}
 }
 
 func wantedItemType(hint baseHint) string {
