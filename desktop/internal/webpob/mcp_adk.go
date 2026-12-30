@@ -133,7 +133,12 @@ func (s *MCPSession) runMCPTool(name string, args map[string]any, userMessage st
 		if n > 0 {
 			head += " 同一件已重複 " + strconv.Itoa(n) + " 次。"
 		}
-		head += " 不要再送同一件。請改天賦／昇華、補副技能、webpob_apply 再 webpob_calc、webpob_set_route 與 webpob_edit_level。"
+		head += " 不要再送同一件。請改天賦／昇華、補副技能、webpob_apply 再 webpob_calc。"
+		if s.hasLevelingRoute() {
+			head += " 1–99 路線已寫入，不要對玩家說還沒寫；對未抽查階段 webpob_edit_level 並換成該等級裝備。"
+		} else {
+			head += " 需要 1–99 就 webpob_set_route 再 webpob_edit_level。"
+		}
 		text = head + "\n" + text
 		if h := asString(out["hint"]); h != "" {
 			text = strings.TrimSpace(text + "\n" + h)
@@ -154,6 +159,9 @@ func (s *MCPSession) runMCPTool(name string, args map[string]any, userMessage st
 		if work := s.inspectWorkHint(); work != "" {
 			text = strings.TrimSpace(text + "\n" + work)
 		}
+	}
+	if toolDirtiesCalc(name) && s.calcNeedsRefresh() && !asBool(out["noop"]) {
+		text = strings.TrimSpace(text + "\ncalcStale=true 這次改動後的 DPS／平均擊中／投射物還不是視窗數字。對玩家說明前先 webpob_apply 再 webpob_calc，不要引用上一次 apply 的數字。")
 	}
 	return text
 }
@@ -289,7 +297,7 @@ func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, setti
 		extraRan := false
 		extraSpoke := false
 		if !afterCap && liveBuildIncomplete(s) {
-			extra := s.runEinoAgent(ctx, model, settings, history, strings.TrimSpace(message+"\n"+afterCapUnfinishedNudge), afterCapMaxIterations, true)
+			extra := s.runEinoAgent(ctx, model, settings, history, strings.TrimSpace(message+"\n"+s.afterCapWorkNote()), afterCapMaxIterations, true)
 			extraRan = true
 			if spokenText(extra.reply) != "" {
 				reply = extra.reply
@@ -333,10 +341,14 @@ func (s *MCPSession) speakOnceAboutLiveWindow(ctx context.Context, model ai.Chat
 	if strings.TrimSpace(message) != "" {
 		msgs = append(msgs, ai.TurnMessage{Role: "user", Content: message})
 	}
-	msgs = append(msgs, ai.TurnMessage{
-		Role:    "user",
-		Content: "工具輪次已結束。請用官方繁中對玩家說明目前本機視窗這一套：機制、輔助、裝備名稱用 items 括號內與 skillGroups 的官方繁中，並講實際抽查過的 1–99。不要套固定模板。",
-	})
+	speak := "工具輪次已結束。請用官方繁中對玩家說明目前本機視窗這一套：機制、輔助、裝備名稱用 items 括號內與 skillGroups 的官方繁中，並講實際抽查過的 1–99。不要套固定模板。"
+	if work := s.inspectWorkHint(); work != "" {
+		speak += " " + work
+	}
+	if s.calcNeedsRefresh() {
+		speak += " calcStale=true，不要報上一次 apply 的 DPS／平均擊中／投射物。"
+	}
+	msgs = append(msgs, ai.TurnMessage{Role: "user", Content: speak})
 	turn, err := model.ChatTurn(ctx, settings, msgs, nil)
 	if err != nil {
 		return ""

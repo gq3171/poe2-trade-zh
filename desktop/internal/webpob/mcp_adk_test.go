@@ -251,6 +251,100 @@ func TestInspectWorkHintAfterLiveWindow(t *testing.T) {
 	}
 }
 
+func TestWrittenRouteIsNotDeniedInToolFacts(t *testing.T) {
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	sess.markWrotePage()
+	sess.mu.Lock()
+	sess.wantRoute = true
+	sess.mu.Unlock()
+	if out := sess.toolSetRoute(validRouteArgs()); !asBool(out["ok"]) {
+		t.Fatalf("route: %#v", out)
+	}
+	hint := sess.inspectWorkHint()
+	if !strings.Contains(hint, "路線已寫入") {
+		t.Fatalf("written route must be a fact, got %s", hint)
+	}
+	if strings.Contains(hint, "還沒 webpob_set_route") {
+		t.Fatalf("must not tell the model the route is missing, got %s", hint)
+	}
+	note := sess.afterCapWorkNote()
+	if !strings.Contains(note, "路線已寫入") || strings.Contains(note, "請 webpob_set_route") {
+		t.Fatalf("after-cap note must not ask to rewrite a written route, got %s", note)
+	}
+	ctx := sess.buildContextJSON()
+	if !strings.Contains(ctx, `"hasLevelingRoute":true`) {
+		t.Fatalf("window context must include the written route, got %s", ctx)
+	}
+}
+
+func TestGoldenBracersFlaggedOn99(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	snap := Snapshot{
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Level:      99,
+		Items: []Item{
+			{Slot: "Gloves", Lines: []string{"Rarity: Rare", "Golden Bracers"}},
+		},
+	}
+	left := campaignGearLeft(snap)
+	blob := fmt.Sprint(left)
+	if !strings.Contains(blob, "Golden Bracers") {
+		t.Fatalf("99 must flag Golden Bracers, got %#v", left)
+	}
+	if stageFitsLevel(snap) {
+		t.Fatal("99 with campaign gloves must not count as a rebuilt endgame stage")
+	}
+	label := itemSlotLabel(snap.Items[0])
+	if !strings.Contains(label, "Golden Bracers") || !strings.Contains(label, "黃金") {
+		t.Fatalf("items label must use catalog zh-TW, got %s", label)
+	}
+}
+
+func TestLv30KeepsLv12GlovesIsNotRebuilt(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	snap := Snapshot{
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Level:      30,
+		Items: []Item{
+			{Slot: "Gloves", Lines: []string{"Rarity: Rare", "Golden Bracers"}},
+		},
+	}
+	if stageFitsLevel(snap) {
+		t.Fatal("lv30 with lv12 gloves must not count as a rebuilt campaign stage")
+	}
+	left := campaignGearLeft(snap)
+	if len(left) == 0 {
+		t.Fatal("lv30 must list leftover campaign gloves")
+	}
+}
+
+func TestWriteAfterApplyMarksCalcNotQuotable(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{Available: true, DPS: 5783, AverageHit: 13495, Projectiles: 1})
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	sess.markWrotePage()
+	if _, err := sess.Call(ToolApply, nil); err != nil {
+		t.Fatal(err)
+	}
+	text := sess.runMCPTool(ToolEditLevel, map[string]any{"level": 98}, "")
+	if !strings.Contains(text, "calcStale") || !strings.Contains(text, "不要引用上一次 apply") {
+		t.Fatalf("write after apply must tell the model not to quote the old calc, got %s", text)
+	}
+}
+
 func TestRingmailGauntletsFlaggedOn99(t *testing.T) {
 	if err := LoadBaseCatalogFromDisk(); err != nil {
 		t.Fatalf("load bases: %v", err)

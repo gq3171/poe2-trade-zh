@@ -209,13 +209,21 @@ func stageSetupProblems(snap Snapshot) []string {
 		if !itemSlotFilled(it) {
 			continue
 		}
+		slot := normalizeEquipmentSlot(it.Slot)
+		if slot == "" {
+			slot = it.Slot
+		}
 		req := itemRequiredLevel(it)
 		if req > lv {
-			slot := normalizeEquipmentSlot(it.Slot)
-			if slot == "" {
-				slot = it.Slot
-			}
 			problems = append(problems, fmt.Sprintf("%s 需求等級 %d，角色只有 %d", slot, req, lv))
+			continue
+		}
+		if leftover, base := campaignLeftoverItem(snap, it); leftover {
+			name := base.Name
+			if tw := strings.TrimSpace(base.ZhTw); tw != "" {
+				name = name + "（" + tw + "）"
+			}
+			problems = append(problems, fmt.Sprintf("%s 仍是戰役底材 %s，角色等級 %d 應換成接近該等級的底材", slot, name, lv))
 		}
 	}
 	return problems
@@ -381,9 +389,21 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 	calcJSON := liveCalcJSON(calc)
 	if s != nil && s.calcNeedsRefresh() {
 		calcJSON["stale"] = true
+		calcJSON["quoteTheseNumbers"] = false
 		out["calcStale"] = true
+		out["quoteTheseNumbers"] = false
+		staleNote := "calcStale=true。這個 calc 的 DPS／averageHit／projectiles 是改動前視窗，不是目前這套。對玩家說明前先 webpob_apply 再 webpob_calc，只用新回傳且 quoteTheseNumbers 不是 false 的數字。"
+		prev := strings.TrimSpace(asString(out["hint"]))
+		if prev == "" {
+			out["hint"] = staleNote
+		} else if !strings.Contains(prev, "calcStale") {
+			out["hint"] = prev + " " + staleNote
+		}
 	}
 	out["calc"] = calcJSON
+	if s != nil {
+		s.attachSessionProgress(out)
+	}
 	if s != nil {
 		s.mu.Lock()
 		prev := s.lastCalc
@@ -1143,38 +1163,54 @@ func warningMaps(v any) []map[string]any {
 	}
 }
 
+func campaignLeftoverItem(snap Snapshot, it Item) (bool, *ItemBase) {
+	if !itemSlotFilled(it) || itemRarityIsUnique(it.Lines) {
+		return false, nil
+	}
+	switch normalizeEquipmentSlot(it.Slot) {
+	case "Helmet", "Body Armour", "Gloves", "Boots", "Weapon 1", "Weapon 2":
+	default:
+		return false, nil
+	}
+	b := itemBaseOf(it)
+	if b == nil {
+		return false, nil
+	}
+	baseLv := b.Level
+	if baseLv == 0 {
+		baseLv = 1
+	}
+	if baseLv > 16 {
+		return false, nil
+	}
+	if snap.Level >= 80 {
+		return true, b
+	}
+	if snap.Level >= 25 && snap.Level < 90 {
+		return true, b
+	}
+	return false, nil
+}
+
 func campaignGearLeft(snap Snapshot) []map[string]any {
-	if snap.Level < 80 {
+	if snap.Level < 25 {
 		return nil
 	}
 	var out []map[string]any
 	for _, it := range snap.Items {
-		if !itemSlotFilled(it) {
+		ok, b := campaignLeftoverItem(snap, it)
+		if !ok {
 			continue
 		}
 		slot := normalizeEquipmentSlot(it.Slot)
-		switch slot {
-		case "Helmet", "Body Armour", "Gloves", "Boots", "Weapon 1", "Weapon 2":
-		default:
-			continue
-		}
-		if itemRarityIsUnique(it.Lines) {
-			continue
-		}
-		b := itemBaseOf(it)
-		if b == nil || b.Level > 16 {
-			continue
-		}
 		row := map[string]any{
 			"slot":      slot,
 			"base":      b.Name,
 			"baseLevel": b.Level,
 			"zhTw":      strings.TrimSpace(b.ZhTw),
 		}
-		if snap.Level >= 80 {
-			if suggest := suggestWearableBases(baseHint{Slot: slot, Level: snap.Level}, 6); len(suggest) > 0 {
-				row["suggestedBases"] = suggest
-			}
+		if suggest := suggestWearableBases(baseHint{Slot: slot, Level: snap.Level}, 6); len(suggest) > 0 {
+			row["suggestedBases"] = suggest
 		}
 		out = append(out, row)
 	}
@@ -1190,14 +1226,23 @@ func campaignGearHint(snap Snapshot) string {
 	for _, row := range left {
 		slot := asString(row["slot"])
 		base := asString(row["base"])
-		if slot != "" && base != "" {
+		tw := asString(row["zhTw"])
+		if slot == "" || base == "" {
+			continue
+		}
+		if tw != "" {
+			parts = append(parts, slot+"："+base+"（"+tw+"）")
+		} else {
 			parts = append(parts, slot+"："+base)
 		}
 	}
 	if len(parts) == 0 {
 		return ""
 	}
-	return "角色等級 " + strconv.Itoa(snap.Level) + " 仍穿戰役底材（" + strings.Join(parts, "、") + "）。先 webpob_edit_equipment 換成終局底材（含手套），suggestedBases 是該欄可穿的英文底材，不要把剩餘輪次花在升寶石或重寫同一件戰役底材上。"
+	if snap.Level >= 80 {
+		return "角色等級 " + strconv.Itoa(snap.Level) + " 仍穿戰役底材（" + strings.Join(parts, "、") + "）。先 webpob_edit_equipment 換成終局底材（含手套），suggestedBases 是該欄可穿的英文底材，items 括號內是視窗官方繁中。不要把剩餘輪次花在升寶石或重寫同一件戰役底材上。"
+	}
+	return "角色等級 " + strconv.Itoa(snap.Level) + " 仍穿更低等的戰役底材（" + strings.Join(parts, "、") + "）。這個階段要把裝備換成接近該等級可穿的底材（suggestedBases），不要留 lv12 手套／鞋。這次不算重建抽查。"
 }
 
 func liveBuildIncomplete(s *MCPSession) bool {
@@ -1387,18 +1432,7 @@ func (s *MCPSession) attachInspectWork(out map[string]any) {
 	}
 	out["descReads"] = s.countCalls(ToolReadDesc)
 	out["editLevelCalls"] = s.countCalls(ToolEditLevel)
-	out["hasLevelingRoute"] = s.hasLevelingRoute()
-	if _, ok := out["measuredLevels"]; !ok {
-		out["measuredLevels"] = s.measuredLevelList()
-	}
-	if work := s.inspectWorkHint(); work != "" {
-		prev := strings.TrimSpace(asString(out["hint"]))
-		if prev == "" {
-			out["hint"] = work
-		} else if !strings.Contains(prev, work) {
-			out["hint"] = prev + " " + work
-		}
-	}
+	s.attachSessionProgress(out)
 }
 
 func (s *MCPSession) inspectWorkHint() string {
@@ -1421,12 +1455,131 @@ func (s *MCPSession) inspectWorkHint() string {
 	if wrote && needRoute && nRoute == 0 && !hasRoute {
 		parts = append(parts, "終局已在本機視窗。1–99 還沒 webpob_set_route（edit_level 次數="+strconv.Itoa(nLevel)+"）。再 study_builds／set_blueprint／read_description 不會抽查戰役階段。")
 	}
-	if wrote && hasRoute && nLevel == 0 {
-		parts = append(parts, "路線已寫入但還沒對列出的階段 webpob_edit_level 重建再 calc。")
+	if wrote && hasRoute {
+		levels := s.routeLevelList()
+		parts = append(parts, "1–99 路線已寫入（階段 "+joinInts(levels, "／")+"）。不要對玩家說路線還沒寫入。")
+		if unmeasured := s.unmeasuredRouteStages(); len(unmeasured) > 0 {
+			parts = append(parts, "尚未重建抽查："+joinInts(unmeasured, "／")+"。每個列出的戰役階段都要把裝備／天賦／寶石改成該等級能用的，不要留 lv12 底材。")
+		} else if nLevel == 0 {
+			parts = append(parts, "路線已寫入但還沒對列出的階段 webpob_edit_level 重建再 calc。")
+		}
 	}
-	if wrote && nCalc > 0 && nStudy > 0 && nLevel == 0 {
+	if wrote && nCalc > 0 && nStudy > 0 && nLevel == 0 && !hasRoute {
 		parts = append(parts, "已有 live 視窗與 calc。再研究樣本不是重做。請抽查 1–99，或對玩家用 skillGroups／items 括號內官方繁中說明機制、輔助、裝備與防禦數字。")
 	}
+	if s.calcNeedsRefresh() {
+		parts = append(parts, "上次寫入後還沒 apply＋calc。不要引用上一次 apply 的 DPS／平均擊中／投射物。")
+	}
+	if hint := campaignGearHint(s.live()); hint != "" {
+		parts = append(parts, hint)
+	}
+	return strings.Join(parts, " ")
+}
+
+func joinInts(vals []int, sep string) string {
+	if len(vals) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(vals))
+	for _, n := range vals {
+		parts = append(parts, strconv.Itoa(n))
+	}
+	return strings.Join(parts, sep)
+}
+
+func (s *MCPSession) routeLevelList() []int {
+	if s == nil || !s.hasLevelingRoute() {
+		return nil
+	}
+	s.mu.Lock()
+	route := s.route
+	s.mu.Unlock()
+	var out []int
+	for _, st := range routeStages(route) {
+		if lv := asInt(st["level"]); lv > 0 {
+			out = append(out, lv)
+		}
+	}
+	return out
+}
+
+func (s *MCPSession) unmeasuredRouteStages() []int {
+	if s == nil || !s.hasLevelingRoute() {
+		return nil
+	}
+	s.mu.Lock()
+	measured := append([]int(nil), s.measuredLevels...)
+	route := s.route
+	s.mu.Unlock()
+	var out []int
+	for _, st := range routeStages(route) {
+		lv := asInt(st["level"])
+		if lv <= 0 || lv >= 90 {
+			continue
+		}
+		found := false
+		for _, m := range measured {
+			if m == lv {
+				found = true
+				break
+			}
+		}
+		if !found {
+			out = append(out, lv)
+		}
+	}
+	return out
+}
+
+func (s *MCPSession) attachSessionProgress(out map[string]any) {
+	if s == nil || out == nil {
+		return
+	}
+	if s.wroteNewPage() {
+		out["windowExists"] = true
+	}
+	out["hasLevelingRoute"] = s.hasLevelingRoute()
+	if levels := s.routeLevelList(); len(levels) > 0 {
+		out["routeLevels"] = levels
+	}
+	if _, ok := out["measuredLevels"]; !ok {
+		out["measuredLevels"] = s.measuredLevelList()
+	}
+	if unmeasured := s.unmeasuredRouteStages(); len(unmeasured) > 0 {
+		out["unmeasuredRouteStages"] = unmeasured
+	}
+	if work := s.inspectWorkHint(); work != "" {
+		prev := strings.TrimSpace(asString(out["hint"]))
+		if prev == "" {
+			out["hint"] = work
+		} else if !strings.Contains(prev, work) {
+			out["hint"] = prev + " " + work
+		}
+	}
+}
+
+func (s *MCPSession) afterCapWorkNote() string {
+	if s == nil {
+		return afterCapUnfinishedNudge
+	}
+	parts := []string{"工具輪次已到上限，工具仍然可用。不要再寫同一件已裝備物品（progress=false／noop 不是進度）。"}
+	if s.calcNeedsRefresh() {
+		parts = append(parts, "上次寫入後還沒 webpob_apply＋webpob_calc。先前 apply 的 DPS／平均擊中／投射物不是目前這套。先 apply 再 calc，對玩家只用那次回傳且 quoteTheseNumbers 不是 false 的數字。")
+	} else {
+		parts = append(parts, "請 webpob_calc 讀目前視窗 DPS／生命／能量護盾／護甲／閃避／格擋／有效生命／抗性。")
+	}
+	if s.hasLevelingRoute() {
+		parts = append(parts, "1–99 路線已寫入（階段 "+joinInts(s.routeLevelList(), "／")+"）。不要對玩家說路線還沒寫入。")
+		if unmeasured := s.unmeasuredRouteStages(); len(unmeasured) > 0 {
+			parts = append(parts, "尚未重建抽查："+joinInts(unmeasured, "／")+"。對每個戰役階段 webpob_edit_level，把裝備換成該等級底材，apply 再 calc。")
+		}
+	} else if s.needsLevelingRoute() {
+		parts = append(parts, "請 webpob_set_route，再對每個戰役階段 webpob_edit_level 重建裝備／天賦／寶石後 calc。")
+	}
+	if hint := campaignGearHint(s.live()); hint != "" {
+		parts = append(parts, hint)
+	}
+	parts = append(parts, "對玩家說明時用 items 括號內與 skillGroups 的官方繁中，數字用最新一次 apply＋calc。")
 	return strings.Join(parts, " ")
 }
 
@@ -1455,7 +1608,8 @@ func appendChatHistory(msgs []ai.TurnMessage, history []ChatMessage) []ai.TurnMe
 func shouldDecorateLiveFeedback(name string) bool {
 	switch name {
 	case ToolReadBuild, ToolRefreshBuild, ToolApply, ToolEditSkill, ToolEditSupport,
-		ToolEditActive, ToolNewBuild, ToolEditEquipment, ToolCalc, ToolEditGem, ToolAuditBuild:
+		ToolEditActive, ToolNewBuild, ToolEditEquipment, ToolCalc, ToolEditGem, ToolAuditBuild,
+		ToolEditLevel, ToolEditPassives:
 		return true
 	default:
 		return false
