@@ -1022,7 +1022,7 @@ func equipmentUnchangedResult(live Snapshot, attempted Item, n int) map[string]a
 	} else {
 		hint += " 不要再送同一件。"
 	}
-	hint += " 請換成 suggestedBases 裡另一個終局底材、填 emptySlots 其他欄、webpob_apply 再 webpob_calc，或 webpob_set_route／edit_level。這次呼叫沒有被擋住。"
+	hint += " 目前角色等級 " + strconv.Itoa(live.Level) + "。請改 campaignGear／emptySlots 其他欄、webpob_edit_level 下一個未抽查階段，或 webpob_edit_level 回到終局。這次呼叫沒有被擋住。"
 	out := map[string]any{
 		"ok":          false,
 		"noop":        true,
@@ -1032,6 +1032,7 @@ func equipmentUnchangedResult(live Snapshot, attempted Item, n int) map[string]a
 		"repeatCount": n,
 		"reason":      "noop",
 		"slot":        attempted.Slot,
+		"liveLevel":   live.Level,
 		"currentItem": label,
 		"currentBase": base,
 		"currentZhTw": zh,

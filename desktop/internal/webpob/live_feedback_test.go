@@ -1178,6 +1178,8 @@ func TestModelSystemPromptCoversSlotsCalcAndSkillTags(t *testing.T) {
 		"endgameDefenseThin",
 		"defenseLayers",
 		"gearUnchangedFromStage",
+		"slotsUnchangedFromStage",
+		"parkedOffEndgame",
 		"只改天賦不算這個階段重建",
 		"legalRolled",
 		"寒霜雙子",

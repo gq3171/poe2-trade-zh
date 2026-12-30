@@ -248,29 +248,114 @@ func stageProblemsHintFor(probs []string) string {
 	return "這次不算 1–99 抽查：" + strings.Join(probs, "；") + "。不要只再 edit_level／apply 終局裝。請立刻 webpob_edit_passives 把天賦收到 passiveBudget、remove 超過這階段上限的昇華、webpob_edit_gem 把寶石降到角色等級、把裝備換成接近該等級的底材（只改天賦不算重建），再 apply。終局裝、20 等寶石、滿昇華留在 lv12 不是過渡配裝；上一階段那一套裝備留在更高戰役等級也不算重建。"
 }
 
+func itemSlotFingerprint(it Item) string {
+	if !itemSlotFilled(it) {
+		return ""
+	}
+	base := itemCatalogBase(it)
+	if base == "" {
+		base = itemDeclaredBase(it.Lines)
+	}
+	if base == "" {
+		base = itemRareName(it.Lines)
+	}
+	return strings.ToLower(strings.TrimSpace(base))
+}
+
+func isEquipmentFingerprintSlot(slot string) bool {
+	switch slot {
+	case "Helmet", "Body Armour", "Gloves", "Boots", "Weapon 1", "Weapon 2", "Amulet", "Belt", "Ring 1", "Ring 2":
+		return true
+	default:
+		return false
+	}
+}
+
 func equipmentSetFingerprint(snap Snapshot) string {
 	var parts []string
 	for _, it := range snap.Items {
 		slot := normalizeEquipmentSlot(it.Slot)
-		switch slot {
-		case "Helmet", "Body Armour", "Gloves", "Boots", "Weapon 1", "Weapon 2":
-		default:
+		if !isEquipmentFingerprintSlot(slot) {
 			continue
 		}
-		if !itemSlotFilled(it) {
+		fp := itemSlotFingerprint(it)
+		if fp == "" {
 			continue
 		}
-		base := itemCatalogBase(it)
-		if base == "" {
-			base = itemDeclaredBase(it.Lines)
-		}
-		if base == "" {
-			base = itemRareName(it.Lines)
-		}
-		parts = append(parts, slot+":"+strings.ToLower(strings.TrimSpace(base)))
+		parts = append(parts, slot+":"+fp)
 	}
 	sort.Strings(parts)
 	return strings.Join(parts, "|")
+}
+
+func (s *MCPSession) slotsUnchangedFromEarlierStage(snap Snapshot) []map[string]any {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	type hit struct {
+		from int
+		base string
+	}
+	best := map[string]hit{}
+	for _, it := range snap.Items {
+		slot := normalizeEquipmentSlot(it.Slot)
+		if !isEquipmentFingerprintSlot(slot) {
+			continue
+		}
+		fp := itemSlotFingerprint(it)
+		if fp == "" {
+			continue
+		}
+		for lv, prev := range s.stageSnaps {
+			if lv >= snap.Level {
+				continue
+			}
+			prevFP := itemSlotFingerprint(slotItem(prev, slot))
+			if prevFP == "" || prevFP != fp {
+				continue
+			}
+			base := itemCatalogBase(it)
+			if base == "" {
+				base = fp
+			}
+			if cur, ok := best[slot]; !ok || lv > cur.from {
+				best[slot] = hit{from: lv, base: base}
+			}
+		}
+	}
+	if len(best) == 0 {
+		return nil
+	}
+	slots := make([]string, 0, len(best))
+	for slot := range best {
+		slots = append(slots, slot)
+	}
+	sort.Strings(slots)
+	out := make([]map[string]any, 0, len(slots))
+	for _, slot := range slots {
+		h := best[slot]
+		out = append(out, map[string]any{
+			"slot":      slot,
+			"base":      h.base,
+			"fromLevel": h.from,
+		})
+	}
+	return out
+}
+
+func slotCarriedFromEarlierStage(row map[string]any, snap Snapshot) bool {
+	from := asInt(row["fromLevel"])
+	if from <= 0 {
+		return false
+	}
+	if from <= 20 {
+		return true
+	}
+	it := slotItem(snap, asString(row["slot"]))
+	ok, _ := campaignLeftoverItem(snap, it)
+	return ok
 }
 
 func (s *MCPSession) gearUnchangedFromLevel(snap Snapshot) int {
@@ -303,6 +388,18 @@ func (s *MCPSession) stageSetupProblemsHere(snap Snapshot) []string {
 	if from := s.gearUnchangedFromLevel(snap); from > 0 {
 		probs = append(probs, fmt.Sprintf("裝備仍是 %d 級那一套，只改天賦不算這個階段重建", from))
 	}
+	for _, row := range s.slotsUnchangedFromEarlierStage(snap) {
+		if !slotCarriedFromEarlierStage(row, snap) {
+			continue
+		}
+		slot := asString(row["slot"])
+		base := asString(row["base"])
+		from := asInt(row["fromLevel"])
+		if slot == "" || from <= 0 {
+			continue
+		}
+		probs = append(probs, fmt.Sprintf("%s 仍是 %d 級的 %s，這個階段要把武器／腰帶／護符／戒指也換成該等級底材，不要只換護甲", slot, from, base))
+	}
 	return probs
 }
 
@@ -324,6 +421,9 @@ func (s *MCPSession) attachStageFit(out map[string]any, snap Snapshot) {
 	}
 	if from := s.gearUnchangedFromLevel(snap); from > 0 {
 		out["gearUnchangedFromStage"] = from
+	}
+	if slots := s.slotsUnchangedFromEarlierStage(snap); len(slots) > 0 {
+		out["slotsUnchangedFromStage"] = slots
 	}
 }
 
@@ -564,6 +664,11 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 	if s != nil {
 		if win := s.appliedWindowJSON(); len(win) > 0 {
 			out["appliedWindow"] = win
+			if asBool(win["appliedWindowNotCurrentLevel"]) {
+				out["quoteTheseNumbers"] = false
+				calcJSON["quoteTheseNumbers"] = false
+				out["calc"] = calcJSON
+			}
 		}
 	}
 	out["allocatedPassives"] = displayedPassiveCount(snap)
@@ -1521,6 +1626,9 @@ func liveBuildIncomplete(s *MCPSession) bool {
 	if s.calcNeedsRefresh() {
 		return true
 	}
+	if parked, _, _ := s.parkedOffEndgame(); parked {
+		return true
+	}
 	if s.endgameWeakerThanMeasuredStage() {
 		return true
 	}
@@ -1639,7 +1747,10 @@ func incompleteBuildNudge(s *MCPSession) string {
 		parts = append(parts, "玩家要求從 lv1 做到 99，請用 webpob_set_route 從終局往回寫階段（含 ≤20 與 ≥90），再用 webpob_edit_level 抽查並 webpob_calc。")
 	}
 	if s.needsLevelingRoute() && s.wroteNewPage() && s.hasLevelingRoute() && !s.routeStagesMeasured() {
-		parts = append(parts, "1–99 路線已寫入但還沒在過渡等級 webpob_edit_level 加 webpob_calc。請抽查一個 ≤75 的階段，再改回終局。")
+		parts = append(parts, "1–99 路線已寫入但還沒把每個戰役階段都重建再 calc。請對 unmeasuredRouteStages 每一級 webpob_edit_level，把武器／護甲／腰帶／護符／戒指都換成該等級底材後 apply，全部抽查完再 webpob_edit_level 回到終局還原並 apply。")
+	}
+	if extra := s.parkedOffEndgameNote(); extra != "" {
+		parts = append(parts, extra)
 	}
 	if s.calcNeedsRefresh() {
 		parts = append(parts, "改過裝備／技能／天賦／等級後還沒用目前這一套 webpob_calc。視窗裡舊的 DPS／生命不能當成這次量測。請先 webpob_apply 再 webpob_calc，同時看主技能 DPS 與生命／護甲／抗性／有效生命，再一次改一件。不要停在骨架。")
@@ -1703,9 +1814,12 @@ func (s *MCPSession) inspectWorkHint() string {
 		levels := s.routeLevelList()
 		parts = append(parts, "1–99 路線已寫入（階段 "+joinInts(levels, "／")+"）。不要對玩家說路線還沒寫入。")
 		if unmeasured := s.unmeasuredRouteStages(); len(unmeasured) > 0 {
-			parts = append(parts, "尚未重建抽查："+joinInts(unmeasured, "／")+"。每個列出的戰役階段都要把裝備／天賦／寶石改成該等級能用的，不要留 lv12 底材。")
+			parts = append(parts, "尚未重建抽查："+joinInts(unmeasured, "／")+"。每個列出的戰役階段都要把裝備／天賦／寶石改成該等級能用的（含武器／腰帶／護符／戒指），不要留 lv12 底材。")
 		} else if nLevel == 0 {
 			parts = append(parts, "路線已寫入但還沒對列出的階段 webpob_edit_level 重建再 calc。")
+		}
+		if extra := s.parkedOffEndgameNote(); extra != "" {
+			parts = append(parts, extra)
 		}
 	}
 	if wrote && nEquip >= 8 && nLevel == 0 && nCalc == 0 {
@@ -1806,6 +1920,72 @@ func (s *MCPSession) unmeasuredRouteStages() []int {
 	return out
 }
 
+func (s *MCPSession) parkedOffEndgame() (parked bool, liveLv, endLv int) {
+	if s == nil {
+		return false, 0, 0
+	}
+	liveLv = s.live().Level
+	if liveLv >= 90 {
+		return false, liveLv, 0
+	}
+	s.mu.Lock()
+	for lv := range s.stageSnaps {
+		if lv >= 90 && lv > endLv {
+			endLv = lv
+		}
+	}
+	if s.hasAppliedWindow && s.appliedSnap.Level >= 90 && s.appliedSnap.Level > endLv {
+		endLv = s.appliedSnap.Level
+	}
+	route := s.route
+	s.mu.Unlock()
+	if endLv == 0 {
+		for _, st := range routeStages(route) {
+			if lv := asInt(st["level"]); lv >= 90 && lv > endLv {
+				endLv = lv
+			}
+		}
+	}
+	if endLv == 0 {
+		return false, liveLv, 0
+	}
+	return true, liveLv, endLv
+}
+
+func (s *MCPSession) parkedOffEndgameNote() string {
+	parked, liveLv, endLv := s.parkedOffEndgame()
+	if !parked {
+		return ""
+	}
+	if unmeasured := s.unmeasuredRouteStages(); len(unmeasured) > 0 {
+		return fmt.Sprintf("目前視窗停在 lv%d，不是終局 lv%d。尚未重建抽查：%s。每個戰役階段都要把裝備換成該等級底材（含武器／腰帶／護符／戒指）再 apply，全部抽查完後 webpob_edit_level %d 還原終局套並 apply，然後才對玩家說明。不要引用對話裡更早一次 %d apply 的 DPS／抗性／裝備；目前視窗是 lv%d 的 items／emptySlots／天賦。", liveLv, endLv, joinInts(unmeasured, "／"), endLv, endLv, liveLv)
+	}
+	return fmt.Sprintf("目前視窗停在 lv%d，不是終局 lv%d。請立刻 webpob_edit_level %d 還原終局套並 apply，對玩家說明用還原後的 %d 視窗。不要引用對話裡更早一次 %d apply 的 DPS／抗性／裝備。", liveLv, endLv, endLv, endLv, endLv)
+}
+
+func (s *MCPSession) attachParkedOffEndgame(out map[string]any) {
+	if s == nil || out == nil {
+		return
+	}
+	parked, liveLv, endLv := s.parkedOffEndgame()
+	if !parked {
+		return
+	}
+	out["parkedOffEndgame"] = true
+	out["liveLevel"] = liveLv
+	out["returnToLevel"] = endLv
+	note := s.parkedOffEndgameNote()
+	if note == "" {
+		return
+	}
+	prev := strings.TrimSpace(asString(out["hint"]))
+	if prev == "" {
+		out["hint"] = note
+	} else if !strings.Contains(prev, "不是終局") {
+		out["hint"] = prev + " " + note
+	}
+}
+
 func (s *MCPSession) attachSessionProgress(out map[string]any) {
 	if s == nil || out == nil {
 		return
@@ -1823,6 +2003,7 @@ func (s *MCPSession) attachSessionProgress(out map[string]any) {
 	if unmeasured := s.unmeasuredRouteStages(); len(unmeasured) > 0 {
 		out["unmeasuredRouteStages"] = unmeasured
 	}
+	s.attachParkedOffEndgame(out)
 	s.attachStageDPSFacts(out)
 	if work := s.inspectWorkHint(); work != "" {
 		prev := strings.TrimSpace(asString(out["hint"]))
@@ -1841,10 +2022,14 @@ func (s *MCPSession) afterCapWorkNote() string {
 	live := s.live()
 	parts := []string{"工具輪次已到上限，工具仍然可用。不要再寫同一件已裝備物品（progress=false／noop 不是進度；currentItem 是這格目前的裝備，格子沒有變）。"}
 	compact := compactBuild(live)
-	parts = append(parts, "最後一次寫入後目前視窗 items："+fmt.Sprint(compact["items"])+"。emptySlots："+strings.Join(emptyCoreSlots(live), "、")+"。天賦 "+strconv.Itoa(displayedPassiveCount(live))+"/"+strconv.Itoa(displayedPassiveBudget(live.Level))+"，昇華 "+strconv.Itoa(displayedAscendancyCount(live))+"/8。")
-	if s.calcNeedsRefresh() {
-		parts = append(parts, "calcStale=true。appliedWindow 是更早一次 apply，不是最後一次寫入後的視窗。不要報 appliedWindow 的舊生命／抗性／空欄。對玩家說明用目前 items／emptySlots／天賦／昇華；數字要先 webpob_apply 再 webpob_calc。")
-	} else if win := s.appliedWindowJSON(); len(win) > 0 {
+	parts = append(parts, "目前角色等級 "+strconv.Itoa(live.Level)+"。最後一次寫入後目前視窗 items："+fmt.Sprint(compact["items"])+"。emptySlots："+strings.Join(emptyCoreSlots(live), "、")+"。天賦 "+strconv.Itoa(displayedPassiveCount(live))+"/"+strconv.Itoa(displayedPassiveBudget(live.Level))+"，昇華 "+strconv.Itoa(displayedAscendancyCount(live))+"/8。")
+	parked, _, _ := s.parkedOffEndgame()
+	if extra := s.parkedOffEndgameNote(); extra != "" {
+		parts = append(parts, extra)
+	}
+	if s.calcNeedsRefresh() || parked {
+		parts = append(parts, "calcStale 或目前等級不是終局時，appliedWindow 是更早一次 apply，不是目前視窗。不要報 appliedWindow 或對話裡更早一次終局 apply 的 DPS／抗性／裝備。對玩家說明用目前 items／emptySlots／天賦／昇華；數字要先回到終局 apply 再 webpob_calc。")
+	} else if win := s.appliedWindowJSON(); len(win) > 0 && !asBool(win["appliedWindowNotCurrentLevel"]) {
 		parts = append(parts, "對玩家說明用目前視窗數字：DPS "+strconv.FormatFloat(asFloat(win["dps"]), 'f', 2, 64)+"，生命 "+strconv.FormatFloat(asFloat(win["life"]), 'f', 0, 64)+"，能量護盾 "+strconv.FormatFloat(asFloat(win["energyShield"]), 'f', 0, 64)+"，護甲 "+strconv.FormatFloat(asFloat(win["armour"]), 'f', 0, 64)+"，閃避 "+strconv.FormatFloat(asFloat(win["evasion"]), 'f', 0, 64)+"，格擋 "+strconv.FormatFloat(asFloat(win["block"]), 'f', 0, 64)+"%，有效生命 "+strconv.FormatFloat(asFloat(win["effectiveHP"]), 'f', 0, 64)+"，抗性 "+strconv.Itoa(asInt(win["fireRes"]))+"/"+strconv.Itoa(asInt(win["coldRes"]))+"/"+strconv.Itoa(asInt(win["lightningRes"]))+"/"+strconv.Itoa(asInt(win["chaosRes"]))+"，天賦 "+strconv.Itoa(asInt(win["allocatedPassives"]))+"/"+strconv.Itoa(asInt(win["passiveBudget"]))+"，昇華 "+strconv.Itoa(asInt(win["ascendancyUsed"]))+"/8。")
 	} else {
 		parts = append(parts, "請 webpob_apply 再 webpob_calc 讀目前視窗 DPS／生命／能量護盾／護甲／閃避／格擋／有效生命／抗性。")
@@ -1867,7 +2052,7 @@ func (s *MCPSession) afterCapWorkNote() string {
 	if s.hasLevelingRoute() {
 		parts = append(parts, "1–99 路線已寫入（階段 "+joinInts(s.routeLevelList(), "／")+"）。不要對玩家說路線還沒寫入。")
 		if unmeasured := s.unmeasuredRouteStages(); len(unmeasured) > 0 {
-			parts = append(parts, "尚未重建抽查："+joinInts(unmeasured, "／")+"。對每個戰役階段 webpob_edit_level，把裝備換成該等級底材，apply 再 calc。")
+			parts = append(parts, "尚未重建抽查："+joinInts(unmeasured, "／")+"。對每個戰役階段 webpob_edit_level，把裝備換成該等級底材（含武器／腰帶／護符／戒指），apply 再 calc。")
 		}
 	} else if s.needsLevelingRoute() {
 		parts = append(parts, "請 webpob_set_route，再對每個戰役階段 webpob_edit_level 重建裝備／天賦／寶石後 calc。")

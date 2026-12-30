@@ -22,7 +22,7 @@ var einoMaxIterations = maxMCPTotalTurns
 // of einoMaxIterations.
 var afterCapMaxIterations = 12
 
-const afterCapUnfinishedNudge = "工具輪次已到上限，但本機配裝尚未完成。工具仍然可用。請立刻 webpob_calc 讀 DPS／生命／能量護盾／護甲／閃避／格擋／有效生命／抗性，用 webpob_set_route 與 webpob_edit_level 抽查 1–99（每個戰役階段都要重建再 calc），不要再寫同一件已裝備物品（progress=false／noop 不是進度）。對玩家說明時用視窗 items 標籤（含稀有名）與 ascendancyTw，不要只唸底材官方譯名，不要自己翻譯底材或昇華。"
+const afterCapUnfinishedNudge = "工具輪次已到上限，但本機配裝尚未完成。工具仍然可用。請立刻把每個戰役階段換成該等級底材（含武器／腰帶／護符／戒指）再 apply，全部抽查完後 webpob_edit_level 回到終局還原並 apply。不要再寫同一件已裝備物品（progress=false／noop 不是進度；看 currentItem）。對玩家說明時用目前視窗 items 標籤（含稀有名）與 ascendancyTw，不要引用對話裡更早一次終局 apply 的數字，不要只唸底材官方譯名。"
 
 func isMaxIterationsErr(err error) bool {
 	if err == nil {
@@ -136,9 +136,11 @@ func (s *MCPSession) runMCPTool(name string, args map[string]any, userMessage st
 		if n > 0 {
 			head += " 同一件已重複 " + strconv.Itoa(n) + " 次，再送也不會寫入。"
 		}
-		head += " 這次呼叫沒有被擋住。請改其他欄或另一個底材、webpob_apply 再 webpob_calc。"
-		if s.hasLevelingRoute() {
-			head += " 1–99 路線已寫入，不要對玩家說還沒寫；對未抽查階段 webpob_edit_level 並換成該等級裝備。"
+		head += " 目前角色等級 " + strconv.Itoa(s.live().Level) + "。這次呼叫沒有被擋住。請改其他欄或另一個底材，不要再送同一件。"
+		if extra := s.parkedOffEndgameNote(); extra != "" {
+			head += " " + extra
+		} else if s.hasLevelingRoute() {
+			head += " 1–99 路線已寫入，不要對玩家說還沒寫；對未抽查階段 webpob_edit_level 並換成該等級裝備（含武器／腰帶／護符／戒指）。"
 		} else {
 			head += " 需要 1–99 就 webpob_set_route 再 webpob_edit_level。"
 		}
@@ -387,9 +389,13 @@ func (s *MCPSession) speakOnceAboutLiveWindow(ctx context.Context, model ai.Chat
 			speak += " 最後一次寫入後目前視窗 liveWindow=" + string(raw) + "。"
 		}
 	}
-	if s.calcNeedsRefresh() {
-		speak += " calcStale=true。appliedWindow 是更早一次 apply，不是最後一次寫入後的視窗。不要報 appliedWindow 的舊生命／抗性／空欄。對玩家說明用目前 items／emptySlots／天賦／昇華；數字要先 webpob_apply 再 webpob_calc。"
-	} else if win := s.appliedWindowJSON(); len(win) > 0 {
+	parked, _, _ := s.parkedOffEndgame()
+	if extra := s.parkedOffEndgameNote(); extra != "" {
+		speak += " " + extra
+	}
+	if s.calcNeedsRefresh() || parked {
+		speak += " appliedWindow 或對話裡更早一次終局 apply 不是目前視窗。不要報那次 DPS／抗性／裝備。對玩家說明用目前 items／emptySlots／天賦／昇華；要講終局數字請先 webpob_edit_level 還原終局再 apply。"
+	} else if win := s.appliedWindowJSON(); len(win) > 0 && !asBool(win["appliedWindowNotCurrentLevel"]) {
 		if raw, err := json.Marshal(win); err == nil {
 			speak += " 目前視窗數字 appliedWindow=" + string(raw) + "。對玩家說明用這些 DPS／抗性／天賦／昇華。"
 		}

@@ -582,12 +582,24 @@ func (s *MCPSession) appliedWindowJSON() map[string]any {
 	calc := s.appliedCalc
 	stale := s.wrotePage && s.calcStale
 	s.mu.Unlock()
+	liveLv := s.live().Level
+	if liveLv > 0 && liveLv != snap.Level {
+		return map[string]any{
+			"appliedLevel":                 snap.Level,
+			"liveLevel":                    liveLv,
+			"appliedWindowNotCurrentLevel": true,
+			"quoteTheseNumbers":            false,
+			"stale":                        true,
+		}
+	}
 	items := make([]string, 0, len(snap.Items))
 	for _, it := range snap.Items {
 		items = append(items, itemWindowLabel(it))
 	}
 	out := map[string]any{
 		"level":             snap.Level,
+		"appliedLevel":      snap.Level,
+		"liveLevel":         liveLv,
 		"class":             snap.ClassName,
 		"ascendancy":        snap.Ascendancy,
 		"allocatedPassives": displayedPassiveCount(snap),

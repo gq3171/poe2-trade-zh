@@ -261,6 +261,9 @@ func TestEquipmentUnchangedResultShowsCurrentSlotItem(t *testing.T) {
 	if asInt(out["repeatCount"]) != 56 {
 		t.Fatalf("repeatCount must pass through, got %#v", out)
 	}
+	if asInt(out["liveLevel"]) != 99 {
+		t.Fatalf("noop result must show the current character level, got %#v", out)
+	}
 }
 
 func TestRepeatedIdenticalNoopDoesNotAbortCall(t *testing.T) {
@@ -707,8 +710,17 @@ func TestAppliedWindowFactsMatchLastApply(t *testing.T) {
 		t.Fatalf("edits after apply must be stale and not quotable, got %#v", read)
 	}
 	again, _ := read["appliedWindow"].(map[string]any)
-	if asInt(again["fireRes"]) != 75 || asInt(again["allocatedPassives"]) != displayedPassiveCount(snap) {
-		t.Fatalf("stale tools must still show the applied window facts, got %#v", again)
+	if again == nil {
+		t.Fatalf("appliedWindow should still exist as a prior apply, got %#v", read)
+	}
+	if asBool(again["quoteTheseNumbers"]) {
+		t.Fatalf("appliedWindow at another level must not quoteTheseNumbers, got %#v", again)
+	}
+	if !asBool(again["appliedWindowNotCurrentLevel"]) {
+		t.Fatalf("appliedWindow must say it is not the current level, got %#v", again)
+	}
+	if again["dps"] != nil || again["fireRes"] != nil || again["items"] != nil {
+		t.Fatalf("must not feed the earlier level's numbers or items as the live window, got %#v", again)
 	}
 }
 
@@ -729,6 +741,245 @@ func TestAmberAmuletAndRawhideBeltFlaggedOn99(t *testing.T) {
 	blob := fmt.Sprint(left)
 	if !strings.Contains(blob, "Amber Amulet") || !strings.Contains(blob, "Rawhide Belt") {
 		t.Fatalf("99 must flag campaign jewellery, got %#v", left)
+	}
+}
+
+func TestLv30KeepsLv12JewelleryIsNotRebuilt(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{Available: true, DPS: 97.64, Life: 280})
+	sess := h.ensureMCP()
+	lv12 := Snapshot{
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Level:      12,
+		Nodes:      []int{100, 101, 102, 103, 104, 105, 106, 107},
+		Skills:     []SkillGroup{{Gems: []Gem{{SkillID: "ExplosiveGrenadePlayer", Level: 8}}}},
+		Items: []Item{
+			{Slot: "Weapon 1", Lines: []string{"Rarity: Rare", "起步弩", "Sturdy Crossbow"}},
+			{Slot: "Helmet", Lines: []string{"Rarity: Rare", "Rusted Greathelm"}},
+			{Slot: "Body Armour", Lines: []string{"Rarity: Rare", "Leather Vest"}},
+			{Slot: "Gloves", Lines: []string{"Rarity: Rare", "Stocky Mitts"}},
+			{Slot: "Boots", Lines: []string{"Rarity: Rare", "Rough Greaves"}},
+			{Slot: "Amulet", Lines: []string{"Rarity: Rare", "起步護符", "Amber Amulet"}},
+			{Slot: "Belt", Lines: []string{"Rarity: Rare", "起步腰帶", "Rawhide Belt"}},
+			{Slot: "Ring 1", Lines: []string{"Rarity: Rare", "起步指環", "Iron Ring"}},
+			{Slot: "Ring 2", Lines: []string{"Rarity: Rare", "起步指環", "Iron Ring"}},
+		},
+	}
+	sess.setSnap(lv12)
+	sess.markWrotePage()
+	sess.mu.Lock()
+	sess.wantRoute = true
+	sess.mu.Unlock()
+	if out := sess.toolSetRoute(livePromptRouteArgs()); !asBool(out["ok"]) {
+		t.Fatalf("route: %#v", out)
+	}
+	if _, err := sess.Call(ToolApply, nil); err != nil {
+		t.Fatal(err)
+	}
+	lv30, err := sess.Call(ToolEditLevel, map[string]any{"level": 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asString(lv30["reason"]) == "stageNotRebuilt" {
+		t.Fatalf("must not refuse edit_level, got %#v", lv30)
+	}
+	next := sess.live()
+	next.Items = []Item{
+		{Slot: "Weapon 1", Lines: []string{"Rarity: Rare", "起步弩", "Sturdy Crossbow"}},
+		{Slot: "Helmet", Lines: []string{"Rarity: Rare", "尖頂頭盔", "Spired Greathelm"}},
+		{Slot: "Body Armour", Lines: []string{"Rarity: Rare", "堅鋼胸甲", "Steel Plate"}},
+		{Slot: "Gloves", Lines: []string{"Rarity: Rare", "分段護腕", "Bolstered Mitts"}},
+		{Slot: "Boots", Lines: []string{"Rarity: Rare", "鑲邊脛甲", "Trimmed Greaves"}},
+		{Slot: "Amulet", Lines: []string{"Rarity: Rare", "起步護符", "Amber Amulet"}},
+		{Slot: "Belt", Lines: []string{"Rarity: Rare", "起步腰帶", "Rawhide Belt"}},
+		{Slot: "Ring 1", Lines: []string{"Rarity: Rare", "起步指環", "Iron Ring"}},
+		{Slot: "Ring 2", Lines: []string{"Rarity: Rare", "起步指環", "Iron Ring"}},
+	}
+	sess.setSnap(next)
+	h.ReportLiveCalc(0, 1, LiveCalc{Available: true, DPS: 147.71, Life: 612})
+	apply, err := sess.Call(ToolApply, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(apply["stageFitsLevel"]) {
+		t.Fatalf("lv30 with lv12 weapon and jewellery must not count as rebuilt, got %#v", apply)
+	}
+	slots := fmt.Sprint(apply["slotsUnchangedFromStage"])
+	for _, want := range []string{"Weapon 1", "Amulet", "Belt", "Ring 1", "Ring 2"} {
+		if !strings.Contains(slots, want) {
+			t.Fatalf("slotsUnchangedFromStage must include %s, got %s", want, slots)
+		}
+	}
+	for _, lv := range sess.measuredLevelList() {
+		if lv == 30 {
+			t.Fatalf("30 with lv12 jewellery must not count as measured, got %v", sess.measuredLevelList())
+		}
+	}
+}
+
+func TestParkedCampaignWindowDoesNotQuoteEndgameApply(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{
+		Available: true, DPS: 10716, Life: 2615, EnergyShield: 0,
+		Armour: 3233, Evasion: 832, Block: 0, EffectiveHP: 5764,
+		FireRes: 75, ColdRes: 48, LightningRes: 20, ChaosRes: 75,
+	})
+	sess := h.ensureMCP()
+	endgame := filledMercenarySnap()
+	endgame.Level = 99
+	sess.setSnap(endgame)
+	sess.markWrotePage()
+	sess.mu.Lock()
+	sess.wantRoute = true
+	sess.mu.Unlock()
+	if out := sess.toolSetRoute(livePromptRouteArgs()); !asBool(out["ok"]) {
+		t.Fatalf("route: %#v", out)
+	}
+	apply, err := sess.Call(ToolApply, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	win, _ := apply["appliedWindow"].(map[string]any)
+	if asFloat(win["dps"]) != 10716 {
+		t.Fatalf("99 apply may quote its own numbers, got %#v", win)
+	}
+	if _, err := sess.Call(ToolEditLevel, map[string]any{"level": 30}); err != nil {
+		t.Fatal(err)
+	}
+	read, err := sess.Call(ToolReadBuild, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(read["parkedOffEndgame"]) {
+		t.Fatalf("lv30 with a saved 99 must be parkedOffEndgame, got %#v", read)
+	}
+	if asInt(read["returnToLevel"]) != 99 {
+		t.Fatalf("must tell the model to return to 99, got %#v", read)
+	}
+	if asBool(read["quoteTheseNumbers"]) {
+		t.Fatalf("must not quote the 99 apply while parked at 30, got %#v", read)
+	}
+	again, _ := read["appliedWindow"].(map[string]any)
+	if !asBool(again["appliedWindowNotCurrentLevel"]) {
+		t.Fatalf("appliedWindow must not be the live 30 window, got %#v", again)
+	}
+	if again["dps"] != nil {
+		t.Fatalf("must not attach 99 DPS while live is 30, got %#v", again)
+	}
+	if fmt.Sprint(again["items"]) != "" && again["items"] != nil {
+		t.Fatalf("must not list 99 items as the live window, got %#v", again)
+	}
+	note := sess.afterCapWorkNote()
+	if !strings.Contains(note, "停在 lv30") || !strings.Contains(note, "99") {
+		t.Fatalf("after-cap must say return to 99 from lv30, got %s", note)
+	}
+	if strings.Contains(note, "10716") {
+		t.Fatalf("after-cap must not quote the earlier 99 DPS, got %s", note)
+	}
+	if liveBuildIncomplete(sess) != true {
+		t.Fatal("parked campaign window must stay unfinished so tools remain available")
+	}
+	explained := "視窗停在 30 級，終局套還在 99 的存檔。我先把戰役階段做完再回到 99。"
+	model := &scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		return ai.TurnResult{Content: explained}, nil
+	}}
+	play := sess.PlayWithModel(context.Background(), model, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if play.reply != explained {
+		t.Fatalf("must keep the model's own reply, got %s", play.reply)
+	}
+	for _, c := range play.calls {
+		if c == "abortStuck" || c == "blockedWrites" || c == "unfinishedContinueNudge" {
+			t.Fatalf("must not reintroduce host gates, calls=%v", play.calls)
+		}
+	}
+}
+
+func TestCampaignNoopShowsCurrentSlotWithoutBlocking(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(Snapshot{
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Level:      30,
+		Items: []Item{
+			{Slot: "Helmet", Lines: []string{"Rarity: Rare", "尖頂頭盔", "Spired Greathelm", "--------", "+20 to maximum Life"}},
+		},
+	})
+	sess.markWrotePage()
+	sess.saveStageSnap(99, filledMercenarySnap())
+	sess.mu.Lock()
+	sess.wantRoute = true
+	sess.mu.Unlock()
+	if out := sess.toolSetRoute(livePromptRouteArgs()); !asBool(out["ok"]) {
+		t.Fatalf("route: %#v", out)
+	}
+	args := map[string]any{
+		"slot":   "Helmet",
+		"base":   "Spired Greathelm",
+		"name":   "尖頂頭盔",
+		"rarity": "Rare",
+		"lines":  []any{"+20 to maximum Life"},
+	}
+	first, err := sess.Call(ToolEditEquipment, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(first["ok"]) && asString(first["reason"]) != "noop" {
+		// first write may succeed or already match; either is fine
+		if asString(first["reason"]) == "abortStuck" {
+			t.Fatalf("must not abort, got %#v", first)
+		}
+	}
+	out, err := sess.Call(ToolEditEquipment, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asString(out["reason"]) == "abortStuck" || asString(out["reason"]) == "blockedWrites" {
+		t.Fatalf("identical no-op must still Call, got %#v", out)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("identical write must be a no-op, got %#v", out)
+	}
+	if !strings.Contains(asString(out["currentItem"]), "Spired Greathelm") && !strings.Contains(asString(out["currentItem"]), "尖頂頭盔") {
+		t.Fatalf("noop must show the current helmet, got %#v", out)
+	}
+	if asInt(out["liveLevel"]) != 30 {
+		t.Fatalf("noop must show live level 30, got %#v", out)
+	}
+	if !asBool(out["parkedOffEndgame"]) {
+		t.Fatalf("noop at 30 with a 99 snap must say parkedOffEndgame, got %#v", out)
+	}
+	text := sess.runMCPTool(ToolEditEquipment, args, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if !strings.Contains(text, "目前這格是") {
+		t.Fatalf("noop tool text must name the current slot, got %s", text)
+	}
+	if !strings.Contains(text, "沒有被擋住") {
+		t.Fatalf("noop tool text must not claim the call was blocked, got %s", text)
+	}
+	if strings.Contains(text, "abortStuck") || strings.Contains(text, "blockedWrites") {
+		t.Fatalf("noop must not reintroduce host gates, got %s", text)
 	}
 }
 
