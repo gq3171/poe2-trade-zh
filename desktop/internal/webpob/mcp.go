@@ -145,7 +145,7 @@ func MCPTools() []map[string]any {
 	return []map[string]any{
 		obj(ToolRefreshBuild, OpRefresh, "Refresh: reload the current local WebPoB build. Like refreshing a browser page. Does not create a new BD and does not replace the current one.", nil),
 		obj(ToolReadBuild, OpRefresh, "Reread the current build (class, skills, supports, tree, equipment, emptySlots, skillWarnings, live calc/resGaps). Like looking at the open page. Does not replace it. Same family as refresh, not new-page.", nil),
-		obj(ToolNewBuild, OpNewPage, "New page: create a new complete BD you chose. Use for 「我想做一套炸裂的bd」. You must pass class and skill (and optionally ascendancy, supports, nodes, equipment). Equipment bases must be real WebPoB item types; Chinese or generic names (十字弓, 精兵頭盔) are mapped to a real base and returned as resolvedBases. Do not send only player speech. Missing fields return an error so you can choose. This is a new build, not a local modification.", map[string]any{
+		obj(ToolNewBuild, OpNewPage, "New page: create a new complete BD you chose. Use for 「我想做一套炸裂的bd」. You must pass class and skill (and optionally ascendancy, supports, nodes, equipment, level). If the player asked for level 99 (including 从lv1到99), pass level=99; do not stop at the default 90. The skill must be usable by that class: Mercenary area damage is grenades/crossbow ammo, not Warrior slams such as Sunder/大地震擊. Equipment bases must be real WebPoB item types; Chinese or generic names (十字弓, 精兵頭盔) are mapped to a real base and returned as resolvedBases. skillWarnings classMismatch means pick another skill. Do not send only player speech. Missing fields return an error so you can choose. This is a new build, not a local modification.", map[string]any{
 			"class":      map[string]any{"type": "string", "description": "Class you chose, e.g. Monk or 僧侶."},
 			"ascendancy": map[string]any{"type": "string", "description": "Ascendancy you chose, e.g. Invoker."},
 			"skill":      map[string]any{"type": "string", "description": "Main skill id or official name you chose."},
@@ -164,6 +164,7 @@ func MCPTools() []map[string]any {
 					},
 				},
 			},
+			"level":   map[string]any{"type": "integer", "description": "Character level. If the player asked for 99 (including 从lv1到99 / 從 lv1 做到 99), pass 99; do not stop at the default 90."},
 			"request": map[string]any{"type": "string", "description": "Optional player speech for notes. Not a recipe."},
 		}),
 		obj(ToolEditPassives, OpLocal, "Local operation: change only the passive tree. Use for 「天赋加点有点不对」 (指哪打哪). Pass target node ids (notables, keystones, ascendancy notables). Each target is allocated along the shortest path from the current tree — class start for regular passives, the current ascendancy start for ascendancy — like clicking a node in WebPoB. Main-tree (123) and ascendancy (8) budgets are separate: nodes retargets the main tree from class start and keeps allocated ascendancy unless those ids are in remove or ascendancy changes; ascendancy-only nodes keep the main tree. Pass nodes and/or add and remove. Omitting the change returns an error. Skills, supports, equipment, and class stay.", map[string]any{

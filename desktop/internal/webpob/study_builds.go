@@ -234,39 +234,43 @@ func (s *MCPSession) toolStudyBuilds(args map[string]any) map[string]any {
 	out["httpStatus"] = lastStat
 	out["fetched"] = fetched
 	samples = filterStudySamples(dedupeStudyRows(samples))
-	if blocked && len(samples) == 0 {
-		out["reachable"] = false
-		if rec := recordedStudyForDirection(class, ascend, skill, playstyle, direction); len(rec) > 0 {
-			out["cached"] = true
-			out["captured"] = recordedStudyCaptured
-			out["source"] = "cached poe.ninja observations from " + recordedStudyCaptured
-			out["samples"] = rec
-			out["analysis"] = recordedStudyAnalysis()
-			out["error"] = fmt.Sprintf("poe.ninja 目前被擋住（HTTP %d）。以下是 %s 記錄的公開頁觀察，不是即時抓取。沒有 PoB 碼，不要 import 或複製這些角色。理解機制後請自己組一套新 BD。", lastStat, recordedStudyCaptured)
-			out["hint"] = "這不是可匯入的成品，也沒有 PoB 碼。三個 Witchhunter 樣本機制不同，不要整套複製其中一個。用 webpob_read_description 與 webpob_calc 自己組新 BD。"
-			return cacheStudy(key, stripImportableCodes(out).(map[string]any))
+	unavailable := blocked || (len(samples) == 0 && (shellOnly || lastStat == 200))
+	if unavailable && len(samples) == 0 {
+		reason := blockErr
+		if reason == "" {
+			if shellOnly {
+				reason = "poe.ninja 公開頁是 HTTP 200 空殼，沒有角色／技能列表。"
+			} else {
+				reason = "poe.ninja 公開頁沒有配裝列表。"
+			}
 		}
-		out["error"] = blockErr + "觀察快取沒有符合這個研究方向的樣本。不要發明其他職業的天梯樣本。請用內嵌寶石敘述繼續設計新 BD。內嵌敘述不是 poe.ninja 樣本。"
-		if local := localMechanicStudy(class, ascend, skill, playstyle); local != nil {
-			local["source"] = "embedded gem descriptions — not poe.ninja samples"
-			out["localMechanics"] = local
-		}
-		return cacheStudy(key, stripImportableCodes(out).(map[string]any))
+		return studyUnavailableResult(out, key, class, ascend, skill, playstyle, direction, reason, lastStat)
 	}
 
 	out["reachable"] = true
 	if len(samples) > 0 {
 		out["samples"] = samples
-	} else {
-		msg := "公開頁已連上但沒有配裝列表"
-		if shellOnly {
-			msg = "公開頁是未渲染的空殼，沒有角色／技能列表"
-		}
-		out["error"] = msg + "。沒有 poe.ninja 樣本，不要把內嵌寶石敘述當成天梯樣本。"
-		if local := localMechanicStudy(class, ascend, skill, playstyle); local != nil {
-			local["source"] = "embedded gem descriptions — not poe.ninja samples"
-			out["localMechanics"] = local
-		}
+	}
+	return cacheStudy(key, stripImportableCodes(out).(map[string]any))
+}
+
+func studyUnavailableResult(out map[string]any, key, class, ascend, skill, playstyle, direction, reason string, status int) map[string]any {
+	out["reachable"] = false
+	out["httpStatus"] = status
+	if rec := recordedStudyForDirection(class, ascend, skill, playstyle, direction); len(rec) > 0 {
+		out["cached"] = true
+		out["captured"] = recordedStudyCaptured
+		out["source"] = "cached poe.ninja observations from " + recordedStudyCaptured
+		out["samples"] = rec
+		out["analysis"] = recordedStudyAnalysis()
+		out["error"] = strings.TrimSpace(reason) + fmt.Sprintf("以下是 %s 記錄的公開頁觀察，不是即時抓取。沒有 PoB 碼，不要 import 或複製這些角色。理解機制後請自己組一套新 BD。", recordedStudyCaptured)
+		out["hint"] = "這不是可匯入的成品，也沒有 PoB 碼。三個 Witchhunter 樣本機制不同，不要整套複製其中一個。用 webpob_read_description 與 webpob_calc 自己組新 BD。"
+		return cacheStudy(key, stripImportableCodes(out).(map[string]any))
+	}
+	out["error"] = strings.TrimSpace(reason) + "觀察快取沒有符合這個研究方向的樣本。不要發明其他職業的天梯樣本。請用內嵌寶石敘述繼續設計新 BD。內嵌敘述不是 poe.ninja 樣本。"
+	if local := localMechanicStudy(class, ascend, skill, playstyle); local != nil {
+		local["source"] = "embedded gem descriptions — not poe.ninja samples"
+		out["localMechanics"] = local
 	}
 	return cacheStudy(key, stripImportableCodes(out).(map[string]any))
 }

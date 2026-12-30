@@ -307,10 +307,34 @@ func (h *Hub) pushAndWaitApply(snap Snapshot, goal Goal, reply string) (ApplyRep
 
 func chatFinishedCommand(snap Snapshot, goal Goal, reply string) Command {
 	reply, _ = cleanSpeak(reply)
-	c := cmd(1, "配裝已完成", chatDetailTW(goal), "overview", snap)
+	c := cmd(1, chatBannerTitle(snap, reply), chatDetailTW(goal), "overview", snap)
 	c.Source = "mcp"
 	c.DetailTW = chatDetailTW(goal) + " 視窗寫入完整 XML 是傳輸方式，不代表這次是全局重做。" + reply
 	return c
+}
+
+func chatBannerTitle(snap Snapshot, reply string) string {
+	if buildNotReadyToAnnounceDone(snap, reply) {
+		return "配裝尚未完成"
+	}
+	return "配裝已完成"
+}
+
+func buildNotReadyToAnnounceDone(snap Snapshot, reply string) bool {
+	if snap.Level >= 20 && displayedAscendancyCount(snap) == 0 {
+		return true
+	}
+	return replyLooksUnfinished(reply)
+}
+
+func replyLooksUnfinished(reply string) bool {
+	s := tradify(reply)
+	for _, p := range []string{"還沒完成", "尚未完成", "沒做完", "未完成", "還沒點完", "配裝還沒", "這套還沒", "還沒完成這套"} {
+		if strings.Contains(s, p) {
+			return true
+		}
+	}
+	return false
 }
 
 func finishedDetailTW(snap Snapshot, goal Goal, reply string, kind ChangeKind, followUp bool) string {
@@ -521,8 +545,10 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 				if aligned != reply {
 					reply = aligned
 				}
+				calc := h.waitFreshCalc(0)
+				reply = alignReplyToLatestCalc(reply, calc)
 				reply = tidyBrokenReplyPunct(scrubForbidden(reply))
-				h.updateCommandDetail(cmd.Seq, finishedDetailTW(windowSnap, goal, reply, kind, followUp))
+				h.updateCommandBanner(cmd.Seq, chatBannerTitle(windowSnap, reply), finishedDetailTW(windowSnap, goal, reply, kind, followUp))
 			}
 		}
 	} else {

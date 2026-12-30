@@ -494,6 +494,74 @@ func TestCalcFeedbackIncludesRateCooldownAndCollapsedWarning(t *testing.T) {
 	}
 }
 
+func TestAlignReplyToLatestCalcReplacesBlankDPS(t *testing.T) {
+	got := alignReplyToLatestCalc("這套還沒完成。目前 DPS 29.79。", LiveCalc{Available: true, DPS: 3402.67, Life: 1800})
+	if strings.Contains(got, "29.79") {
+		t.Fatalf("stale DPS left: %s", got)
+	}
+	if !strings.Contains(got, "3402") {
+		t.Fatalf("live DPS missing: %s", got)
+	}
+}
+
+func TestRequestedCharLevelFromLv1To99(t *testing.T) {
+	got := requestedCharLevel("帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if got != 99 {
+		t.Fatalf("requestedCharLevel = %d, want 99", got)
+	}
+}
+
+func TestNewBuildFillsRequestedLevel99(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.mu.Lock()
+	sess.users = []string{"帮我做一个从lv1到99都强势的范围攻击佣兵的BD"}
+	sess.mu.Unlock()
+	out, err := sess.Call(ToolNewBuild, map[string]any{
+		"class":      "Mercenary",
+		"ascendancy": "Witchhunter",
+		"skill":      "Explosive Grenade",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sess.live().Level != 99 {
+		t.Fatalf("omitted level must fill requested 99, got snap=%d out=%v", sess.live().Level, out["level"])
+	}
+}
+
+func TestSunderOnMercenaryWarnsClassMismatch(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	out, err := sess.Call(ToolNewBuild, map[string]any{
+		"class":      "Mercenary",
+		"ascendancy": "Witchhunter",
+		"skill":      "大地震擊",
+		"level":      99,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, w := range asWarningMaps(out["skillWarnings"]) {
+		if asString(w["reason"]) == "classMismatch" {
+			found = true
+			if !strings.Contains(asString(w["detailTw"]), "大地震擊") && !strings.Contains(asString(w["detailTw"]), "震地") {
+				t.Fatalf("classMismatch should name the slam: %#v", w)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("Mercenary + 大地震擊 must warn classMismatch: %#v", out["skillWarnings"])
+	}
+}
+
 func TestGrenadeHighDPSLowRateIsNotCollapsed(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)
@@ -557,6 +625,9 @@ func TestModelSystemPromptCoversSlotsCalcAndSkillTags(t *testing.T) {
 		"cooldownSupport",
 		"2026-12-30",
 		"cached:true",
+		"classMismatch",
+		"從 lv1 做到 99",
+		"大地震擊",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("system prompt missing %q", want)

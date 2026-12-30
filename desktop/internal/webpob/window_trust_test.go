@@ -1649,3 +1649,59 @@ func TestSupportMissMustNotBlameDatabase(t *testing.T) {
 		t.Fatalf("must keep the model's judgment: %s", got)
 	}
 }
+
+func TestFinalReplyUsesPostApplyCalcNotBlankSnapshot(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	h.ReportLiveCalc(0, 1, LiveCalc{Available: true, DPS: 29.79, Life: 80, FireRes: 0, ColdRes: 0, LightningRes: 0})
+	h.SetWindowApply(func(c Command) ApplyReport {
+		snap := ParseSnapshot(c.XML)
+		h.ReportLiveCalc(h.Generation(), c.Seq, LiveCalc{
+			Available:    true,
+			DPS:          3402.67,
+			Speed:        0.80,
+			Life:         1800,
+			FireRes:      58,
+			ColdRes:      43,
+			LightningRes: 68,
+		})
+		return ApplyReport{OK: true, XML: c.XML, Snap: snap}
+	})
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		blob := messageBlob(messages)
+		if strings.Contains(blob, "你剛才對玩家說") {
+			return ai.TurnResult{Content: "這套還沒完成。目前 DPS 29.79。"}, nil
+		}
+		if len(tools) > 0 && !alreadyCalled(messages, ToolNewBuild) {
+			return callTool(ToolNewBuild, map[string]any{
+				"class":      "Mercenary",
+				"ascendancy": "Witchhunter",
+				"skill":      "Explosive Grenade",
+				"level":      99,
+			}), nil
+		}
+		return ai.TurnResult{Content: "這套還沒完成。目前 DPS 29.79，昇華 0/8。"}, nil
+	}})
+	res := h.StartChat("帮我做一个从lv1到99都强势的范围攻击佣兵的BD", "")
+	if strings.Contains(res.Reply, "29.79") {
+		t.Fatalf("final reply must not quote the blank-start calc: %s", res.Reply)
+	}
+	if !strings.Contains(res.Reply, "3402") {
+		t.Fatalf("final reply must use the post-apply live calc: %s", res.Reply)
+	}
+	pending := h.Pending(0)
+	if len(pending) == 0 {
+		t.Fatal("pending command missing")
+	}
+	if pending[0].TitleTW == "配裝已完成" {
+		t.Fatalf("must not say 配裝已完成 when unfinished/0/8: %s / %s", pending[0].TitleTW, res.Reply)
+	}
+	if strings.Contains(pending[0].DetailTW, "29.79") {
+		t.Fatalf("banner must not keep stale DPS: %s", pending[0].DetailTW)
+	}
+	if !strings.Contains(pending[0].DetailTW, res.Reply) {
+		t.Fatalf("banner must carry the final reply\nchat=%s\nbanner=%s", res.Reply, pending[0].DetailTW)
+	}
+}

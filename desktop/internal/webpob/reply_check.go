@@ -1018,6 +1018,61 @@ func offhandEmptyMention(reply, name string) bool {
 	return false
 }
 
+var replyDPSNumRe = regexp.MustCompile(`(?i)(?:DPS|dps)\s*[:：]?\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:DPS|dps)`)
+
+func quotedReplyDPS(reply string) (float64, bool) {
+	m := replyDPSNumRe.FindStringSubmatch(reply)
+	if len(m) < 2 {
+		return 0, false
+	}
+	raw := m[1]
+	if raw == "" && len(m) > 2 {
+		raw = m[2]
+	}
+	n, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		return 0, false
+	}
+	return n, true
+}
+
+func replyQuotesStaleCalc(reply string, live LiveCalc) bool {
+	if !calcLooksLive(live) || live.DPS < 200 {
+		return false
+	}
+	quoted, ok := quotedReplyDPS(reply)
+	if !ok {
+		return false
+	}
+	if quoted >= live.DPS*0.5 {
+		return false
+	}
+	return quoted < 100 || quoted*10 < live.DPS
+}
+
+func alignReplyToLatestCalc(reply string, calc LiveCalc) string {
+	if !calcLooksLive(calc) {
+		return reply
+	}
+	if !replyQuotesStaleCalc(reply, calc) {
+		return reply
+	}
+	live := strconv.FormatFloat(calc.DPS, 'f', 2, 64)
+	if quoted, ok := quotedReplyDPS(reply); ok {
+		old2 := strconv.FormatFloat(quoted, 'f', 2, 64)
+		reply = strings.ReplaceAll(reply, old2, live)
+		old := strconv.FormatFloat(quoted, 'f', -1, 64)
+		if old != old2 {
+			reply = strings.ReplaceAll(reply, old, live)
+		}
+	}
+	trimLive := strconv.FormatFloat(calc.DPS, 'f', 0, 64)
+	if !strings.Contains(reply, live) && !strings.Contains(reply, trimLive) {
+		reply = strings.TrimSpace(reply) + " 本機最新計算 DPS " + live + "。"
+	}
+	return reply
+}
+
 func replyFactMismatches(reply string, snap Snapshot) []string {
 	reply = tradify(strings.TrimSpace(reply))
 	if reply == "" {

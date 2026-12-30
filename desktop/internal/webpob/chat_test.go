@@ -111,7 +111,10 @@ func TestStartChatAppliesOneFinishedBuild(t *testing.T) {
 	if len(pending) != 1 {
 		t.Fatalf("chat must apply one finished build, got %d steps", len(pending))
 	}
-	if pending[0].TitleTW != "配裝已完成" {
+	if pending[0].TitleTW == "配裝已完成" && displayedAscendancyCount(ParseSnapshot(pending[0].XML)) == 0 {
+		t.Fatalf("must not say 配裝已完成 when 昇華 0/8, title=%q", pending[0].TitleTW)
+	}
+	if pending[0].TitleTW != "配裝已完成" && pending[0].TitleTW != "配裝尚未完成" {
 		t.Fatalf("title=%q", pending[0].TitleTW)
 	}
 	xml := pending[0].XML

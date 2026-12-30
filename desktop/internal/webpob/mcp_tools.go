@@ -194,6 +194,8 @@ func (s *MCPSession) toolNewBuild(args map[string]any) map[string]any {
 	}
 	if n := asInt(args["level"]); n > 0 {
 		next.Level = n
+	} else if want := s.requestedLevel(); want > 0 {
+		next.Level = want
 	}
 	if nodes := asInts(firstPresent(args, "nodes", "passives")); len(nodes) > 0 {
 		next = connectPassiveTargets(next, nodes)

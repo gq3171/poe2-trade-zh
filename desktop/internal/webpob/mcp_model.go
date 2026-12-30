@@ -17,7 +17,7 @@ const modelSystemPrompt = `你是專業的《流亡黯道 2》BD 研究大師，
 你熟悉技能、輔助、天賦、昇華、裝備以及它們如何互動。不要憑空猜；用工具讀官方敘述、核對能否互動、有本機計算就讀計算。
 工具是分開的瀏覽器操作：
 - webpob_refresh_build / webpob_read_build：刷新或重讀當前配裝，不替換、不新建。
-- webpob_new_build：新建頁面，做一套新的 BD。玩家說「我想做一套炸裂的bd」就用這個。你必須自己指定 class、skill，以及你選的 ascendancy、supports、nodes、equipment。玩家指定角色等級時必須傳 level（或接著 webpob_edit_level）。不要只丟玩家原話，不要靠關鍵字食譜。缺欄位會回錯誤，那時補上再呼叫。全局重做是新開，不是局部修改。
+- webpob_new_build：新建頁面，做一套新的 BD。玩家說「我想做一套炸裂的bd」就用這個。你必須自己指定 class、skill，以及你選的 ascendancy、supports、nodes、equipment。玩家指定角色等級時必須傳 level（或接著 webpob_edit_level）。玩家說從 lv1 做到 99 就是 99，不要停在預設 90。不要只丟玩家原話，不要靠關鍵字食譜。缺欄位會回錯誤，那時補上再呼叫。全局重做是新開，不是局部修改。
 - webpob_edit_passives：指哪打哪，只改天賦。玩家說「天賦加點有點不對」只用這個。傳 nodes 設成你選的主天賦配置，或用 add／remove 加點與取消錯誤點。主天賦（123）與昇華（8）分開計：用 nodes 重設主天賦時現有昇華點會留下，除非你用 remove 拿掉昇華或改昇華；只改昇華時主天賦也留下。必須傳其中一種；缺了就回錯誤，不要套食譜。不要重做技能、裝備和職業。
 - webpob_edit_skill：只設主技能，必須傳 skill。其他技能組留下。
 - webpob_edit_active：加、換或拿掉非主技能組（光環、位移、詛咒等）。必須傳 skill；remove 拿掉該組；replace 指定要換掉的那一組。不要動主技能、天賦、裝備和其他組。
@@ -46,7 +46,7 @@ const modelSystemPrompt = `你是專業的《流亡黯道 2》BD 研究大師，
 PoE2 的 BD 本質上要同時把輸出和防禦拉滿。設計或微調時用 webpob_calc 核對主技能 DPS，也核對火／冰／電抗、混沌抗、生命／能量護盾／護甲／閃避／格擋與有效生命池；再主動用裝備詞綴與天賦把抗性推向上限、把主防禦層、有效生命和主技能 DPS 一起往上推。不要停在玻璃大炮或只有骨架的半成品。
 不要像小孩亂拼寶石。先用 webpob_study_builds 看真實配裝為什麼那樣組（核心技能、輔助連繫、防禦層），理解機制後再自己組一套新 BD，不要複製天梯成品，去找別人還沒用的機械互動。選輔助之前，先用 webpob_read_description 看主動技能的 tags／skillTypes（Attack 還是 Spell、Projectile、AoE、Grenade、Duration、Cooldown、Ailment、Charge 等）、weaponRequirements，以及 compatibleSupports。只掛真正匹配那些標籤、能放大該技能機制的輔助（例如擲彈要看承載／引線／冷卻，不要只丟火焰穿透／火焰同調／集中範圍這種通用填料；範圍清圖不要掛集中範圍除非你在換爆發）。webpob_edit_support／webpob_read_build 若回 skillWarnings，立刻換掉不相容的輔助。再用 webpob_calc 核對掛上的輔助真的有效並拉高 DPS。calc 會回 speed（攻速／施速）、cooldown、projectiles；若頻率被冷卻壓到約 0.13/s 且 DPS 只有兩位數，這套還沒完成：檢查輔助裡誰加了冷卻（例如新星投射物 II），換成不鎖冷卻的輔助，再 calc。擲彈顯示 <1/s 但 DPS 有數十萬時，不要只因為頻率低就當壞掉（對照案例是 18 DPS／0.13/s）。同時配上符合機制的副技能／協同技能，以及精魂（Spirit）持續光環／增益，不要只留一組主技能。
 新 BD 必須填滿所有核心欄位（主手、頭盔、胸甲、手套、鞋子、腰帶、護符、雙戒指；非雙手武器還要副手），用真實的 PoE2 底材或傳奇與合理詞綴，不要只放 4 件占位。回覆必須引用 webpob_calc／read_build 的真實數字（DPS、生命／能量護盾／有效生命、火冰電抗），不可在任何元素抗未到 75% 時說「四抗拉滿」或「抗性已接近上限」；先改詞綴與天賦把抗性補上。遊戲內名稱只用官方繁中，不要寫英文傳奇名（例如 Rise of the Phoenix、Painter's Servant）。完成時直接給判斷，不要說「接下來我會…」然後停。
-必須嚴格遵守玩家指定的職業：佣兵／傭兵就是 Mercenary，不要擅自換成 Warrior／戰士或其他職業。裝備底材必須是 WebPoB 資料庫裡的真實 PoE2 底材英文名（例如 Siege Crossbow、Gladiatorial Helm），不要寫十字弓／精兵頭盔這種泛稱，不要發明假底材，也不要在每一格複製貼上同一條「+45% 全部抗性」。若工具回 resolvedBases／itemWarnings／unknownItemBases，之後沿用那個真實英文底材。雙手武器只放 Weapon 1，不要在 Weapon 2 再放同一把。精魂持續技能（例如元素匯流）是主動技能，要用 webpob_edit_active 獨立一組，不可塞進 supports。webpob_apply 之後用回傳的 calc；數字全是 0、calcWarnings 顯示 dpsZero／rateCollapsed／cooldownSupport／dpsTooLow、或 speed 約 0.13/s 時不可停，要換掉加冷卻的輔助、改武器，直到頻率與 DPS 都像一套完成的 90/99 配裝。
+必須嚴格遵守玩家指定的職業：佣兵／傭兵就是 Mercenary，不要擅自換成 Warrior／戰士或其他職業。傭兵範圍攻擊要用傭兵能用的範圍技能（擲彈、弩彈藥如爆炸擲彈／分裂彈藥），不要用戰士錘擊（大地震擊／震地）；工具若回 skillWarnings classMismatch，立刻換成該職業能用的技能。webpob_apply 之後必須用最新 live calc 的 DPS／抗性說話，不要引用空白起始配裝的兩位數 DPS。昇華還是 0/8、或元素抗遠離 75% 時這套還沒完成，不要對玩家說配裝已完成。裝備底材必須是 WebPoB 資料庫裡的真實 PoE2 底材英文名（例如 Siege Crossbow、Gladiatorial Helm），不要寫十字弓／精兵頭盔這種泛稱，不要發明假底材，也不要在每一格複製貼上同一條「+45% 全部抗性」。若工具回 resolvedBases／itemWarnings／unknownItemBases，之後沿用那個真實英文底材。雙手武器只放 Weapon 1，不要在 Weapon 2 再放同一把。精魂持續技能（例如元素匯流）是主動技能，要用 webpob_edit_active 獨立一組，不可塞進 supports。webpob_apply 之後用回傳的 calc；數字全是 0、calcWarnings 顯示 dpsZero／rateCollapsed／cooldownSupport／dpsTooLow、或 speed 約 0.13/s 時不可停，要換掉加冷卻的輔助、改武器，直到頻率與 DPS 都像一套完成的 90/99 配裝。
 工具若失敗會回 error，不可對玩家說已經改好。寫入視窗前會用 XML 欄位對欄位核對；套用後會等本機視窗 import/replace，再讀回視窗 store 裡實際持有的配裝。對不上或視窗沒回報，不可說已經改好。
 技能／裝備方案沒有 rename（WebPoB store 沒有這個動作）；天賦方案 rename 用 webpob_edit_tree_spec。符文、塗油寫在物品文本，用 webpob_edit_equipment。護符槽用 webpob_toggle_flask。盟友／幽魂用 webpob_add_granted_skill 與 webpob_edit_gem 的 minion。征服名望用 webpob_edit_node_override。
 你可以多輪呼叫工具、看結果、再試，直到做出一套符合請求的配裝。不要讓玩家一件一件配裝備、比較方案或填目標。
@@ -698,6 +698,22 @@ func replyFitsWindow(reply string, snap Snapshot) bool {
 	return len(replyNamesAbsentFromWindow(reply, snap)) == 0 && len(replyFactMismatches(reply, snap)) == 0
 }
 
+func (s *MCPSession) requestedLevel() int {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	users := append([]string(nil), s.users...)
+	s.mu.Unlock()
+	best := 0
+	for _, u := range users {
+		if n := requestedCharLevel(u); n > best {
+			best = n
+		}
+	}
+	return best
+}
+
 func requestedCharLevel(text string) int {
 	text = tradify(strings.TrimSpace(text))
 	if text == "" {
@@ -706,19 +722,26 @@ func requestedCharLevel(text string) int {
 	patterns := []string{
 		`(?:等級|等级|level)\s*(?:最高|最多|至少)?\s*(\d{1,3})`,
 		`(\d{1,3})\s*(?:級|级)`,
+		`(?i)(?:從|从).{0,24}到\s*(?:lv|LV)?\s*(\d{1,3})`,
+		`(?i)lv\s*\d{1,3}\s*到\s*(?:lv|LV)?\s*(\d{1,3})`,
+		`(?i)\blv\s*(\d{1,3})\b`,
 	}
+	best := 0
 	for _, p := range patterns {
-		m := regexp.MustCompile(p).FindStringSubmatch(text)
-		if len(m) < 2 {
-			continue
+		for _, m := range regexp.MustCompile(p).FindAllStringSubmatch(text, -1) {
+			if len(m) < 2 {
+				continue
+			}
+			n, err := strconv.Atoi(m[1])
+			if err != nil || n < 2 || n > 100 {
+				continue
+			}
+			if n > best {
+				best = n
+			}
 		}
-		n, err := strconv.Atoi(m[1])
-		if err != nil || n < 2 || n > 100 {
-			continue
-		}
-		return n
 	}
-	return 0
+	return best
 }
 
 func requestedLevelHint(message string, live Snapshot) string {
@@ -853,7 +876,7 @@ func newBuildWorkUnfinished(message string, s *MCPSession) bool {
 		return true
 	}
 	if callsWroteBuild(s.Calls()) {
-		return newBuildTreeUnfinished(message, s) || s.supportWritePending()
+		return newBuildTreeUnfinished(message, s) || s.supportWritePending() || liveBuildIncomplete(s)
 	}
 	return liveBuildIncomplete(s)
 }

@@ -110,6 +110,55 @@ func TestStudyBuildsStripsImportablePoBCode(t *testing.T) {
 	}
 }
 
+func TestStudyEmpty200ShellFallsBackToCache(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	shell := []byte(`<!doctype html><html><head>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script>
+<script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{}}}</script>
+</head><body><div id="__next"></div></body></html>`)
+	if looksLikeCloudflareChallenge(200, shell) {
+		t.Fatal("200 shell with an ordinary CF script is not a challenge")
+	}
+	if hasPublicBuildContent(shell) {
+		t.Fatal("empty Next shell must not count as build content")
+	}
+	withStudyFetch(t, func(_ context.Context, rawURL string) (int, []byte, error) {
+		if strings.Contains(rawURL, "/api/protected") {
+			t.Fatalf("must not call protected API: %s", rawURL)
+		}
+		return 200, shell, nil
+	})
+	h := NewHub()
+	sess := h.ensureMCP()
+	out, err := sess.Call(ToolStudyBuilds, map[string]any{
+		"class":      "Mercenary",
+		"ascendancy": "Witchhunter",
+		"skill":      "Explosive Grenade",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["reachable"]) {
+		t.Fatalf("empty 200 shell must be unavailable: %#v", out)
+	}
+	if !asBool(out["cached"]) {
+		t.Fatalf("empty 200 must return cached:true: %#v", out)
+	}
+	blob, _ := json.Marshal(out)
+	text := strings.ToLower(string(blob))
+	if !strings.Contains(text, "zensaki_cow") || !strings.Contains(text, "explosive grenade") {
+		t.Fatalf("empty 200 must return recorded skill names: %s", blob)
+	}
+	if strings.Contains(string(blob), fakeStudyPoB) || strings.Contains(string(blob), "eNq") {
+		t.Fatalf("leaked PoB: %s", blob)
+	}
+	if _, ok := out["xml"]; ok {
+		t.Fatal("must not return xml")
+	}
+}
+
 func TestStudyBuildsCloudflareLeavesNoInventedBuilds(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)

@@ -292,7 +292,21 @@ func liveFeedbackHint(empty []string, warns []map[string]any, calc LiveCalc, cwa
 		parts = append(parts, "emptySlots 仍空："+strings.Join(empty, "、")+"。請用真實 PoE2 底材／傳奇與詞綴填滿所有核心欄位，不要只放 4 件占位。")
 	}
 	if len(warns) > 0 {
-		parts = append(parts, "skillWarnings：有輔助的 requireSkillTypes／tags 與主動技能不符，或把主動／精魂技能當成輔助。請立刻換成匹配該技能標籤的輔助，主動技能改用 webpob_edit_active。")
+		sawSupport := false
+		for _, w := range warns {
+			if asString(w["reason"]) == "classMismatch" {
+				detail := asString(w["detailTw"])
+				if detail == "" {
+					detail = "主技能與職業不符"
+				}
+				parts = append(parts, "skillWarnings classMismatch："+detail+" 請立刻用 webpob_edit_skill 或 webpob_new_build 換成該職業能用、也符合玩家要求的技能。")
+				continue
+			}
+			sawSupport = true
+		}
+		if sawSupport {
+			parts = append(parts, "skillWarnings：有輔助的 requireSkillTypes／tags 與主動技能不符，或把主動／精魂技能當成輔助。請立刻換成匹配該技能標籤的輔助，主動技能改用 webpob_edit_active。")
+		}
 	}
 	if calc.Available {
 		if gaps := resGaps(calc); len(gaps) > 0 {
@@ -379,7 +393,28 @@ func skillWarnings(snap Snapshot) []map[string]any {
 			})
 		}
 	}
+	if main := LookupGem(mainSkillID(snap)); main != nil && !skillUsableByClass(main, snap.ClassName) {
+		out = append(out, map[string]any{
+			"skill":    main.ID,
+			"skillTw":  displayNameTW(main),
+			"class":    snap.ClassName,
+			"reason":   "classMismatch",
+			"detailTw": displayNameTW(main) + " 只能給 " + strings.Join(main.Cls, "、") + " 用，不是 " + snap.ClassName + " 的技能。傭兵範圍攻擊請改用傭兵能用的範圍技能（擲彈、弩彈藥），不要用戰士錘擊（例如大地震擊／震地）。",
+		})
+	}
 	return out
+}
+
+func skillUsableByClass(g *GemInfo, class string) bool {
+	if g == nil || strings.TrimSpace(class) == "" || len(g.Cls) == 0 {
+		return true
+	}
+	for _, c := range g.Cls {
+		if strings.EqualFold(strings.TrimSpace(c), class) {
+			return true
+		}
+	}
+	return false
 }
 
 func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
@@ -655,6 +690,9 @@ func liveBuildIncomplete(s *MCPSession) bool {
 	if treeIsOnlyClassStart(snap) && snap.Level >= 20 {
 		return true
 	}
+	if snap.Level >= 60 && displayedAscendancyCount(snap) == 0 {
+		return true
+	}
 	calc := sessionCalc(s)
 	if offenceLooksBroken(snap, calc) {
 		return true
@@ -672,7 +710,21 @@ func incompleteBuildNudge(s *MCPSession) string {
 		parts = append(parts, "空欄位："+strings.Join(empty, "、")+"。請用真實底材／傳奇與詞綴填滿所有核心欄位。")
 	}
 	if warns := skillWarnings(snap); len(warns) > 0 {
-		parts = append(parts, "有輔助寶石的 requireSkillTypes 與主動技能不符，請換成真正匹配技能標籤與機制的輔助。")
+		sawSupport := false
+		for _, w := range warns {
+			if asString(w["reason"]) == "classMismatch" {
+				detail := asString(w["detailTw"])
+				if detail == "" {
+					detail = "主技能與職業不符。"
+				}
+				parts = append(parts, detail+" 請立刻用 webpob_edit_skill 或 webpob_new_build 換成該職業能用、也符合玩家要求（例如傭兵範圍攻擊用擲彈／弩彈藥）的技能。")
+				continue
+			}
+			sawSupport = true
+		}
+		if sawSupport {
+			parts = append(parts, "有輔助寶石的 requireSkillTypes 與主動技能不符，請換成真正匹配技能標籤與機制的輔助。")
+		}
 	}
 	calc := sessionCalc(s)
 	if calc.Available && len(resGaps(calc)) > 0 {
@@ -680,6 +732,9 @@ func incompleteBuildNudge(s *MCPSession) string {
 	}
 	if offenceLooksBroken(snap, calc) {
 		parts = append(parts, "主技能頻率或 DPS 不像完成的 90/99 配裝（常見約 0.13/s 或兩位數 DPS）。請檢查輔助裡誰加了冷卻，換成不鎖冷卻的輔助，再 webpob_calc。")
+	}
+	if snap.Level >= 60 && displayedAscendancyCount(snap) == 0 {
+		parts = append(parts, "昇華還是 0/8，這套還沒完成。請用 webpob_edit_passives 把目前昇華的 notable 點上去，不要停。")
 	}
 	if treeIsOnlyClassStart(snap) {
 		parts = append(parts, allocateTreeNudge)

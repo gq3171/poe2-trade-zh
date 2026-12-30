@@ -30,6 +30,7 @@ type GemInfo struct {
 	Base       string
 	ItemLines  []string
 	Ascendancy string
+	Cls        []string
 }
 
 type gemFile struct {
@@ -50,6 +51,7 @@ type gemJSON struct {
 	Desc     string   `json:"desc"`
 	DescZhTw string   `json:"descZhTw"`
 	St       []string `json:"st"`
+	Cls      []string `json:"cls"`
 }
 
 var (
@@ -127,6 +129,7 @@ func setGemCatalog(raw []byte) error {
 			Desc:      strings.TrimSpace(src.Desc),
 			DescZhTw:  strings.TrimSpace(src.DescZhTw),
 			StatLines: append([]string(nil), src.St...),
+			Cls:       append([]string(nil), src.Cls...),
 		}
 		g.SkillIDs = gemSkillIDs(g)
 		out = append(out, g)

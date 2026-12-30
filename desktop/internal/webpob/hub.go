@@ -246,9 +246,16 @@ func (h *Hub) Replace(steps []Command) {
 }
 
 func (h *Hub) updateCommandDetail(seq int, detail string) {
+	h.updateCommandBanner(seq, "", detail)
+}
+
+func (h *Hub) updateCommandBanner(seq int, title, detail string) {
 	h.mu.Lock()
 	for i := range h.steps {
 		if h.steps[i].Seq == seq {
+			if strings.TrimSpace(title) != "" {
+				h.steps[i].TitleTW = title
+			}
 			h.steps[i].DetailTW = detail
 			break
 		}
@@ -606,7 +613,9 @@ func (h *Hub) waitFreshCalc(timeout time.Duration) LiveCalc {
 		h.mu.Unlock()
 		return c
 	}
-	pending := h.running && h.lastCalcGen != gen
+	// A calc from a previous generation is the blank/pre-apply snapshot.
+	// After apply, wait for this generation; do not quote the old 29 DPS.
+	pending := h.lastCalcGen != gen
 	if !pending {
 		c := h.lastCalc
 		h.mu.Unlock()
@@ -626,7 +635,6 @@ func (h *Hub) waitFreshCalc(timeout time.Duration) LiveCalc {
 		h.calcWaiters = map[int][]chan LiveCalc{}
 	}
 	h.calcWaiters[gen] = append(h.calcWaiters[gen], ch)
-	fallback := h.lastCalc
 	h.mu.Unlock()
 
 	select {
@@ -641,12 +649,6 @@ func (h *Hub) waitFreshCalc(timeout time.Duration) LiveCalc {
 	defer h.mu.Unlock()
 	if h.lastCalcGen == gen && calcLooksLive(h.lastCalc) {
 		return h.lastCalc
-	}
-	if calcLooksLive(h.lastCalc) {
-		return h.lastCalc
-	}
-	if calcLooksLive(fallback) {
-		return fallback
 	}
 	return LiveCalc{}
 }
