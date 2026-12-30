@@ -769,6 +769,49 @@ func TestWindowHeldTWListsMainSkillSupports(t *testing.T) {
 	}
 }
 
+func TestWindowHeldTWSeparatesOtherSkillsAndListsAllGear(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	snap := filledMercenarySnap()
+	snap.Skills = []SkillGroup{
+		{Gems: []Gem{
+			{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade"},
+			{SkillID: "SupportRapidCastingPlayer", NameSpec: "Rapid Casting"},
+		}},
+		{Gems: []Gem{
+			{SkillID: "OilGrenadePlayer", NameSpec: "Oil Grenade"},
+			{SkillID: "SupportMultipleProjectilesPlayer", NameSpec: "Multiple Projectiles II"},
+		}},
+	}
+	held := windowHeldTW(snap)
+	if !strings.Contains(held, "燃油擲彈") {
+		t.Fatalf("must mention the other skill group, got %s", held)
+	}
+	mainPart := held
+	if i := strings.Index(held, "其他技能組"); i >= 0 {
+		mainPart = held[:i]
+	}
+	if strings.Contains(mainPart, "多重") {
+		t.Fatalf("oil supports must not be listed as main-skill supports, got %s", held)
+	}
+	for _, want := range []string{"圍城十字弓", "黃金護符", "皮革腰帶", "傭兵手套"} {
+		if !strings.Contains(held, want) {
+			t.Fatalf("must list all filled gear, missing %s in %s", want, held)
+		}
+	}
+	fact := windowConstraintFact(snap)
+	if strings.Contains(fact, "空欄位") {
+		t.Fatalf("two-handed crossbow must not claim an empty offhand, got %s", fact)
+	}
+	if !strings.Contains(fact, "沒有副手") && !strings.Contains(fact, "雙手") {
+		t.Fatalf("two-handed fact must say there is no offhand slot, got %s", fact)
+	}
+}
+
 func TestNeedAIReplyUnchangedWhenWindowUnused(t *testing.T) {
 	h := NewHub()
 	res := h.StartChat("帮我做个能打图的电球", "")

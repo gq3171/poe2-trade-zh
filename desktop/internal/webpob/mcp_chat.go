@@ -5,7 +5,7 @@ import (
 )
 
 const maxMCPToolRounds = 12
-const maxMCPTotalTurns = 96
+const maxMCPTotalTurns = 128
 const extraNewBuildTreeRounds = 6
 const extraHighLevelTreeRounds = 24
 

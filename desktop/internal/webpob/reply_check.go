@@ -606,10 +606,6 @@ func uniqueTW(names []string) []string {
 
 func windowSupportNamesTW(snap Snapshot, mainID, skillTW string) []string {
 	idx := mainSkillGroupIndex(snap)
-	groups := append([]SkillGroup(nil), snap.Skills...)
-	for _, set := range snap.SkillSets {
-		groups = append(groups, set.Skills...)
-	}
 	var names []string
 	add := func(g Gem) {
 		n := gemNameTW(g)
@@ -629,18 +625,39 @@ func windowSupportNamesTW(snap Snapshot, mainID, skillTW string) []string {
 			add(g)
 		}
 	}
-	for i, grp := range groups {
+	return names
+}
+
+func otherSkillGroupsTW(snap Snapshot) []string {
+	idx := mainSkillGroupIndex(snap)
+	var out []string
+	for i, grp := range snap.Skills {
 		if i == idx {
 			continue
 		}
+		active := ""
+		var sup []string
 		for _, g := range grp.Gems {
-			if !isSupportGem(g) {
+			if isSupportGem(g) {
+				if n := gemNameTW(g); n != "" {
+					sup = append(sup, n)
+				}
 				continue
 			}
-			add(g)
+			if active == "" {
+				active = gemNameTW(g)
+			}
+		}
+		if active == "" {
+			continue
+		}
+		if len(sup) > 0 {
+			out = append(out, active+"（"+strings.Join(sup, "、")+"）")
+		} else {
+			out = append(out, active)
 		}
 	}
-	return names
+	return uniqueTW(out)
 }
 
 // windowHeldTW is a short Traditional Chinese sentence of what the window holds.
@@ -656,6 +673,7 @@ func windowHeldTW(snap Snapshot) string {
 		skillTW = gemNameTW(Gem{SkillID: mainID})
 	}
 	supports := uniqueTW(windowSupportNamesTW(snap, mainID, skillTW))
+	others := otherSkillGroupsTW(snap)
 
 	var gear []string
 	for _, it := range snap.Items {
@@ -681,9 +699,6 @@ func windowHeldTW(snap Snapshot) string {
 		}
 	}
 	gear = uniqueTW(gear)
-	if len(gear) > 4 {
-		gear = gear[:4]
-	}
 
 	var b strings.Builder
 	b.WriteString("本機配裝視窗目前是")
@@ -701,8 +716,12 @@ func windowHeldTW(snap Snapshot) string {
 		b.WriteString(skillTW)
 	}
 	if len(supports) > 0 {
-		b.WriteString("，輔助")
+		b.WriteString("，主技能輔助")
 		b.WriteString(strings.Join(supports, "、"))
+	}
+	if len(others) > 0 {
+		b.WriteString("，其他技能組")
+		b.WriteString(strings.Join(others, "、"))
 	}
 	if len(gear) > 0 {
 		b.WriteString("，裝備")
@@ -746,7 +765,9 @@ func windowConstraintFact(snap Snapshot) string {
 	b.WriteString("。昇華")
 	b.WriteString(strconv.Itoa(asc))
 	b.WriteString("/8。")
-	if !windowHasOffhand(snap) {
+	if weaponBlocksOffhand(snap) {
+		b.WriteString("主手是雙手武器，沒有副手欄。")
+	} else if !windowHasOffhand(snap) {
 		b.WriteString("副手／盾牌／法器／焦點是空欄位。")
 	}
 	return b.String()

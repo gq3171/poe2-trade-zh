@@ -116,6 +116,7 @@ type MCPSession struct {
 	calcStale      bool
 	refusedItems   map[string]int
 	writtenItems   map[string]int
+	recentTrees    []string
 }
 
 func (h *Hub) ensureMCP() *MCPSession {
@@ -169,7 +170,7 @@ func MCPTools() []map[string]any {
 	}
 	return []map[string]any{
 		obj(ToolRefreshBuild, OpRefresh, "Refresh: reload the current local WebPoB build. Like refreshing a browser page. Does not create a new BD and does not replace the current one.", nil),
-		obj(ToolReadBuild, OpRefresh, "Reread the current build (class, skills, supports, tree, equipment, emptySlots, skillWarnings, live calc/resGaps). Like looking at the open page. Does not replace it. Same family as refresh, not new-page.", nil),
+		obj(ToolReadBuild, OpRefresh, "Reread the current build (class, skillGroups with per-group supports, tree, equipment, emptySlots, skillWarnings, live calc/resGaps). Supports in skillGroups belong only to that active skill — do not list another group's supports on the main skill. Two-handed weapons have no offhand slot. Like looking at the open page. Does not replace it. Same family as refresh, not new-page.", nil),
 		obj(ToolNewBuild, OpNewPage, "New page: create a new complete BD you chose. Call webpob_set_blueprint first with a mechanism that differs from studied samples. Use for 「我想做一套炸裂的bd」. You must pass class and skill (and optionally ascendancy, supports, nodes, equipment, level). If the player asked for level 99 (including 从lv1到99), pass level=99; do not stop at the default 90. The skill must be usable by that class: Mercenary area damage is grenades/crossbow ammo, not Warrior slams such as Sunder/大地震擊. Equipment bases must be real WebPoB item types; affixes must exist in embedded PoE2 mod data for that base. Spawn checks walk ordered generation weights (wk), first matching tag wins, including weight 0 exclusions: 20%+ local attack speed cannot spawn on ranged (ranged=0 before weapon=1); hybrid Armour and Evasion cannot spawn on str_armour (str_armour=0 before body_armour=1). An affix that cannot exist on that base, a value outside the embedded tier range, prefix/suffix count over the rarity limit (rare: 3 prefixes and 3 suffixes unless the item data says otherwise), or two explicits from the same mod group (embedded json g, e.g. two LocalIncreasedAttackSpeed or two IncreasedLife) is refused: the item is not written, and the result includes the reason plus legalRange (and spawnTag when a zero weight excluded it). Chinese or generic names (十字弓, 精兵頭盔) are mapped to a real base and returned as resolvedBases. skillWarnings classMismatch means pick another skill. skillWarnings tooManySupports means the group has more supports than the gem's sockets. skillWarnings areaReduced means a support shrinks area on an area skill. The same support gem cannot be socketed in two skill groups unless gem data allows it (duplicateSupport). Change one thing, then webpob_calc, and raise offense and defense together. Do not send only player speech. Missing fields return an error so you can choose. This is a new build, not a local modification.", map[string]any{
 			"class":      map[string]any{"type": "string", "description": "Class you chose, e.g. Monk or 僧侶."},
 			"ascendancy": map[string]any{"type": "string", "description": "Ascendancy you chose, e.g. Invoker."},
@@ -593,6 +594,50 @@ func (s *MCPSession) noteWrittenItem(fp string) int {
 	return s.writtenItems[fp]
 }
 
+func nodeSetKey(nodes []int) string {
+	cp := append([]int(nil), nodes...)
+	sort.Ints(cp)
+	parts := make([]string, 0, len(cp))
+	for _, id := range cp {
+		if id == 0 {
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%d", id))
+	}
+	return strings.Join(parts, ",")
+}
+
+func (s *MCPSession) treeKeySeen(key string) bool {
+	if s == nil || key == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, k := range s.recentTrees {
+		if k == key {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *MCPSession) rememberTreeKey(key string) {
+	if s == nil || key == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, k := range s.recentTrees {
+		if k == key {
+			return
+		}
+	}
+	s.recentTrees = append(s.recentTrees, key)
+	if len(s.recentTrees) > 8 {
+		s.recentTrees = s.recentTrees[len(s.recentTrees)-8:]
+	}
+}
+
 func toolDirtiesCalc(name string) bool {
 	switch name {
 	case ToolNewBuild, ToolEditPassives, ToolEditSkill, ToolEditActive, ToolEditSupport,
@@ -811,6 +856,39 @@ func asStrings(v any) []string {
 	}
 }
 
+func skillGroupsJSON(s Snapshot) []map[string]any {
+	out := make([]map[string]any, 0, len(s.Skills))
+	for _, grp := range s.Skills {
+		active := ""
+		activeTw := ""
+		sup := make([]string, 0)
+		supTw := make([]string, 0)
+		for _, g := range grp.Gems {
+			if isSupportGem(g) {
+				sup = append(sup, g.SkillID)
+				if n := gemNameTW(g); n != "" {
+					supTw = append(supTw, n)
+				}
+				continue
+			}
+			if active == "" {
+				active = g.SkillID
+				activeTw = gemNameTW(g)
+			}
+		}
+		if active == "" && len(sup) == 0 {
+			continue
+		}
+		out = append(out, map[string]any{
+			"active":    active,
+			"activeTw":  activeTw,
+			"supports":  sup,
+			"supportTw": supTw,
+		})
+	}
+	return out
+}
+
 func compactBuild(s Snapshot) map[string]any {
 	skills := make([]string, 0)
 	supports := make([]string, 0)
@@ -859,6 +937,7 @@ func compactBuild(s Snapshot) map[string]any {
 		"level":             s.Level,
 		"weaponSet":         s.ActiveWeaponSet,
 		"skills":            skills,
+		"skillGroups":       skillGroupsJSON(s),
 		"supports":          supports,
 		"gems":              gems,
 		"nodes":             append([]int(nil), s.Nodes...),

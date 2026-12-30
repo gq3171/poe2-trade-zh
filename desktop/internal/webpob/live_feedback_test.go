@@ -2,6 +2,7 @@ package webpob
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -1167,6 +1168,7 @@ func TestModelSystemPromptCoversSlotsCalcAndSkillTags(t *testing.T) {
 		"treeFitsLevel",
 		"stageFitsLevel",
 		"treeWarnings",
+		"skillGroups",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("system prompt missing %q", want)
@@ -1992,5 +1994,97 @@ func TestPracticalArmamentsWarnsOnGrenadeTree(t *testing.T) {
 	blob := asString(warns[0]["detailTw"]) + asString(warns[0]["nameTw"]) + asString(warns[0]["stat"])
 	if !strings.Contains(blob, "17303") || !(strings.Contains(blob, "減少") || strings.Contains(blob, "實用軍械")) {
 		t.Fatalf("warning must name 實用軍械 / 17303 reduced grenade damage, got %s %#v", blob, warns[0])
+	}
+}
+
+func TestCompactBuildSkillGroupsStayPerActive(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	snap.Skills = []SkillGroup{
+		{Gems: []Gem{
+			{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade"},
+			{SkillID: "SupportRapidCastingPlayer", NameSpec: "Rapid Casting"},
+		}},
+		{Gems: []Gem{
+			{SkillID: "OilGrenadePlayer", NameSpec: "Oil Grenade"},
+			{SkillID: "SupportMultipleProjectilesPlayer", NameSpec: "Multiple Projectiles II"},
+		}},
+	}
+	sess.setSnap(snap)
+	out := compactBuild(sess.live())
+	groups, _ := out["skillGroups"].([]map[string]any)
+	if len(groups) < 2 {
+		t.Fatalf("skillGroups must list each active separately, got %#v", out["skillGroups"])
+	}
+	mainSup := fmt.Sprint(groups[0]["supportTw"]) + fmt.Sprint(groups[0]["supports"])
+	other := fmt.Sprint(groups[1]["activeTw"]) + fmt.Sprint(groups[1]["supportTw"])
+	if !strings.Contains(mainSup, "Rapid") && !strings.Contains(fmt.Sprint(groups[0]["supportTw"]), "疾速") {
+		t.Fatalf("main group must keep its own supports, got %#v", groups[0])
+	}
+	if strings.Contains(mainSup, "Multiple") || strings.Contains(fmt.Sprint(groups[0]["supportTw"]), "多重") {
+		t.Fatalf("oil grenade supports must not sit on the main group, got %#v", groups[0])
+	}
+	if !strings.Contains(other, "Oil") && !strings.Contains(other, "燃油") {
+		t.Fatalf("second group must be oil grenade, got %#v", groups[1])
+	}
+}
+
+func TestSpeechOnlyDoesNotEndTheLoop(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{Available: true, DPS: 916, Life: 1938, FireRes: 75, ColdRes: 75, LightningRes: 75})
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	sess.markWrotePage()
+	n := 0
+	var sawToolsAfterSpeech bool
+	explained := "這套主技能是爆炸擲彈，輔助疾速施放。生命與抗性見計算。1 級用十字弓過渡，99 級用爆炸擲彈。"
+	model := &scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		n++
+		if n == 1 {
+			return ai.TurnResult{Content: "下一步我會先補上副手那一格。"}, nil
+		}
+		if n == 2 {
+			if len(tools) == 0 {
+				t.Fatal("tools must stay after unfinished speech")
+			}
+			sawToolsAfterSpeech = true
+			return callTool(ToolCalc, nil), nil
+		}
+		return ai.TurnResult{Content: explained}, nil
+	}}
+	play := sess.PlayWithModel(context.Background(), model, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if !sawToolsAfterSpeech || n < 3 {
+		t.Fatalf("must keep using tools after a next-step sentence, turns=%d toolsAfter=%v", n, sawToolsAfterSpeech)
+	}
+	if strings.Contains(play.reply, "副手那一格") && !strings.Contains(play.reply, "爆炸擲彈") {
+		t.Fatalf("must not stop on the unfinished next-step sentence, got %s", play.reply)
+	}
+}
+
+func TestEditPassivesReturningToEarlierTreeIsRepeated(t *testing.T) {
+	h := NewHub()
+	sess := h.ensureMCP()
+	live := mercenaryGrenadeSnap()
+	live.Nodes = append([]int(nil), mercenaryProjectile...)
+	sess.setSnap(live)
+	first := sess.toolEditPassives(map[string]any{"add": intsAsAny(mercenaryExtraArmour)})
+	if !asBool(first["changed"]) {
+		t.Fatalf("setup add must change the tree, got %#v", first)
+	}
+	away := append([]int(nil), sess.live().Nodes...)
+	back := sess.toolEditPassives(map[string]any{"nodes": intsAsAny(mercenaryProjectile)})
+	if !asBool(back["repeated"]) || !asBool(back["noop"]) {
+		t.Fatalf("returning to an earlier tree must be repeated, got %#v", back)
+	}
+	if !sameNodeSet(sess.live().Nodes, away) {
+		t.Fatalf("cycle must not be applied, nodes=%v", sess.live().Nodes)
 	}
 }

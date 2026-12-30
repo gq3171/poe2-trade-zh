@@ -322,6 +322,30 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 	if !changed && (len(setNodes)+len(addNodes)) > 0 && treeIsOnlyClassStart(next) {
 		return toolFail("webpob_edit_passives: those node ids did not connect from the current tree. Use nodeIds from webpob_read_description matches (kind=passive or ascendancy) that path from the currently allocated nodes.")
 	}
+	passiveRepeat := func(hint string) map[string]any {
+		out := compactBuild(live)
+		out["ok"] = true
+		out["operation"] = OpLocal
+		out["kind"] = string(ChangeLocal)
+		out["part"] = string(partTree)
+		out["changed"] = false
+		out["noop"] = true
+		out["repeated"] = true
+		out["hint"] = hint
+		out["allocatedPassives"] = displayedPassiveCount(live)
+		out["passiveBudget"] = displayedPassiveBudget(live.Level)
+		out["ascendancyUsed"] = displayedAscendancyCount(live)
+		return out
+	}
+	if !changed {
+		return passiveRepeat("天賦沒有變。不要來回 add/remove 同一個 nodeId。請改查其他 notable、點昇華、webpob_apply 再 webpob_calc，或 webpob_set_route／edit_level。")
+	}
+	nextKey := nodeSetKey(next.Nodes)
+	s.rememberTreeKey(nodeSetKey(live.Nodes))
+	if s.treeKeySeen(nextKey) {
+		return passiveRepeat("這次 add/remove 會回到剛才已經走過的天賦。不要在兩個 nodeId 之間來回。請改點其他 notable、昇華、webpob_apply 再 calc、webpob_set_route／edit_level。")
+	}
+	s.rememberTreeKey(nextKey)
 	s.setSnap(next)
 	s.noteTitle("再點天賦")
 	out := compactBuild(next)
