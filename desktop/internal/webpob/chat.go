@@ -413,6 +413,10 @@ func (h *Hub) alignReplyToSnap(ctx context.Context, model ai.ChatModel, settings
 	original, _ := cleanSpeak(reply)
 	reply = tidyBrokenReplyPunct(officializeGemNames(original))
 	reply = alignDisplayedTreeCounts(reply, snap)
+	if ctx != nil && ctx.Err() != nil {
+		out, _ := cleanSpeak(tidyBrokenReplyPunct(reply))
+		return out
+	}
 	if !replyNeedsWindowRewrite(reply, snap) {
 		out, _ := cleanSpeak(tidyBrokenReplyPunct(reply))
 		return out
@@ -519,8 +523,10 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 		sess.setSnap(BlankStart())
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	play := sess.PlayWithModel(ctx, model, settings, prev, message)
+	postCtx, postCancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer postCancel()
 	kind := play.kind
 	snap := sess.live()
 	sess.mu.Lock()
@@ -553,12 +559,12 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 			applied = false
 			xml = ""
 			fact := "本機配裝視窗沒有更新：寫入前 XML 讀回對不上 " + formatDiffList(lost) + "。這次沒有寫入，不能當成已改好。"
-			reply = h.speakWindowTruth(ctx, model, settings, reply, fact)
+			reply = h.speakWindowTruth(postCtx, model, settings, reply, fact)
 		}
 	}
 	if applied {
 		h.setChatStatus("正在寫入本機配裝視窗並核對…")
-		reply = h.alignReplyToSnap(ctx, model, settings, reply, snap)
+		reply = h.alignReplyToSnap(postCtx, model, settings, reply, snap)
 		written := cloneSnap(snap)
 		report, cmd, applyOK := h.pushAndWaitApply(written, goal, reply)
 		if !applyOK {
@@ -571,17 +577,17 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 				err = "視窗沒有回報套用結果"
 			}
 			fact := "本機配裝視窗沒有更新：" + err + "。不能當成已改好。"
-			reply = h.speakWindowTruth(ctx, model, settings, reply, fact)
+			reply = h.speakWindowTruth(postCtx, model, settings, reply, fact)
 		} else {
 			windowSnap = report.Snap
 			if isPlaceholderStart(windowSnap) {
 				applied = false
 				fact := "本機配裝視窗沒有更新，仍是起始配裝。" + windowHeldTW(windowSnap) + "不能當成已改好。"
-				reply = h.speakWindowTruth(ctx, model, settings, reply, fact)
+				reply = h.speakWindowTruth(postCtx, model, settings, reply, fact)
 			} else {
 				for cycle := 0; cycle < 2 && treeMostlyDropped(written, windowSnap); cycle++ {
 					sess.setSnap(windowSnap)
-					extra := sess.continueDroppedTree(ctx, model, settings, prev, message)
+					extra := sess.continueDroppedTree(postCtx, model, settings, prev, message)
 					play.calls = extra.calls
 					if strings.TrimSpace(extra.reply) != "" {
 						reply = extra.reply
@@ -601,7 +607,7 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 					windowSnap = report.Snap
 				}
 				goal = fillDisplayNames(goal, windowSnap)
-				aligned := h.alignReplyToSnap(ctx, model, settings, reply, windowSnap)
+				aligned := h.alignReplyToSnap(postCtx, model, settings, reply, windowSnap)
 				if isCannedWindowHeld(aligned) && !isCannedWindowHeld(reply) && !replyNeedsWindowRewrite(reply, windowSnap) {
 					aligned = reply
 				}
@@ -622,7 +628,7 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 		if claimsWindowUpdated(reply) || len(replyNamesAbsentFromWindow(reply, heldSnap)) > 0 {
 			held := windowHeldTW(heldSnap)
 			fact := "本機配裝視窗沒有更新，仍是起始配裝。" + held + "不能當成已改好。"
-			reply = h.speakWindowTruth(ctx, model, settings, reply, fact)
+			reply = h.speakWindowTruth(postCtx, model, settings, reply, fact)
 		}
 	}
 	cancel()

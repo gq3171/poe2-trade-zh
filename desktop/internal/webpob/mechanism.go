@@ -245,7 +245,7 @@ func (s *MCPSession) toolSetRoute(args map[string]any) map[string]any {
 		"tool":         ToolSetRoute,
 		"route":        route,
 		"receivedKeys": rec["keys"],
-		"hint":         "1–99 路線已記錄。請對每個階段（" + strings.Join(levels, "／") + "）先 webpob_edit_level，再把天賦與裝備改成那等級能用的（treeFitsLevel 必須 true），webpob_apply 再 webpob_calc。終局 123 點留在 lv12 不算抽查。量完把等級改回終局。對玩家說明這條路線時根據你實際抽查過的計算寫。",
+		"hint":         "1–99 路線已記錄。請對每個階段（" + strings.Join(levels, "／") + "）先 webpob_edit_level，再把天賦、昇華、寶石等級與裝備都改成那等級能用的（stageFitsLevel 必須 true），webpob_apply。終局裝、20 等寶石、滿昇華留在 lv12 不算抽查。量完把等級改回終局。對玩家說明這條路線時根據你實際抽查過的計算寫。筆記不是給玩家的回覆。",
 	}
 }
 

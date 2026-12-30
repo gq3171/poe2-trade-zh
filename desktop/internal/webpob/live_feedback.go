@@ -3,6 +3,7 @@ package webpob
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"poe2-price-checker/internal/ai"
@@ -113,6 +114,123 @@ func itemBaseOf(it Item) *ItemBase {
 		return b
 	}
 	return LookupItemBase(itemRareName(it.Lines))
+}
+
+// maxAscendancyForLevel follows campaign trial breakpoints used by quest
+// passive awards (areas 16/33/54/65). Level 12 cannot have 8/8.
+func maxAscendancyForLevel(level int) int {
+	switch {
+	case level >= 65:
+		return 8
+	case level >= 54:
+		return 6
+	case level >= 33:
+		return 4
+	case level >= 16:
+		return 2
+	default:
+		return 0
+	}
+}
+
+func itemRequiredLevel(it Item) int {
+	for _, line := range it.Lines {
+		s := strings.TrimSpace(line)
+		low := strings.ToLower(s)
+		idx := -1
+		if i := strings.Index(low, "requires level"); i >= 0 {
+			idx = i + len("requires level")
+		} else if i := strings.Index(s, "需求等級"); i >= 0 {
+			idx = i + len("需求等級")
+		} else if i := strings.Index(s, "需求等级"); i >= 0 {
+			idx = i + len("需求等级")
+		}
+		if idx >= 0 {
+			if n := leadingInt(s[idx:]); n > 0 {
+				return n
+			}
+		}
+	}
+	if b := itemBaseOf(it); b != nil && b.Level > 0 {
+		return b.Level
+	}
+	return 0
+}
+
+func leadingInt(s string) int {
+	s = strings.TrimLeft(s, " :：")
+	i := 0
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+	if i == 0 {
+		return 0
+	}
+	n, err := strconv.Atoi(s[:i])
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+func highestGemLevel(snap Snapshot) int {
+	best := 0
+	for _, grp := range snap.Skills {
+		for _, g := range grp.Gems {
+			if g.Disabled {
+				continue
+			}
+			if g.Level > best {
+				best = g.Level
+			}
+		}
+	}
+	return best
+}
+
+func stageSetupProblems(snap Snapshot) []string {
+	lv := snap.Level
+	if lv < 1 {
+		lv = 1
+	}
+	var problems []string
+	if !treeFitsLevel(snap) {
+		problems = append(problems, fmt.Sprintf("已配置天賦 %d/%d 超過這等級預算", displayedPassiveCount(snap), displayedPassiveBudget(lv)))
+	}
+	asc := displayedAscendancyCount(snap)
+	maxAsc := maxAscendancyForLevel(lv)
+	if asc > maxAsc {
+		problems = append(problems, fmt.Sprintf("昇華 %d/8，等級 %d 最多 %d", asc, lv, maxAsc))
+	}
+	if gem := highestGemLevel(snap); gem > lv {
+		problems = append(problems, fmt.Sprintf("寶石等級 %d 高過角色等級 %d", gem, lv))
+	}
+	for _, it := range snap.Items {
+		if !itemSlotFilled(it) {
+			continue
+		}
+		req := itemRequiredLevel(it)
+		if req > lv {
+			slot := normalizeEquipmentSlot(it.Slot)
+			if slot == "" {
+				slot = it.Slot
+			}
+			problems = append(problems, fmt.Sprintf("%s 需求等級 %d，角色只有 %d", slot, req, lv))
+		}
+	}
+	return problems
+}
+
+func stageFitsLevel(snap Snapshot) bool {
+	return len(stageSetupProblems(snap)) == 0
+}
+
+func stageProblemsHint(snap Snapshot) string {
+	probs := stageSetupProblems(snap)
+	if len(probs) == 0 {
+		return ""
+	}
+	return "這次不算 1–99 抽查：" + strings.Join(probs, "；") + "。請換成這等級能點的天賦／昇華、能穿的裝備、能用的寶石等級，再 apply。終局裝、20 等寶石、滿昇華留在 lv12 不是過渡配裝。"
 }
 
 func typeBlocksOffhand(t string) bool {
@@ -311,6 +429,14 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 		summary["itemWarnings"] = affix
 	}
 	out["treeFitsLevel"] = treeFitsLevel(snap)
+	out["stageFitsLevel"] = stageFitsLevel(snap)
+	if probs := stageSetupProblems(snap); len(probs) > 0 {
+		out["stageProblems"] = probs
+		summary["stageProblems"] = probs
+		if _, ok := out["hint"]; !ok {
+			out["hint"] = stageProblemsHint(snap)
+		}
+	}
 	if o := samplePackageOverlap(snap); o != "" {
 		out["sampleOverlap"] = o
 		summary["sampleOverlap"] = o

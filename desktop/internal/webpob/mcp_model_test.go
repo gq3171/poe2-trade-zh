@@ -29,10 +29,14 @@ func (h *Hub) useModel(m ai.ChatModel) {
 }
 
 type scriptedModel struct {
-	fn func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error)
+	fn    func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error)
+	fnCtx func(ctx context.Context, messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error)
 }
 
-func (m *scriptedModel) ChatTurn(_ context.Context, _ ai.Settings, messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+func (m *scriptedModel) ChatTurn(ctx context.Context, _ ai.Settings, messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+	if m != nil && m.fnCtx != nil {
+		return m.fnCtx(ctx, messages, tools)
+	}
 	return m.fn(messages, tools)
 }
 

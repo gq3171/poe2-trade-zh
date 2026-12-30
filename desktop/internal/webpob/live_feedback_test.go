@@ -1165,6 +1165,7 @@ func TestModelSystemPromptCoversSlotsCalcAndSkillTags(t *testing.T) {
 		"webpob_apply",
 		"sampleOverlap",
 		"treeFitsLevel",
+		"stageFitsLevel",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("system prompt missing %q", want)
@@ -1392,7 +1393,11 @@ func TestUnmeasuredRouteAndStaleCalcKeepLoop(t *testing.T) {
 		EffectiveHP:  4679,
 	})
 	sess := h.ensureMCP()
-	sess.setSnap(filledMercenarySnap())
+	wearable := filledMercenarySnap()
+	for i := range wearable.Items {
+		wearable.Items[i].Lines = append([]string{"Requires Level 1"}, wearable.Items[i].Lines...)
+	}
+	sess.setSnap(wearable)
 	sess.markWrotePage()
 	sess.mu.Lock()
 	sess.wantRoute = true
@@ -1557,6 +1562,9 @@ func TestEndgameTreeAtLevel12IsNotMeasured(t *testing.T) {
 	}
 	if asBool(lv["treeFitsLevel"]) {
 		t.Fatalf("121-ish nodes at level 12 must not fit, got %#v", lv)
+	}
+	if asBool(lv["stageFitsLevel"]) {
+		t.Fatalf("over-budget tree at level 12 must not be a fitting stage, got %#v", lv)
 	}
 	if _, err := sess.Call(ToolApply, nil); err != nil {
 		t.Fatal(err)
@@ -1763,6 +1771,9 @@ func TestApplyMeasuresWhenTreeFitsLevel(t *testing.T) {
 	if !asBool(apply["treeFitsLevel"]) {
 		t.Fatalf("apply at a fitting tree must report treeFitsLevel, got %#v", apply)
 	}
+	if !asBool(apply["stageFitsLevel"]) {
+		t.Fatalf("apply at a campaign-legal level 12 must report stageFitsLevel, got %#v", apply)
+	}
 	calc, _ := apply["calc"].(map[string]any)
 	if asFloat(calc["dps"]) != 808.71 {
 		t.Fatalf("apply must return the window calc, got %#v", apply["calc"])
@@ -1776,5 +1787,107 @@ func TestApplyMeasuresWhenTreeFitsLevel(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("apply at a fitting level 12 must record the stage, measured=%v", got)
+	}
+}
+
+func TestEndgameSetupAtLevel12IsNotMeasured(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{Available: true, DPS: 926.81, Life: 947})
+	sess := h.ensureMCP()
+	snap := filledMercenarySnap()
+	snap.Level = 12
+	snap.Nodes = []int{50986, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109}
+	if len(snap.Skills) > 0 && len(snap.Skills[0].Gems) > 0 {
+		snap.Skills[0].Gems[0].Level = 20
+	}
+	if len(snap.Items) > 0 {
+		snap.Items[0].Lines = append(snap.Items[0].Lines, "Requires Level 78")
+	}
+	sess.setSnap(snap)
+	sess.markWrotePage()
+	sess.mu.Lock()
+	sess.wantRoute = true
+	sess.mu.Unlock()
+	if !treeFitsLevel(sess.live()) {
+		t.Fatalf("trimmed tree must fit level 12, have=%d budget=%d", displayedPassiveCount(sess.live()), displayedPassiveBudget(12))
+	}
+	if stageFitsLevel(sess.live()) {
+		t.Fatal("gem 20 and req 78 gear at level 12 must not be a fitting stage")
+	}
+	if out := sess.toolSetBlueprint(validBlueprintArgs()); !asBool(out["ok"]) {
+		t.Fatalf("blueprint: %#v", out)
+	}
+	if out := sess.toolSetRoute(validRouteArgs()); !asBool(out["ok"]) {
+		t.Fatalf("route: %#v", out)
+	}
+	apply, err := sess.Call(ToolApply, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(apply["stageFitsLevel"]) {
+		t.Fatalf("apply must not claim stageFitsLevel, got %#v", apply)
+	}
+	if !asBool(apply["treeFitsLevel"]) {
+		t.Fatalf("tree can still fit while the stage does not, got %#v", apply)
+	}
+	for _, lv := range sess.measuredLevelList() {
+		if lv == 12 {
+			t.Fatalf("endgame gems/gear at 12 must not count as measured, got %v", sess.measuredLevelList())
+		}
+	}
+	if _, err := sess.Call(ToolCalc, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, lv := range sess.measuredLevelList() {
+		if lv == 12 {
+			t.Fatalf("calc must not record level 12 with endgame setup, got %v", sess.measuredLevelList())
+		}
+	}
+	if sess.routeStagesMeasured() {
+		t.Fatal("route must stay unmeasured when only an illegal level-12 setup was applied")
+	}
+}
+
+func TestSpeakRetriesUseFreshContext(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{Available: true, DPS: 8002, Life: 2054, FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 75})
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	sess.markWrotePage()
+	parent, cancel := context.WithCancel(context.Background())
+	n := 0
+	const notesToken = "內部備註請勿貼上"
+	explained := "這套用爆炸擲彈清圖，燃油擲彈鋪地。生命兩千、四抗七五。等級十二不能穿終局裝備。"
+	model := &scriptedModel{fnCtx: func(ctx context.Context, messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		n++
+		if ctx.Err() != nil {
+			return ai.TurnResult{}, ctx.Err()
+		}
+		if n == 1 {
+			cancel()
+			return callTool(ToolEditNotes, map[string]any{"notes": "機制寫在筆記。" + notesToken}), nil
+		}
+		return ai.TurnResult{Content: explained}, nil
+	}}
+	play := sess.PlayWithModel(parent, model, testAISettings(), nil, "幫我做傭兵範圍攻擊")
+	if isNoJudgmentFallback(play.reply) {
+		t.Fatalf("fresh speak ctx must still get a player reply, got %s", play.reply)
+	}
+	if strings.Contains(play.reply, notesToken) {
+		t.Fatalf("must not paste notes into chat: %s", play.reply)
+	}
+	if !strings.Contains(play.reply, "爆炸擲彈") || !strings.Contains(play.reply, "等級十二") {
+		t.Fatalf("player reply must be the model's spoken explanation, got %s", play.reply)
 	}
 }

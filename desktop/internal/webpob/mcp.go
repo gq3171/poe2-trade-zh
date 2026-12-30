@@ -234,7 +234,7 @@ func MCPTools() []map[string]any {
 			"minionItemSet": map[string]any{"type": "string"},
 			"nameSpec":      map[string]any{"type": "string"},
 		}),
-		obj(ToolEditLevel, OpLocal, "Local operation: set character level. You must pass level. The tree and gear are NOT rebuilt for you. If allocatedPassives is above passiveBudget (treeFitsLevel=false), this is still the endgame tree — unallocate to this level, swap campaign gear, webpob_apply, then webpob_calc. A calc with the endgame tree at a campaign level is not a 1–99 stage check. Restore the final level when done.", map[string]any{
+		obj(ToolEditLevel, OpLocal, "Local operation: set character level. You must pass level. The tree, gems, ascendancy, and gear are NOT rebuilt for you. stageFitsLevel=false if the tree is over budget, gems are above character level, ascendancy is more than this act can have, or equipped bases require a higher level (endgame Siege Crossbow at lv12). Rebuild those, apply, then the stage is measured. Restore the final level when done.", map[string]any{
 			"level": map[string]any{"type": "integer"},
 		}),
 		obj(ToolReadNotes, OpInspect, "Read the current build notes. Does not edit the build.", nil),
@@ -294,7 +294,7 @@ func MCPTools() []map[string]any {
 			"components": map[string]any{"type": "string", "description": "Which skill, ascendancy, or gear implements each mechanism."},
 			"unverified": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 		}, []string{"explanation", "unusedInteraction", "chosenVsSamples", "comparedDirections"}),
-		objFull(ToolSetRoute, OpInspect, "Inspect/local facts: write a 1–99 leveling route from the endgame backward. stages must include a campaign start (level ≤20) and an endgame stage (level ≥90), each with level and plan/skill. Then check EACH listed stage with webpob_edit_level and webpob_calc, and restore the final level. Empty arguments fail and echo receivedKeys. Does not by itself change the tree.", map[string]any{
+		objFull(ToolSetRoute, OpInspect, "Inspect/local facts: write a 1–99 leveling route from the endgame backward. stages must include a campaign start (level ≤20) and an endgame stage (level ≥90), each with level and plan/skill. Then check EACH listed stage: webpob_edit_level, rebuild tree/ascendancy/gems/gear so stageFitsLevel is true, apply. Endgame items, gem 20, or 8/8 ascendancy at lv12 is not a measured stage. Restore the final level. Empty arguments fail and echo receivedKeys. Does not by itself change the tree.", map[string]any{
 			"stages": map[string]any{
 				"type": "array",
 				"items": map[string]any{
@@ -877,6 +877,7 @@ func compactBuild(s Snapshot) map[string]any {
 		"ascendancyUsed":    displayedAscendancyCount(s),
 		"ascendancyBudget":  8,
 		"treeFitsLevel":     treeFitsLevel(s),
+		"stageFitsLevel":    stageFitsLevel(s),
 		"emptySlots":        emptyCoreSlots(s),
 		"xml":               RenderXML(s),
 	}
@@ -885,6 +886,9 @@ func compactBuild(s Snapshot) map[string]any {
 	}
 	if o := samplePackageOverlap(s); o != "" {
 		out["sampleOverlap"] = o
+	}
+	if probs := stageSetupProblems(s); len(probs) > 0 {
+		out["stageProblems"] = probs
 	}
 	return out
 }
