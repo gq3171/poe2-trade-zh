@@ -650,7 +650,7 @@ func (s *MCPSession) toolEditSkill(args map[string]any) map[string]any {
 	gem := Gem{
 		NameSpec: info.En,
 		SkillID:  playerSkillID(info),
-		Level:    20,
+		Level:    wearableGemLevel(live.Level),
 		Quality:  20,
 	}
 	if gem.SkillID == "" {
@@ -696,9 +696,9 @@ func (s *MCPSession) toolEditActive(args map[string]any) map[string]any {
 		next := removeSkillGroupAt(live, idx)
 		s.setSnap(next)
 		s.noteTitle("去掉技能")
-		return activeEditOut(next, query)
+		return s.activeEditOut(next, query)
 	}
-	gem, info := chosenActiveGem(query)
+	gem, info := chosenActiveGem(query, live.Level)
 	if info == nil || gem.SkillID == "" {
 		return toolFail("webpob_edit_active requires skill you chose (id or official name).")
 	}
@@ -719,7 +719,7 @@ func (s *MCPSession) toolEditActive(args map[string]any) map[string]any {
 		next := replaceActiveInGroup(live, idx, gem)
 		s.setSnap(next)
 		s.noteTitle("技能：" + displayNameTW(info))
-		return activeEditOut(next, displayNameTW(info))
+		return s.activeEditOut(next, displayNameTW(info))
 	}
 	if mainSkillID(live) == gem.SkillID {
 		return toolFail("that skill is already the main skill; use webpob_edit_skill.")
@@ -727,16 +727,17 @@ func (s *MCPSession) toolEditActive(args map[string]any) map[string]any {
 	next := addExtraSkillGroup(live, gem)
 	s.setSnap(next)
 	s.noteTitle("技能：" + displayNameTW(info))
-	return activeEditOut(next, displayNameTW(info))
+	return s.activeEditOut(next, displayNameTW(info))
 }
 
-func activeEditOut(next Snapshot, skillTw string) map[string]any {
+func (s *MCPSession) activeEditOut(next Snapshot, skillTw string) map[string]any {
 	out := compactBuild(next)
 	out["ok"] = true
 	out["operation"] = OpLocal
 	out["kind"] = string(ChangeLocal)
 	out["part"] = string(partSkill)
 	out["skillTw"] = skillTw
+	s.attachSpiritReservation(out, next)
 	return out
 }
 
@@ -855,7 +856,27 @@ func supportNoopResult(live Snapshot, idx int, query string, remove bool) map[st
 	return out
 }
 
-func chosenActiveGem(query string) (Gem, *GemInfo) {
+func wearableGemLevel(charLevel int) int {
+	n := maxWearableGemLevel(charLevel)
+	if n < 1 {
+		return 1
+	}
+	if n > maxSkillGemLevel {
+		return maxSkillGemLevel
+	}
+	return n
+}
+
+func fillWearableGemLevel(g *Gem, charLevel int) {
+	if g == nil {
+		return
+	}
+	if g.Level <= 0 {
+		g.Level = wearableGemLevel(charLevel)
+	}
+}
+
+func chosenActiveGem(query string, charLevel int) (Gem, *GemInfo) {
 	info := resolveGem(query)
 	if info == nil {
 		return Gem{}, nil
@@ -863,7 +884,7 @@ func chosenActiveGem(query string) (Gem, *GemInfo) {
 	gem := Gem{
 		NameSpec: info.En,
 		SkillID:  playerSkillID(info),
-		Level:    20,
+		Level:    wearableGemLevel(charLevel),
 		Quality:  20,
 	}
 	if gem.SkillID == "" {
@@ -992,6 +1013,7 @@ func dropSupportAt(s Snapshot, idx int, skillID string) Snapshot {
 }
 
 func addExtraSkillGroup(s Snapshot, g Gem) Snapshot {
+	fillWearableGemLevel(&g, s.Level)
 	out := cloneSnap(s)
 	if g.SkillID != "" && hasSkill(out, g.SkillID) {
 		return out
@@ -1010,6 +1032,7 @@ func removeSkillGroupAt(s Snapshot, idx int) Snapshot {
 }
 
 func replaceActiveInGroup(s Snapshot, idx int, main Gem) Snapshot {
+	fillWearableGemLevel(&main, s.Level)
 	out := cloneSnap(s)
 	if idx < 0 || idx >= len(out.Skills) {
 		return out
@@ -1070,7 +1093,7 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 		pick := map[string]any{}
 		for _, w := range itemWarns {
 			switch asString(w["reason"]) {
-			case "wrongSlot", "unknownBase", "unobtainableAffix", "invalidAffixFormat", "unrolledAffix", "tooManyPrefixes", "tooManySuffixes", "duplicateModGroup", "affixTooHighIlvl", "itemLevelTooHigh", "itemReqLevelTooHigh", "rawBaseStat":
+			case "uniqueNameOnRare", "uniqueOnlyMod", "wrongSlot", "unknownBase", "unobtainableAffix", "invalidAffixFormat", "unrolledAffix", "tooManyPrefixes", "tooManySuffixes", "duplicateModGroup", "affixTooHighIlvl", "itemLevelTooHigh", "itemReqLevelTooHigh", "rawBaseStat":
 				pick = w
 			}
 			if len(pick) > 0 {
@@ -1110,6 +1133,12 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 			out["spawnTag"] = tag
 			out["spawnWeight"] = pick["spawnWeight"]
 		}
+		if en := asString(pick["uniqueEn"]); en != "" {
+			out["uniqueEn"] = en
+			out["uniqueTw"] = pick["uniqueTw"]
+			out["uniqueBase"] = pick["uniqueBase"]
+			out["uniqueSlot"] = pick["uniqueSlot"]
+		}
 		attachCurrentSlotFacts(out, live, it.Slot)
 		compact := compactBuild(live)
 		out["items"] = compact["items"]
@@ -1137,6 +1166,12 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 				hint = "前綴／後綴數量超過稀有上限，沒有寫入。"
 			}
 			hint += " 請照 前綴 n/3 與 後綴 n/3 的分類拿掉多餘的那一側，不要把同一組 6 前綴再送一次。"
+			out["hint"] = hint
+		} else if asString(out["reason"]) == "uniqueOnlyMod" || asString(out["reason"]) == "uniqueNameOnRare" {
+			hint := asString(out["detailTw"])
+			if hint == "" {
+				hint = "傳奇專屬詞綴不能寫在 Rarity: RARE 上。請用 rarity: \"UNIQUE\" 與傳奇目錄的 name／base 裝備完整傳奇，不要把傳奇詞綴貼到稀有物品上。"
+			}
 			out["hint"] = hint
 		} else if asString(out["reason"]) == "invalidAffixFormat" {
 			hint := asString(out["detailTw"])
@@ -1386,7 +1421,7 @@ func (s *MCPSession) toolEditGem(args map[string]any) map[string]any {
 	if hasLevel {
 		n := asInt(args["level"])
 		if n < 1 {
-			n = 1
+			n = wearableGemLevel(live.Level)
 		}
 		wear := maxWearableGemLevel(live.Level)
 		if n > wear {
@@ -1445,6 +1480,7 @@ func (s *MCPSession) toolEditGem(args map[string]any) map[string]any {
 	out["part"] = string(partSkill)
 	out["level"] = next.Skills[grpIdx].Gems[gemIdx].Level
 	out["quality"] = next.Skills[grpIdx].Gems[gemIdx].Quality
+	s.attachSpiritReservation(out, next)
 	return out
 }
 
@@ -1497,6 +1533,10 @@ func (s *MCPSession) toolEditLevel(args map[string]any) map[string]any {
 	campaignEarlyNote := ""
 	if n < 90 {
 		campaignEarlyNote = s.campaignBeforeEndgameNote()
+	}
+	leftStage := map[string]any{}
+	if from != n {
+		leftStage = s.flushStageBeingLeft(from)
 	}
 	s.saveStageSnap(from, live)
 	if !s.calcNeedsRefresh() {
@@ -1593,6 +1633,19 @@ func (s *MCPSession) toolEditLevel(args map[string]any) map[string]any {
 			} else {
 				out["hint"] = hint
 			}
+		}
+	}
+	for k, v := range leftStage {
+		if k == "stageLeaveHint" {
+			continue
+		}
+		out[k] = v
+	}
+	if leave := asString(leftStage["stageLeaveHint"]); leave != "" {
+		if asString(out["hint"]) != "" {
+			out["hint"] = leave + " " + asString(out["hint"])
+		} else {
+			out["hint"] = leave
 		}
 	}
 	return out

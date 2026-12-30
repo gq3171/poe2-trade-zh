@@ -473,6 +473,7 @@ func skillGroupOnly(grp SkillGroup, skillID string) bool {
 
 // replaceMainSkill changes only the main active gem. Other skill groups stay.
 func replaceMainSkill(s Snapshot, main Gem) Snapshot {
+	fillWearableGemLevel(&main, s.Level)
 	out := cloneSnap(s)
 	idx := mainSkillGroupIndex(out)
 	if idx < 0 {

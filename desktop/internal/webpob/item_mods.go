@@ -1102,6 +1102,9 @@ func itemAffixWarningsForLevel(it Item, charLevel int) []map[string]any {
 	if itemRarityIsUnique(it.Lines) {
 		return nil
 	}
+	if hits := uniqueOnlyHitsOnRare(it); len(hits) > 0 {
+		return hits
+	}
 	if skipAffixSlot(slot) {
 		baseName := itemDeclaredBase(it.Lines)
 		if baseName == "" {

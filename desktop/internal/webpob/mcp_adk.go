@@ -36,6 +36,8 @@ const leftoverMarkupSpeechNote = "上一則助手訊息只有 <invoke> / <tool_c
 
 const closingNoToolsSpeak = "這一輪工具已關閉，不能再呼叫任何工具。禁止輸出 <invoke>、<tool_call>、<function_call> 或 webpob_ 標記。必須用官方繁中寫一段根據目前視窗實際狀態的說明（裝備用 items 標籤含稀有名、天賦／昇華用已配置數字、數字用 calc／appliedWindow），不要套固定模板。"
 
+const wrapUpSpeakGuard = "結尾禁止問「要我繼續」或請玩家再說一次。禁止簡體字（寶石不要寫成宝石、珠寶不要寫成珠宝、藥劑不要寫成药剂）。禁止夾雜英文詞如 hammer。裝備名稱必須逐字抄自視窗標籤（例如 烏鋼鎧靴、重革腰帶），不要自己翻譯。"
+
 // repeatedDeadWriteRetries is how many extra Generate calls may follow a
 // repeated webpob_edit_passives noop, identical refused equipment write,
 // equipment no-op, A→B→A→B slot flip, any repeated identical failed tool
@@ -551,6 +553,8 @@ func (m *unfinishedSpeechModel) withDeadWriteResults(msg *schema.Message) []*sch
 			switch m.sess.deadEquipmentKind(args) {
 			case "unobtainableAffix":
 				body = `{"ok":false,"progress":false,"repeated":true,"reason":"unobtainableAffix"}`
+			case "uniqueOnlyMod", "uniqueNameOnRare":
+				body = `{"ok":false,"progress":false,"repeated":true,"reason":"uniqueOnlyMod"}`
 			case "oscillating":
 				body = `{"ok":false,"progress":false,"repeated":true,"oscillating":true,"reason":"oscillating"}`
 			default:
@@ -752,6 +756,7 @@ func (s *MCPSession) speakOnceAboutLiveWindow(ctx context.Context, model ai.Chat
 	if model == nil {
 		return ""
 	}
+	s.refreshWrapUpNotes()
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -760,7 +765,7 @@ func (s *MCPSession) speakOnceAboutLiveWindow(ctx context.Context, model ai.Chat
 	if strings.TrimSpace(message) != "" {
 		msgs = append(msgs, ai.TurnMessage{Role: "user", Content: message})
 	}
-	speak := closingNoToolsSpeak + " 這是給玩家的完整配裝說明，不是「抽查完成／回終局還原」這種進度句。請用官方繁中寫機制、主技能與輔助、裝備（含藥劑／符咒的官方繁中底材名）、天賦／昇華數字，以及目前視窗最終數字與已抽查的 12／30／60／99。視窗橫幅若是「配裝尚未完成」，不要說這套已完成，要把還沒解決的警告講出來。不要套固定模板。不要唸內部英文欄位名。"
+	speak := closingNoToolsSpeak + " " + wrapUpSpeakGuard + " 這是給玩家的完整配裝說明，不是「抽查完成／回終局還原」這種進度句。請用官方繁中寫機制、主技能與輔助、裝備（含藥劑／符咒的官方繁中底材名）、天賦／昇華數字，以及目前視窗最終數字與已抽查的 12／30／60／99。視窗橫幅若是「配裝尚未完成」，不要說這套已完成，要把還沒解決的警告講出來。不要套固定模板。不要唸內部英文欄位名。"
 	if s.hasLevelingRoute() {
 		speak += " 並講實際抽查過的 1–99。"
 	} else if s.needsLevelingRoute() {
@@ -777,7 +782,7 @@ func (s *MCPSession) speakOnceAboutLiveWindow(ctx context.Context, model ai.Chat
 		speak += " 對話裡更早一次終局 apply 不是目前視窗。不要報那次 DPS／抗性／裝備。對玩家說明用目前視窗最終數字。"
 	}
 	msgs = append(msgs, ai.TurnMessage{Role: "user", Content: speak})
-	shortSpeak := closingNoToolsSpeak + " 請用官方繁中對玩家說明目前本機視窗最後一次寫入後這一套。裝備名稱用物品視窗標籤，天賦／昇華用已配置數字。不要套固定模板。不要唸內部英文欄位名。"
+	shortSpeak := closingNoToolsSpeak + " " + wrapUpSpeakGuard + " 請用官方繁中對玩家說明目前本機視窗最後一次寫入後這一套。裝備名稱用物品視窗標籤，天賦／昇華用已配置數字。不要套固定模板。不要唸內部英文欄位名。"
 	if note := s.closingWindowSpeakNote(); note != "" {
 		shortSpeak += " " + note
 	}

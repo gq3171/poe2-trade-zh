@@ -1373,6 +1373,10 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 	} else if leftoverSpirit(snap, calc) {
 		add("leftoverSpirit", fmt.Sprintf("精魂剩餘 %.0f/%.0f。請 webpob_edit_active 再掛冰霜之捷／閃電之捷／風魔舞者（先 read_description 看精魂消耗）再 calc。", calc.UnreservedSpirit, calc.Spirit))
 	}
+	if spiritOverReserved(calc) {
+		reserved := calc.Spirit - calc.UnreservedSpirit
+		add("spiritOverReserved", fmt.Sprintf("精魂超額保留：已保留 %.0f / 上限 %.0f（剩餘 %.0f）。請立刻關掉多餘之捷／光環／持續精魂技能（webpob_toggle_skill_group enabled=false 或 webpob_edit_active remove），或加精魂，不要在精魂為負時繼續改裝備。", reserved, calc.Spirit, calc.UnreservedSpirit))
+	}
 	for _, row := range endgameHeadroomLines(snap, calc) {
 		out = append(out, row)
 	}
@@ -1392,6 +1396,15 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 	}
 	if wear := maxWearableGemLevel(snap.Level); snap.Level >= 20 && highestGemLevel(snap) > 0 && highestGemLevel(snap) < wear-2 {
 		add("gemLevelTooLow", fmt.Sprintf("寶石等級 %d 遠低於角色等級 %d 能裝備的上限 %d。請 webpob_edit_gem 升到接近 %d。", highestGemLevel(snap), snap.Level, wear, wear))
+	}
+	if snap.Level >= 90 {
+		if mainLv := mainActiveGemLevel(snap); mainLv > 0 && mainLv < 19 {
+			wear := maxWearableGemLevel(snap.Level)
+			add("mainGemTooLow", fmt.Sprintf("主技能寶石只有 Lv.%d，角色已是 %d 級（可裝備上限 %d）。請 webpob_edit_gem 把主技能升到 %d（品質 20），不要用戰役等級 1 的寶石當終局。", mainLv, snap.Level, wear, wear))
+		}
+		if ammo, label := mainSkillIsWeakAmmunition(snap); ammo {
+			add("ammunitionAsMain", fmt.Sprintf("主技能「%s」是彈藥技能，視窗平均擊中／DPS 會偏低（常見只有兩三百擊中、五百 DPS）。請把主技能換成 分裂彈藥、電漿強擊矢、電能彈藥、爆炸箭矢或冰川弩箭，並把技能寶石維持 Lv.20／品質 20；同時確認裝填（reload）與多重弩箭，不要把永凍弩箭當終局主 DPS。", label))
+		}
 	}
 	var blank []string
 	for _, it := range snap.Items {
@@ -1961,6 +1974,9 @@ func liveBuildIncomplete(s *MCPSession) bool {
 		return true
 	}
 	if unusedSpirit(snap, calc) {
+		return true
+	}
+	if spiritOverReserved(calc) {
 		return true
 	}
 	if hitChanceLow(calc) {
@@ -2585,10 +2601,149 @@ func unusedSpirit(snap Snapshot, calc LiveCalc) bool {
 }
 
 func leftoverSpirit(snap Snapshot, calc LiveCalc) bool {
-	if snap.Level < 90 || !calc.Available || unusedSpirit(snap, calc) {
+	if snap.Level < 90 || !calc.Available || unusedSpirit(snap, calc) || spiritOverReserved(calc) {
 		return false
 	}
 	return calc.Spirit > 0 && calc.UnreservedSpirit >= 20
+}
+
+func spiritOverReserved(calc LiveCalc) bool {
+	return calc.Available && calc.Spirit > 0 && calc.UnreservedSpirit < -0.05
+}
+
+func mainActiveGemLevel(snap Snapshot) int {
+	idx := mainSkillGroupIndex(snap)
+	if idx < 0 || idx >= len(snap.Skills) {
+		return 0
+	}
+	for _, g := range snap.Skills[idx].Gems {
+		if g.Disabled || isSupportGem(g) {
+			continue
+		}
+		if g.Level <= 0 {
+			return 1
+		}
+		return g.Level
+	}
+	return 0
+}
+
+func mainSkillIsWeakAmmunition(snap Snapshot) (bool, string) {
+	idx := mainSkillGroupIndex(snap)
+	if idx < 0 || idx >= len(snap.Skills) {
+		return false, ""
+	}
+	var g Gem
+	for _, gem := range snap.Skills[idx].Gems {
+		if gem.Disabled || isSupportGem(gem) {
+			continue
+		}
+		g = gem
+		break
+	}
+	if g.SkillID == "" && g.NameSpec == "" {
+		return false, ""
+	}
+	info := LookupGem(g.SkillID)
+	if info == nil {
+		info = LookupGem(g.NameSpec)
+	}
+	label := strings.TrimSpace(g.NameSpec)
+	if info != nil {
+		if tw := displayNameTW(info); tw != "" {
+			label = tw
+		} else if info.En != "" {
+			label = info.En
+		}
+	}
+	if label == "" {
+		label = g.SkillID
+	}
+	blob := strings.ToLower(g.SkillID + " " + g.NameSpec)
+	if info != nil {
+		blob += " " + strings.ToLower(info.ID+" "+info.En+" "+info.ZhTw+" "+strings.Join(info.Tags, " "))
+	}
+	weak := strings.Contains(blob, "permafrost") || strings.Contains(blob, "永凍")
+	ammo := hasTag(info, "ammunition") || strings.Contains(blob, "ammunition")
+	if weak {
+		return true, label
+	}
+	if ammo && strings.Contains(blob, "bolt") {
+		return true, label
+	}
+	return false, ""
+}
+
+func (s *MCPSession) lastKnownCalc() LiveCalc {
+	if s == nil {
+		return LiveCalc{}
+	}
+	if s.hub != nil {
+		if c := s.hub.liveCalc(); c.Available {
+			return c
+		}
+	}
+	s.mu.Lock()
+	prev := s.lastCalc
+	s.mu.Unlock()
+	return prev
+}
+
+func (s *MCPSession) attachSpiritReservation(out map[string]any, snap Snapshot) {
+	if s == nil || out == nil {
+		return
+	}
+	calc := s.lastKnownCalc()
+	if !spiritOverReserved(calc) {
+		if !calc.Available || calc.Spirit <= 0 {
+			return
+		}
+		addedSpirit := false
+		for _, grp := range snap.Skills {
+			if grp.Disabled {
+				continue
+			}
+			for _, g := range grp.Gems {
+				if g.Disabled {
+					continue
+				}
+				info := LookupGem(g.SkillID)
+				if info == nil {
+					info = LookupGem(g.NameSpec)
+				}
+				if gemIsSpiritSkill(g, info) {
+					addedSpirit = true
+					break
+				}
+			}
+			if addedSpirit {
+				break
+			}
+		}
+		if addedSpirit && calc.UnreservedSpirit < 50 {
+			out["spiritReservationRisk"] = true
+			out["spirit"] = calc.Spirit
+			out["spiritUnreserved"] = calc.UnreservedSpirit
+			hint := fmt.Sprintf("目前精魂剩餘 %.0f/%.0f。剛加上之捷／光環會再吃精魂，apply 後若超過上限（剩餘變負）請立刻關掉多餘技能。", calc.UnreservedSpirit, calc.Spirit)
+			if prev := asString(out["hint"]); prev != "" {
+				out["hint"] = prev + " " + hint
+			} else {
+				out["hint"] = hint
+			}
+		}
+		return
+	}
+	reserved := calc.Spirit - calc.UnreservedSpirit
+	out["spiritOverReserved"] = true
+	out["spirit"] = calc.Spirit
+	out["spiritReserved"] = reserved
+	out["spiritUnreserved"] = calc.UnreservedSpirit
+	hint := fmt.Sprintf("精魂超額保留：已保留 %.0f / 上限 %.0f（剩餘 %.0f）。請立刻關掉多餘之捷／光環／持續精魂技能（webpob_toggle_skill_group enabled=false 或 webpob_edit_active remove），或加精魂，不要在精魂為負時繼續改裝備。", reserved, calc.Spirit, calc.UnreservedSpirit)
+	if prev := asString(out["hint"]); prev != "" {
+		out["hint"] = prev + " " + hint
+	} else {
+		out["hint"] = hint
+	}
 }
 
 func emptyJewelSocketCount(snap Snapshot) int {
@@ -3228,6 +3383,7 @@ func (s *MCPSession) closingWindowSpeakNote() string {
 		b.WriteString("尚未抽查：無。")
 	}
 	b.WriteString("對玩家說明時，Lv.99 只能用上面等級 99 的那一行數字與裝備名，不要把 Lv.12 的 DPS／生命／藥劑講成 99，也不要把 鍛造十字弓 講成 圍城十字弓、把 中魔力藥劑 講成 終極魔力藥劑。不要引用對話裡更早一次 apply 的防禦或抗性。")
+	b.WriteString("裝備名稱必須逐字抄自上面視窗標籤（例如 烏鋼鎧靴、重革腰帶），不要自己翻譯或寫英文 hammer。禁止簡體（寶石不要寫成宝石、珠寶不要寫成珠宝）。結尾禁止問「要我繼續」或請玩家再說一次。")
 	return b.String()
 }
 
@@ -3399,6 +3555,140 @@ func (s *MCPSession) restoreParkedEndgame() bool {
 	return true
 }
 
+func (h *Hub) hasSimWindow() bool {
+	if h == nil {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.windowApply != nil
+}
+
+func (s *MCPSession) flushStageBeingLeft(from int) map[string]any {
+	extra := map[string]any{}
+	if s == nil || from <= 0 {
+		return extra
+	}
+	extra["leftStage"] = from
+	live := s.live()
+	dirty := s.calcNeedsRefresh()
+	if !dirty {
+		if calc := sessionCalc(s); calcLooksLive(calc) {
+			s.saveStageCalc(from, calc)
+			if s.stageFitsHere(live) {
+				s.noteMeasuredStage(from, calc.DPS)
+			}
+			extra["leftStageCalculated"] = true
+			return extra
+		}
+	}
+	if s.hub != nil && s.hub.hasSimWindow() {
+		calc := s.applyRestoredSnapshot(live, sessionCalc(s))
+		if calcLooksLive(calc) {
+			extra["savedAndCalculatedFrom"] = from
+			extra["leftStageCalculated"] = true
+			return extra
+		}
+	}
+	extra["leftStageCalculated"] = false
+	extra["unmeasuredLeaving"] = from
+	extra["stageLeaveHint"] = fmt.Sprintf("你正要離開 Lv.%d，這個階段還沒有 webpob_calc，measuredLevels 不會包含 %d。請先 webpob_apply 再 webpob_calc 測完再切等級。", from, from)
+	return extra
+}
+
+func liveWindowNotes(snap Snapshot, calc LiveCalc) string {
+	classTw := snap.ClassName
+	if _, tw := resolveClassName(snap.ClassName); tw != "" {
+		classTw = tw
+	}
+	ascTw := snap.Ascendancy
+	if _, tw := resolveAscendancy(snap.Ascendancy); tw != "" {
+		ascTw = tw
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Lv.%d %s %s。", snap.Level, classTw, ascTw)
+	if calcLooksLive(calc) {
+		fmt.Fprintf(&b, "DPS %.0f。生命 %.0f。護甲 %.0f。閃避 %.0f。有效生命 %.0f。", calc.DPS, calc.Life, calc.Armour, calc.Evasion, calc.EffectiveHP)
+		fmt.Fprintf(&b, "抗性 火 %.0f%%、冰 %.0f%%、電 %.0f%%、混沌 %.0f%%。", calc.FireRes, calc.ColdRes, calc.LightningRes, calc.ChaosRes)
+		if calc.Spirit > 0 {
+			fmt.Fprintf(&b, "精魂 %.0f/%.0f。", calc.Spirit-calc.UnreservedSpirit, calc.Spirit)
+		}
+	} else {
+		b.WriteString("這個等級還沒有對應的新 calc。")
+	}
+	fmt.Fprintf(&b, "天賦 %d/%d。昇華 %d/%d。", displayedPassiveCount(snap), displayedPassiveBudget(snap.Level), displayedAscendancyCount(snap), maxAscendancyForLevel(snap.Level))
+	if id := mainSkillID(snap); id != "" {
+		label := id
+		if info := LookupGem(id); info != nil {
+			if tw := displayNameTW(info); tw != "" {
+				label = tw
+			} else if info.En != "" {
+				label = info.En
+			}
+		}
+		b.WriteString("主技能 " + label + "。")
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func looksLikePureAutoWindowNotes(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return true
+	}
+	if strings.Contains(s, "\n") {
+		return false
+	}
+	if strings.HasPrefix(s, "Lv.") && strings.Contains(s, "天賦") {
+		return true
+	}
+	runes := []rune(s)
+	return len(runes) < 80 && strings.Contains(s, "DPS") && (strings.Contains(s, "Spirit") || strings.Contains(s, "精魂"))
+}
+
+func splitAutoWindowNotes(s string) (auto, rest string) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "", ""
+	}
+	if i := strings.Index(s, "\n"); i >= 0 {
+		head, tail := strings.TrimSpace(s[:i]), strings.TrimSpace(s[i+1:])
+		if strings.HasPrefix(head, "Lv.") && strings.Contains(head, "天賦") {
+			return head, tail
+		}
+	}
+	if looksLikePureAutoWindowNotes(s) {
+		return s, ""
+	}
+	return "", s
+}
+
+func (s *MCPSession) refreshWrapUpNotes() {
+	if s == nil {
+		return
+	}
+	live := s.live()
+	calc := sessionCalc(s)
+	if !calcLooksLive(calc) {
+		if known := s.lastKnownCalc(); calcLooksLive(known) {
+			calc = known
+		}
+	}
+	snapshot := liveWindowNotes(live, calc)
+	if strings.TrimSpace(snapshot) == "" {
+		return
+	}
+	snapshot = stripInternalNoteFlags(snapshot)
+	_, rest := splitAutoWindowNotes(live.Notes)
+	next := cloneSnap(live)
+	if rest == "" {
+		next.Notes = snapshot
+	} else {
+		next.Notes = snapshot + "\n" + rest
+	}
+	s.setSnap(next)
+}
+
 func (s *MCPSession) applyRestoredSnapshot(snap Snapshot, saved LiveCalc) LiveCalc {
 	if s == nil {
 		return saved
@@ -3517,14 +3807,15 @@ func (s *MCPSession) prepareEndgameWrapUp() bool {
 	}
 	dirty := s.calcNeedsRefresh() && s.live().Level >= 90
 	restored := s.ensureEndgameWrapUp()
+	refreshed := false
 	if restored {
-		return true
+		refreshed = true
+	} else if dirty {
+		calc := s.refreshWrapUpCalc()
+		refreshed = calcLooksLive(calc)
 	}
-	if !dirty {
-		return false
-	}
-	calc := s.refreshWrapUpCalc()
-	return calcLooksLive(calc)
+	s.refreshWrapUpNotes()
+	return refreshed
 }
 
 func (s *MCPSession) parkedOffEndgameNote() string {

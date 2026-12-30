@@ -154,6 +154,9 @@ func TestMCPStoreOpsSurviveWindowXML(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)
 	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
 	h := NewHub()
 	sess := h.ensureMCP()
 	seed := sparkLiveSnap()
@@ -224,10 +227,14 @@ func TestMCPStoreOpsSurviveWindowXML(t *testing.T) {
 	cur := sess.live()
 	cur.Nodes = append(append([]int(nil), cur.Nodes...), jewelSocket)
 	sess.setSnap(cur)
+	jewelMods := legalRolledAffixesOnBaseAtLevel(LookupItemBase("Ruby"), "", 2, 99)
+	if len(jewelMods) < 2 {
+		t.Fatalf("need 2 legal Ruby jewel affixes, got %v", jewelMods)
+	}
 	got = mustOK(ToolSocketJewel, map[string]any{
 		"nodeId": jewelSocket,
-		"name":   "Time-Lost Ruby",
-		"lines":  []any{"Rarity: RARE", "Time-Lost Ruby", "--------", "Jewel"},
+		"name":   "Ruby",
+		"lines":  []any{"Rarity: RARE", "Ruby", "--------", "Jewel", jewelMods[0], jewelMods[1]},
 	})
 	if got.Jewels[jewelSocket] == 0 {
 		t.Fatalf("jewel map %v", got.Jewels)
@@ -581,7 +588,7 @@ func TestSocketJewelRejectsAttributeNodeAndFakeBase(t *testing.T) {
 		t.Fatalf("reason=%q want unknownJewelBase, got %#v", asString(unknown["reason"]), unknown)
 	}
 
-	okOut, err := sess.Call(ToolSocketJewel, map[string]any{
+	empty, err := sess.Call(ToolSocketJewel, map[string]any{
 		"nodeId": jewelSocket,
 		"name":   "Time-Lost Ruby",
 		"lines":  []any{"Rarity: RARE", "Time-Lost Ruby", "--------", "Jewel"},
@@ -589,8 +596,34 @@ func TestSocketJewelRejectsAttributeNodeAndFakeBase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if asBool(empty["ok"]) {
+		t.Fatalf("0-affix rare jewel must be refused, got %#v", empty)
+	}
+	if asString(empty["reason"]) != "emptyJewelAffixes" && asString(empty["reason"]) != "tooFewJewelAffixes" {
+		t.Fatalf("reason=%q want emptyJewelAffixes, got %#v", asString(empty["reason"]), empty)
+	}
+	if asInt(empty["affixCount"]) != 0 {
+		t.Fatalf("affixCount must be 0, got %#v", empty)
+	}
+	hint := asString(empty["hint"]) + asString(empty["detailTw"])
+	if !strings.Contains(hint, "Ruby") && !strings.Contains(hint, "Emerald") && !strings.Contains(hint, "Sapphire") {
+		t.Fatalf("0-affix jewel refuse must show legal Ruby/Emerald/Sapphire mods, got %s", hint)
+	}
+
+	rolls := legalRolledAffixesOnBaseAtLevel(LookupItemBase("Ruby"), "", 2, 99)
+	if len(rolls) < 2 {
+		t.Fatalf("need 2 legal Ruby jewel affixes, got %v", rolls)
+	}
+	okOut, err := sess.Call(ToolSocketJewel, map[string]any{
+		"nodeId": jewelSocket,
+		"name":   "Ruby",
+		"lines":  []any{"Rarity: RARE", "Ruby", "--------", "Jewel", rolls[0], rolls[1]},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !asBool(okOut["ok"]) {
-		t.Fatalf("catalog jewel on allocated socket must succeed, got %#v", okOut)
+		t.Fatalf("catalog jewel with 2–4 affixes on allocated socket must succeed, got %#v", okOut)
 	}
 	if sess.live().Jewels[jewelSocket] == 0 {
 		t.Fatal("jewel must be socketed")

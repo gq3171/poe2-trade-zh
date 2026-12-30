@@ -1,6 +1,7 @@
 package webpob
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 )
@@ -503,6 +504,9 @@ func jewelSocketRefuse(it Item, charLevel int, sockets []int) map[string]any {
 		out["hint"] = detail
 		return out
 	}
+	if refuse := rareJewelAffixCountRefuse(it, charLevel, sockets, base); refuse != nil {
+		return refuse
+	}
 	for _, w := range itemAffixWarningsForJewel(it, charLevel) {
 		reason := asString(w["reason"])
 		if reason == "" {
@@ -524,6 +528,85 @@ func jewelSocketRefuse(it Item, charLevel int, sockets []int) map[string]any {
 		return out
 	}
 	return nil
+}
+
+func rareJewelAffixCountRefuse(it Item, charLevel int, sockets []int, base *ItemBase) map[string]any {
+	if itemRarityIsUnique(it.Lines) {
+		return nil
+	}
+	kind := itemRarityKind(it.Lines)
+	n := len(itemExplicitModLines(it.Lines))
+	if kind == "magic" {
+		if n >= 1 && n <= 2 {
+			return nil
+		}
+	} else if n >= 2 && n <= 4 {
+		return nil
+	}
+	reason := "emptyJewelAffixes"
+	switch {
+	case n == 0:
+		reason = "emptyJewelAffixes"
+	case n == 1 && kind != "magic":
+		reason = "tooFewJewelAffixes"
+	case n > 4 || (kind == "magic" && n > 2):
+		reason = "tooManyJewelAffixes"
+	}
+	examples := jewelAffixExamples(charLevel)
+	baseName := ""
+	if base != nil {
+		baseName = base.Name
+	}
+	detail := fmt.Sprintf("稀有珠寶必須有 2–4 條能骰的珠寶詞綴，這次只有 %d 條，沒有寫入。不要存空的「稀有珠寶」。請寫 Ruby／Emerald／Sapphire 的成品詞綴，例如 %s。", n, examples)
+	if kind == "magic" {
+		detail = fmt.Sprintf("魔法珠寶必須有 1–2 條能骰的珠寶詞綴，這次只有 %d 條，沒有寫入。請寫 Ruby／Emerald／Sapphire 的成品詞綴，例如 %s。", n, examples)
+	}
+	out := toolFail("webpob_socket_jewel refused: " + detail)
+	out["reason"] = reason
+	out["ok"] = false
+	out["affixCount"] = n
+	out["base"] = baseName
+	out["allocatedJewelSockets"] = sockets
+	out["legalRolled"] = jewelAffixExampleLines(charLevel)
+	out["detailTw"] = detail
+	out["hint"] = detail
+	return out
+}
+
+func jewelAffixExampleLines(charLevel int) []string {
+	if charLevel <= 0 {
+		charLevel = 99
+	}
+	var out []string
+	for _, name := range []string{"Ruby", "Emerald", "Sapphire"} {
+		rolls := legalRolledAffixesOnBaseAtLevel(LookupItemBase(name), "", 2, charLevel)
+		out = append(out, rolls...)
+		if len(out) >= 6 {
+			break
+		}
+	}
+	if len(out) > 6 {
+		out = out[:6]
+	}
+	return out
+}
+
+func jewelAffixExamples(charLevel int) string {
+	if charLevel <= 0 {
+		charLevel = 99
+	}
+	var parts []string
+	for _, name := range []string{"Ruby", "Emerald", "Sapphire"} {
+		rolls := legalRolledAffixesOnBaseAtLevel(LookupItemBase(name), "", 2, charLevel)
+		if len(rolls) == 0 {
+			continue
+		}
+		parts = append(parts, name+"："+strings.Join(rolls, "；"))
+	}
+	if len(parts) == 0 {
+		return "+12% to Fire Resistance；12% increased Magnitude of Damaging Ailments you inflict；+8% to Cold Resistance"
+	}
+	return strings.Join(parts, "。")
 }
 
 func firstNonEmptyLine(lines []string) string {
@@ -675,7 +758,9 @@ func (s *MCPSession) toolToggleSkillGroup(args map[string]any) map[string]any {
 	} else {
 		next.Skills[idx].Disabled = !next.Skills[idx].Disabled
 	}
-	return s.localResult(next, "技能組開關", string(partSkill))
+	out := s.localResult(next, "技能組開關", string(partSkill))
+	s.attachSpiritReservation(out, next)
+	return out
 }
 
 func (s *MCPSession) toolUpdateSkillGroup(args map[string]any) map[string]any {
@@ -716,16 +801,16 @@ func (s *MCPSession) toolAddGrantedSkill(args map[string]any) map[string]any {
 	if query == "" {
 		return toolFail("webpob_add_granted_skill requires skill you chose.")
 	}
-	g, info := chosenActiveGem(query)
+	live := s.live()
+	g, info := chosenActiveGem(query, live.Level)
 	if info == nil && g.SkillID == "" {
-		g = Gem{NameSpec: query, SkillID: query, Level: 20, FromItem: true}
+		g = Gem{NameSpec: query, SkillID: query, Level: wearableGemLevel(live.Level), FromItem: true}
 	}
 	if n := asInt(args["level"]); n > 0 {
 		g.Level = n
 	}
 	g.FromItem = true
 	g.SkillMinion = firstArg(args, "minion", "skillMinion")
-	live := s.live()
 	if hasSkill(live, g.SkillID) {
 		return toolFail("webpob_add_granted_skill: that skill group already exists.")
 	}

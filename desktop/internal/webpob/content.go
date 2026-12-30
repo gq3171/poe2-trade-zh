@@ -169,6 +169,7 @@ func loadContentFS(read func(string) ([]byte, error)) error {
 				uniqueCatalog = append(uniqueCatalog, g)
 				put(g.En, g)
 				put(g.ZhTw, g)
+				put(src.Zh, g)
 			}
 		}
 	}
