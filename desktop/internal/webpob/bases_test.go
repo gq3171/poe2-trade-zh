@@ -157,6 +157,92 @@ func TestUnknownInventedBaseIsNotReplacedWithEndgame(t *testing.T) {
 	}
 }
 
+func TestUnknownGloveBaseAt99SuggestsEndgameNotCampaign(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(Snapshot{
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Level:      99,
+		Skills:     []SkillGroup{{Gems: []Gem{{SkillID: "ExplosiveGrenadePlayer"}}}},
+		Items: []Item{
+			{Slot: "Gloves", Lines: []string{"Rarity: Rare", "厚實手套", "Stocky Mitts"}},
+		},
+	})
+	args := map[string]any{
+		"slot": "Gloves",
+		"name": "瓦爾護手",
+		"base": "Vaal Gauntlets",
+	}
+	out, err := sess.Call(ToolEditEquipment, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("Vaal Gauntlets must be refused, got %#v", out)
+	}
+	if asString(out["reason"]) != "unknownBase" {
+		t.Fatalf("reason=%v want unknownBase, out=%#v", out["reason"], out)
+	}
+	blob := asString(out["detailTw"]) + asString(out["hint"]) + fmt.Sprint(out["suggestedBases"])
+	endgame := false
+	for _, want := range []string{"Blacksteel Gauntlets", "Vaal Wraps", "Vaal Mitts", "Vaal Gloves", "Massive Mitts", "Sirenscale Gloves"} {
+		if strings.Contains(blob, want) {
+			endgame = true
+			break
+		}
+	}
+	if !endgame {
+		t.Fatalf("lv99 unknown gloves must suggest endgame bases, got %s %#v", blob, out["suggestedBases"])
+	}
+	for _, campaign := range []string{"Stocky Mitts", "Torn Gloves", "Golden Bracers", "Fists of Stone", "Gauze Wraps", "Suede Bracers", "Rope Cuffs", "Ringmail Gauntlets"} {
+		if strings.Contains(fmt.Sprint(out["suggestedBases"]), campaign) {
+			t.Fatalf("lv99 suggestedBases must not list campaign gloves %s: %#v", campaign, out["suggestedBases"])
+		}
+	}
+	cur := asString(out["currentItem"])
+	if !strings.Contains(cur, "Stocky Mitts") {
+		t.Fatalf("refused write must show the equipped slot item, got %#v", out)
+	}
+	if strings.Contains(asString(out["hint"]), "abortStuck") || asString(out["reason"]) == "blockedWrites" {
+		t.Fatalf("must not abort/block unknownBase, got %#v", out)
+	}
+
+	var last map[string]any
+	for i := 0; i < 8; i++ {
+		again, err := sess.Call(ToolEditEquipment, args)
+		if err != nil {
+			t.Fatalf("repeated unknownBase must still Call, i=%d err=%v", i, err)
+		}
+		if asString(again["reason"]) == "abortStuck" || asString(again["reason"]) == "blockedWrites" {
+			t.Fatalf("must not abort/block repeated unknownBase, i=%d got %#v", i, again)
+		}
+		last = again
+	}
+	if !asBool(last["repeated"]) {
+		t.Fatalf("repeated unknownBase must set repeated, got %#v", last)
+	}
+	if !strings.Contains(fmt.Sprint(last["suggestedBases"]), "Blacksteel Gauntlets") && !strings.Contains(fmt.Sprint(last["suggestedBases"]), "Vaal Wraps") && !strings.Contains(fmt.Sprint(last["suggestedBases"]), "Massive Mitts") {
+		t.Fatalf("repeated unknownBase must still return endgame suggestedBases, got %#v", last["suggestedBases"])
+	}
+	if !strings.Contains(asString(last["currentItem"]), "Stocky Mitts") {
+		t.Fatalf("repeated unknownBase must still name the current slot, got %#v", last)
+	}
+	text := sess.runMCPTool(ToolEditEquipment, args, "")
+	if !strings.Contains(text, "Stocky Mitts") && !strings.Contains(text, "厚實") {
+		t.Fatalf("tool text must name the equipped gloves, got %s", text)
+	}
+	if strings.Contains(text, "abortStuck") || strings.Contains(text, "blockedWrites") {
+		t.Fatalf("tool text must not abort, got %s", text)
+	}
+}
+
 func TestGenericCrossbowAtLevel12PicksWearableBase(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load gems: %v", err)

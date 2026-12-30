@@ -147,13 +147,25 @@ func (s *MCPSession) runMCPTool(name string, args map[string]any, userMessage st
 			text = strings.TrimSpace(text + "\n" + h)
 		}
 	} else if asBool(out["repeated"]) {
+		if asString(out["reason"]) == "unknownBase" {
+			n := asInt(out["repeatCount"])
+			head := "progress=false unknownBase 底材不在資料庫，沒有寫入。"
+			if cur := asString(out["currentItem"]); cur != "" {
+				head += " 目前這格是 " + cur + "。"
+			}
+			if n > 0 {
+				head += " 同一底材已重複 " + strconv.Itoa(n) + " 次，再送也不會寫入。"
+			}
+			head += " 這次呼叫沒有被擋住。請改用 suggestedBases 裡目前等級可穿的英文底材，不要再用戰役手套。"
+			text = head + "\n" + text
+		}
 		if h := asString(out["hint"]); h != "" {
 			text = strings.TrimSpace(text + "\n" + h)
 		}
 		if asString(out["note"]) != "" {
 			text = strings.TrimSpace(text + "\n" + asString(out["note"]))
 		}
-		if name != ToolReadDesc {
+		if name != ToolReadDesc && asString(out["reason"]) != "unknownBase" {
 			text += "\n不要再送同一組被拒詞綴。請改成 legalRange 列出的某一層裡的單一骰值，或填 emptySlots 其他空欄、點昇華、webpob_calc。"
 		}
 	}

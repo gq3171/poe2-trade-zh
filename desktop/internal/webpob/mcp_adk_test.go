@@ -398,6 +398,13 @@ func TestGoldenBracersFlaggedOn99(t *testing.T) {
 	if !strings.Contains(label, "Golden Bracers") || !strings.Contains(label, "黃金") {
 		t.Fatalf("items label must use catalog zh-TW, got %s", label)
 	}
+	suggest := ""
+	for _, row := range left {
+		suggest += fmt.Sprint(row["suggestedBases"])
+	}
+	if strings.Contains(suggest, "Golden Bracers") || strings.Contains(suggest, "Stocky Mitts") || strings.Contains(suggest, "Torn Gloves") {
+		t.Fatalf("99 leftover suggestions must not be campaign gloves, got %s", suggest)
+	}
 }
 
 func TestLv30KeepsLv12GlovesIsNotRebuilt(t *testing.T) {
@@ -503,6 +510,18 @@ func TestRingmailGauntletsFlaggedOn99(t *testing.T) {
 	}
 	if !strings.Contains(blob, "suggestedBases") {
 		t.Fatalf("campaign gloves must suggest endgame bases, got %#v", left)
+	}
+	suggest := ""
+	for _, row := range left {
+		suggest += fmt.Sprint(row["suggestedBases"])
+	}
+	if !strings.Contains(suggest, "Blacksteel Gauntlets") && !strings.Contains(suggest, "Vaal Wraps") && !strings.Contains(suggest, "Massive Mitts") && !strings.Contains(suggest, "Vaal Mitts") {
+		t.Fatalf("99 leftover gloves must suggest endgame bases, got %s", suggest)
+	}
+	for _, campaign := range []string{"Stocky Mitts", "Torn Gloves", "Golden Bracers", "Fists of Stone", "Gauze Wraps", "Suede Bracers", "Rope Cuffs", "Ringmail Gauntlets"} {
+		if strings.Contains(suggest, campaign) {
+			t.Fatalf("99 leftover suggestions must not be campaign gloves %s: %s", campaign, suggest)
+		}
 	}
 }
 

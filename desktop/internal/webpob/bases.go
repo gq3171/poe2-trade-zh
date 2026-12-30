@@ -564,6 +564,7 @@ func suggestWearableBases(hint baseHint, limit int) []map[string]any {
 		limit = 8
 	}
 	maxLv := hint.Level
+	wantTags := wantedArmourTags(hint)
 	baseMu.Lock()
 	var wear []*ItemBase
 	for _, b := range baseCatalog {
@@ -579,9 +580,24 @@ func suggestWearableBases(hint baseHint, limit int) []map[string]any {
 		wear = append(wear, b)
 	}
 	baseMu.Unlock()
+	if hint.Level >= 80 {
+		endgame := wear[:0]
+		for _, b := range wear {
+			if b.Level > 16 {
+				endgame = append(endgame, b)
+			}
+		}
+		if len(endgame) > 0 {
+			wear = endgame
+		}
+	}
 	sort.Slice(wear, func(i, j int) bool {
+		si, sj := scoreItemBase(wear[i], hint, wantTags), scoreItemBase(wear[j], hint, wantTags)
+		if si != sj {
+			return si > sj
+		}
 		if wear[i].Level != wear[j].Level {
-			return wear[i].Level < wear[j].Level
+			return wear[i].Level > wear[j].Level
 		}
 		return wear[i].Name < wear[j].Name
 	})
@@ -590,11 +606,15 @@ func suggestWearableBases(hint baseHint, limit int) []map[string]any {
 	}
 	out := make([]map[string]any, 0, len(wear))
 	for _, b := range wear {
-		out = append(out, map[string]any{
+		row := map[string]any{
 			"name":  b.Name,
 			"level": b.Level,
 			"type":  b.Type,
-		})
+		}
+		if zh := strings.TrimSpace(b.ZhTw); zh != "" {
+			row["zhTw"] = zh
+		}
+		out = append(out, row)
 	}
 	return out
 }

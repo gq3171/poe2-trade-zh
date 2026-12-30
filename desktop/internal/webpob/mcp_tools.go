@@ -836,7 +836,6 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 		if n > 1 {
 			out["repeated"] = true
 			out["repeatCount"] = n
-			out["hint"] = "這件物品剛才已經被拒絕 " + strconv.Itoa(n) + " 次，不要用同一組詞綴再寫。請把數值改成 legalRange 列出的某一層裡的單一骰值（不要寫 +(60-79) 這種層級範圍），或先填 emptySlots 裡的其他空欄、點天賦、webpob_calc。"
 		}
 		attachResolvedBases(out, resolved, itemWarns)
 		pick := map[string]any{}
@@ -857,6 +856,8 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 		}
 		if sb := pick["suggestedBases"]; sb != nil {
 			out["suggestedBases"] = sb
+		} else if suggest := suggestWearableBases(baseHint{Slot: it.Slot, Class: live.ClassName, Skill: LookupGem(mainSkillID(live)), Level: live.Level}, 8); len(suggest) > 0 {
+			out["suggestedBases"] = suggest
 		}
 		if lr := asString(pick["legalRange"]); lr != "" {
 			out["legalRange"] = lr
@@ -867,6 +868,30 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 		if tag := asString(pick["spawnTag"]); tag != "" {
 			out["spawnTag"] = tag
 			out["spawnWeight"] = pick["spawnWeight"]
+		}
+		attachCurrentSlotFacts(out, live, it.Slot)
+		compact := compactBuild(live)
+		out["items"] = compact["items"]
+		out["emptySlots"] = emptyCoreSlots(live)
+		if left := campaignGearLeft(live); len(left) > 0 {
+			out["campaignGear"] = left
+		}
+		if asString(out["reason"]) == "unknownBase" {
+			out["error"] = "webpob_edit_equipment refused: this base is not in the WebPoB catalog (unknownBase). Use a suggestedBases English name wearable at this character level."
+			hint := "底材不在資料庫，沒有寫入。"
+			if names := suggestedBaseNames(warningMaps(out["suggestedBases"])); names != "" {
+				hint += " 角色等級 " + strconv.Itoa(live.Level) + " 可穿的真實底材例如 " + names + "。"
+			}
+			if cur := asString(out["currentItem"]); cur != "" {
+				hint += " 目前這格是 " + cur + "。"
+			}
+			if n > 1 {
+				hint += " 同一底材已拒絕 " + strconv.Itoa(n) + " 次，再送也不會寫入。"
+			}
+			hint += " 這次呼叫沒有被擋住。請用 suggestedBases 裡目前等級可穿的英文底材，不要再用這個不存在的名字或戰役 lv0–16 手套。"
+			out["hint"] = hint
+		} else if n > 1 {
+			out["hint"] = "這件物品剛才已經被拒絕 " + strconv.Itoa(n) + " 次，不要用同一組詞綴再寫。請把數值改成 legalRange 列出的某一層裡的單一骰值（不要寫 +(60-79) 這種層級範圍），或先填 emptySlots 裡的其他空欄、點天賦、webpob_calc。"
 		}
 		return out
 	}
@@ -895,6 +920,30 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 	out["part"] = string(partItem)
 	attachResolvedBases(out, resolved, itemWarns)
 	return out
+}
+
+func attachCurrentSlotFacts(out map[string]any, live Snapshot, slot string) {
+	if out == nil {
+		return
+	}
+	current := slotItem(live, slot)
+	if !itemSlotFilled(current) {
+		return
+	}
+	if label := itemSlotLabel(current); label != "" {
+		out["currentItem"] = label
+	}
+	if base := itemCatalogBase(current); base != "" {
+		out["currentBase"] = base
+	}
+	if b := itemBaseOf(current); b != nil {
+		if zh := strings.TrimSpace(b.ZhTw); zh != "" {
+			out["currentZhTw"] = zh
+		}
+	}
+	if name := itemRareName(current.Lines); name != "" {
+		out["currentName"] = name
+	}
 }
 
 func equipmentUnchangedResult(live Snapshot, attempted Item, n int) map[string]any {
