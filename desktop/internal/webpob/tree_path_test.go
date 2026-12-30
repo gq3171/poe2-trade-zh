@@ -544,3 +544,50 @@ func TestEditPassivesSmallSetDoesNotWipeFinishedTree(t *testing.T) {
 		t.Fatalf("tool SET must keep main tree, got %d want >= %d", displayedPassiveCount(sess.live()), wantReg)
 	}
 }
+
+func TestReadDescriptionJewelSocketReturnsNearestPath(t *testing.T) {
+	if err := LoadDescribedCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	snap := Snapshot{
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Level:      99,
+		Nodes:      append([]int(nil), mercenaryProjectile...),
+	}
+	for _, id := range classStart("Mercenary") {
+		snap.Nodes = append(snap.Nodes, id)
+	}
+	sess.setSnap(snap)
+	out := sess.toolReadDescription(map[string]any{"query": "Jewel Socket", "kind": "passive"})
+	if !asBool(out["ok"]) {
+		t.Fatalf("Jewel Socket query must succeed: %#v", out)
+	}
+	rows, _ := out["nearestJewelSockets"].([]map[string]any)
+	if len(rows) < 2 {
+		t.Fatalf("must return 2–3 nearest jewel sockets with a path, got %#v", out)
+	}
+	if len(rows) > 3 {
+		t.Fatalf("must cap nearest jewel sockets at 3, got %d", len(rows))
+	}
+	for i, row := range rows {
+		id := asInt(row["nodeId"])
+		path, ok := row["path"].([]int)
+		if !ok || id == 0 || len(path) == 0 {
+			t.Fatalf("row %d missing nodeId/path: %#v", i, row)
+		}
+		if path[len(path)-1] != id {
+			t.Fatalf("path must end at the jewel socket, got %v for %d", path, id)
+		}
+		n, ok := treeNode(id)
+		if !ok || (n.kind != "J" && !strings.EqualFold(strings.TrimSpace(n.en), "Jewel Socket")) {
+			t.Fatalf("node %d is not a jewel socket: %+v", id, n)
+		}
+	}
+	hint := asString(out["hint"])
+	if !strings.Contains(hint, "webpob_edit_passives") || !strings.Contains(hint, "webpob_socket_jewel") {
+		t.Fatalf("hint must tell the agent to allocate then socket, got %s", hint)
+	}
+}

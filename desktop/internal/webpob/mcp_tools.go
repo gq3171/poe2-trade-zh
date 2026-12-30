@@ -1724,6 +1724,45 @@ func (s *MCPSession) toolEditClass(args map[string]any) map[string]any {
 	return out
 }
 
+func (s *MCPSession) attachJewelSocketPaths(out map[string]any) {
+	if s == nil || out == nil {
+		return
+	}
+	live := s.live()
+	if len(live.Nodes) == 0 {
+		return
+	}
+	rows := nearestReachableJewelSockets(live, 3)
+	if len(rows) == 0 {
+		return
+	}
+	out["nearestJewelSockets"] = rows
+	out["hint"] = "從目前天賦樹最近的珠寶孔已列出 nearestJewelSockets（含最短路徑 path／add）。請立刻 webpob_edit_passives add 其中一條 path，再用 webpob_socket_jewel 鑲 Ruby／Emerald／Sapphire／Diamond Jewel。不要再連查 Jewel Socket。"
+	if recs, ok := out["matches"].([]map[string]any); ok {
+		seen := map[int]bool{}
+		for _, rec := range recs {
+			seen[asInt(rec["nodeId"])] = true
+		}
+		for _, row := range rows {
+			id := asInt(row["nodeId"])
+			if id == 0 || seen[id] {
+				continue
+			}
+			recs = append(recs, map[string]any{
+				"nodeId": id,
+				"en":     "Jewel Socket",
+				"zhTw":   "珠寶孔",
+				"kind":   KindPassive,
+				"cat":    "socket",
+				"path":   row["path"],
+				"add":    row["add"],
+			})
+			seen[id] = true
+		}
+		out["matches"] = recs
+	}
+}
+
 func (s *MCPSession) toolReadDescription(args map[string]any) map[string]any {
 	query := strings.TrimSpace(asString(args["query"]))
 	if query == "" {
@@ -1783,6 +1822,9 @@ func (s *MCPSession) toolReadDescription(args map[string]any) map[string]any {
 			}
 		}
 		out["matches"] = recs
+		if s != nil && queryLooksLikeJewelSocket(query) {
+			s.attachJewelSocketPaths(out)
+		}
 		if total > 1 {
 			out["repeated"] = true
 			out["note"] = "你已經查過這個 query。matches 已優先給 notable／keystone／目前昇華。請改用其中還沒點的 nodeId 呼叫 webpob_edit_passives，或改查不同 notable／昇華名稱，不要重複搜同一個小天賦。"
@@ -1799,6 +1841,20 @@ func (s *MCPSession) toolReadDescription(args map[string]any) map[string]any {
 		return out
 	}
 	if info == nil {
+		if s != nil && queryLooksLikeJewelSocket(query) {
+			out := map[string]any{
+				"ok":        true,
+				"operation": OpInspect,
+				"kind":      KindPassive,
+				"query":     query,
+				"en":        "Jewel Socket",
+				"zhTw":      "珠寶孔",
+			}
+			s.attachJewelSocketPaths(out)
+			if _, ok := out["nearestJewelSockets"]; ok {
+				return out
+			}
+		}
 		return descriptionNotFound(query, kind)
 	}
 	out := map[string]any{
@@ -1813,6 +1869,9 @@ func (s *MCPSession) toolReadDescription(args map[string]any) map[string]any {
 		"descZhTw":  scrubForbidden(info.DescZhTw),
 		"nodeId":    info.NodeID,
 		"slot":      info.Slot,
+	}
+	if s != nil && queryLooksLikeJewelSocket(query) {
+		s.attachJewelSocketPaths(out)
 	}
 	if info.Kind == KindItem && isGenericFlaskName(query) {
 		lv := 99
@@ -2597,6 +2656,39 @@ func rarityIsRare(rarity string) bool {
 	return r == "rare" || r == "稀有"
 }
 
+func flaskCharmOfficialName(base string) string {
+	b := LookupItemBase(base)
+	if b == nil || !isFlaskCharmType(b.Type) {
+		return ""
+	}
+	if tw := strings.TrimSpace(b.ZhTw); tw != "" {
+		return tw
+	}
+	if tw := strings.TrimSpace(b.Zh); tw != "" {
+		return tw
+	}
+	return itemTypeLabelTW[strings.TrimSpace(b.Type)]
+}
+
+func isFlaskCharmType(typ string) bool {
+	switch strings.TrimSpace(typ) {
+	case "Life Flask", "Mana Flask", "Charm":
+		return true
+	}
+	return false
+}
+
+func looksLikeGenericRareFlaskName(name string) bool {
+	n := strings.TrimSpace(name)
+	if n == "" {
+		return false
+	}
+	if strings.HasPrefix(n, "稀有") && (strings.Contains(n, "藥劑") || strings.Contains(n, "药剂") || strings.Contains(n, "符咒")) {
+		return true
+	}
+	return n == "稀有物品"
+}
+
 func assembleItemLines(rarity, name, base string, given []string) []string {
 	mods := given
 	if len(mods) > 0 && isRarityLine(mods[0]) {
@@ -2615,6 +2707,14 @@ func assembleItemLines(rarity, name, base string, given []string) []string {
 	}
 	if name == "" && base == "" {
 		return given
+	}
+	if official := flaskCharmOfficialName(base); official != "" {
+		if rarity == "" || rarityIsRare(rarity) {
+			rarity = "NORMAL"
+		}
+		if looksLikeCraftedPlaceholder(name, base) || looksLikeGenericRareFlaskName(name) {
+			name = official
+		}
 	}
 	if rarity == "" {
 		rarity = "RARE"

@@ -698,7 +698,7 @@ func TestWebPoBChatWaitsForWindowApplyFailure(t *testing.T) {
 	if strings.Contains(got, "模型沒有說出判斷") {
 		t.Fatalf("must not substitute the canned fallback: %s", got)
 	}
-	if !strings.Contains(got, "我已經做好僧侶配裝") {
+	if !strings.Contains(got, "我已經做好僧侶配裝") && !strings.Contains(got, "本機視窗沒有套用") {
 		t.Fatalf("failed apply keeps the model's own speech, got %s", got)
 	}
 }

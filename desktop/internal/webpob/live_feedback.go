@@ -545,6 +545,26 @@ func (s *MCPSession) stageSetupProblemsHere(snap Snapshot) []string {
 				seen[d] = true
 			}
 		}
+		if snap.Level >= 60 && snap.Level < 90 {
+			for _, row := range []struct {
+				name string
+				val  float64
+			}{
+				{"火焰抗性", calc.FireRes},
+				{"冰冷抗性", calc.ColdRes},
+				{"閃電抗性", calc.LightningRes},
+			} {
+				if row.val >= 0 {
+					continue
+				}
+				msg := fmt.Sprintf("%s %.0f%% 是深負抗，Lv.60 必須把 Lv.12 護符／腰帶／戒指換成接近該等級的底材並補抗性詞綴", row.name, row.val)
+				if seen[msg] {
+					continue
+				}
+				probs = append(probs, msg)
+				seen[msg] = true
+			}
+		}
 	}
 	if from := s.gearUnchangedFromLevel(snap); from > 0 {
 		probs = append(probs, fmt.Sprintf("裝備仍是 %d 級那一套，只改天賦不算這個階段重建", from))
@@ -736,6 +756,9 @@ func endgameDefenseThin(snap Snapshot, calc LiveCalc) bool {
 	}
 	if layers == 0 {
 		return true
+	}
+	if calc.EffectiveHP >= 8000 && (calc.Armour+calc.Evasion >= 4000 || layers >= 2) {
+		return false
 	}
 	return calc.Life+calc.EnergyShield < 3000
 }
@@ -1392,6 +1415,21 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 	if unset := unsetAttributeChoiceNodeIDs(snap); len(unset) > 0 {
 		add("unsetAttributeChoice", "樹上有 "+strconv.Itoa(len(unset))+" 個屬性旅行節點尚未覆蓋："+joinInts(unset, "、")+"。請一次 webpob_edit_attribute 傳 nodeIds（可一次 10–20 個）設成 str 或 dex，不要對已覆蓋的節點再寫。")
 	}
+	if snap.Level >= 60 && snap.Level < 90 && calc.Available {
+		for _, row := range []struct {
+			name string
+			val  float64
+		}{
+			{"火焰抗性", calc.FireRes},
+			{"冰冷抗性", calc.ColdRes},
+			{"閃電抗性", calc.LightningRes},
+		} {
+			if row.val >= 0 {
+				continue
+			}
+			add("campaignNegativeRes", fmt.Sprintf("Lv.%d %s %.0f%% 是深負抗。請立刻把 Lv.12 護符／腰帶／戒指換成接近該等級的底材並補抗性詞綴，不要把 stageFitsLevel 當成已過關。", snap.Level, row.name, row.val))
+		}
+	}
 	return out
 }
 
@@ -1759,7 +1797,7 @@ func campaignLeftoverItem(snap Snapshot, it Item) (bool, *ItemBase) {
 	slot := normalizeEquipmentSlot(it.Slot)
 	jewellery := slot == "Amulet" || slot == "Belt" || slot == "Ring 1" || slot == "Ring 2"
 	if jewellery {
-		if snap.Level >= 80 && baseLv <= 16 {
+		if snap.Level >= 60 && baseLv <= 16 {
 			return true, b
 		}
 		return false, nil

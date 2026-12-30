@@ -54,14 +54,15 @@ func TestMaxIterationsKeepsLastSpoken(t *testing.T) {
 	einoMaxIterations = 2
 	defer func() { einoMaxIterations = prev }()
 
-	spoken := "先把等級改回 99，再換成終局底材。"
+	progress := "Lv.30 抽查完成（，四階段 12/30/60/99 都量過）。回終局還原。"
+	summary := "這套終局主技能是爆炸擲彈，DPS 5736.17，有效生命 9964，生命 2823，藥劑用終極生命藥劑與終極魔力藥劑。"
 	h := NewHub()
 	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
 		if len(tools) == 0 {
-			return ai.TurnResult{Content: "不該覆寫剛才那句。"}, nil
+			return ai.TurnResult{Content: summary}, nil
 		}
 		if !alreadyCalled(messages, ToolReadBuild) {
-			return ai.TurnResult{Content: spoken, ToolCalls: []ai.CalledTool{{
+			return ai.TurnResult{Content: progress, ToolCalls: []ai.CalledTool{{
 				ID: "call_read", Name: ToolReadBuild, Arguments: map[string]any{},
 			}}}, nil
 		}
@@ -71,8 +72,11 @@ func TestMaxIterationsKeepsLastSpoken(t *testing.T) {
 	if strings.Contains(res.Reply, "NodeRunError") || strings.Contains(res.Reply, "模型呼叫失敗") {
 		t.Fatalf("must not show Eino cap as player reply: %s", res.Reply)
 	}
-	if res.Reply != spoken {
-		t.Fatalf("must keep the model's own last speech, got %s", res.Reply)
+	if strings.Contains(res.Reply, "抽查完成") || strings.Contains(res.Reply, "回終局還原") {
+		t.Fatalf("wrap-up must replace the progress line, got %s", res.Reply)
+	}
+	if !strings.Contains(res.Reply, "有效生命 9964") || !strings.Contains(res.Reply, "終極生命藥劑") {
+		t.Fatalf("wrap-up must be the full build summary, got %s", res.Reply)
 	}
 }
 
@@ -102,7 +106,7 @@ func TestMaxIterationsUnfinishedKeepsTools(t *testing.T) {
 			return ai.TurnResult{Content: "生命 2018，護甲 912，閃避 386，格擋 0。"}, nil
 		}
 		if len(tools) == 0 {
-			return ai.TurnResult{Content: "不該在未完成時停用工具。"}, nil
+			return ai.TurnResult{Content: "這套生命 2018，護甲 912，閃避 386，格擋 0。主技能爆炸擲彈。"}, nil
 		}
 		if !alreadyCalled(messages, ToolReadBuild) {
 			return callTool(ToolReadBuild, nil), nil
@@ -1440,6 +1444,31 @@ func TestAmberAmuletAndRawhideBeltFlaggedOn99(t *testing.T) {
 	blob := fmt.Sprint(left)
 	if !strings.Contains(blob, "Amber Amulet") || !strings.Contains(blob, "Rawhide Belt") {
 		t.Fatalf("99 must flag campaign jewellery, got %#v", left)
+	}
+}
+
+func TestLv60KeepsLv12JewelleryIsNotRebuilt(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	snap := Snapshot{
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Level:      60,
+		Items: []Item{
+			{Slot: "Amulet", Lines: []string{"Rarity: Rare", "Amber Amulet"}},
+			{Slot: "Belt", Lines: []string{"Rarity: Rare", "Rawhide Belt"}},
+			{Slot: "Ring 1", Lines: []string{"Rarity: Rare", "Golden Hoop"}},
+			{Slot: "Ring 2", Lines: []string{"Rarity: Rare", "Golden Hoop"}},
+		},
+	}
+	left := campaignGearLeft(snap)
+	blob := fmt.Sprint(left)
+	if !strings.Contains(blob, "Amber Amulet") || !strings.Contains(blob, "Rawhide Belt") || !strings.Contains(blob, "Golden Hoop") {
+		t.Fatalf("lv60 must flag lv12 jewellery, got %#v", left)
+	}
+	if stageFitsLevel(snap) {
+		t.Fatal("lv60 with lv12 jewellery must not count as a rebuilt campaign stage")
 	}
 }
 

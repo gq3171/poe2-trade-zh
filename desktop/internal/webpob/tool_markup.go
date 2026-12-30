@@ -121,10 +121,44 @@ func stripInternalFlags(s string) string {
 	out := reInternalFlagEq.ReplaceAllString(s, "")
 	out = reInternalFlagName.ReplaceAllString(out, "")
 	out = strings.ReplaceAll(out, "hasLevelingRoute", "")
+	out = strings.ReplaceAll(out, "eHP", "有效生命")
+	out = strings.ReplaceAll(out, "EHP", "有效生命")
 	out = reMultiSpace.ReplaceAllString(out, " ")
 	out = strings.TrimSpace(out)
 	out = strings.TrimLeft(out, "。．，,;；")
-	return strings.TrimSpace(out)
+	return tidyStrippedPunct(out)
+}
+
+func tidyStrippedPunct(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return s
+	}
+	repl := [][2]string{
+		{"（，", "（"},
+		{"（、", "（"},
+		{"（ ", "（"},
+		{"，）", "）"},
+		{"、）", "）"},
+		{" ）", "）"},
+		{"（）", ""},
+		{"（ ）", ""},
+		{"()", ""},
+		{"( )", ""},
+		{"，，", "，"},
+		{"、、", "、"},
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, pair := range repl {
+			if strings.Contains(s, pair[0]) {
+				s = strings.ReplaceAll(s, pair[0], pair[1])
+				changed = true
+			}
+		}
+	}
+	s = reMultiSpace.ReplaceAllString(s, " ")
+	return strings.TrimSpace(s)
 }
 
 func stripInternalNoteFlags(s string) string {

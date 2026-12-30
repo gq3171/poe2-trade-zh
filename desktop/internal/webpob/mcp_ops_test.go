@@ -1074,3 +1074,36 @@ func TestEditSupportRemoveMissingIsNoop(t *testing.T) {
 		t.Fatal("missing remove must not change gems")
 	}
 }
+
+func TestAssembleFlaskUsesOfficialTraditionalChineseBase(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	life := assembleItemLines("RARE", "", "Ultimate Life Flask", nil)
+	blob := strings.Join(life, "\n")
+	if strings.Contains(blob, "稀有生命藥劑") || strings.Contains(blob, "稀有") {
+		t.Fatalf("flasks must not be named 稀有…, got %#v", life)
+	}
+	if !strings.Contains(blob, "終極生命藥劑") || !strings.Contains(blob, "Ultimate Life Flask") {
+		t.Fatalf("flask must use official Traditional Chinese base name, got %#v", life)
+	}
+	if !strings.Contains(strings.ToUpper(life[0]), "NORMAL") && !strings.Contains(strings.ToUpper(life[0]), "MAGIC") {
+		t.Fatalf("flask rarity must be Normal/Magic, got %#v", life)
+	}
+	charm := assembleItemLines("", "", "Staunching Charm", nil)
+	cblob := strings.Join(charm, "\n")
+	if strings.Contains(cblob, "稀有符咒") {
+		t.Fatalf("charms must not be named 稀有符咒, got %#v", charm)
+	}
+	if !strings.Contains(cblob, "止血護符") && !strings.Contains(cblob, "Staunching Charm") {
+		t.Fatalf("charm must keep official name, got %#v", charm)
+	}
+	it := Item{Slot: "Flask 1", Lines: life}
+	label := itemWindowLabel(it)
+	if strings.Contains(label, "稀有生命藥劑") {
+		t.Fatalf("window label must not prepend 稀有, got %q", label)
+	}
+	if !strings.Contains(label, "終極生命藥劑") && !strings.Contains(label, "Ultimate Life Flask") {
+		t.Fatalf("window label must show official flask name, got %q", label)
+	}
+}

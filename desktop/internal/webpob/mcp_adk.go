@@ -721,41 +721,18 @@ func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, setti
 		reply = lastSpoken
 	}
 	reply = stripInternalFlags(scrubForbidden(reply))
-	restored := false
-	spokeOnce := false
 	if isMaxIterationsErr(runErr) {
-		extraRan := false
-		extraSpoke := false
 		if !afterCap && liveBuildIncomplete(s) {
 			extra := s.runEinoAgent(ctx, model, settings, history, strings.TrimSpace(message+"\n"+s.afterCapWorkNote()), afterCapMaxIterations, true)
-			extraRan = true
 			if spokenText(extra.reply) != "" {
 				reply = extra.reply
-				extraSpoke = true
 			}
-		}
-		if !afterCap {
-			restored = s.prepareEndgameWrapUp()
-		}
-		if spokenText(reply) == "" || (extraRan && !extraSpoke) || restored {
-			if out := s.speakOnceAboutLiveWindow(ctx, model, settings, history, message); spokenText(out) != "" {
-				reply = out
-			}
-			spokeOnce = true
 		}
 	} else if spokenText(reply) == "" && runErr != nil {
 		reply = "模型呼叫失敗：" + runErr.Error() + "。這不是本機規則配裝，也沒有假裝模型已經判斷。"
 	}
-	if !afterCap && !isMaxIterationsErr(runErr) {
-		restored = s.prepareEndgameWrapUp()
-		if restored {
-			if out := s.speakOnceAboutLiveWindow(ctx, model, settings, history, message); spokenText(out) != "" {
-				reply = out
-			}
-			spokeOnce = true
-		}
-	}
-	if !spokeOnce && spokenText(reply) == "" && runErr == nil {
+	if !afterCap && (runErr == nil || isMaxIterationsErr(runErr)) {
+		s.prepareEndgameWrapUp()
 		if out := s.speakOnceAboutLiveWindow(ctx, model, settings, history, message); spokenText(out) != "" {
 			reply = out
 		}
@@ -783,7 +760,7 @@ func (s *MCPSession) speakOnceAboutLiveWindow(ctx context.Context, model ai.Chat
 	if strings.TrimSpace(message) != "" {
 		msgs = append(msgs, ai.TurnMessage{Role: "user", Content: message})
 	}
-	speak := closingNoToolsSpeak + " 請用官方繁中對玩家說明目前本機視窗最後一次寫入後這一套：裝備名稱用目前物品視窗標籤（含稀有名），空欄要講出來，天賦／昇華用已配置數字。視窗橫幅若是「配裝尚未完成」，不要說這套已完成，要把還沒解決的警告講出來。不要套固定模板。不要唸內部英文欄位名。"
+	speak := closingNoToolsSpeak + " 這是給玩家的完整配裝說明，不是「抽查完成／回終局還原」這種進度句。請用官方繁中寫機制、主技能與輔助、裝備（含藥劑／符咒的官方繁中底材名）、天賦／昇華數字，以及目前視窗最終數字與已抽查的 12／30／60／99。視窗橫幅若是「配裝尚未完成」，不要說這套已完成，要把還沒解決的警告講出來。不要套固定模板。不要唸內部英文欄位名。"
 	if s.hasLevelingRoute() {
 		speak += " 並講實際抽查過的 1–99。"
 	} else if s.needsLevelingRoute() {

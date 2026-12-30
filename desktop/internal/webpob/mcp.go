@@ -1434,6 +1434,9 @@ func itemSlotLabel(it Item) string {
 func itemWindowLabel(it Item) string {
 	base := itemSlotLabel(it)
 	name := itemRareName(it.Lines)
+	if isFlaskOrCharmSlot(it.Slot) || looksLikeGenericRareFlaskName(name) {
+		return base
+	}
 	if name == "" || strings.Contains(base, name) {
 		return base
 	}

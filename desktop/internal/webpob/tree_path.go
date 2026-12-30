@@ -1,6 +1,7 @@
 package webpob
 
 import (
+	"sort"
 	"strings"
 )
 
@@ -188,4 +189,103 @@ func shortestPathFromAllocated(snap Snapshot, target int, edgeOK func(treeNodeMe
 		path[i], path[j] = path[j], path[i]
 	}
 	return path
+}
+
+func queryLooksLikeJewelSocket(query string) bool {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return false
+	}
+	if strings.Contains(q, "jewel socket") || strings.Contains(q, "jewelsocket") {
+		return true
+	}
+	return strings.Contains(query, "珠寶孔") || strings.Contains(query, "珠寶插槽") || strings.Contains(query, "珠宝孔")
+}
+
+func allJewelSocketIDs() []int {
+	ensureTreeIndex()
+	treeIdxMu.Lock()
+	defer treeIdxMu.Unlock()
+	var out []int
+	for id, n := range treeByID {
+		if n.asc != "" {
+			continue
+		}
+		if n.kind == "J" || strings.EqualFold(strings.TrimSpace(n.en), "Jewel Socket") {
+			out = append(out, id)
+		}
+	}
+	sort.Ints(out)
+	return out
+}
+
+func regularTreeEdgeOK(ascendancy string) func(treeNodeMeta) bool {
+	return func(n treeNodeMeta) bool {
+		if n.asc != "" {
+			return false
+		}
+		if n.unlockAsc != "" && !strings.EqualFold(n.unlockAsc, ascendancy) {
+			return false
+		}
+		return true
+	}
+}
+
+func nearestReachableJewelSockets(snap Snapshot, limit int) []map[string]any {
+	if limit <= 0 {
+		limit = 3
+	}
+	ids := allJewelSocketIDs()
+	if len(ids) == 0 {
+		return nil
+	}
+	allocated := map[int]bool{}
+	for _, id := range snap.Nodes {
+		allocated[id] = true
+	}
+	type hit struct {
+		id   int
+		paid int
+		path []int
+	}
+	var hits []hit
+	ok := regularTreeEdgeOK(snap.Ascendancy)
+	for _, id := range ids {
+		if allocated[id] {
+			continue
+		}
+		path := shortestPathFromAllocated(snap, id, ok)
+		if len(path) == 0 {
+			continue
+		}
+		paid := 0
+		for _, n := range path {
+			if allocated[n] || nodeIsClassStart(n, snap.ClassName) {
+				continue
+			}
+			paid++
+		}
+		hits = append(hits, hit{id: id, paid: paid, path: append([]int(nil), path...)})
+	}
+	sort.SliceStable(hits, func(i, j int) bool {
+		if hits[i].paid != hits[j].paid {
+			return hits[i].paid < hits[j].paid
+		}
+		return hits[i].id < hits[j].id
+	})
+	if len(hits) > limit {
+		hits = hits[:limit]
+	}
+	out := make([]map[string]any, 0, len(hits))
+	for _, h := range hits {
+		out = append(out, map[string]any{
+			"nodeId":          h.id,
+			"path":            h.path,
+			"add":             h.path,
+			"nodesToAllocate": h.paid,
+			"zhTw":            "珠寶孔",
+			"en":              "Jewel Socket",
+		})
+	}
+	return out
 }

@@ -357,3 +357,24 @@ func TestApplyBannerDetailIsOneLineUnmetDex(t *testing.T) {
 		t.Fatalf("banner must not paste the player reply, got %q", got)
 	}
 }
+
+func TestStripInternalFlagsTidiesLeftoverParens(t *testing.T) {
+	raw := "Lv.30 抽查完成（stageFitsLevel=true，四階段 12/30/60/99 都量過）。回終局還原。"
+	got := stripInternalFlags(raw)
+	if strings.Contains(got, "stageFitsLevel") {
+		t.Fatalf("must strip stageFitsLevel, got %q", got)
+	}
+	if strings.Contains(got, "（，") || strings.Contains(got, "（）") {
+		t.Fatalf("must tidy leftover punctuation after stripping flags, got %q", got)
+	}
+	if !strings.Contains(got, "四階段") {
+		t.Fatalf("must keep the rest of the sentence, got %q", got)
+	}
+	notes := stripInternalNoteFlags("有效生命 eHP 9964。hasLevelingRoute=true")
+	if strings.Contains(notes, "eHP") || strings.Contains(notes, "hasLevelingRoute") {
+		t.Fatalf("notes must use 有效生命 not eHP, got %q", notes)
+	}
+	if !strings.Contains(notes, "有效生命") {
+		t.Fatalf("must keep 有效生命, got %q", notes)
+	}
+}
