@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 
 	"poe2-price-checker/internal/ai"
@@ -1600,5 +1602,110 @@ func TestCompactAgentMessagesSummarizesOldToolResults(t *testing.T) {
 	}
 	if _, ok := slim["samples"]; ok {
 		t.Fatal("slimToolOut must drop samples")
+	}
+}
+
+type captureChatModel struct {
+	got []*schema.Message
+}
+
+func (m *captureChatModel) Generate(_ context.Context, input []*schema.Message, _ ...model.Option) (*schema.Message, error) {
+	m.got = input
+	return &schema.Message{Role: schema.Assistant, Content: "ok"}, nil
+}
+
+func (m *captureChatModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	msg, err := m.Generate(ctx, input, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return schema.StreamReaderFromArray([]*schema.Message{msg}), nil
+}
+
+func (m *captureChatModel) WithTools(_ []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
+	return m, nil
+}
+
+func TestCompactPromptRunsOnEveryGenerate(t *testing.T) {
+	inner := &captureChatModel{}
+	cm := wrapCompactPrompt(inner)
+	var in []*schema.Message
+	in = append(in, schema.SystemMessage("sys"))
+	in = append(in, &schema.Message{
+		Role:             schema.Assistant,
+		Content:          "<think>secret chain of thought</think>先看武器。",
+		ReasoningContent: "full prior reasoning dump",
+	})
+	for i := 0; i < 20; i++ {
+		in = append(in, &schema.Message{
+			Role:             schema.Tool,
+			ToolName:         "webpob_read_build",
+			Content:          fmt.Sprintf(`{"ok":true,"level":%d,"xml":"%s"}`, i+1, strings.Repeat("X", 200)),
+			ReasoningContent: "tool-side reasoning",
+		})
+		in = append(in, &schema.Message{
+			Role:             schema.Assistant,
+			Content:          fmt.Sprintf("<think>round %d</think>繼續。", i+1),
+			ReasoningContent: strings.Repeat("why ", 40),
+		})
+	}
+	if _, err := cm.Generate(context.Background(), in); err != nil {
+		t.Fatal(err)
+	}
+	if inner.got == nil {
+		t.Fatal("Generate must call the underlying model")
+	}
+	summarized := 0
+	full := 0
+	for _, m := range inner.got {
+		if m.ReasoningContent != "" {
+			t.Fatal("prior ReasoningContent must be stripped on the outgoing Generate request")
+		}
+		if m.Role == schema.Assistant && (strings.Contains(m.Content, "<think>") || strings.Contains(m.Content, "secret chain")) {
+			t.Fatalf("prior assistant CoT must be stripped, got %q", m.Content)
+		}
+		if m.Role != schema.Tool {
+			continue
+		}
+		if strings.Contains(m.Content, "較早一次結果已精簡") {
+			summarized++
+			if strings.Contains(m.Content, strings.Repeat("X", 200)) {
+				t.Fatal("stale tool dumps must not be sent to the model")
+			}
+			continue
+		}
+		full++
+	}
+	if summarized != 20-recentToolResultsKeep {
+		t.Fatalf("summarized=%d want %d", summarized, 20-recentToolResultsKeep)
+	}
+	if full != recentToolResultsKeep {
+		t.Fatalf("full recent tool results=%d want %d", full, recentToolResultsKeep)
+	}
+}
+
+func TestPlayWithModelTimeoutIsErrorNotStaleReply(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	stale := "DPS 還是 0。懷疑天賦樹有節點把計算弄壞，先重置天賦測試："
+	model := &scriptedModel{fnCtx: func(ctx context.Context, messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		<-ctx.Done()
+		return ai.TurnResult{Content: stale}, ctx.Err()
+	}}
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer cancel()
+	play := sess.PlayWithModel(ctx, model, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if play.err == nil || !isTimeoutErr(play.err) {
+		t.Fatalf("timeout must be a real error, reply=%q err=%v", play.reply, play.err)
+	}
+	if play.reply != webpobTimeoutReply {
+		t.Fatalf("timeout reply=%q want %q", play.reply, webpobTimeoutReply)
+	}
+	if strings.Contains(play.reply, "DPS 還是 0") || strings.Contains(play.reply, "重置天賦") {
+		t.Fatal("must not return stale intermediate assistant text on timeout")
 	}
 }

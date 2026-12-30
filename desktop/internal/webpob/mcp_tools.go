@@ -1667,6 +1667,7 @@ func (s *MCPSession) toolApply() map[string]any {
 	c := chatFinishedCommand(live, goal, reply)
 	c.Source = "mcp"
 	c.XML = xml
+	c.TitleTW = applyBannerTitle(s, live, sessionCalc(s), reply)
 	if push := s.hub.beginRun("mcp", ChatNote, []Command{c}); push != nil {
 		push()
 	}
@@ -1676,6 +1677,8 @@ func (s *MCPSession) toolApply() map[string]any {
 			calc = liveCalc
 		}
 	}
+	c.TitleTW = applyBannerTitle(s, live, calc, reply)
+	s.hub.updateCommandBanner(c.Seq, c.TitleTW, c.DetailTW)
 	back := ParseSnapshot(xml)
 	fits := treeFitsLevel(live)
 	stageOK := s.stageFitsHere(live)
@@ -1985,6 +1988,13 @@ func normalizeEquipmentSlot(slot string) string {
 	}
 }
 
+const defaultRareItemName = "Crafted Item"
+
+func rarityIsRare(rarity string) bool {
+	r := strings.ToLower(strings.TrimSpace(rarity))
+	return r == "rare" || r == "稀有"
+}
+
 func assembleItemLines(rarity, name, base string, given []string) []string {
 	mods := given
 	if len(mods) > 0 && isRarityLine(mods[0]) {
@@ -1993,6 +2003,8 @@ func assembleItemLines(rarity, name, base string, given []string) []string {
 		}
 		mods = mods[1:]
 	}
+	name = strings.TrimSpace(name)
+	base = strings.TrimSpace(base)
 	if name != "" && len(mods) > 0 && strings.EqualFold(strings.TrimSpace(mods[0]), name) {
 		mods = mods[1:]
 	}
@@ -2006,10 +2018,21 @@ func assembleItemLines(rarity, name, base string, given []string) []string {
 		rarity = "RARE"
 	}
 	out := []string{"Rarity: " + rarity}
+	if rarityIsRare(rarity) {
+		rareName := name
+		if rareName == "" || (base != "" && strings.EqualFold(rareName, base)) {
+			rareName = defaultRareItemName
+		}
+		out = append(out, rareName)
+		if base != "" {
+			out = append(out, base)
+		}
+		return append(out, mods...)
+	}
 	if name != "" {
 		out = append(out, name)
 	}
-	if base != "" {
+	if base != "" && !strings.EqualFold(base, name) {
 		out = append(out, base)
 	}
 	return append(out, mods...)

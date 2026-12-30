@@ -1356,7 +1356,7 @@ func calcWarningHas(warns []map[string]any, reason string) bool {
 func offenceLooksBroken(snap Snapshot, calc LiveCalc) bool {
 	for _, w := range calcWarnings(snap, calc) {
 		switch asString(w["reason"]) {
-		case "rateCollapsed", "cooldownSupport", "dpsTooLow", "endgameOutputLow", "chaosResGap", "hitChanceLow", "unusedSpirit":
+		case "rateCollapsed", "cooldownSupport", "dpsTooLow", "dpsZero", "endgameOutputLow", "chaosResGap", "hitChanceLow", "unusedSpirit":
 			return true
 		}
 	}
@@ -1781,6 +1781,9 @@ func liveBuildIncomplete(s *MCPSession) bool {
 	}
 	calc := sessionCalc(s)
 	if !calc.Available {
+		return true
+	}
+	if calc.DPS <= 0 {
 		return true
 	}
 	if offenceLooksBroken(snap, calc) {

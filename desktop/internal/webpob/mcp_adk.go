@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -42,6 +43,18 @@ const speakOnceMaxAttempts = 3
 
 const afterCapUnfinishedNudge = "工具輪次已到上限，但本機配裝尚未完成。工具仍然可用。請立刻 webpob_apply 再 webpob_calc，用 webpob_set_route 寫 1–99 並對每個戰役階段 webpob_edit_level 把天賦／昇華點完、寶石改成該角色能裝備的等級、裝備換成該等級真實底材再 calc，同時改詞綴把抗性、命中、生命／能量護盾與精魂技能拉上去。不要再寫同一件已裝備物品（progress=false／noop 不是進度；看 currentItem）。視窗橫幅若是「配裝尚未完成」就還不能對玩家說這套已完成。對玩家說明時用目前視窗 items 標籤（含稀有名）與 ascendancyTw，不要引用對話裡更早一次終局 apply 的數字，不要只唸底材官方譯名。"
 
+func isTimeoutErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "deadline exceeded") || strings.Contains(msg, "context deadline") ||
+		strings.Contains(msg, "timed out") || strings.Contains(msg, "timeout")
+}
+
 func isMaxIterationsErr(err error) bool {
 	if err == nil {
 		return false
@@ -68,10 +81,57 @@ func webpobGenModelInput(_ context.Context, instruction string, input *adk.Agent
 	if input != nil {
 		msgs = append(msgs, input.Messages...)
 	}
-	return compactAgentMessages(msgs), nil
+	return msgs, nil
 }
 
 const recentToolResultsKeep = 8
+
+var (
+	reThinkBlock = regexp.MustCompile(`(?is)<think>.*?</think>`)
+	reThinkOpen  = regexp.MustCompile(`(?is)<think>.*`)
+)
+
+func stripThinkContent(s string) string {
+	s = reThinkBlock.ReplaceAllString(s, "")
+	s = reThinkOpen.ReplaceAllString(s, "")
+	return strings.TrimSpace(s)
+}
+
+type compactingChatModel struct {
+	inner model.ToolCallingChatModel
+}
+
+func wrapCompactPrompt(inner model.ToolCallingChatModel) model.ToolCallingChatModel {
+	if inner == nil {
+		return nil
+	}
+	return &compactingChatModel{inner: inner}
+}
+
+func (m *compactingChatModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+	if m == nil || m.inner == nil {
+		return nil, errors.New("no AI client")
+	}
+	return m.inner.Generate(ctx, compactAgentMessages(input), opts...)
+}
+
+func (m *compactingChatModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	if m == nil || m.inner == nil {
+		return nil, errors.New("no AI client")
+	}
+	return m.inner.Stream(ctx, compactAgentMessages(input), opts...)
+}
+
+func (m *compactingChatModel) WithTools(tools []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
+	if m == nil || m.inner == nil {
+		return m, nil
+	}
+	inner, err := m.inner.WithTools(tools)
+	if err != nil {
+		return nil, err
+	}
+	return &compactingChatModel{inner: inner}, nil
+}
 
 func compactAgentMessages(msgs []*schema.Message) []*schema.Message {
 	if len(msgs) == 0 {
@@ -94,6 +154,9 @@ func compactAgentMessages(msgs []*schema.Message) []*schema.Message {
 		}
 		cp := *m
 		cp.ReasoningContent = ""
+		if cp.Role == schema.Assistant {
+			cp.Content = stripThinkContent(m.Content)
+		}
 		if cp.Role == schema.Tool && i < keepFrom {
 			cp.Content = summarizeToolResult(cp.ToolName, m.Content)
 		}
@@ -504,6 +567,7 @@ func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, setti
 			reply:  "模型呼叫失敗：" + err.Error() + "。這不是本機規則配裝，也沒有假裝模型已經判斷。",
 		}
 	}
+	cm = wrapCompactPrompt(cm)
 	cm = wrapUnfinishedSpeech(cm, s)
 	if maxIter <= 0 {
 		maxIter = einoMaxIterations
@@ -581,6 +645,22 @@ func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, setti
 			if len(msg.ToolCalls) == 0 {
 				reply = content
 			}
+		}
+	}
+	if isTimeoutErr(runErr) || isTimeoutErr(ctx.Err()) {
+		err := runErr
+		if !isTimeoutErr(err) {
+			err = ctx.Err()
+		}
+		kind, part := kindFromCalls(s.Calls())
+		return mcpPlayResult{
+			kind:   kind,
+			part:   part,
+			titles: s.Titles(),
+			calls:  s.Calls(),
+			reply:  webpobTimeoutReply,
+			model:  true,
+			err:    err,
 		}
 	}
 	if spokenText(reply) == "" {

@@ -3317,3 +3317,25 @@ func TestSevenStageRouteWarnsButDoesNotRefuse(t *testing.T) {
 		t.Fatalf("3 stages must not warn tooManyStages, got %#v", three)
 	}
 }
+
+func TestApplyTitleStaysUnfinishedWhenDPSIsZero(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{Available: true, DPS: 0, Life: 400, FireRes: -50, ColdRes: -50, LightningRes: -50})
+	sess := h.ensureMCP()
+	sess.setSnap(filledMercenarySnap())
+	sess.markWrotePage()
+	out := sess.toolApply()
+	if !asBool(out["ok"]) {
+		t.Fatalf("apply must still write, got %#v", out)
+	}
+	if asString(out["titleTw"]) == "配裝已完成" {
+		t.Fatalf("apply with DPS 0 must not say 配裝已完成, got %#v", out)
+	}
+	if title := h.finishedBannerTitle(sess.live(), "這套主技能是爆炸擲彈，生命與抗性見計算。"); title == "配裝已完成" {
+		t.Fatalf("banner with DPS 0 must stay unfinished, got %s", title)
+	}
+}

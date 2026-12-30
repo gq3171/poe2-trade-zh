@@ -27,6 +27,10 @@ const NeedAISupportReply = "這個功能需要 AI 支援。請先在設定中配
 // MaxIterations.
 const webpobChatTimeout = 20 * time.Minute
 
+// webpobTimeoutReply is the player-facing error when the ReAct run hits
+// webpobChatTimeout. Do not substitute a stale intermediate assistant line.
+const webpobTimeoutReply = "本次配裝執行逾時。尚未完成，請再試一次。"
+
 var tradifier = strings.NewReplacer(
 	"女术者", "女術者",
 	"风暴编织者", "風暴編織者",
@@ -325,6 +329,16 @@ func chatBannerTitle(snap Snapshot, reply string) string {
 	return "配裝已完成"
 }
 
+func applyBannerTitle(s *MCPSession, snap Snapshot, calc LiveCalc, reply string) string {
+	if calc.Available && calc.DPS <= 0 {
+		return "配裝尚未完成"
+	}
+	if liveBuildIncomplete(s) {
+		return "配裝尚未完成"
+	}
+	return chatBannerTitle(snap, reply)
+}
+
 func (h *Hub) finishedBannerTitle(snap Snapshot, reply string) string {
 	if replyIsNotPlayerExplanation(reply) {
 		return "配裝尚未完成"
@@ -333,6 +347,9 @@ func (h *Hub) finishedBannerTitle(snap Snapshot, reply string) string {
 		return "配裝尚未完成"
 	}
 	if h != nil {
+		if calc := h.liveCalc(); calc.Available && calc.DPS <= 0 {
+			return "配裝尚未完成"
+		}
 		h.mu.Lock()
 		mcp := h.mcp
 		h.mu.Unlock()
@@ -482,6 +499,7 @@ type ChatResult struct {
 	NoteTw    string        `json:"noteTw"`
 	Model     bool          `json:"model"`
 	NeedsAI   bool          `json:"needsAi"`
+	Error     string        `json:"error,omitempty"`
 }
 
 func (h *Hub) StartChat(message, importedXML string) ChatResult {
@@ -530,6 +548,28 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 
 	ctx, cancel := context.WithTimeout(context.Background(), webpobChatTimeout)
 	play := sess.PlayWithModel(ctx, model, settings, prev, message)
+	if play.err != nil && isTimeoutErr(play.err) {
+		cancel()
+		reply := webpobTimeoutReply
+		msgs := append(prev, ChatMessage{Role: "user", Text: message}, ChatMessage{Role: "agent", Text: reply})
+		h.mu.Lock()
+		h.chat = msgs
+		h.reply = reply
+		h.mu.Unlock()
+		return ChatResult{
+			OK:       false,
+			Action:   "open-webpob",
+			Agent:    true,
+			MCP:      true,
+			Chat:     true,
+			Reply:    reply,
+			Tools:    play.calls,
+			Messages: msgs,
+			NoteTw:   ChatNote,
+			Model:    play.model,
+			Error:    reply,
+		}
+	}
 	postCtx, postCancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer postCancel()
 	kind := play.kind

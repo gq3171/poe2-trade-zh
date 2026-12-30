@@ -16,6 +16,7 @@ type mcpPlayResult struct {
 	calls  []string
 	reply  string
 	model  bool
+	err    error
 }
 
 // Play is the no-AI fallback. It routes by keywords only. Callers must not

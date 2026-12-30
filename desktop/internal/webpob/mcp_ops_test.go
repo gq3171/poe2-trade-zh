@@ -682,6 +682,69 @@ func TestEditEquipmentRefusesGenericRing(t *testing.T) {
 	}
 }
 
+func TestAssembleRareWithoutNameKeepsPoBBaseLine(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	weapon := assembleItemLines("RARE", "", "Siege Crossbow", []string{"Adds 8 to 12 Physical Damage"})
+	if len(weapon) < 3 || !strings.EqualFold(weapon[0], "Rarity: RARE") || weapon[1] != defaultRareItemName || weapon[2] != "Siege Crossbow" {
+		t.Fatalf("rare weapon without name must be Rarity + rare name + base, got %#v", weapon)
+	}
+	_, headers, _ := itemHeaderParts(weapon)
+	if len(headers) < 2 {
+		t.Fatal("PoB rare format requires two header lines before mods")
+	}
+	wb := LookupItemBase(headers[1])
+	if wb == nil || wb.WeaponMin+wb.WeaponMax <= 0 {
+		t.Fatalf("PoB base %q must have weapon damage, got %+v", headers[1], wb)
+	}
+	same := assembleItemLines("Rare", "Siege Crossbow", "Siege Crossbow", nil)
+	_, sameH, _ := itemHeaderParts(same)
+	if len(sameH) < 2 || sameH[0] != defaultRareItemName || sameH[1] != "Siege Crossbow" {
+		t.Fatalf("name==base must still emit a distinct rare name line, got %#v", same)
+	}
+
+	helm := assembleItemLines("rare", "", "Gladiatorial Helm", []string{"+70 to maximum Life"})
+	_, hh, _ := itemHeaderParts(helm)
+	if len(hh) < 2 || hh[1] != "Gladiatorial Helm" {
+		t.Fatalf("rare helm without name must keep the base line, got %#v", helm)
+	}
+	hb := LookupItemBase(hh[1])
+	if hb == nil || hb.Armour <= 0 {
+		t.Fatalf("PoB helm base %q must have armour, got %+v", hh[1], hb)
+	}
+
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(sparkLiveSnap())
+	out, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot":   "Weapon 1",
+		"base":   "Siege Crossbow",
+		"rarity": "Rare",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("write rare without name must succeed, got %#v", out)
+	}
+	var got []string
+	for _, it := range sess.live().Items {
+		if normalizeEquipmentSlot(it.Slot) != "Weapon 1" {
+			continue
+		}
+		got = it.Lines
+	}
+	_, liveH, _ := itemHeaderParts(got)
+	if len(liveH) < 2 || liveH[0] != defaultRareItemName || liveH[1] != "Siege Crossbow" {
+		t.Fatalf("written rare without name must keep rare name + base, got %#v", got)
+	}
+	liveBase := LookupItemBase(liveH[1])
+	if liveBase == nil || liveBase.WeaponMin+liveBase.WeaponMax <= 0 {
+		t.Fatalf("written weapon must resolve to a damaging PoB base, got %+v", liveBase)
+	}
+}
+
 func TestEditSkillRefusesOverTierOilGrenadeAt20(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)
