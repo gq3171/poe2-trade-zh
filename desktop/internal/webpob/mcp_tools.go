@@ -323,18 +323,21 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 		return toolFail("webpob_edit_passives: those node ids did not connect from the current tree. Use nodeIds from webpob_read_description matches (kind=passive or ascendancy) that path from the currently allocated nodes.")
 	}
 	passiveRepeat := func(hint string) map[string]any {
-		out := compactBuild(live)
-		out["ok"] = true
-		out["operation"] = OpLocal
-		out["kind"] = string(ChangeLocal)
-		out["part"] = string(partTree)
-		out["changed"] = false
-		out["noop"] = true
-		out["repeated"] = true
-		out["hint"] = hint
-		out["allocatedPassives"] = displayedPassiveCount(live)
-		out["passiveBudget"] = displayedPassiveBudget(live.Level)
-		out["ascendancyUsed"] = displayedAscendancyCount(live)
+		out := map[string]any{
+			"ok":                false,
+			"operation":         OpLocal,
+			"kind":              string(ChangeLocal),
+			"part":              string(partTree),
+			"changed":           false,
+			"noop":              true,
+			"progress":          false,
+			"repeated":          true,
+			"reason":            "noop",
+			"hint":              hint,
+			"allocatedPassives": displayedPassiveCount(live),
+			"passiveBudget":     displayedPassiveBudget(live.Level),
+			"ascendancyUsed":    displayedAscendancyCount(live),
+		}
 		return out
 	}
 	if !changed {
@@ -871,19 +874,21 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 	fp := itemWriteFingerprint(it)
 	if itemWriteFingerprint(slotItem(live, it.Slot)) == fp && fp != "" {
 		n := s.noteWrittenItem(fp)
-		out := compactBuild(live)
-		out["ok"] = true
-		out["noop"] = true
-		out["unchanged"] = true
-		out["operation"] = OpLocal
-		out["kind"] = string(ChangeLocal)
-		out["part"] = string(partItem)
-		attachResolvedBases(out, resolved, itemWarns)
-		if n > 1 {
-			out["repeated"] = true
-			out["repeatCount"] = n
-			out["hint"] = "這格已經是這件裝備，不要再寫同一件。請改天賦／昇華、補機制副技能與精魂、webpob_calc、webpob_set_route 與 webpob_edit_level 抽查 1–99，或改其他欄位的詞綴。"
+		out := map[string]any{
+			"ok":          false,
+			"noop":        true,
+			"progress":    false,
+			"unchanged":   true,
+			"repeated":    true,
+			"repeatCount": n,
+			"reason":      "noop",
+			"slot":        it.Slot,
+			"operation":   OpLocal,
+			"kind":        string(ChangeLocal),
+			"part":        string(partItem),
+			"hint":        "這格已經是這件裝備，這次寫入不是進度。不要再寫同一件。請改天賦／昇華、補機制副技能與精魂、webpob_apply 再 webpob_calc、webpob_set_route 與 webpob_edit_level 抽查 1–99，或改其他欄位的詞綴。",
 		}
+		attachResolvedBases(out, resolved, itemWarns)
 		return out
 	}
 	s.noteWrittenItem(fp)

@@ -212,7 +212,7 @@ func MCPTools() []map[string]any {
 			"remove":  map[string]any{"type": "boolean"},
 			"replace": map[string]any{"type": "string", "description": "Existing support on that group to swap out."},
 		}),
-		obj(ToolEditEquipment, OpLocal, "Local operation: put the item you named into one slot, or remove the item in a slot. Put requires the item (slot plus base/name/lines). Generic type names (十字弓, Crossbow, 頭盔) map to a real base wearable at the current character level (resolvedBases). Invented names (Driftwood Crossbow, Rusted Coif, 精兵頭盔) are refused (unknownBase) with suggestedBases of real bases including ones this level can wear — they are not replaced with Siege Crossbow / Gladiatorial Helm. A real catalog base that does not belong to that slot (Rough Greaves / Boots written to Helmet, Body Armour, Belt, Ring, or Amulet) is refused as wrongSlot with suggestedBases for that slot and is not written. The items list shows the calculated English base. Affixes must be obtainable on that base in the embedded PoE2 mod data. Spawn checks use ordered wk (first matching tag wins, including 0): ranged weapons cannot roll 20%+ local attack speed; str_armour cannot roll Armour and Evasion %. Write rolled values (Adds 100 to 180 Fire Damage, +72 to maximum Life), not catalog ranges such as +(60-79) or Adds (93-119) to (142-182). If an affix cannot exist on that base, a value is outside the embedded tier range, the line is still a catalog (lo-hi) range (unrolledAffix), prefix/suffix count exceeds the rarity limit (rare: 3 prefixes and 3 suffixes unless the item data says otherwise), or two explicits share the same mod group (json g), the item is not written; the result returns the reason (unobtainableAffix / unrolledAffix / tooManyPrefixes / tooManySuffixes / duplicateModGroup), legalRange, and spawnTag when a zero weight excluded it. Writing the same item already in that slot returns ok with noop/repeated — do not rewrite it; change the tree, other slots, calc, or the 1–99 route. After any real equipment change, webpob_apply then webpob_calc and look at both DPS and life / resists / armour / eHP. remove=true requires slot. Omitting the target returns an error.", map[string]any{
+		obj(ToolEditEquipment, OpLocal, "Local operation: put the item you named into one slot, or remove the item in a slot. Put requires the item (slot plus base/name/lines). Generic type names (十字弓, Crossbow, 頭盔) map to a real base wearable at the current character level (resolvedBases). Invented names (Driftwood Crossbow, Rusted Coif, 精兵頭盔) are refused (unknownBase) with suggestedBases of real bases including ones this level can wear — they are not replaced with Siege Crossbow / Gladiatorial Helm. A real catalog base that does not belong to that slot (Rough Greaves / Boots written to Helmet, Body Armour, Belt, Ring, or Amulet) is refused as wrongSlot with suggestedBases for that slot and is not written. The items list shows the calculated English base. Affixes must be obtainable on that base in the embedded PoE2 mod data. Spawn checks use ordered wk (first matching tag wins, including 0): ranged weapons cannot roll 20%+ local attack speed; str_armour cannot roll Armour and Evasion %. Write rolled values (Adds 100 to 180 Fire Damage, +72 to maximum Life), not catalog ranges such as +(60-79) or Adds (93-119) to (142-182). If an affix cannot exist on that base, a value is outside the embedded tier range, the line is still a catalog (lo-hi) range (unrolledAffix), prefix/suffix count exceeds the rarity limit (rare: 3 prefixes and 3 suffixes unless the item data says otherwise), or two explicits share the same mod group (json g), the item is not written; the result returns the reason (unobtainableAffix / unrolledAffix / tooManyPrefixes / tooManySuffixes / duplicateModGroup), legalRange, and spawnTag when a zero weight excluded it. Writing the same item already in that slot returns ok=false, progress=false, noop=true, repeated=true — that write is not progress; do not rewrite it; change the tree, other slots, calc, or the 1–99 route. After any real equipment change, webpob_apply then webpob_calc and look at both DPS and life / resists / armour / eHP. remove=true requires slot. Omitting the target returns an error.", map[string]any{
 			"slot":   map[string]any{"type": "string"},
 			"base":   map[string]any{"type": "string"},
 			"name":   map[string]any{"type": "string"},
@@ -889,6 +889,33 @@ func skillGroupsJSON(s Snapshot) []map[string]any {
 	return out
 }
 
+func itemSlotLabel(it Item) string {
+	slot := strings.TrimSpace(it.Slot)
+	en := itemCatalogBase(it)
+	tw := ""
+	if b := itemBaseOf(it); b != nil {
+		en = b.Name
+		tw = strings.TrimSpace(b.ZhTw)
+	}
+	if en == "" {
+		if len(it.Lines) >= 2 && strings.TrimSpace(it.Lines[1]) != "" {
+			en = strings.TrimSpace(it.Lines[1])
+		} else if len(it.Lines) >= 3 {
+			en = strings.TrimSpace(it.Lines[2])
+		}
+	}
+	if slot == "" {
+		return en
+	}
+	if en == "" {
+		return slot
+	}
+	if tw != "" && tw != en {
+		return slot + ":" + en + "（" + tw + "）"
+	}
+	return slot + ":" + en
+}
+
 func compactBuild(s Snapshot) map[string]any {
 	skills := make([]string, 0)
 	supports := make([]string, 0)
@@ -903,15 +930,7 @@ func compactBuild(s Snapshot) map[string]any {
 	}
 	items := make([]string, 0, len(s.Items))
 	for _, it := range s.Items {
-		label := it.Slot
-		if n := itemCatalogBase(it); n != "" {
-			label = it.Slot + ":" + n
-		} else if len(it.Lines) >= 2 && strings.TrimSpace(it.Lines[1]) != "" {
-			label = it.Slot + ":" + it.Lines[1]
-		} else if len(it.Lines) >= 3 {
-			label = it.Slot + ":" + it.Lines[2]
-		}
-		items = append(items, label)
+		items = append(items, itemSlotLabel(it))
 	}
 	gems := make([]map[string]any, 0)
 	for _, grp := range s.Skills {
@@ -961,6 +980,12 @@ func compactBuild(s Snapshot) map[string]any {
 		"stageFitsLevel":    stageFitsLevel(s),
 		"emptySlots":        emptyCoreSlots(s),
 		"xml":               RenderXML(s),
+	}
+	if _, tw := resolveClassName(s.ClassName); tw != "" {
+		out["classTw"] = tw
+	}
+	if _, tw := resolveAscendancy(s.Ascendancy); tw != "" {
+		out["ascendancyTw"] = tw
 	}
 	if w := skillWarnings(s); len(w) > 0 {
 		out["skillWarnings"] = w

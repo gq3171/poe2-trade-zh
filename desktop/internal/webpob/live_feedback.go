@@ -1217,6 +1217,9 @@ func liveBuildIncomplete(s *MCPSession) bool {
 		return true
 	}
 	calc := sessionCalc(s)
+	if !calc.Available {
+		return true
+	}
 	if offenceLooksBroken(snap, calc) {
 		return true
 	}

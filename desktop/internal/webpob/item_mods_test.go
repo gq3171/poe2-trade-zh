@@ -351,8 +351,11 @@ func TestIdenticalEquippedItemIsNoop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !asBool(second["ok"]) || !asBool(second["noop"]) || !asBool(second["repeated"]) {
-		t.Fatalf("identical equipped item must be ok+noop+repeated, got %#v", second)
+	if asBool(second["ok"]) || !asBool(second["noop"]) || !asBool(second["repeated"]) {
+		t.Fatalf("identical equipped item must be ok=false noop+repeated, got %#v", second)
+	}
+	if asBool(second["progress"]) || asString(second["reason"]) != "noop" {
+		t.Fatalf("identical equipped item must not count as progress, got %#v", second)
 	}
 	if !sess.calcNeedsRefresh() {
 		t.Fatal("no-op rewrite must not clear the stale calc flag")

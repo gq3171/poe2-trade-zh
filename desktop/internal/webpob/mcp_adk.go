@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 
 	"github.com/cloudwego/eino/adk"
@@ -15,6 +16,13 @@ import (
 )
 
 var einoMaxIterations = maxMCPTotalTurns
+
+// afterCapMaxIterations is a short follow-up budget when the main ReAct loop
+// hits MaxIterations with the live build still unfinished. It is not a raise
+// of einoMaxIterations.
+var afterCapMaxIterations = 12
+
+const afterCapUnfinishedNudge = "工具輪次已到上限，但本機配裝尚未完成。工具仍然可用。請立刻 webpob_calc 讀 DPS／生命／能量護盾／護甲／閃避／格擋／有效生命／抗性，用 webpob_set_route 與 webpob_edit_level 抽查 1–99（每個戰役階段都要重建再 calc），不要再寫同一件已裝備物品（progress=false／noop 不是進度）。對玩家說明時用視窗 items 括號內的官方繁中與 ascendancyTw，不要自己翻譯底材或昇華。"
 
 func isMaxIterationsErr(err error) bool {
 	if err == nil {
@@ -119,15 +127,22 @@ func (s *MCPSession) runMCPTool(name string, args map[string]any, userMessage st
 	if hint := campaignGearHint(s.live()); hint != "" {
 		text = strings.TrimSpace(text + "\n" + hint)
 	}
-	if asBool(out["repeated"]) {
+	if asBool(out["noop"]) {
+		n := asInt(out["repeatCount"])
+		head := "progress=false noop=true 這次寫入不是進度，格子沒有變。"
+		if n > 0 {
+			head += " 同一件已重複 " + strconv.Itoa(n) + " 次。"
+		}
+		head += " 不要再送同一件。請改天賦／昇華、補副技能、webpob_apply 再 webpob_calc、webpob_set_route 與 webpob_edit_level。"
+		text = head + "\n" + text
 		if h := asString(out["hint"]); h != "" {
 			text = strings.TrimSpace(text + "\n" + h)
 		}
-		if asBool(out["noop"]) {
-			text += "\n這格沒有變。不要再寫同一件。請改天賦／昇華、補副技能、webpob_apply 再 webpob_calc，或改其他欄位。"
-		} else {
-			text += "\n不要再送同一組被拒詞綴。請改成 legalRange 列出的某一層裡的單一骰值，或填 emptySlots 其他空欄、點昇華、webpob_calc。"
+	} else if asBool(out["repeated"]) {
+		if h := asString(out["hint"]); h != "" {
+			text = strings.TrimSpace(text + "\n" + h)
 		}
+		text += "\n不要再送同一組被拒詞綴。請改成 legalRange 列出的某一層裡的單一骰值，或填 emptySlots 其他空欄、點昇華、webpob_calc。"
 	}
 	return text
 }
@@ -157,6 +172,10 @@ func schemaAssistantText(msg *schema.Message) string {
 }
 
 func (s *MCPSession) playWithEinoADK(ctx context.Context, model ai.ChatModel, settings ai.Settings, history []ChatMessage, message string) mcpPlayResult {
+	return s.runEinoAgent(ctx, model, settings, history, message, einoMaxIterations, false)
+}
+
+func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, settings ai.Settings, history []ChatMessage, message string, maxIter int, afterCap bool) mcpPlayResult {
 	cm, err := ai.ToolCallingModel(ctx, model, settings)
 	if err != nil {
 		return mcpPlayResult{
@@ -165,6 +184,9 @@ func (s *MCPSession) playWithEinoADK(ctx context.Context, model ai.ChatModel, se
 			calls:  s.Calls(),
 			reply:  "模型呼叫失敗：" + err.Error() + "。這不是本機規則配裝，也沒有假裝模型已經判斷。",
 		}
+	}
+	if maxIter <= 0 {
+		maxIter = einoMaxIterations
 	}
 	agent, err := adk.NewChatModelAgent(ctx, &adk.ChatModelAgentConfig{
 		Name:        "webpob",
@@ -178,7 +200,7 @@ func (s *MCPSession) playWithEinoADK(ctx context.Context, model ai.ChatModel, se
 			},
 		},
 		GenModelInput: webpobGenModelInput,
-		MaxIterations: einoMaxIterations,
+		MaxIterations: maxIter,
 		Middlewares: []adk.AgentMiddleware{{
 			BeforeChatModel: func(context.Context, *adk.ChatModelAgentState) error {
 				s.liveRound()
@@ -197,7 +219,7 @@ func (s *MCPSession) playWithEinoADK(ctx context.Context, model ai.ChatModel, se
 	}
 
 	in := make([]*schema.Message, 0, 8)
-	if ctxJSON := currentBuildContext(s.live()); ctxJSON != "" {
+	if ctxJSON := s.buildContextJSON(); ctxJSON != "" {
 		in = append(in, schema.SystemMessage("目前本機視窗裡的配裝（請接續這套與這段對話，不要重來）："+ctxJSON))
 	}
 	in = append(in, chatHistoryToSchema(history)...)
@@ -253,8 +275,20 @@ func (s *MCPSession) playWithEinoADK(ctx context.Context, model ai.ChatModel, se
 	}
 	reply = scrubForbidden(reply)
 	if isMaxIterationsErr(runErr) {
-		if spokenText(reply) == "" {
-			reply = s.speakOnceAboutLiveWindow(ctx, model, settings, history, message)
+		extraRan := false
+		extraSpoke := false
+		if !afterCap && liveBuildIncomplete(s) {
+			extra := s.runEinoAgent(ctx, model, settings, history, strings.TrimSpace(message+"\n"+afterCapUnfinishedNudge), afterCapMaxIterations, true)
+			extraRan = true
+			if spokenText(extra.reply) != "" {
+				reply = extra.reply
+				extraSpoke = true
+			}
+		}
+		if spokenText(reply) == "" || (extraRan && !extraSpoke) {
+			if out := s.speakOnceAboutLiveWindow(ctx, model, settings, history, message); spokenText(out) != "" {
+				reply = out
+			}
 		}
 	} else if spokenText(reply) == "" && runErr != nil {
 		reply = "模型呼叫失敗：" + runErr.Error() + "。這不是本機規則配裝，也沒有假裝模型已經判斷。"
@@ -278,7 +312,7 @@ func (s *MCPSession) speakOnceAboutLiveWindow(ctx context.Context, model ai.Chat
 		ctx = context.Background()
 	}
 	msgs := []ai.TurnMessage{{Role: "system", Content: modelSystemPrompt}}
-	if ctxJSON := currentBuildContext(s.live()); ctxJSON != "" {
+	if ctxJSON := s.buildContextJSON(); ctxJSON != "" {
 		msgs = append(msgs, ai.TurnMessage{
 			Role:    "system",
 			Content: "目前本機視窗裡的配裝：" + ctxJSON,
