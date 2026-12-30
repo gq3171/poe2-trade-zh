@@ -514,26 +514,35 @@ func walkNormalPassives(start, want int) []int {
 	return out
 }
 
+func scaleSnapshotGemsToWearable(snap Snapshot) Snapshot {
+	out := cloneSnap(snap)
+	wear := maxWearableGemLevel(out.Level)
+	if wear < 1 {
+		wear = 1
+	}
+	scale := func(groups []SkillGroup) {
+		for i := range groups {
+			for j := range groups[i].Gems {
+				if groups[i].Gems[j].Level != wear {
+					groups[i].Gems[j].Level = wear
+				}
+			}
+		}
+	}
+	scale(out.Skills)
+	for i := range out.SkillSets {
+		scale(out.SkillSets[i].Skills)
+	}
+	return out
+}
+
 func fitSnapshotToLevel(snap Snapshot) Snapshot {
 	out := cloneSnap(snap)
 	lv := out.Level
 	if lv < 1 {
 		lv = 1
 	}
-	wear := maxWearableGemLevel(lv)
-	capGems := func(groups []SkillGroup) {
-		for i := range groups {
-			for j := range groups[i].Gems {
-				if groups[i].Gems[j].Level > wear {
-					groups[i].Gems[j].Level = wear
-				}
-			}
-		}
-	}
-	capGems(out.Skills)
-	for i := range out.SkillSets {
-		capGems(out.SkillSets[i].Skills)
-	}
+	out = scaleSnapshotGemsToWearable(out)
 	budget := displayedPassiveBudget(lv)
 	maxAsc := maxAscendancyForLevel(lv)
 	if displayedPassiveCount(out) <= budget && displayedAscendancyCount(out) <= maxAsc {

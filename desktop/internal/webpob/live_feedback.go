@@ -1451,7 +1451,7 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 	} else if leftoverSpirit(snap, calc) {
 		add("leftoverSpirit", fmt.Sprintf("精魂剩餘 %.0f/%.0f。請 webpob_edit_active 再掛冰霜之捷／閃電之捷／風魔舞者（先 read_description 看精魂消耗）再 calc。", calc.UnreservedSpirit, calc.Spirit))
 	}
-	if spiritOverReserved(calc) {
+	if spiritOverReserved(snap, calc) {
 		reserved := calc.Spirit - calc.UnreservedSpirit
 		add("spiritOverReserved", fmt.Sprintf("精魂超額保留：已保留 %.0f / 上限 %.0f（剩餘 %.0f）。請立刻關掉多餘之捷／光環／持續精魂技能（webpob_toggle_skill_group enabled=false 或 webpob_edit_active remove），或加精魂，不要在精魂為負時繼續改裝備。", reserved, calc.Spirit, calc.UnreservedSpirit))
 	}
@@ -2054,7 +2054,7 @@ func liveBuildIncomplete(s *MCPSession) bool {
 	if unusedSpirit(snap, calc) {
 		return true
 	}
-	if spiritOverReserved(calc) {
+	if spiritOverReserved(snap, calc) {
 		return true
 	}
 	if hitChanceLow(calc) {
@@ -2420,14 +2420,23 @@ func weaponTypeMismatchWarnings(snap Snapshot) []map[string]any {
 }
 
 func enabledSpiritSkillNames(snap Snapshot) []string {
+	return spiritSkillNames(snap, false)
+}
+
+func disabledSpiritSkillNames(snap Snapshot) []string {
+	return spiritSkillNames(snap, true)
+}
+
+func spiritSkillNames(snap Snapshot, disabledOnly bool) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, grp := range snap.Skills {
-		if grp.Disabled {
-			continue
-		}
 		for _, g := range grp.Gems {
-			if isSupportGem(g) || g.Disabled {
+			if isSupportGem(g) {
+				continue
+			}
+			off := grp.Disabled || g.Disabled
+			if disabledOnly != off {
 				continue
 			}
 			info := LookupGem(g.SkillID)
@@ -2679,14 +2688,29 @@ func unusedSpirit(snap Snapshot, calc LiveCalc) bool {
 }
 
 func leftoverSpirit(snap Snapshot, calc LiveCalc) bool {
-	if snap.Level < 90 || !calc.Available || unusedSpirit(snap, calc) || spiritOverReserved(calc) {
+	if snap.Level < 90 || !calc.Available || unusedSpirit(snap, calc) || spiritOverReserved(snap, calc) {
 		return false
 	}
 	return calc.Spirit > 0 && calc.UnreservedSpirit >= 20
 }
 
-func spiritOverReserved(calc LiveCalc) bool {
-	return calc.Available && calc.Spirit > 0 && calc.UnreservedSpirit < -0.05
+const typicalHeraldSpirit = 30
+
+func spiritOverReserved(snap Snapshot, calc LiveCalc) bool {
+	if !calc.Available || calc.Spirit <= 0 || calc.UnreservedSpirit >= -0.05 {
+		return false
+	}
+	disabled := len(disabledSpiritSkillNames(snap))
+	if disabled > 0 {
+		reserved := calc.Spirit - calc.UnreservedSpirit
+		if reserved-typicalHeraldSpirit*float64(disabled) <= calc.Spirit+0.05 {
+			return false
+		}
+	}
+	if len(enabledSpiritSkillNames(snap)) == 0 {
+		return false
+	}
+	return true
 }
 
 func mainActiveGemLevel(snap Snapshot) int {
@@ -2772,7 +2796,7 @@ func (s *MCPSession) attachSpiritReservation(out map[string]any, snap Snapshot) 
 		return
 	}
 	calc := s.lastKnownCalc()
-	if !spiritOverReserved(calc) {
+	if !spiritOverReserved(snap, calc) {
 		if !calc.Available || calc.Spirit <= 0 {
 			return
 		}
@@ -3241,6 +3265,9 @@ func weaponHasLocalPhysPercent(lines []string) bool {
 
 func spiritSkillEquipped(snap Snapshot) bool {
 	for _, grp := range snap.Skills {
+		if grp.Disabled {
+			continue
+		}
 		for _, g := range grp.Gems {
 			if isSupportGem(g) || g.Disabled {
 				continue
@@ -3393,9 +3420,15 @@ func (s *MCPSession) closingWindowSpeakNote() string {
 	}
 	var skills []string
 	for _, grp := range live.Skills {
+		if grp.Disabled {
+			continue
+		}
 		label := strings.TrimSpace(grp.Label)
 		var gems []string
 		for _, g := range grp.Gems {
+			if g.Disabled {
+				continue
+			}
 			name := strings.TrimSpace(g.NameSpec)
 			if name == "" {
 				name = g.SkillID
@@ -3569,20 +3602,38 @@ func formatStageSpeakLine(lv int, snap Snapshot, calc LiveCalc) string {
 		b.WriteString("尚未有對應 calc")
 	}
 	fmt.Fprintf(&b, "、天賦 %d/%d", displayedPassiveCount(snap), displayedPassiveBudget(lv))
-	var items []string
-	for _, it := range snap.Items {
-		if !itemCountsAsEquippedGear(snap, it) {
-			continue
-		}
-		if name := itemWindowLabel(it); name != "" {
-			items = append(items, name)
-		}
-	}
-	if len(items) > 0 {
-		b.WriteString("、裝備：")
-		b.WriteString(strings.Join(items, "、"))
+	if slots := stageEquippedSlotSummary(snap); slots != "" {
+		b.WriteString("、已裝備欄位：")
+		b.WriteString(slots)
 	}
 	return b.String()
+}
+
+func stageEquippedSlotSummary(snap Snapshot) string {
+	order := []string{"Weapon 1", "Weapon 2", "Helmet", "Body Armour", "Gloves", "Boots", "Belt", "Amulet", "Ring 1", "Ring 2"}
+	if weaponBlocksOffhand(snap) {
+		filtered := order[:0]
+		for _, slot := range order {
+			if slot == "Weapon 2" {
+				continue
+			}
+			filtered = append(filtered, slot)
+		}
+		order = filtered
+	}
+	var parts []string
+	for _, slot := range order {
+		it := slotItem(snap, slot)
+		if !itemSlotFilled(it) {
+			continue
+		}
+		name := itemWindowLabel(it)
+		if name == "" {
+			name = slot
+		}
+		parts = append(parts, name)
+	}
+	return strings.Join(parts, "、")
 }
 
 func (s *MCPSession) routeLevelList() []int {
@@ -3817,6 +3868,7 @@ func (s *MCPSession) refreshWrapUpNotesWith(calc LiveCalc) {
 	}
 	snapshot = stripInternalNoteFlags(snapshot)
 	_, rest := splitAutoWindowNotes(live.Notes)
+	rest = stripStaleNoteStats(rest)
 	next := cloneSnap(live)
 	if rest == "" {
 		next.Notes = snapshot
@@ -3824,6 +3876,44 @@ func (s *MCPSession) refreshWrapUpNotesWith(calc LiveCalc) {
 		next.Notes = snapshot + "\n" + rest
 	}
 	s.setSnap(next)
+}
+
+func stripStaleNoteStats(rest string) string {
+	rest = strings.TrimSpace(rest)
+	if rest == "" {
+		return ""
+	}
+	var kept []string
+	for _, para := range strings.Split(rest, "\n") {
+		t := strings.TrimSpace(para)
+		if t == "" || looksLikeStaleWindowStats(t) {
+			continue
+		}
+		kept = append(kept, t)
+	}
+	return strings.Join(kept, "\n")
+}
+
+func looksLikeStaleWindowStats(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return false
+	}
+	if strings.Contains(s, "机制") {
+		return true
+	}
+	low := strings.ToLower(s)
+	hasDPS := strings.Contains(s, "DPS") || strings.Contains(low, "dps")
+	hasRes := strings.Contains(s, "混沌") || strings.Contains(low, "chaos") || strings.Contains(s, "抗性")
+	hasLife := strings.Contains(s, "生命") || strings.Contains(s, "有效生命")
+	hasSpirit := strings.Contains(s, "精魂") || strings.Contains(low, "spirit")
+	if hasDPS && (hasRes || hasLife || hasSpirit) {
+		return true
+	}
+	if hasDPS && (strings.ContainsAny(s, "0123456789") || strings.Contains(s, "鍛造") || strings.Contains(s, "十字弓")) {
+		return true
+	}
+	return false
 }
 
 func (s *MCPSession) applyRestoredSnapshot(snap Snapshot, saved LiveCalc) LiveCalc {

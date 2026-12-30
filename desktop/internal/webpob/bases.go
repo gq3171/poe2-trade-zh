@@ -412,6 +412,7 @@ func resolveItemsForWrite(items []Item, hint baseHint) ([]Item, []map[string]any
 	var resolved []map[string]any
 	var warns []map[string]any
 	for _, it := range items {
+		it = canonicalizeUniqueItem(it)
 		slotHint := hint
 		slotHint.Slot = normalizeEquipmentSlot(it.Slot)
 		it, res := resolveItemBase(it, slotHint)

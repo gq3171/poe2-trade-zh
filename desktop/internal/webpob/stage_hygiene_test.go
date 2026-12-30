@@ -40,9 +40,14 @@ func TestCalcFlagsMainGemTooLowAndPermafrostAmmo(t *testing.T) {
 	}
 	snap := mercenaryGrenadeSnap()
 	snap.Level = 99
-	snap.Skills = []SkillGroup{{Gems: []Gem{
-		{SkillID: "PermafrostBoltsPlayer", NameSpec: "Permafrost Bolts", Level: 1, Quality: 0},
-	}}}
+	snap.Skills = []SkillGroup{
+		{Gems: []Gem{
+			{SkillID: "PermafrostBoltsPlayer", NameSpec: "Permafrost Bolts", Level: 1, Quality: 0},
+		}},
+		{Gems: []Gem{
+			{SkillID: "HeraldOfIcePlayer", NameSpec: "Herald of Ice", Level: 20, Quality: 20},
+		}},
+	}
 	warns := calcWarnings(snap, LiveCalc{
 		Available: true, DPS: 557, AverageHit: 324, Speed: 0.83, Life: 3539,
 		Spirit: 100, UnreservedSpirit: -50,
@@ -379,5 +384,234 @@ func TestTwoPhasePromptPacesLevels(t *testing.T) {
 	}
 	if !strings.Contains(modelSystemPrompt, "必須 apply") {
 		t.Fatalf("phase 2 must require apply on campaign stages")
+	}
+}
+
+func TestSpiritOverReservedIgnoresDisabledHerald(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	snap := mercenaryGrenadeSnap()
+	snap.Skills = append(snap.Skills, SkillGroup{
+		Disabled: true,
+		Gems: []Gem{{
+			SkillID:  "HeraldOfThunderPlayer",
+			NameSpec: "Herald of Thunder",
+			Level:    20,
+			Quality:  20,
+		}},
+	})
+	calc := LiveCalc{
+		Available: true, DPS: 1608.8, Life: 2600, Spirit: 100, UnreservedSpirit: -5,
+		FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 75,
+	}
+	if spiritOverReserved(snap, calc) {
+		t.Fatal("disabled 閃電之捷 must not count toward spiritOverReserved (live 75/100, stale 105/100)")
+	}
+	warns := calcWarnings(snap, calc)
+	for _, w := range warns {
+		if asString(w["reason"]) == "spiritOverReserved" {
+			t.Fatalf("calcWarnings must not flag spiritOverReserved for a disabled Herald, got %#v", warns)
+		}
+	}
+
+	h := NewHub()
+	h.ReportLiveCalc(0, 1, calc)
+	sess := h.ensureMCP()
+	sess.setSnap(snap)
+	sess.markCalcFresh()
+	speak := sess.closingWindowSpeakNote()
+	if strings.Contains(speak, "閃電之捷") || strings.Contains(speak, "Herald of Thunder") {
+		t.Fatalf("wrap-up must not list disabled 閃電之捷 as active, got %s", speak)
+	}
+}
+
+func TestEditActiveRepeatedToggleRefusedOnThirdAdd(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	argsAdd := map[string]any{"skill": "閃電之捷"}
+	argsRemove := map[string]any{"skill": "閃電之捷", "remove": true}
+	mustOK := func(step string, args map[string]any) {
+		t.Helper()
+		out, err := sess.Call(ToolEditActive, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !asBool(out["ok"]) {
+			t.Fatalf("%s must succeed, got %#v", step, out)
+		}
+	}
+	mustOK("add 1", argsAdd)
+	mustOK("remove 1", argsRemove)
+	mustOK("add 2", argsAdd)
+	mustOK("remove 2", argsRemove)
+	out, err := sess.Call(ToolEditActive, argsAdd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("third add after two add/remove cycles must be refused, got %#v", out)
+	}
+	if asString(out["reason"]) != "repeatedActiveToggle" {
+		t.Fatalf("reason=%q want repeatedActiveToggle, got %#v", asString(out["reason"]), out)
+	}
+	if hasSkill(sess.live(), gemIDFromQuery("閃電之捷")) {
+		t.Fatal("third add must not write 閃電之捷 back onto the build")
+	}
+	hint := asString(out["detailTw"]) + asString(out["hint"])
+	if !strings.Contains(hint, "閃電之捷") || !strings.Contains(hint, "兩次") {
+		t.Fatalf("must explain the refused add in Traditional Chinese, got %s", hint)
+	}
+}
+
+func TestApplyWarnsWhenEndgameDPSAndResistsRegress(t *testing.T) {
+	h := NewHub()
+	h.UseHonestWindow()
+	best := LiveCalc{
+		Available: true, DPS: 1608.8, Life: 2600, EffectiveHP: 8000, Armour: 2000,
+		FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 75,
+	}
+	worse := LiveCalc{
+		Available: true, DPS: 971.45, Life: 2600, EffectiveHP: 8000, Armour: 2000,
+		FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 50,
+	}
+	h.ReportLiveCalc(0, 1, best)
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	sess.saveStageCalc(99, best)
+	first, err := sess.Call(ToolApply, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(first["ok"]) {
+		t.Fatalf("first apply must succeed, got %#v", first)
+	}
+	if asBool(first["endgameRegressed"]) {
+		t.Fatalf("first measured Lv.99 must not be a regression, got %#v", first)
+	}
+	h.SetPushHandler(func() {
+		steps, _, _, gen, _, _, _ := h.snapshot()
+		seq := 1
+		if len(steps) > 0 {
+			seq = steps[0].Seq
+		}
+		h.ReportLiveCalc(gen, seq, worse)
+	})
+	h.ReportLiveCalc(0, 1, worse)
+	second, err := sess.Call(ToolApply, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(second["ok"]) {
+		t.Fatalf("regressed apply must still write, got %#v", second)
+	}
+	if !asBool(second["endgameRegressed"]) {
+		t.Fatalf("swapping to a weaker unique must set endgameRegressed, got %#v", second)
+	}
+	blob := asString(second["detailTw"]) + asString(second["hint"])
+	if !strings.Contains(blob, "1608") || !strings.Contains(blob, "971") {
+		t.Fatalf("must quote DPS 1608.8 → 971.45, got %s", blob)
+	}
+	if !strings.Contains(blob, "75") || !strings.Contains(blob, "50") {
+		t.Fatalf("must quote Chaos res 75%% → 50%%, got %s", blob)
+	}
+	if !strings.Contains(blob, "還原") || !strings.Contains(blob, "變弱") {
+		t.Fatalf("must tell the Agent in Traditional Chinese to revert, got %s", blob)
+	}
+}
+
+func TestWrapUpStripsStaleNotesParagraph(t *testing.T) {
+	h := NewHub()
+	h.ReportLiveCalc(0, 1, LiveCalc{
+		Available: true, DPS: 971.45, Life: 2600, Armour: 2000, Evasion: 1000, EffectiveHP: 8000,
+		FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 50,
+		Spirit: 100, UnreservedSpirit: 25,
+	})
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	snap.Notes = "Lv.99 傭兵 女巫獵人。DPS 1609。生命 2600。護甲 2000。閃避 1000。有效生命 8000。抗性 火 75%、冰 75%、電 75%、混沌 75%。天賦 8/123。昇華 0/8。已鑲珠寶 0 顆。主技能 爆炸擲彈。\nDPS 1608.8, chaos 75%, 鍛造十字弓, 机制"
+	sess.setSnap(snap)
+	sess.markCalcFresh()
+	sess.prepareEndgameWrapUp()
+	notes := sess.live().Notes
+	if strings.Contains(notes, "1608") || strings.Contains(notes, "机制") || strings.Contains(notes, "鍛造十字弓") {
+		t.Fatalf("wrap-up must strip the stale second paragraph, got %q", notes)
+	}
+	if !strings.Contains(notes, "971") {
+		t.Fatalf("wrap-up notes must quote live DPS 971, got %q", notes)
+	}
+}
+
+func TestWrapUpStageSlotSummaryIncludesEmeraldRings(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	snap.Level = 30
+	snap.Items = append(snap.Items,
+		Item{Slot: "Ring 1", Lines: []string{"Rarity: Rare", "綠寶石戒指", "Emerald Ring", "+20 to maximum Life"}},
+		Item{Slot: "Ring 2", Lines: []string{"Rarity: Rare", "綠寶石戒指", "Emerald Ring", "+20 to maximum Life"}},
+	)
+	sess.saveStageSnap(30, snap)
+	sess.saveStageCalc(30, LiveCalc{Available: true, DPS: 80, Life: 800, FireRes: 20, ColdRes: 20, LightningRes: 20})
+	line := formatStageSpeakLine(30, snap, LiveCalc{Available: true, DPS: 80, Life: 800})
+	if !strings.Contains(line, "Ring 1") && !strings.Contains(line, "綠寶石") && !strings.Contains(line, "Emerald") {
+		t.Fatalf("Lv.30 wrap-up must list equipped emerald rings, got %s", line)
+	}
+	if strings.Contains(line, "空") && strings.Contains(line, "戒指") {
+		t.Fatalf("must not claim rings are empty when both 綠寶石戒指 are on, got %s", line)
+	}
+	slots := stageEquippedSlotSummary(snap)
+	if !strings.Contains(slots, "綠寶石戒指") && !strings.Contains(slots, "Emerald") {
+		t.Fatalf("stage slot summary must name 綠寶石戒指, got %q", slots)
+	}
+}
+
+func TestEditLevelScalesSupportGemsToWearable(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	snap.Skills[0].Gems = []Gem{
+		{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade", Level: 20, Quality: 20},
+		{SkillID: "SupportPayloadPlayer", NameSpec: "Payload", Level: 3, Quality: 20},
+	}
+	sess.setSnap(snap)
+	out, err := sess.Call(ToolEditLevel, map[string]any{"level": 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("edit_level 30 must succeed, got %#v", out)
+	}
+	wear := maxWearableGemLevel(30)
+	got := sess.live()
+	if got.Level != 30 {
+		t.Fatalf("level=%d", got.Level)
+	}
+	foundSupport := false
+	for _, grp := range got.Skills {
+		for _, g := range grp.Gems {
+			if g.Level != wear {
+				t.Fatalf("gem %s must scale to wearable %d, got %d", g.SkillID, wear, g.Level)
+			}
+			if g.SkillID == "SupportPayloadPlayer" || strings.EqualFold(g.NameSpec, "Payload") {
+				foundSupport = true
+				if g.Level == 3 {
+					t.Fatal("support gems must not stay at Lv.3 after edit_level 30")
+				}
+			}
+		}
+	}
+	if !foundSupport {
+		t.Fatal("Payload support must still be on the group after edit_level")
 	}
 }

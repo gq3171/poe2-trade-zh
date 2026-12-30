@@ -83,6 +83,57 @@ func skipUniqueScanLine(line string) bool {
 	return false
 }
 
+func uniqueFromItem(it Item) *GemInfo {
+	if g := lookupUniqueByName(itemRareName(it.Lines)); g != nil {
+		return g
+	}
+	if g := lookupUniqueByName(itemDeclaredBase(it.Lines)); g != nil {
+		return g
+	}
+	for _, line := range it.Lines {
+		if skipUniqueScanLine(line) {
+			continue
+		}
+		if g := uniqueHitForLine(line); g != nil {
+			return g
+		}
+		if g := lookupUniqueByName(strings.TrimSpace(line)); g != nil {
+			return g
+		}
+	}
+	return nil
+}
+
+func canonicalizeUniqueItem(it Item) Item {
+	if !itemRarityIsUnique(it.Lines) {
+		return it
+	}
+	g := uniqueFromItem(it)
+	if g == nil {
+		return it
+	}
+	tw := strings.TrimSpace(g.ZhTw)
+	if tw == "" {
+		tw = strings.TrimSpace(g.En)
+	}
+	base := strings.TrimSpace(g.Base)
+	if tw == "" && base == "" {
+		return it
+	}
+	_, _, rest := itemHeaderParts(it.Lines)
+	headers := []string{}
+	if tw != "" {
+		headers = append(headers, tw)
+	}
+	if base != "" && !strings.EqualFold(base, tw) {
+		headers = append(headers, base)
+	}
+	out := []string{"Rarity: UNIQUE"}
+	out = append(out, headers...)
+	it.Lines = append(out, rest...)
+	return it
+}
+
 func lookupUniqueByName(name string) *GemInfo {
 	ensureUniqueIndex()
 	key := strings.ToLower(strings.TrimSpace(name))

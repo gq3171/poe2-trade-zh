@@ -695,8 +695,10 @@ func (s *MCPSession) toolEditActive(args map[string]any) map[string]any {
 		if idx == mainIdx {
 			return toolFail("webpob_edit_active cannot remove the main skill; use webpob_edit_skill.")
 		}
+		removedID := groupActiveID(live.Skills[idx])
 		next := removeSkillGroupAt(live, idx)
 		s.setSnap(next)
+		s.noteActiveToggle(removedID, "remove")
 		s.noteTitle("去掉技能")
 		return s.activeEditOut(next, query)
 	}
@@ -726,10 +728,37 @@ func (s *MCPSession) toolEditActive(args map[string]any) map[string]any {
 	if mainSkillID(live) == gem.SkillID {
 		return toolFail("that skill is already the main skill; use webpob_edit_skill.")
 	}
+	already := hasSkill(live, gem.SkillID)
+	if !already && s.activeAddRemoveCycles(gem.SkillID) >= 2 {
+		return repeatedActiveToggleResult(info)
+	}
 	next := addExtraSkillGroup(live, gem)
 	s.setSnap(next)
+	if !already {
+		s.noteActiveToggle(gem.SkillID, "add")
+	}
 	s.noteTitle("技能：" + displayNameTW(info))
 	return s.activeEditOut(next, displayNameTW(info))
+}
+
+func repeatedActiveToggleResult(info *GemInfo) map[string]any {
+	name := displayNameTW(info)
+	if name == "" && info != nil {
+		name = info.En
+	}
+	if name == "" {
+		name = "這個技能"
+	}
+	out := toolFail("webpob_edit_active refused: " + name + " was added and removed twice. A third add is refused.")
+	out["ok"] = false
+	out["reason"] = "repeatedActiveToggle"
+	if info != nil {
+		out["skill"] = info.ID
+		out["skillTw"] = name
+	}
+	out["detailTw"] = "技能「" + name + "」已經加過又拿掉兩次。第三次加入已拒絕。請改用其他精魂／之捷／光環，或 webpob_toggle_skill_group 啟用已關掉的技能組，不要再對同一技能來回 add/remove。"
+	out["hint"] = asString(out["detailTw"])
+	return out
 }
 
 func (s *MCPSession) activeEditOut(next Snapshot, skillTw string) map[string]any {
@@ -1629,6 +1658,9 @@ func (s *MCPSession) toolEditLevel(args map[string]any) map[string]any {
 	} else if restored && (displayedAscendancyCount(next) > maxAscendancyForLevel(n) || displayedPassiveCount(next) > displayedPassiveBudget(n)) {
 		next = fitSnapshotToLevel(next)
 	}
+	if n < 90 {
+		next = scaleSnapshotGemsToWearable(next)
+	}
 	s.setSnap(next)
 	s.noteTitle("等級")
 	out := compactBuild(next)
@@ -2186,6 +2218,21 @@ func (s *MCPSession) toolApply() map[string]any {
 		out["hint"] = "這次 apply 已帶目前視窗 calc，這個等級算抽查過。自己看輸出和防禦層。還沒拉起來就繼續改再 apply。量完改回終局。筆記不是給玩家的回覆。"
 		if extra := unfinishedWindowWorkHint(live, calc); extra != "" {
 			out["hint"] = asString(out["hint"]) + " " + extra
+		}
+	}
+	if live.Level >= 90 && calcLooksLive(calc) {
+		if best := s.bestEndgameSnapshot(); endgameRegressed(calc, best) {
+			out["endgameRegressed"] = true
+			detail := fmt.Sprintf("這次改動讓終局同時變弱：DPS %.1f → %.1f，抗性（火/冰/電/混沌）%.0f/%.0f/%.0f/%.0f%% → %.0f/%.0f/%.0f/%.0f%%。請還原更強的那一套，不要留下較弱的配裝。",
+				best.DPS, calc.DPS,
+				best.FireRes, best.ColdRes, best.LightningRes, best.ChaosRes,
+				calc.FireRes, calc.ColdRes, calc.LightningRes, calc.ChaosRes)
+			out["detailTw"] = detail
+			if prev := asString(out["hint"]); prev != "" {
+				out["hint"] = prev + " " + detail
+			} else {
+				out["hint"] = detail
+			}
 		}
 	}
 	return out

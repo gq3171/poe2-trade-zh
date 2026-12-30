@@ -136,6 +136,9 @@ type MCPSession struct {
 	failedToolLastReason string
 	supportToggleLast    map[string]string
 	supportToggleCycles  map[string]int
+	activeToggleLast     map[string]string
+	activeToggleCycles   map[string]int
+	bestEndgameCalc      LiveCalc
 }
 
 // passiveOp is one webpob_edit_passives attempt. Add 11366 then remove 14934
@@ -229,7 +232,7 @@ func MCPTools() []map[string]any {
 		obj(ToolEditSkill, OpLocal, "Local operation: set the main skill to the skill you pass. You must pass skill. Omitting it returns an error. Other skill groups stay.", map[string]any{
 			"skill": map[string]any{"type": "string", "description": "Main skill id or official name you chose."},
 		}),
-		obj(ToolEditActive, OpLocal, "Local operation: add, replace, or remove a non-main active skill group (aura, movement, curse, etc.). You must pass skill. Newly added skills use the max gem level this character can equip (Lv.20 at 99, lower in campaign), quality 20. If reserved Spirit exceeds max Spirit (e.g. 150/100), the result includes spiritOverReserved so you immediately disable extra Heralds/auras before moving on. remove=true drops that extra group. replace names the extra group to swap. Does not change the main skill, passives, equipment, or other groups. Omitting skill returns an error.", map[string]any{
+		obj(ToolEditActive, OpLocal, "Local operation: add, replace, or remove a non-main active skill group (aura, movement, curse, etc.). You must pass skill. Newly added skills use the max gem level this character can equip (Lv.20 at 99, lower in campaign), quality 20. Disabled groups (enabled=false) are not counted in spiritOverReserved. If reserved Spirit exceeds max Spirit after enabled groups only (e.g. 150/100), the result includes spiritOverReserved so you immediately disable extra Heralds/auras before moving on. If the same extra skill has already been added and removed twice this session, a third add is refused (repeatedActiveToggle). remove=true drops that extra group. replace names the extra group to swap. Does not change the main skill, passives, equipment, or other groups. Omitting skill returns an error.", map[string]any{
 			"skill":   map[string]any{"type": "string", "description": "Active skill id or official name you chose."},
 			"remove":  map[string]any{"type": "boolean", "description": "Remove this extra skill group."},
 			"replace": map[string]any{"type": "string", "description": "Existing extra skill to replace with skill."},
@@ -240,7 +243,7 @@ func MCPTools() []map[string]any {
 			"remove":  map[string]any{"type": "boolean"},
 			"replace": map[string]any{"type": "string", "description": "Existing support on that group to swap out."},
 		}),
-		obj(ToolEditEquipment, OpLocal, "Local operation: put the item you named into one slot, or remove the item in a slot. Put requires the item (slot plus base/name/lines). Generic type names (十字弓, Crossbow, 頭盔) map to a real base wearable at the current character level (resolvedBases). Exact jewellery generics (Ring, 戒指, Amulet, Belt) are refused as unknownBase with suggestedBases — do not write the word Ring; use a real catalog base such as Ruby Ring / Gold Ring. Exact flask generics (Life Flask, Mana Flask, Flask) are refused as unknownBase with suggestedBases of Lesser/Medium/Greater/Ultimate Life Flask and Mana Flask — write slot=Flask 1 / Flask 2 / Charm 1 with those real bases. Ranged local attack speed suffixes cap at 19%; 20%+ is spawn weight 0. Invented names (Driftwood Crossbow, Rusted Coif, Vaal Gauntlets, 精兵頭盔) are refused (unknownBase) with suggestedBases of real bases wearable at this character level (lv12 crossbows e.g. Makeshift/Tense/Sturdy; lv99 gloves e.g. Blacksteel Gauntlets/Vaal Wraps/Massive Mitts, not Stocky Mitts/Torn Gloves) — they are not replaced with Siege Crossbow / Gladiatorial Helm. An affix whose required item level is above the current character level (affixTooHighIlvl), or Item Level above the current character, is refused — campaign weapons at lv12/30/60 cannot take an ilvl-65 grenade-damage affix. A real catalog base that does not belong to that slot (Rough Greaves / Boots written to Helmet, Body Armour, Belt, Ring, or Amulet) is refused as wrongSlot with suggestedBases for that slot and is not written. The items list shows the calculated English base. Unique-only lines (Grants Skill, Sacrifice 300 Life to not consume the last bolt, unique names such as 臨終悲歌 / The Last Lament) on Rarity: RARE are refused (uniqueOnlyMod / uniqueNameOnRare) — equip the real Unique with rarity UNIQUE and the unique catalog name/base, never paste unique mods onto a Rare. Affixes must be obtainable on that base in the embedded PoE2 mod data. Spawn checks use ordered wk (first matching tag wins, including 0): ranged weapons cannot roll 20%+ local attack speed; str_armour cannot roll Armour and Evasion %. Write rolled values (Adds 100 to 180 Fire Damage, +72 to maximum Life), not catalog ranges such as +(60-79) or Adds (93-119) to (142-182). If an affix cannot exist on that base, a value is outside the embedded tier range, the line is still a catalog (lo-hi) range (unrolledAffix), prefix/suffix count exceeds the rarity limit (rare: 3 prefixes and 3 suffixes unless the item data says otherwise), or two explicits share the same mod group (json g), the item is not written; the result returns the reason (unobtainableAffix / unrolledAffix / tooManyPrefixes / tooManySuffixes / duplicateModGroup), illegalLine, legalRange, legalRolled (rolled lines that can spawn on that base), currentItem / currentEmpty for the slot, and spawnTag when a zero weight excluded it. Repeated unobtainableAffix still Call; change the line to a legalRolled example, do not resend the excluded family. Writing the same item already in that slot returns ok=false, progress=false, noop=true, repeated=true — that write is not progress; do not rewrite it; change the tree, other slots, calc, or the 1–99 route. A Quiver or any off-hand in Weapon 2 is refused (crossbowNoQuiver / twoHandedOffhand) when Weapon 1 is a Crossbow or other two-handed weapon — Crossbows are two-handed in PoE2 and cannot equip a Quiver. tooManySuffixes / unobtainableAffix / affixTooHighIlvl / itemReqLevelTooHigh return a one-retry hint (drop the extra suffix, replace illegalLine with one legalRolled, or use suggestedBases at this level) — do not spend 3–4 retries. After any real equipment change, webpob_apply then webpob_calc and look at both DPS and life / resists / armour / eHP. remove=true requires slot. Omitting the target returns an error.", map[string]any{
+		obj(ToolEditEquipment, OpLocal, "Local operation: put the item you named into one slot, or remove the item in a slot. Put requires the item (slot plus base/name/lines). Generic type names (十字弓, Crossbow, 頭盔) map to a real base wearable at the current character level (resolvedBases). Exact jewellery generics (Ring, 戒指, Amulet, Belt) are refused as unknownBase with suggestedBases — do not write the word Ring; use a real catalog base such as Ruby Ring / Gold Ring. Exact flask generics (Life Flask, Mana Flask, Flask) are refused as unknownBase with suggestedBases of Lesser/Medium/Greater/Ultimate Life Flask and Mana Flask — write slot=Flask 1 / Flask 2 / Charm 1 with those real bases. Ranged local attack speed suffixes cap at 19%; 20%+ is spawn weight 0. Invented names (Driftwood Crossbow, Rusted Coif, Vaal Gauntlets, 精兵頭盔) are refused (unknownBase) with suggestedBases of real bases wearable at this character level (lv12 crossbows e.g. Makeshift/Tense/Sturdy; lv99 gloves e.g. Blacksteel Gauntlets/Vaal Wraps/Massive Mitts, not Stocky Mitts/Torn Gloves) — they are not replaced with Siege Crossbow / Gladiatorial Helm. An affix whose required item level is above the current character level (affixTooHighIlvl), or Item Level above the current character, is refused — campaign weapons at lv12/30/60 cannot take an ilvl-65 grenade-damage affix. A real catalog base that does not belong to that slot (Rough Greaves / Boots written to Helmet, Body Armour, Belt, Ring, or Amulet) is refused as wrongSlot with suggestedBases for that slot and is not written. The items list shows the calculated English base. Unique-only lines (Grants Skill, Sacrifice 300 Life to not consume the last bolt, unique names such as 臨終悲歌 / The Last Lament) on Rarity: RARE are refused (uniqueOnlyMod / uniqueNameOnRare) — equip the real Unique with rarity UNIQUE and the unique catalog name/base, never paste unique mods onto a Rare. When rarity is UNIQUE, the write always uses the unique catalog's canonical base and official Traditional Chinese name from poe2-metadata-index.json (臨終悲歌 on Desolate Crossbow / 蒼涼十字弓 — never The Last Lament on Siege Crossbow). Affixes must be obtainable on that base in the embedded PoE2 mod data. Spawn checks use ordered wk (first matching tag wins, including 0): ranged weapons cannot roll 20%+ local attack speed; str_armour cannot roll Armour and Evasion %. Write rolled values (Adds 100 to 180 Fire Damage, +72 to maximum Life), not catalog ranges such as +(60-79) or Adds (93-119) to (142-182). If an affix cannot exist on that base, a value is outside the embedded tier range, the line is still a catalog (lo-hi) range (unrolledAffix), prefix/suffix count exceeds the rarity limit (rare: 3 prefixes and 3 suffixes unless the item data says otherwise), or two explicits share the same mod group (json g), the item is not written; the result returns the reason (unobtainableAffix / unrolledAffix / tooManyPrefixes / tooManySuffixes / duplicateModGroup), illegalLine, legalRange, legalRolled (rolled lines that can spawn on that base), currentItem / currentEmpty for the slot, and spawnTag when a zero weight excluded it. Repeated unobtainableAffix still Call; change the line to a legalRolled example, do not resend the excluded family. Writing the same item already in that slot returns ok=false, progress=false, noop=true, repeated=true — that write is not progress; do not rewrite it; change the tree, other slots, calc, or the 1–99 route. A Quiver or any off-hand in Weapon 2 is refused (crossbowNoQuiver / twoHandedOffhand) when Weapon 1 is a Crossbow or other two-handed weapon — Crossbows are two-handed in PoE2 and cannot equip a Quiver. tooManySuffixes / unobtainableAffix / affixTooHighIlvl / itemReqLevelTooHigh return a one-retry hint (drop the extra suffix, replace illegalLine with one legalRolled, or use suggestedBases at this level) — do not spend 3–4 retries. After any real equipment change, webpob_apply then webpob_calc and look at both DPS and life / resists / armour / eHP. remove=true requires slot. Omitting the target returns an error.", map[string]any{
 			"slot":   map[string]any{"type": "string"},
 			"base":   map[string]any{"type": "string"},
 			"name":   map[string]any{"type": "string"},
@@ -1232,6 +1235,88 @@ func (s *MCPSession) noteSupportToggle(skillID, supportID, action string) {
 	s.supportToggleLast[key] = action
 }
 
+func (s *MCPSession) activeAddRemoveCycles(skillID string) int {
+	if s == nil {
+		return 0
+	}
+	key := strings.ToLower(strings.TrimSpace(skillID))
+	if key == "" {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.activeToggleCycles == nil {
+		return 0
+	}
+	return s.activeToggleCycles[key]
+}
+
+func (s *MCPSession) noteActiveToggle(skillID, action string) {
+	if s == nil {
+		return
+	}
+	key := strings.ToLower(strings.TrimSpace(skillID))
+	action = strings.ToLower(strings.TrimSpace(action))
+	if key == "" || (action != "add" && action != "remove") {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.activeToggleLast == nil {
+		s.activeToggleLast = map[string]string{}
+	}
+	if s.activeToggleCycles == nil {
+		s.activeToggleCycles = map[string]int{}
+	}
+	last := s.activeToggleLast[key]
+	if action == "remove" && last == "add" {
+		s.activeToggleCycles[key]++
+	}
+	s.activeToggleLast[key] = action
+}
+
+func (s *MCPSession) bestEndgameSnapshot() LiveCalc {
+	if s == nil {
+		return LiveCalc{}
+	}
+	s.mu.Lock()
+	best := s.bestEndgameCalc
+	s.mu.Unlock()
+	if calcLooksLive(best) {
+		return best
+	}
+	if saved, ok := s.loadStageCalc(99); ok {
+		return saved
+	}
+	return LiveCalc{}
+}
+
+func (s *MCPSession) considerBestEndgameCalc(calc LiveCalc) {
+	if s == nil || !calcLooksLive(calc) {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !calcLooksLive(s.bestEndgameCalc) {
+		s.bestEndgameCalc = calc
+		return
+	}
+	if calc.DPS+0.05 >= s.bestEndgameCalc.DPS && !resistsDegraded(calc, s.bestEndgameCalc) {
+		s.bestEndgameCalc = calc
+	}
+}
+
+func resistsDegraded(now, best LiveCalc) bool {
+	return now.FireRes < best.FireRes-0.5 || now.ColdRes < best.ColdRes-0.5 || now.LightningRes < best.LightningRes-0.5 || now.ChaosRes < best.ChaosRes-0.5
+}
+
+func endgameRegressed(now, best LiveCalc) bool {
+	if !calcLooksLive(now) || !calcLooksLive(best) {
+		return false
+	}
+	return now.DPS < best.DPS-1 && resistsDegraded(now, best)
+}
+
 func (s *MCPSession) noteFailedSupport(query string) {
 	query = strings.TrimSpace(query)
 	if s == nil || query == "" {
@@ -1481,6 +1566,26 @@ func itemSlotLabel(it Item) string {
 }
 
 func itemWindowLabel(it Item) string {
+	if itemRarityIsUnique(it.Lines) {
+		if g := uniqueFromItem(it); g != nil {
+			tw := strings.TrimSpace(g.ZhTw)
+			if tw == "" {
+				tw = strings.TrimSpace(g.En)
+			}
+			baseTw := ""
+			if b := LookupItemBase(strings.TrimSpace(g.Base)); b != nil {
+				baseTw = strings.TrimSpace(b.ZhTw)
+			}
+			label := tw
+			if baseTw != "" && baseTw != tw {
+				label = tw + "（" + baseTw + "）"
+			}
+			if slot := strings.TrimSpace(it.Slot); slot != "" {
+				return slot + ":" + label
+			}
+			return label
+		}
+	}
 	base := itemSlotLabel(it)
 	name := itemRareName(it.Lines)
 	if isFlaskOrCharmSlot(it.Slot) || looksLikeGenericRareFlaskName(name) {

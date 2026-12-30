@@ -121,4 +121,66 @@ func TestUniqueLastLamentStillWrites(t *testing.T) {
 	if !strings.Contains(blob, "Compose Requiem") {
 		t.Fatalf("unique implicits must be kept, got %q", blob)
 	}
+	if !strings.Contains(blob, "臨終悲歌") {
+		t.Fatalf("UNIQUE write must use official TW name 臨終悲歌, got %q", blob)
+	}
+	if !strings.Contains(blob, "Desolate Crossbow") {
+		t.Fatalf("UNIQUE write must keep canonical Desolate Crossbow, got %q", blob)
+	}
+}
+
+func TestUniqueLastLamentWrongBaseCanonicalized(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	if err := LoadDescribedCatalogFromDisk(); err != nil {
+		t.Fatalf("load described: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+
+	out, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot":   "Weapon 1",
+		"base":   "Siege Crossbow",
+		"name":   "The Last Lament",
+		"rarity": "UNIQUE",
+		"lines": []any{
+			"Grants Skill: Level 10 Compose Requiem",
+			"Sacrifice 300 Life to not consume the last bolt when firing",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("UNIQUE Last Lament on the wrong base must still write after canonicalize, got %#v", out)
+	}
+	it := slotItem(sess.live(), "Weapon 1")
+	blob := strings.Join(it.Lines, "\n")
+	if strings.Contains(blob, "Siege Crossbow") || strings.Contains(blob, "攻城十字弓") {
+		t.Fatalf("must not keep Siege Crossbow / 攻城十字弓, got %q", blob)
+	}
+	if strings.Contains(blob, "The Last Lament") {
+		t.Fatalf("must not keep English unique name, got %q", blob)
+	}
+	if !strings.Contains(blob, "Desolate Crossbow") {
+		t.Fatalf("must rewrite base to Desolate Crossbow, got %q", blob)
+	}
+	if !strings.Contains(blob, "臨終悲歌") {
+		t.Fatalf("must rewrite name to 臨終悲歌, got %q", blob)
+	}
+	label := itemWindowLabel(it)
+	if !strings.Contains(label, "臨終悲歌") {
+		t.Fatalf("wrap-up label must use 臨終悲歌, got %q", label)
+	}
+	if strings.Contains(label, "The Last Lament") || strings.Contains(label, "攻城十字弓") {
+		t.Fatalf("wrap-up label must not be 攻城十字弓（The Last Lament）, got %q", label)
+	}
+	if !strings.Contains(label, "蒼涼十字弓") {
+		t.Fatalf("wrap-up label must include 蒼涼十字弓, got %q", label)
+	}
 }
