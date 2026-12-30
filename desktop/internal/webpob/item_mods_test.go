@@ -494,3 +494,37 @@ func TestUnobtainableAffixReturnsHighTierDamageDefenseResistExamples(t *testing.
 		t.Fatalf("hint must tell the model to fill damage/defense/resist mods, got %#v", out)
 	}
 }
+
+func TestNumberlessAttackSpeedAffixRefused(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	out, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot":   "Weapon 1",
+		"base":   "Siege Crossbow",
+		"name":   "圍城之弩",
+		"rarity": "Rare",
+		"lines":  []any{"Increases Attack Speed"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("numberless attack speed affix must not write, got %#v", out)
+	}
+	reason := asString(out["reason"])
+	if reason != "invalidAffixFormat" && reason != "unobtainableAffix" {
+		t.Fatalf("reason=%q want invalidAffixFormat or unobtainableAffix, got %#v", reason, out)
+	}
+	blob := asString(out["detailTw"]) + asString(out["hint"]) + asString(out["illegalLine"])
+	if !strings.Contains(blob, "Increases Attack Speed") && !strings.Contains(blob, "數值") {
+		t.Fatalf("must name the numberless line, got %#v", out)
+	}
+}

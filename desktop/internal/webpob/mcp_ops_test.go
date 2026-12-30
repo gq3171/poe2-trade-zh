@@ -937,3 +937,60 @@ func TestReadDescriptionNotFoundReturnsClosestMatches(t *testing.T) {
 		t.Fatalf("Stun III must exist, got %#v", ok)
 	}
 }
+
+func TestEditSupportAlreadyPresentIsNoop(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	before := skillSignature(sess.live())
+	out, err := sess.Call(ToolEditSupport, map[string]any{
+		"skill":   "Explosive Grenade",
+		"support": "Rapid Casting",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("adding a support already on the group must not be ok=true, got %#v", out)
+	}
+	reason := asString(out["reason"])
+	if reason != "noOp" && reason != "duplicateSupport" {
+		t.Fatalf("reason=%q want noOp or duplicateSupport, got %#v", reason, out)
+	}
+	if !asBool(out["noop"]) {
+		t.Fatalf("must set noop=true, got %#v", out)
+	}
+	if skillSignature(sess.live()) != before {
+		t.Fatal("noop edit_support must not change gems")
+	}
+}
+
+func TestEditSupportRemoveMissingIsNoop(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	before := skillSignature(sess.live())
+	out, err := sess.Call(ToolEditSupport, map[string]any{
+		"skill":   "Explosive Grenade",
+		"support": "Payload",
+		"remove":  true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("removing a support that is not present must not be ok=true, got %#v", out)
+	}
+	if asString(out["reason"]) != "noOp" {
+		t.Fatalf("reason=%q want noOp, got %#v", asString(out["reason"]), out)
+	}
+	if skillSignature(sess.live()) != before {
+		t.Fatal("missing remove must not change gems")
+	}
+}

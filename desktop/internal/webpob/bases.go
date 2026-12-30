@@ -971,7 +971,7 @@ func isItemModLine(s string) bool {
 	if strings.Contains(s, "增加") || strings.Contains(s, "附加") || strings.HasPrefix(s, "獲得") || strings.HasPrefix(s, "获得") {
 		return true
 	}
-	for _, p := range []string{"adds ", "added ", "increased ", "reduced ", "to maximum"} {
+	for _, p := range []string{"adds ", "added ", "increased ", "increases ", "increase ", "reduced ", "reduces ", "decrease ", "decreases ", "to maximum"} {
 		if strings.Contains(low, p) {
 			return true
 		}

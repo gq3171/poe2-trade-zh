@@ -671,6 +671,101 @@ func TestWrapUpMarkupOnlyRetriesPlainSpeech(t *testing.T) {
 	}
 }
 
+func TestRepeatedEditSupportNoopLeavesBudgetForRoute(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if einoMaxIterations != maxMCPTotalTurns {
+		t.Fatalf("must not raise MaxIterations, got %d want %d", einoMaxIterations, maxMCPTotalTurns)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	sess.markWrotePage()
+	explained := "疾速施放已經掛上，我改寫 1–99 路線並抽查戰役階段。"
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if alreadyCalled(messages, ToolSetRoute) {
+			return ai.TurnResult{Content: explained}, nil
+		}
+		if len(tools) == 0 {
+			return ai.TurnResult{Content: explained}, nil
+		}
+		blob := messageBlob(messages)
+		if strings.Contains(blob, `"noop":true`) || strings.Contains(blob, `"repeated":true`) || strings.Contains(blob, `"reason":"noOp"`) || strings.Contains(blob, `"reason":"duplicateSupport"`) {
+			return callTool(ToolSetRoute, livePromptRouteArgs()), nil
+		}
+		return callTool(ToolEditSupport, map[string]any{"skill": "Explosive Grenade", "support": "Rapid Casting"}), nil
+	}})
+	play := sess.PlayWithModel(context.Background(), h.AI, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if strings.Contains(play.reply, speakWithoutCanned) {
+		t.Fatalf("must not fill canned host text, got %s", play.reply)
+	}
+	nSupport := 0
+	sawRoute := false
+	for _, c := range sess.Calls() {
+		if c == "abortStuck" || c == "blockedWrites" || c == "unfinishedContinueNudge" || c == "stageNotRebuilt" {
+			t.Fatalf("must not reintroduce host gates, calls=%v", sess.Calls())
+		}
+		if c == ToolEditSupport {
+			nSupport++
+		}
+		if c == ToolSetRoute {
+			sawRoute = true
+		}
+	}
+	if nSupport > 2 {
+		t.Fatalf("repeated edit_support no-ops must not consume the ReAct loop, edit_support=%d calls=%v", nSupport, sess.Calls())
+	}
+	if !sawRoute {
+		t.Fatalf("after a repeated edit_support no-op the model must still set_route, calls=%v", sess.Calls())
+	}
+}
+
+func TestClosingSummaryQuotesLiveWindowNumbers(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	explained := "這套傭兵女巫獵人主技能是爆炸擲彈。目前生命 4321，火焰抗 11%，能量護盾 222。"
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{
+		Available: true, DPS: 5555, Life: 4321, EnergyShield: 222, EffectiveHP: 6000,
+		FireRes: 11, ColdRes: 22, LightningRes: 33, ChaosRes: 4,
+		Armour: 1111, Evasion: 888, Block: 7, Str: 140, Dex: 90, Int: 40,
+	})
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	sess.markWrotePage()
+	sess.noteAppliedWindow(mercenaryGrenadeSnap(), LiveCalc{
+		Available: true, DPS: 100, Life: 1800, FireRes: 75, ColdRes: 75, LightningRes: 75,
+	})
+	var sawFinalWindow bool
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		blob := messageBlob(messages)
+		if strings.Contains(blob, "finalWindow") && strings.Contains(blob, "4321") && strings.Contains(blob, `"fireRes":11`) {
+			sawFinalWindow = true
+		}
+		if len(tools) == 0 {
+			if !strings.Contains(blob, "4321") {
+				t.Fatalf("closing no-tools prompt must quote live life 4321, got %s", blob)
+			}
+			if strings.Contains(blob, `"life":1800`) && !strings.Contains(blob, "4321") {
+				t.Fatal("closing prompt must not prefer stale appliedWindow life 1800")
+			}
+			return ai.TurnResult{Content: explained}, nil
+		}
+		return ai.TurnResult{Content: "<invoke name=\"webpob_calc\"></invoke>"}, nil
+	}})
+	play := sess.PlayWithModel(context.Background(), h.AI, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if play.reply != explained {
+		t.Fatalf("wrap-up must keep the model's own summary, got %q", play.reply)
+	}
+	if !sawFinalWindow {
+		t.Fatal("closing prompt must include finalWindow with the live calc")
+	}
+}
+
 func TestPlayerReplyStripsHasLevelingRoute(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)

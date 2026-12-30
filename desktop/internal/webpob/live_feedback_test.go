@@ -3542,6 +3542,32 @@ func TestUnmetAttributesNameAllocatedAttributeChoiceNodes(t *testing.T) {
 	}
 }
 
+func TestFinalWindowSpeakFactsUseLiveCalcNotAppliedWindow(t *testing.T) {
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{
+		Available: true, DPS: 5555, Life: 4321, EnergyShield: 222, EffectiveHP: 6000,
+		FireRes: 11, ColdRes: 22, LightningRes: 33, ChaosRes: 4,
+		Armour: 1111, Evasion: 888, Block: 7, Str: 140, Dex: 90, Int: 40,
+	})
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	sess.noteAppliedWindow(mercenaryGrenadeSnap(), LiveCalc{
+		Available: true, DPS: 100, Life: 1800, FireRes: 75, ColdRes: 75, LightningRes: 75,
+	})
+	facts := sess.finalWindowSpeakFacts()
+	if asInt(facts["life"]) != 4321 {
+		t.Fatalf("finalWindow life must be live 4321, got %#v", facts["life"])
+	}
+	if asInt(facts["fireRes"]) != 11 {
+		t.Fatalf("finalWindow fireRes must be live 11, got %#v", facts["fireRes"])
+	}
+	note := sess.closingWindowSpeakNote()
+	if !strings.Contains(note, "finalWindow") || !strings.Contains(note, "4321") {
+		t.Fatalf("closing note must quote live numbers, got %s", note)
+	}
+}
+
 func TestSetRouteNotesUnmeasuredEndgame(t *testing.T) {
 	h := NewHub()
 	sess := h.ensureMCP()

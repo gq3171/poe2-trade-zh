@@ -796,17 +796,20 @@ func (s *MCPSession) speakOnceAboutLiveWindow(ctx context.Context, model ai.Chat
 	if extra := s.parkedOffEndgameNote(); extra != "" {
 		speak += " " + extra
 	}
+	if note := s.closingWindowSpeakNote(); note != "" {
+		speak += " " + note
+	}
 	if s.calcNeedsRefresh() || parked {
-		speak += " appliedWindow 或對話裡更早一次終局 apply 不是目前視窗。不要報那次 DPS／抗性／裝備。對玩家說明用目前 items／emptySlots／天賦／昇華。"
-	} else if win := s.appliedWindowJSON(); len(win) > 0 && !asBool(win["appliedWindowNotCurrentLevel"]) {
-		if raw, err := json.Marshal(win); err == nil {
-			speak += " 目前視窗數字 appliedWindow=" + string(raw) + "。對玩家說明用這些 DPS／抗性／天賦／昇華。"
-		}
+		speak += " appliedWindow 或對話裡更早一次終局 apply 不是目前視窗。不要報那次 DPS／抗性／裝備。對玩家說明用目前 finalWindow。"
 	}
 	msgs = append(msgs, ai.TurnMessage{Role: "user", Content: speak})
+	shortSpeak := closingNoToolsSpeak + " 請用官方繁中對玩家說明目前本機視窗最後一次寫入後這一套。裝備名稱用 items 視窗標籤，天賦／昇華用已配置數字。不要套固定模板。"
+	if note := s.closingWindowSpeakNote(); note != "" {
+		shortSpeak += " " + note
+	}
 	short := []ai.TurnMessage{
 		{Role: "system", Content: modelSystemPrompt},
-		{Role: "user", Content: closingNoToolsSpeak + " 請用官方繁中對玩家說明目前本機視窗最後一次寫入後這一套。裝備名稱用 items 視窗標籤，天賦／昇華用已配置數字。不要套固定模板。"},
+		{Role: "user", Content: shortSpeak},
 	}
 	if ctxJSON := s.buildContextJSON(); ctxJSON != "" {
 		short = append([]ai.TurnMessage{short[0], {

@@ -187,11 +187,15 @@ func (s *MCPSession) finalCleanSummary(ctx context.Context, model ai.ChatModel, 
 	if s != nil && s.hub != nil {
 		calc = s.hub.liveCalc()
 	}
+	compact := slimToolOut(compactBuild(snap))
+	delete(compact, "xml")
+	delete(compact, "notes")
 	payload, _ := json.Marshal(map[string]any{
-		"build": slimToolOut(compactBuild(snap)),
-		"calc":  liveCalcJSON(calc),
+		"build":       compact,
+		"calc":        liveCalcJSON(calc),
+		"finalWindow": s.finalWindowSpeakFacts(),
 	})
-	nudge := "這一輪工具已關閉。不要再呼叫工具，也不要輸出 <invoke>、<tool_call>、<function_call>、DSML 或 webpob_ 標記。只用官方繁中對玩家說明這套配裝：職業與昇華、主技能與輔助、關鍵裝備底材、已配置天賦與昇華，以及 calc 裡的真實 DPS、生命、有效生命、護甲、抗性。數字必須用下面這份快照，不可發明。\n" + string(payload)
+	nudge := "這一輪工具已關閉。不要再呼叫工具，也不要輸出 <invoke>、<tool_call>、<function_call>、DSML 或 webpob_ 標記。只用官方繁中對玩家說明這套配裝：職業與昇華、主技能與輔助、關鍵裝備底材、已配置天賦與昇華，以及 finalWindow 裡的真實 DPS、生命、能量護盾、護甲、閃避、格擋、有效生命、抗性、屬性、天賦與已抽查戰役階段。數字必須用下面這份目前視窗快照，不可引用對話裡更早一次 apply 的防禦或抗性。\n" + string(payload)
 	turn, err := model.ChatTurn(ctx, settings, append(append([]ai.TurnMessage{}, msgs...), ai.TurnMessage{Role: "user", Content: nudge}), nil)
 	if err != nil {
 		return ""

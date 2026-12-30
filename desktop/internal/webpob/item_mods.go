@@ -819,6 +819,41 @@ func affixLineIsCatalogRange(line string) bool {
 	return affixCatalogRangeRe.MatchString(tradify(strings.TrimSpace(line)))
 }
 
+func affixBareKey(s string) string {
+	t := affixTemplate(s)
+	t = strings.ReplaceAll(t, "increases", "increased")
+	t = strings.ReplaceAll(t, "decreases", "decreased")
+	t = strings.ReplaceAll(t, "#", "")
+	t = strings.ReplaceAll(t, "%", "")
+	return t
+}
+
+func affixLineLacksRequiredNumber(line string) bool {
+	line = strings.TrimSpace(line)
+	if line == "" || affixLineIsCatalogRange(line) {
+		return false
+	}
+	if affixOneNumRe.MatchString(tradify(line)) {
+		return false
+	}
+	bare := affixBareKey(line)
+	if len(bare) < 8 {
+		return false
+	}
+	ensureItemModCatalog()
+	itemModMu.Lock()
+	defer itemModMu.Unlock()
+	for tpl := range itemModTpl {
+		if !strings.Contains(tpl, "#") {
+			continue
+		}
+		if affixBareKey(tpl) == bare {
+			return true
+		}
+	}
+	return false
+}
+
 func extractAffixRanges(s string) [][2]float64 {
 	s = tradify(strings.TrimSpace(s))
 	if s == "" {
@@ -1045,6 +1080,17 @@ func itemAffixWarningsForLevel(it Item, charLevel int) []map[string]any {
 	tags := itemSpawnTags(base)
 	var out []map[string]any
 	explicits := itemExplicitModLines(it.Lines)
+	for _, line := range explicits {
+		if affixLineLacksRequiredNumber(line) {
+			out = append(out, map[string]any{
+				"slot":     slot,
+				"base":     base.Name,
+				"line":     line,
+				"reason":   "invalidAffixFormat",
+				"detailTw": "詞綴「" + line + "」缺少必要數值，不能寫入。請寫骰出的成品，例如 18% increased Attack Speed，不要寫 Increases Attack Speed。",
+			})
+		}
+	}
 	for _, line := range it.Lines {
 		if !isRawBaseStatLine(line) {
 			continue

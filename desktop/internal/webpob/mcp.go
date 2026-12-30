@@ -985,8 +985,9 @@ func (s *MCPSession) repeatingFailedToolArgs(name string, args map[string]any) b
 
 // consecutiveRetryTool is the 3+ consecutive failures (even with different
 // arguments) interceptor. Lookup/search tools, edit_support unknown /
-// not-a-support guesses, and edit_attribute unknown / non-choice node
-// guesses are included so invented Dex ids cannot exhaust MaxIterations.
+// not-a-support / no-op / already-present guesses, and edit_attribute
+// unknown / non-choice node guesses are included so invented Dex ids and
+// repeated identical supports cannot exhaust MaxIterations.
 // edit_equipment must still Execute a fresh corrective call with a new
 // valid base or affix.
 func consecutiveRetryTool(name string) bool {
@@ -1000,7 +1001,7 @@ func consecutiveRetryTool(name string) bool {
 
 func supportGuessFailure(reason string) bool {
 	switch strings.TrimSpace(reason) {
-	case "unknownSupport", "notASupport":
+	case "unknownSupport", "notASupport", "noOp", "duplicateSupport":
 		return true
 	default:
 		return false

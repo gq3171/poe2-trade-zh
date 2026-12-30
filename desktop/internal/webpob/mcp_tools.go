@@ -713,6 +713,9 @@ func (s *MCPSession) toolEditSupport(args map[string]any) map[string]any {
 		s.clearFailedSupport(query)
 		title = displayNameTW(info)
 	}
+	if sameGemLoadout(live, next) {
+		return supportNoopResult(live, idx, query, remove)
+	}
 	s.setSnap(next)
 	s.noteTitle(title)
 	out := compactBuild(next)
@@ -720,6 +723,46 @@ func (s *MCPSession) toolEditSupport(args map[string]any) map[string]any {
 	out["operation"] = OpLocal
 	out["kind"] = string(ChangeLocal)
 	out["part"] = string(partSupport)
+	return out
+}
+
+func sameGemLoadout(a, b Snapshot) bool {
+	if len(a.Skills) != len(b.Skills) {
+		return false
+	}
+	for i := range a.Skills {
+		if gemLoadoutKey(a.Skills[i]) != gemLoadoutKey(b.Skills[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func gemLoadoutKey(grp SkillGroup) string {
+	parts := make([]string, 0, len(grp.Gems))
+	for _, g := range grp.Gems {
+		parts = append(parts, fmt.Sprintf("%s|%d|%d|%t", g.SkillID, g.Level, g.Quality, g.Disabled))
+	}
+	return strings.Join(parts, ";")
+}
+
+func supportNoopResult(live Snapshot, idx int, query string, remove bool) map[string]any {
+	label := strings.TrimSpace(query)
+	reason := "noOp"
+	detail := "輔助「" + label + "」不在這個技能組上，沒有拿掉，也沒有寫入。"
+	if !remove {
+		reason = "duplicateSupport"
+		detail = "輔助「" + label + "」已經在這個技能組上，等級／品質／啟用狀態都沒變，沒有寫入。"
+	}
+	out := toolFail("webpob_edit_support made no change: " + detail)
+	out["ok"] = false
+	out["noop"] = true
+	out["progress"] = false
+	out["reason"] = reason
+	out["support"] = query
+	out["detailTw"] = detail
+	out["hint"] = detail + " 請改掛其他 compatibleSupports、webpob_apply 再 webpob_calc、或開始戰役階段 webpob_edit_level，不要再送同一顆輔助。"
+	attachCompatibleSupports(out, live, idx)
 	return out
 }
 
@@ -938,7 +981,7 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 		pick := map[string]any{}
 		for _, w := range itemWarns {
 			switch asString(w["reason"]) {
-			case "wrongSlot", "unknownBase", "unobtainableAffix", "unrolledAffix", "tooManyPrefixes", "tooManySuffixes", "duplicateModGroup", "affixTooHighIlvl", "itemLevelTooHigh", "itemReqLevelTooHigh", "rawBaseStat":
+			case "wrongSlot", "unknownBase", "unobtainableAffix", "invalidAffixFormat", "unrolledAffix", "tooManyPrefixes", "tooManySuffixes", "duplicateModGroup", "affixTooHighIlvl", "itemLevelTooHigh", "itemReqLevelTooHigh", "rawBaseStat":
 				pick = w
 			}
 			if len(pick) > 0 {
@@ -992,6 +1035,12 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 				hint += " 同一底材已拒絕 " + strconv.Itoa(n) + " 次，再送也不會寫入。"
 			}
 			hint += " 這次呼叫沒有被擋住。請用 suggestedBases 裡目前等級可穿的英文底材，不要再用這個不存在的名字或戰役 lv0–16 手套。"
+			out["hint"] = hint
+		} else if asString(out["reason"]) == "invalidAffixFormat" {
+			hint := asString(out["detailTw"])
+			if hint == "" {
+				hint = "詞綴缺少必要數值，沒有寫入。請寫骰出的成品數字，例如 18% increased Attack Speed。"
+			}
 			out["hint"] = hint
 		} else if asString(out["reason"]) == "unobtainableAffix" {
 			illegal := asString(out["illegalLine"])

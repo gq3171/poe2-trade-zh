@@ -1,6 +1,7 @@
 package webpob
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
@@ -2207,6 +2208,71 @@ func joinInts(vals []int, sep string) string {
 		parts = append(parts, strconv.Itoa(n))
 	}
 	return strings.Join(parts, sep)
+}
+
+func (s *MCPSession) finalWindowSpeakFacts() map[string]any {
+	if s == nil {
+		return nil
+	}
+	live := s.live()
+	calc := sessionCalc(s)
+	str, dex, intel := characterAttributes(live, calc)
+	items := make([]string, 0, len(live.Items))
+	for _, it := range live.Items {
+		items = append(items, itemWindowLabel(it))
+	}
+	out := map[string]any{
+		"level":                 live.Level,
+		"class":                 live.ClassName,
+		"ascendancy":            live.Ascendancy,
+		"dps":                   calc.DPS,
+		"life":                  calc.Life,
+		"energyShield":          calc.EnergyShield,
+		"armour":                calc.Armour,
+		"evasion":               calc.Evasion,
+		"block":                 calc.Block,
+		"effectiveHP":           calc.EffectiveHP,
+		"fireRes":               calc.FireRes,
+		"coldRes":               calc.ColdRes,
+		"lightningRes":          calc.LightningRes,
+		"chaosRes":              calc.ChaosRes,
+		"str":                   str,
+		"dex":                   dex,
+		"int":                   intel,
+		"allocatedPassives":     displayedPassiveCount(live),
+		"passiveBudget":         displayedPassiveBudget(live.Level),
+		"ascendancyUsed":        displayedAscendancyCount(live),
+		"ascendancyBudget":      8,
+		"skillGroups":           skillGroupsJSON(live),
+		"items":                 items,
+		"emptySlots":            emptyCoreSlots(live),
+		"measuredLevels":        s.measuredLevelList(),
+		"routeLevels":           s.routeLevelList(),
+		"unmeasuredRouteStages": s.unmeasuredRouteStages(),
+		"quoteTheseNumbers":     calc.Available,
+	}
+	if _, tw := resolveClassName(live.ClassName); tw != "" {
+		out["classTw"] = tw
+	}
+	if _, tw := resolveAscendancy(live.Ascendancy); tw != "" {
+		out["ascendancyTw"] = tw
+	}
+	if s.calcNeedsRefresh() {
+		out["calcStale"] = true
+	}
+	return out
+}
+
+func (s *MCPSession) closingWindowSpeakNote() string {
+	facts := s.finalWindowSpeakFacts()
+	if len(facts) == 0 {
+		return ""
+	}
+	raw, err := json.Marshal(facts)
+	if err != nil {
+		return ""
+	}
+	return "目前視窗最終數字 finalWindow=" + string(raw) + "。對玩家說明必須用這份 Level／職業／昇華／DPS／生命／能量護盾／護甲／閃避／格擋／有效生命／抗性／屬性／天賦／技能組／已抽查與缺少的戰役階段，不要引用對話裡更早一次 apply 的防禦或抗性。"
 }
 
 func (s *MCPSession) routeLevelList() []int {
