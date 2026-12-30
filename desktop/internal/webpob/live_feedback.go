@@ -412,7 +412,11 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 		add("missingWeapon", "主手是空的，攻擊技能 DPS 會是 0。請放真實 PoE2 底材。")
 	}
 	if calc.Available && calc.Speed > 0 && calc.Speed <= 0.25 {
-		add("rateCollapsed", fmt.Sprintf("主技能頻率約 %.2f/s，像被冷卻鎖死（例如 8 秒冷卻 → 0.13/s）。這不是完成的 90/99 配裝。請檢查輔助裡誰加了冷卻（例如新星投射物 II），換成不鎖冷卻的輔助，再 webpob_calc。", calc.Speed))
+		if mainSkillLooksGrenade(snap) && calc.DPS >= 100 {
+			// Grenade skills often display <1/s; hundreds of thousands of DPS at 0.2/s is not the broken 18 DPS / 0.13/s case.
+		} else {
+			add("rateCollapsed", fmt.Sprintf("主技能頻率約 %.2f/s 且 DPS 只有 %.0f，像被冷卻鎖死（例如 8 秒冷卻 → 0.13/s 配兩位數傷害）。這不是完成的 90/99 配裝。請檢查輔助裡誰加了冷卻（例如新星投射物 II），換成不鎖冷卻的輔助，再 webpob_calc。擲彈在 DPS 很高時，顯示 <1/s 不一定是壞的。", calc.Speed, calc.DPS))
+		}
 	}
 	if cds := cooldownSupportsOnMain(snap); len(cds) > 0 {
 		add("cooldownSupport", "主技能掛了會加上冷卻的輔助："+strings.Join(cds, "、")+"。這會把攻速／施速壓垮（常見到約 0.13/s）。立刻換掉，不要把兩位數 DPS 當成完成。")
@@ -451,6 +455,37 @@ func sessionCalc(s *MCPSession) LiveCalc {
 
 func twoHandedDuplicated(snap Snapshot) bool {
 	return !offhandPermitted(slotItem(snap, "Weapon 1"), slotItem(snap, "Weapon 2"))
+}
+
+func mainSkillLooksGrenade(snap Snapshot) bool {
+	idx := mainSkillGroupIndex(snap)
+	var names []string
+	if idx >= 0 && idx < len(snap.Skills) {
+		for _, g := range snap.Skills[idx].Gems {
+			if isSupportGem(g) {
+				continue
+			}
+			names = append(names, g.SkillID, g.NameSpec)
+			break
+		}
+	}
+	if id := mainSkillID(snap); id != "" {
+		names = append(names, id)
+	}
+	for _, n := range names {
+		info := LookupGem(n)
+		if info == nil {
+			continue
+		}
+		if gemHasType(info, "Grenade") {
+			return true
+		}
+		if strings.Contains(strings.ToLower(info.En+" "+info.ZhTw+" "+info.Zh), "grenade") ||
+			strings.Contains(info.ZhTw, "擲彈") || strings.Contains(info.Zh, "手雷") {
+			return true
+		}
+	}
+	return false
 }
 
 func mainSkillDisabled(snap Snapshot) bool {

@@ -125,8 +125,75 @@ func TestStudyBuildsCloudflareLeavesNoInventedBuilds(t *testing.T) {
 	out, err := sess.Call(ToolStudyBuilds, map[string]any{
 		"class":      "Mercenary",
 		"ascendancy": "Witchhunter",
-		"skill":      "電能碎片",
+		"skill":      "Explosive Grenade",
 		"playstyle":  "projectile",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["reachable"]) {
+		t.Fatalf("403 must not claim a live reachable fetch: %#v", out)
+	}
+	if !asBool(out["cached"]) {
+		t.Fatalf("blocked Witchhunter study must return cached:true: %#v", out)
+	}
+	if asString(out["captured"]) != "2026-12-30" {
+		t.Fatalf("captured = %q", out["captured"])
+	}
+	if asBool(out["importable"]) {
+		t.Fatal("blocked study must not be importable")
+	}
+	errText := asString(out["error"])
+	if !strings.Contains(errText, "poe.ninja") || !strings.Contains(errText, "擋住") {
+		t.Fatalf("must say live fetch was blocked: %s", errText)
+	}
+	if !strings.Contains(errText, "2026-12-30") {
+		t.Fatalf("must label cached date: %s", errText)
+	}
+	samples := studySampleMaps(out["samples"])
+	if len(samples) == 0 {
+		t.Fatalf("blocked Witchhunter fetch must return recorded observations, got %#v", out)
+	}
+	blob, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.ToLower(string(blob))
+	for _, want := range []string{"zensaki_cow", "explosive grenade", "elemental armament", "botiaraaaa", "permafrost bolts", "guobaoqing", "cyclone"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("cached observations missing %q: %s", want, blob)
+		}
+	}
+	for _, bad := range []string{fakeStudyPoB, "eNq", `"pob"`, `"importCode"`, "pob://", "<build"} {
+		if strings.Contains(text, strings.ToLower(bad)) {
+			t.Fatalf("cached observations leaked importable material %q: %s", bad, blob)
+		}
+	}
+	if _, ok := out["xml"]; ok {
+		t.Fatal("must not return xml")
+	}
+	analysis, _ := out["analysis"].(map[string]any)
+	if analysis == nil || !strings.Contains(asString(analysis["instruction"]), "不要") {
+		t.Fatalf("must instruct not to copy: %#v", out["analysis"])
+	}
+}
+
+func TestStudyBlockedUnrelatedClassHasNoCache(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	withStudyFetch(t, func(_ context.Context, rawURL string) (int, []byte, error) {
+		if strings.Contains(rawURL, "/api/protected") {
+			t.Fatalf("must not call protected API: %s", rawURL)
+		}
+		return 403, []byte(`<!doctype html><html><head><title>Just a moment...</title></head><body>cf-mitigated: challenge</body></html>`), nil
+	})
+	h := NewHub()
+	sess := h.ensureMCP()
+	out, err := sess.Call(ToolStudyBuilds, map[string]any{
+		"class":      "Sorceress",
+		"ascendancy": "Stormweaver",
+		"skill":      "Arc",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -134,22 +201,19 @@ func TestStudyBuildsCloudflareLeavesNoInventedBuilds(t *testing.T) {
 	if asBool(out["reachable"]) {
 		t.Fatalf("403 must not claim reachable: %#v", out)
 	}
-	if _, ok := out["samples"]; ok {
-		t.Fatalf("must not invent sample builds when blocked: %#v", out["samples"])
+	if asBool(out["cached"]) {
+		t.Fatalf("unrelated class must not reuse Witchhunter cache: %#v", out)
 	}
-	if asBool(out["importable"]) {
-		t.Fatal("blocked study must not be importable")
+	if _, ok := out["samples"]; ok {
+		t.Fatalf("must not invent other-class builds: %#v", out["samples"])
 	}
 	errText := asString(out["error"])
-	if !strings.Contains(errText, "poe.ninja") {
-		t.Fatalf("must fail clearly: %s", errText)
+	if !strings.Contains(errText, "沒有符合") && !strings.Contains(errText, "觀察快取") {
+		t.Fatalf("must say cache has no matching sample: %s", errText)
 	}
-	if !strings.Contains(errText, "無法連線") && !strings.Contains(errText, "擋住") {
-		t.Fatalf("must fail clearly: %s", errText)
-	}
-	local, _ := out["localMechanics"].(map[string]any)
-	if local == nil {
-		t.Fatalf("blocked fetch must still return localMechanics: %#v", out)
+	blob, _ := json.Marshal(out)
+	if strings.Contains(string(blob), fakeStudyPoB) || strings.Contains(string(blob), "eNq") {
+		t.Fatalf("leaked PoB: %s", blob)
 	}
 }
 
@@ -292,8 +356,13 @@ func TestStudyLivePublicPage(t *testing.T) {
 	if asBool(out["reachable"]) && len(samples) == 0 {
 		t.Log("reachable but no samples — empty public shell")
 	}
-	if !asBool(out["reachable"]) && len(samples) > 0 {
-		t.Fatalf("must not invent samples when blocked: %#v", samples)
+	if !asBool(out["reachable"]) {
+		if !asBool(out["cached"]) {
+			t.Fatalf("blocked live fetch must fall back to dated cache or say none: %#v", out)
+		}
+		if len(samples) == 0 {
+			t.Fatalf("Witchhunter blocked fetch must return recorded samples: %#v", out)
+		}
 	}
 }
 

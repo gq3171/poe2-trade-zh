@@ -494,6 +494,47 @@ func TestCalcFeedbackIncludesRateCooldownAndCollapsedWarning(t *testing.T) {
 	}
 }
 
+func TestGrenadeHighDPSLowRateIsNotCollapsed(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{
+		Available:    true,
+		DPS:          417000,
+		HitDPS:       400000,
+		AverageHit:   2085000,
+		Speed:        0.2,
+		Cooldown:     0,
+		Projectiles:  1,
+		Life:         1759,
+		FireRes:      77,
+		ColdRes:      75,
+		LightningRes: 75,
+	})
+	sess := h.ensureMCP()
+	snap := galvanicNovaSnap()
+	snap.Skills = []SkillGroup{{Gems: []Gem{
+		{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade"},
+		{SkillID: "poe2_elementalarmamentsupporttwo", NameSpec: "Elemental Armament II"},
+		{SkillID: "poe2_addedfiredamagesupport", NameSpec: "Fire Attunement"},
+	}}}
+	sess.setSnap(snap)
+	got, err := sess.Call(ToolCalc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asFloat(got["speed"]) != 0.2 || asFloat(got["dps"]) != 417000 {
+		t.Fatalf("grenade calc numbers: %#v", got)
+	}
+	for _, w := range asWarningMaps(got["calcWarnings"]) {
+		if asString(w["reason"]) == "rateCollapsed" {
+			t.Fatalf("grenade 417k DPS at 0.2/s must not warn rateCollapsed: %#v", got["calcWarnings"])
+		}
+	}
+}
+
 func TestModelSystemPromptCoversSlotsCalcAndSkillTags(t *testing.T) {
 	for _, want := range []string{
 		"tags／skillTypes",
@@ -514,6 +555,8 @@ func TestModelSystemPromptCoversSlotsCalcAndSkillTags(t *testing.T) {
 		"0.13",
 		"rateCollapsed",
 		"cooldownSupport",
+		"2026-12-30",
+		"cached:true",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("system prompt missing %q", want)
