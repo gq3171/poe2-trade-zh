@@ -558,6 +558,10 @@ func TestModelSystemPromptCoversOffenseDefenseAndFinishTree(t *testing.T) {
 		"webpob_study_builds",
 		"不要複製天梯成品",
 		"0.13",
+		"第一階段",
+		"第二階段",
+		"輸出與防禦上限",
+		"12→30→60→99",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("system prompt missing %q", want)

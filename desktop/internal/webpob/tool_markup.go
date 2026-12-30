@@ -128,11 +128,48 @@ func stripInternalFlags(s string) string {
 func cleanSpeak(raw string) (string, bool) {
 	marked := containsToolMarkup(raw)
 	out := strings.TrimSpace(stripToolMarkup(raw))
+	out = stripThinkContent(out)
+	out = stripEnglishReasoningPreamble(out)
 	out = stripInternalFlags(out)
 	if marked && playerTextTooThin(out) {
 		out = ""
 	}
 	return out, marked
+}
+
+func stripEnglishReasoningPreamble(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return s
+	}
+	runes := []rune(s)
+	firstCJK := -1
+	for i, r := range runes {
+		if unicode.Is(unicode.Han, r) {
+			firstCJK = i
+			break
+		}
+	}
+	if firstCJK <= 0 {
+		return s
+	}
+	pre := strings.TrimSpace(string(runes[:firstCJK]))
+	if pre == "" {
+		return strings.TrimSpace(string(runes[firstCJK:]))
+	}
+	latin, letters := 0, 0
+	for _, r := range pre {
+		if unicode.IsLetter(r) {
+			letters++
+			if r < 0x80 {
+				latin++
+			}
+		}
+	}
+	if letters >= 8 && latin*5 >= letters*4 {
+		return strings.TrimSpace(string(runes[firstCJK:]))
+	}
+	return s
 }
 
 func (s *MCPSession) finalCleanSummary(ctx context.Context, model ai.ChatModel, settings ai.Settings, msgs []ai.TurnMessage) string {

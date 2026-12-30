@@ -116,6 +116,25 @@ func treeNode(id int) (treeNodeMeta, bool) {
 	return n, ok
 }
 
+func nodeIsAttributeTravel(id int) bool {
+	n, ok := treeNode(id)
+	return ok && n.kind == "s"
+}
+
+func allocatedTravelNodeIDs(snap Snapshot) []int {
+	seen := map[int]bool{}
+	out := make([]int, 0)
+	for _, id := range snap.Nodes {
+		if id == 0 || seen[id] || !nodeIsAttributeTravel(id) {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	sort.Ints(out)
+	return out
+}
+
 func nodeIsClassStart(id int, className string) bool {
 	for _, sid := range classStart(className) {
 		if sid == id {

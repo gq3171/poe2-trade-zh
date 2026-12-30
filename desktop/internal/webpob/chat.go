@@ -317,9 +317,9 @@ func (h *Hub) pushAndWaitApply(snap Snapshot, goal Goal, reply string) (ApplyRep
 func chatFinishedCommand(snap Snapshot, goal Goal, reply string) Command {
 	reply, _ = cleanSpeak(reply)
 	title := chatBannerTitle(snap, reply)
-	c := cmd(1, title, applyBannerDetail(title, goal, reply), "overview", snap)
+	c := cmd(1, title, applyBannerDetail(title, goal, snap, LiveCalc{}), "overview", snap)
 	c.Source = "mcp"
-	c.DetailTW = applyBannerDetail(title, goal, reply)
+	c.DetailTW = applyBannerDetail(title, goal, snap, LiveCalc{})
 	return c
 }
 
@@ -333,15 +333,32 @@ func unfinishedBannerDetail(goal Goal) string {
 	return detail + "本機視窗已寫入目前這一套，請繼續改到完成。"
 }
 
-func applyBannerDetail(title string, goal Goal, reply string) string {
-	reply = strings.TrimSpace(reply)
+func applyBannerDetail(title string, goal Goal, snap Snapshot, calc LiveCalc) string {
+	var line string
 	if title == "配裝尚未完成" {
-		if reply == "" || strings.Contains(reply, "做好配裝") {
-			return unfinishedBannerDetail(goal)
-		}
-		return reply
+		line = unfinishedBannerDetail(goal)
+	} else {
+		line = chatDetailTW(goal)
 	}
-	return chatDetailTW(goal) + " 視窗寫入完整 XML 是傳輸方式，不代表這次是全局重做。" + reply
+	if warn := unmetAttributeStatusLine(snap, calc); warn != "" {
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.HasSuffix(line, "。") {
+			line += "。"
+		}
+		line += warn
+		if !strings.HasSuffix(line, "。") {
+			line += "。"
+		}
+	}
+	return oneLineBanner(line)
+}
+
+func oneLineBanner(s string) string {
+	s = strings.TrimSpace(s)
+	s = strings.ReplaceAll(s, "\r\n", " ")
+	s = strings.ReplaceAll(s, "\n", " ")
+	s = reMultiSpace.ReplaceAllString(s, " ")
+	return strings.TrimSpace(s)
 }
 
 func chatBannerTitle(snap Snapshot, reply string) string {

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/cloudwego/eino/schema"
 )
 
 func TestInjectExtraContentFillsEmptyAssistantContent(t *testing.T) {
@@ -60,3 +62,25 @@ func TestTransientStatusCode500(t *testing.T) {
 type errorString string
 
 func (e errorString) Error() string { return string(e) }
+
+func TestSeparateConsecutiveAssistantMessages(t *testing.T) {
+	got := SeparateConsecutiveAssistantMessages([]*schema.Message{
+		schema.UserMessage("幫我配裝"),
+		schema.AssistantMessage("先講機制。", nil),
+		schema.AssistantMessage("再補防禦。", nil),
+	})
+	if len(got) != 5 {
+		t.Fatalf("want user, assistant, user-sep, assistant, user-sep; got %d", len(got))
+	}
+	if got[2].Role != schema.User || got[2].Content != AssistantTurnSeparator {
+		t.Fatalf("must insert a user separator, got %+v", got[2])
+	}
+	if got[4].Role != schema.User || got[4].Content != AssistantTurnSeparator {
+		t.Fatalf("must not end on assistant, got %+v", got[4])
+	}
+	for i := 1; i < len(got); i++ {
+		if got[i-1].Role == schema.Assistant && got[i].Role == schema.Assistant {
+			t.Fatalf("consecutive assistants at %d", i)
+		}
+	}
+}

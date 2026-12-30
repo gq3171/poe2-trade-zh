@@ -1826,3 +1826,146 @@ func TestConsecutiveFailedReadDescLeavesBudgetForBuild(t *testing.T) {
 		t.Fatalf("after 3 consecutive failed read_description the model must still new_build, calls=%v", sess.Calls())
 	}
 }
+
+func TestCorrectiveEquipmentWriteNotBlockedByLookupConsecutiveRetry(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	h := NewHub()
+	h.UseHonestWindow()
+	sess := h.ensureMCP()
+	live := mercenaryGrenadeSnap()
+	live.Level = 12
+	sess.setSnap(live)
+	sess.markWrotePage()
+	explained := "Lv.12 改用拼湊十字弓了。"
+	unknowns := []string{"Driftwood Crossbow", "Rusted Coif", "Vaal Gauntlets"}
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if alreadyCalled(messages, ToolSetRoute) {
+			return ai.TurnResult{Content: explained}, nil
+		}
+		if len(tools) == 0 {
+			return ai.TurnResult{Content: explained}, nil
+		}
+		nEquip := 0
+		for _, m := range messages {
+			for _, c := range m.ToolCalls {
+				if c.Name == ToolEditEquipment {
+					nEquip++
+				}
+			}
+		}
+		if nEquip >= 4 {
+			return callTool(ToolSetRoute, livePromptRouteArgs()), nil
+		}
+		if nEquip >= 3 {
+			return callTool(ToolEditEquipment, map[string]any{
+				"slot":   "Weapon 1",
+				"base":   "Makeshift Crossbow",
+				"rarity": "Rare",
+			}), nil
+		}
+		base := unknowns[0]
+		if nEquip < len(unknowns) {
+			base = unknowns[nEquip]
+		}
+		return callTool(ToolEditEquipment, map[string]any{
+			"slot":   "Weapon 1",
+			"base":   base,
+			"rarity": "Rare",
+		}), nil
+	}})
+	play := sess.PlayWithModel(context.Background(), h.AI, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if strings.Contains(play.reply, speakWithoutCanned) {
+		t.Fatalf("must not fill canned host text, got %s", play.reply)
+	}
+	nEquip := 0
+	for _, c := range sess.Calls() {
+		if c == "abortStuck" || c == "blockedWrites" || c == "unfinishedContinueNudge" || c == "stageNotRebuilt" {
+			t.Fatalf("must not reintroduce host gates, calls=%v", sess.Calls())
+		}
+		if c == ToolEditEquipment {
+			nEquip++
+		}
+	}
+	if nEquip < 4 {
+		t.Fatalf("corrective edit_equipment with a new valid Lv.12 base must still Execute, edit_equipment=%d calls=%v", nEquip, sess.Calls())
+	}
+	got := sess.live()
+	blob := strings.Join(slotItem(got, "Weapon 1").Lines, "\n")
+	if !strings.Contains(blob, "Makeshift Crossbow") {
+		t.Fatalf("valid Makeshift Crossbow must be written after unknown-base failures, items=%v", got.Items)
+	}
+}
+
+func TestLeftoverContinuationNeverSendsConsecutiveAssistants(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	sess.markWrotePage()
+	if !liveBuildIncomplete(sess) {
+		t.Fatal("fixture must stay unfinished so leftover continuation runs")
+	}
+	rec := &recordAllChatModel{}
+	cm := wrapUnfinishedSpeech(wrapCompactPrompt(rec), sess)
+	if _, err := cm.Generate(context.Background(), []*schema.Message{
+		schema.SystemMessage("sys"),
+		schema.UserMessage("帮我做一个从lv1到99都强势的范围攻击佣兵的BD"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.inputs) < 2 {
+		t.Fatalf("leftover continuation must Generate again, got %d", len(rec.inputs))
+	}
+	for i, in := range rec.inputs {
+		assertNoConsecutiveAssistants(t, i, in)
+	}
+}
+
+type recordAllChatModel struct {
+	inputs [][]*schema.Message
+}
+
+func (m *recordAllChatModel) Generate(_ context.Context, input []*schema.Message, _ ...model.Option) (*schema.Message, error) {
+	cp := make([]*schema.Message, len(input))
+	copy(cp, input)
+	m.inputs = append(m.inputs, cp)
+	return &schema.Message{Role: schema.Assistant, Content: "這套還沒完成，生命還不夠。"}, nil
+}
+
+func (m *recordAllChatModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	msg, err := m.Generate(ctx, input, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return schema.StreamReaderFromArray([]*schema.Message{msg}), nil
+}
+
+func (m *recordAllChatModel) WithTools(_ []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
+	return m, nil
+}
+
+func assertNoConsecutiveAssistants(t *testing.T, gen int, msgs []*schema.Message) {
+	t.Helper()
+	var last schema.RoleType
+	for i, m := range msgs {
+		if m == nil {
+			continue
+		}
+		if last == schema.Assistant && m.Role == schema.Assistant {
+			t.Fatalf("generate %d message %d is a second consecutive assistant", gen, i)
+		}
+		last = m.Role
+	}
+	if n := len(msgs); n > 0 && msgs[n-1] != nil && msgs[n-1].Role == schema.Assistant && len(msgs[n-1].ToolCalls) == 0 {
+		t.Fatalf("generate %d request ends with assistant", gen)
+	}
+}

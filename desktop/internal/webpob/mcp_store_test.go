@@ -201,8 +201,8 @@ func TestMCPStoreOpsSurviveWindowXML(t *testing.T) {
 		t.Fatal("weapon-set nodes must not wipe skills")
 	}
 
-	got = mustOK(ToolEditAttribute, map[string]any{"nodeId": 2048, "attr": "str"})
-	if !hasInt(got.AttrStr, 2048) {
+	got = mustOK(ToolEditAttribute, map[string]any{"nodeId": 44871, "attr": "str"})
+	if !hasInt(got.AttrStr, 44871) {
 		t.Fatalf("attr %v", got.AttrStr)
 	}
 
@@ -356,5 +356,66 @@ func TestFailedConfigDoesNotReportSuccess(t *testing.T) {
 	}
 	if asString(out["error"]) == "" {
 		t.Fatal("failure must say so")
+	}
+}
+
+func TestEditAttributeRejectsUnknownAndUnallocatedNodes(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(sparkLiveSnap())
+
+	unknown, err := sess.Call(ToolEditAttribute, map[string]any{"nodeId": 99999999, "attr": "dex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(unknown["ok"]) {
+		t.Fatalf("nonexistent node must not succeed: %#v", unknown)
+	}
+	if asString(unknown["reason"]) != "unknownNode" {
+		t.Fatalf("reason=%v", unknown["reason"])
+	}
+	ids := intList(unknown["allocatedTravelNodes"])
+	if !hasInt(ids, 44871) {
+		t.Fatalf("must return allocated travel nodes, got %v", ids)
+	}
+
+	unalloc, err := sess.Call(ToolEditAttribute, map[string]any{"nodeId": 4, "attr": "dex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(unalloc["ok"]) {
+		t.Fatalf("unallocated travel node must not succeed: %#v", unalloc)
+	}
+	if asString(unalloc["reason"]) != "unallocatedNode" {
+		t.Fatalf("reason=%v", unalloc["reason"])
+	}
+
+	okOut, err := sess.Call(ToolEditAttribute, map[string]any{"nodeId": 44871, "attr": "dex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(okOut["ok"]) {
+		t.Fatalf("allocated travel node must succeed: %#v", okOut)
+	}
+	if !hasInt(sess.live().AttrDex, 44871) {
+		t.Fatalf("dex override missing: %v", sess.live().AttrDex)
+	}
+}
+
+func intList(v any) []int {
+	switch t := v.(type) {
+	case []int:
+		return append([]int(nil), t...)
+	case []any:
+		out := make([]int, 0, len(t))
+		for _, x := range t {
+			out = append(out, asInt(x))
+		}
+		return out
+	default:
+		return nil
 	}
 }

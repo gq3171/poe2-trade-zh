@@ -9,6 +9,21 @@ import (
 	"poe2-price-checker/internal/ai"
 )
 
+func assertBannerStatusNotReply(t *testing.T, detail, reply string) {
+	t.Helper()
+	detail = strings.TrimSpace(detail)
+	if detail == "" {
+		t.Fatal("banner detail missing")
+	}
+	if strings.Contains(detail, "\n") {
+		t.Fatalf("banner detail must stay one line, got %q", detail)
+	}
+	reply = strings.TrimSpace(reply)
+	if reply != "" && len([]rune(reply)) >= 20 && strings.Contains(detail, reply) {
+		t.Fatalf("banner must not paste the whole player reply\nchat=%s\nbanner=%s", reply, detail)
+	}
+}
+
 func TestWindowImportFailureDoesNotClaimSuccess(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)
@@ -451,9 +466,7 @@ func TestHonestJudgmentKeptDespiteSnapshotDiff(t *testing.T) {
 	if len(pending) == 0 {
 		t.Fatal("pending command missing")
 	}
-	if !strings.Contains(pending[0].DetailTW, judgment) {
-		t.Fatalf("window banner must carry the same judgment as chat, got %s", pending[0].DetailTW)
-	}
+	assertBannerStatusNotReply(t, pending[0].DetailTW, judgment)
 }
 
 func TestOfficializeGemNamesMapsUnofficialAndHuiVariant(t *testing.T) {
@@ -561,9 +574,7 @@ func TestChatDoesNotClaimMissingTreeAndOffhand(t *testing.T) {
 	if len(pending) == 0 {
 		t.Fatal("pending command missing")
 	}
-	if !strings.Contains(pending[0].DetailTW, res.Reply) {
-		t.Fatalf("banner must match chat\nchat=%s\nbanner=%s", res.Reply, pending[0].DetailTW)
-	}
+	assertBannerStatusNotReply(t, pending[0].DetailTW, res.Reply)
 }
 
 func TestCannedHeldNotUsedWhenModelSpoke(t *testing.T) {
@@ -613,9 +624,7 @@ func TestCannedHeldNotUsedWhenModelSpoke(t *testing.T) {
 	if len(pending) == 0 {
 		t.Fatal("pending command missing")
 	}
-	if !strings.Contains(pending[0].DetailTW, res.Reply) {
-		t.Fatalf("banner must match chat\nchat=%s\nbanner=%s", res.Reply, pending[0].DetailTW)
-	}
+	assertBannerStatusNotReply(t, pending[0].DetailTW, res.Reply)
 }
 
 func TestSpeakAfterWriteEmptyRetriesNotCanned(t *testing.T) {
@@ -651,9 +660,7 @@ func TestSpeakAfterWriteEmptyRetriesNotCanned(t *testing.T) {
 	if len(pending) == 0 {
 		t.Fatal("pending command missing")
 	}
-	if !strings.Contains(pending[0].DetailTW, res.Reply) {
-		t.Fatalf("banner must match chat\nchat=%s\nbanner=%s", res.Reply, pending[0].DetailTW)
-	}
+	assertBannerStatusNotReply(t, pending[0].DetailTW, res.Reply)
 }
 
 func TestBannerMatchesOfficialChatReply(t *testing.T) {
@@ -707,13 +714,7 @@ func TestBannerMatchesOfficialChatReply(t *testing.T) {
 	if len(pending) == 0 {
 		t.Fatal("GET /api/webpob/pending equivalent is empty")
 	}
-	detail := pending[0].DetailTW
-	if !strings.Contains(detail, res.Reply) {
-		t.Fatalf("window banner must show the same final reply as chat\nchat=%s\nbanner=%s", res.Reply, detail)
-	}
-	if !strings.Contains(detail, "法術回響") {
-		t.Fatalf("banner must match the model's own names: %s", detail)
-	}
+	assertBannerStatusNotReply(t, pending[0].DetailTW, res.Reply)
 }
 
 func TestWindowHeldTWListsMainSkillSupports(t *testing.T) {
@@ -967,9 +968,7 @@ func TestChatDropsArcAsSupportEmptyCharmsAndChoiceAsk(t *testing.T) {
 	if len(pending) == 0 {
 		t.Fatal("pending command missing")
 	}
-	if !strings.Contains(pending[0].DetailTW, res.Reply) {
-		t.Fatalf("banner must match chat\nchat=%s\nbanner=%s", res.Reply, pending[0].DetailTW)
-	}
+	assertBannerStatusNotReply(t, pending[0].DetailTW, res.Reply)
 }
 
 func TestReplyCorrectsWitchClassEmptyFocusAndBrokenPunct(t *testing.T) {
@@ -1073,9 +1072,7 @@ func TestChatCorrectsWitchClassEmptyFocusAndBrokenPunct(t *testing.T) {
 	if len(pending) == 0 {
 		t.Fatal("pending command missing")
 	}
-	if !strings.Contains(pending[0].DetailTW, res.Reply) {
-		t.Fatalf("banner must match chat\nchat=%s\nbanner=%s", res.Reply, pending[0].DetailTW)
-	}
+	assertBannerStatusNotReply(t, pending[0].DetailTW, res.Reply)
 }
 
 func TestChatWitchStormweaverBannerMatchesFinalReply(t *testing.T) {
@@ -1124,9 +1121,7 @@ func TestChatWitchStormweaverBannerMatchesFinalReply(t *testing.T) {
 	if !strings.Contains(pending[0].XML, `className="Sorceress"`) || strings.Contains(pending[0].XML, `className="Witch"`) {
 		t.Fatalf("written XML must be Sorceress: %s", pending[0].XML)
 	}
-	if !strings.Contains(pending[0].DetailTW, res.Reply) {
-		t.Fatalf("visible banner must match final chat\nchat=%s\nbanner=%s", res.Reply, pending[0].DetailTW)
-	}
+	assertBannerStatusNotReply(t, pending[0].DetailTW, res.Reply)
 }
 
 func TestNewBuildStartNodeContinuesForTalents(t *testing.T) {
@@ -1419,9 +1414,7 @@ func TestWindowDroppedPassivesContinueAndReplyUsesWindowCount(t *testing.T) {
 	if isCannedWindowHeld(res.Reply) || res.Reply == NeedAISupportReply {
 		t.Fatalf("must keep the model's own judgment: %s", res.Reply)
 	}
-	if pending[0].DetailTW != "" && !strings.Contains(pending[0].DetailTW, res.Reply) {
-		t.Fatalf("banner must match chat: %s", pending[0].DetailTW)
-	}
+	assertBannerStatusNotReply(t, pending[0].DetailTW, res.Reply)
 }
 
 func liveHandfulNodes() []int {
@@ -1535,9 +1528,7 @@ func TestNewBuildLevel99ContinuesUntilTreeFitsLevel(t *testing.T) {
 	if isCannedWindowHeld(res.Reply) || res.Reply == NeedAISupportReply {
 		t.Fatalf("must keep the model's own judgment: %s", res.Reply)
 	}
-	if pending[0].DetailTW != "" && pending[0].DetailTW != res.Reply && !strings.Contains(pending[0].DetailTW, res.Reply) {
-		t.Fatalf("banner must match chat\nchat=%s\nbanner=%s", res.Reply, pending[0].DetailTW)
-	}
+	assertBannerStatusNotReply(t, pending[0].DetailTW, res.Reply)
 }
 
 func TestLightningInfusionAppliesAsOfficialTW(t *testing.T) {
@@ -1678,7 +1669,5 @@ func TestFinalReplyUsesPostApplyCalcNotBlankSnapshot(t *testing.T) {
 	if pending[0].TitleTW == "配裝已完成" {
 		t.Fatalf("must not say 配裝已完成 when unfinished/0/8: %s / %s", pending[0].TitleTW, res.Reply)
 	}
-	if !strings.Contains(pending[0].DetailTW, res.Reply) {
-		t.Fatalf("banner must carry the final reply\nchat=%s\nbanner=%s", res.Reply, pending[0].DetailTW)
-	}
+	assertBannerStatusNotReply(t, pending[0].DetailTW, res.Reply)
 }

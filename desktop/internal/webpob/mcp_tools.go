@@ -1692,7 +1692,7 @@ func (s *MCPSession) toolApply() map[string]any {
 	c.Source = "mcp"
 	c.XML = xml
 	c.TitleTW = applyBannerTitle(s, live, sessionCalc(s), reply)
-	c.DetailTW = applyBannerDetail(c.TitleTW, goal, reply)
+	c.DetailTW = applyBannerDetail(c.TitleTW, goal, live, sessionCalc(s))
 	if push := s.hub.beginRun("mcp", ChatNote, []Command{c}); push != nil {
 		push()
 	}
@@ -1703,7 +1703,7 @@ func (s *MCPSession) toolApply() map[string]any {
 		}
 	}
 	c.TitleTW = applyBannerTitle(s, live, calc, reply)
-	c.DetailTW = applyBannerDetail(c.TitleTW, goal, reply)
+	c.DetailTW = applyBannerDetail(c.TitleTW, goal, live, calc)
 	s.hub.updateCommandBanner(c.Seq, c.TitleTW, c.DetailTW)
 	back := ParseSnapshot(xml)
 	fits := treeFitsLevel(live)

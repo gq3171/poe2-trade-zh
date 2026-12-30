@@ -197,8 +197,11 @@ func TestPlayWithModelStripsDSMLAndRunsFinalSummary(t *testing.T) {
 			t.Fatalf("banner leaked %q: %s", bad, detail)
 		}
 	}
-	if !strings.Contains(detail, res.Reply) {
-		t.Fatalf("banner must carry the same clean chat reply\nchat=%s\nbanner=%s", res.Reply, detail)
+	if strings.Contains(detail, "\n") {
+		t.Fatalf("banner detail must stay one line, got %q", detail)
+	}
+	if res.Reply != "" && len([]rune(res.Reply)) >= 20 && strings.Contains(detail, res.Reply) {
+		t.Fatalf("banner must not paste the whole player reply\nchat=%s\nbanner=%s", res.Reply, detail)
 	}
 }
 
@@ -309,5 +312,43 @@ func TestCrossbowWeapon1DoesNotDuplicateWeapon2(t *testing.T) {
 	}
 	if containsStr(jsonStrings(staffOut["emptySlots"]), "Weapon 2") {
 		t.Fatalf("Staff must not list Weapon 2 in emptySlots: %v", staffOut["emptySlots"])
+	}
+}
+
+func TestCleanSpeakStripsEnglishReasoning(t *testing.T) {
+	raw := "<think>plan the tree</think>\nThe user wants a mercenary build. I should flip attribute nodes.\n這套傭兵女巫獵人主手是攻城十字弓，但敏捷只有 44。"
+	got, _ := cleanSpeak(raw)
+	if strings.Contains(got, "<think>") || strings.Contains(got, "The user wants") || strings.Contains(got, "attribute nodes") {
+		t.Fatalf("player reply must not keep internal English reasoning, got %q", got)
+	}
+	if !strings.Contains(got, "攻城十字弓") || !strings.Contains(got, "敏捷只有 44") {
+		t.Fatalf("must keep the Traditional Chinese judgment, got %q", got)
+	}
+}
+
+func TestApplyBannerDetailIsOneLineUnmetDex(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	snap := Snapshot{
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Level:      99,
+		Items: []Item{{
+			Slot:  "Weapon 1",
+			Lines: []string{"Rarity: RARE", "Crafted Item", "Siege Crossbow"},
+		}},
+	}
+	calc := LiveCalc{Available: true, DPS: 1927, Str: 44, Dex: 44, Int: 20}
+	got := applyBannerDetail("配裝尚未完成", Goal{ClassTW: "傭兵", AscendTW: "女巫獵人", SkillTW: "爆炸擲彈"}, snap, calc)
+	if strings.Contains(got, "\n") {
+		t.Fatalf("banner must stay one line, got %q", got)
+	}
+	if !strings.Contains(got, "敏捷不足") || !strings.Contains(got, "44") {
+		t.Fatalf("window banner must warn unmet dex, got %q", got)
+	}
+	reply := "The user wants more dexterity. 這套還沒完成，攻城十字弓需要 89 敏捷。"
+	if strings.Contains(got, reply) {
+		t.Fatalf("banner must not paste the player reply, got %q", got)
 	}
 }

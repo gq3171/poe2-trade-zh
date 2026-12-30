@@ -348,8 +348,8 @@ func MCPTools() []map[string]any {
 			"notes":               map[string]any{"type": "string"},
 		}),
 		obj(ToolResetPassives, OpLocal, "Local operation: reset the passive tree to class start (WebPoB resetPassiveTree). Skills, items, and class stay.", nil),
-		obj(ToolEditAttribute, OpLocal, "Local operation: set or clear a +5 to any Attribute override on a travel node (setAttributeOverride). You must pass nodeId and attr (str, dex, int, or null to clear).", map[string]any{
-			"nodeId": map[string]any{"type": "integer"},
+		obj(ToolEditAttribute, OpLocal, "Local operation: set or clear a +5 to any Attribute override on an allocated travel node (setAttributeOverride). You must pass nodeId and attr (str, dex, int, or null to clear). nodeId must be a real allocated small/travel node from the current tree (not a notable, keystone, or invented id). Unknown or unallocated ids return ok=false with allocatedTravelNodes listing the travel nodes you can actually flip.", map[string]any{
+			"nodeId": map[string]any{"type": "integer", "description": "Allocated travel node id from allocatedTravelNodes / the current tree. Invented ids are refused."},
 			"attr":   map[string]any{"type": "string", "description": "str, dex, int, or empty/null to clear."},
 		}),
 		obj(ToolEditMastery, OpLocal, "Local operation: set or clear a mastery effect (setMasteryEffect). You must pass nodeId. Pass effect to set, or clear=true to remove.", map[string]any{
@@ -930,10 +930,23 @@ func (s *MCPSession) repeatingFailedToolArgs(name string, args map[string]any) b
 	if s.failedToolCounts[fp] > 0 {
 		return true
 	}
-	if s.failedToolStreak >= consecutiveFailedToolLimit && s.failedToolStreakName == name {
+	if lookupToolConsecutiveRetry(name) && s.failedToolStreak >= consecutiveFailedToolLimit && s.failedToolStreakName == name {
 		return true
 	}
 	return failedToolABAB(s.failedToolOrder, fp)
+}
+
+// lookupToolConsecutiveRetry is the 3+ consecutive failures (even with
+// different arguments) interceptor. It applies only to read-only lookup /
+// search tools. Write tools such as edit_equipment must still Execute a
+// fresh corrective call with a new valid base or affix.
+func lookupToolConsecutiveRetry(name string) bool {
+	switch strings.TrimSpace(name) {
+	case ToolReadDesc, ToolJudgePair, ToolStudyBuilds:
+		return true
+	default:
+		return false
+	}
 }
 
 func failedToolABAB(hist []string, next string) bool {

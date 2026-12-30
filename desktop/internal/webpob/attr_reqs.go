@@ -120,6 +120,30 @@ func unmetAttributeWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 	return out
 }
 
+func unmetAttributeStatusLine(snap Snapshot, calc LiveCalc) string {
+	seen := map[string]bool{}
+	var parts []string
+	for _, w := range unmetAttributeWarnings(snap, calc) {
+		reason := asString(w["reason"])
+		if reason == "" || seen[reason] {
+			continue
+		}
+		seen[reason] = true
+		d := strings.TrimSpace(asString(w["detailTw"]))
+		if i := strings.Index(d, "："); i > 0 {
+			d = strings.TrimSpace(d[:i])
+		}
+		if d == "" {
+			continue
+		}
+		parts = append(parts, d)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, "。") + "。"
+}
+
 func supportGemColor(g Gem) string {
 	info := LookupGem(g.SkillID)
 	if info == nil {

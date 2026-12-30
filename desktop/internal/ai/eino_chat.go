@@ -32,7 +32,7 @@ func (c *Client) generateTurn(ctx context.Context, s Settings, messages []TurnMe
 			return TurnResult{}, err
 		}
 	}
-	in := turnMessagesToSchema(messages, c.extra)
+	in := SeparateConsecutiveAssistantMessages(turnMessagesToSchema(messages, c.extra))
 	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, RequestTimeout)
@@ -213,6 +213,31 @@ func turnMessagesToSchema(messages []TurnMessage, extra *extraStore) []*schema.M
 			}
 		}
 		out = append(out, msg)
+	}
+	return SeparateConsecutiveAssistantMessages(out)
+}
+
+// AssistantTurnSeparator is a structural user message inserted between
+// consecutive assistant turns so OpenAI-compatible APIs never see two
+// assistant messages in a row. It is not a canned continue nudge.
+const AssistantTurnSeparator = "（接續）"
+
+func SeparateConsecutiveAssistantMessages(msgs []*schema.Message) []*schema.Message {
+	if len(msgs) == 0 {
+		return msgs
+	}
+	out := make([]*schema.Message, 0, len(msgs)+4)
+	for _, m := range msgs {
+		if m == nil {
+			continue
+		}
+		if n := len(out); n > 0 && out[n-1].Role == schema.Assistant && m.Role == schema.Assistant {
+			out = append(out, schema.UserMessage(AssistantTurnSeparator))
+		}
+		out = append(out, m)
+	}
+	if n := len(out); n > 0 && out[n-1].Role == schema.Assistant && len(out[n-1].ToolCalls) == 0 {
+		out = append(out, schema.UserMessage(AssistantTurnSeparator))
 	}
 	return out
 }

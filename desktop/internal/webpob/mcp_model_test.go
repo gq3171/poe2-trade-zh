@@ -63,7 +63,8 @@ func lastPlayerText(msgs []ai.TurnMessage) string {
 			strings.Contains(c, "本機配裝尚未完成") ||
 			strings.Contains(c, "空欄位") || strings.Contains(c, "接續先前來回") ||
 			strings.Contains(c, "也不要輸出 DSML") || strings.Contains(c, "不要輸出 DSML") ||
-			strings.Contains(c, "用官方繁中對玩家說明") || strings.Contains(c, "目前視窗：") {
+			strings.Contains(c, "用官方繁中對玩家說明") || strings.Contains(c, "目前視窗：") ||
+			strings.TrimSpace(c) == "（接續）" {
 			continue
 		}
 		return msgs[i].Content

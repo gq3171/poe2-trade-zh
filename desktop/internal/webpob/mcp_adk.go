@@ -27,15 +27,18 @@ var afterCapMaxIterations = 12
 // leftoverUnfinishedAgents is how many extra Generate calls may follow
 // unfinished speech-without-tools in the same ReAct turn. Tool calls from a
 // retry keep leftover MaxIterations in this graph. It is not a raise of
-// einoMaxIterations, not afterCap, and does not inject a continue phrase.
+// einoMaxIterations or afterCap. Continuation inserts a structural user
+// separator so the HTTP request never has two consecutive assistant
+// messages; that separator is not a canned continue nudge.
 const leftoverUnfinishedAgents = 2
 
 // repeatedDeadWriteRetries is how many extra Generate calls may follow a
 // repeated webpob_edit_passives noop, identical refused equipment write,
 // equipment no-op, ABAB slot flip, any repeated identical failed tool
-// call (including edit_support ABAB), or the same tool failing 3+ times
-// in a row with different arguments (including read_description) in the
-// same ReAct turn. It is not a raise of einoMaxIterations and does not
+// call (including edit_support ABAB), or a lookup tool (read_description /
+// search) failing 3+ times in a row with different arguments in the same
+// ReAct turn. Write tools are not intercepted for 3+ consecutive failures
+// with new arguments. It is not a raise of einoMaxIterations and does not
 // refuse the first write.
 const repeatedDeadWriteRetries = 8
 
@@ -165,7 +168,7 @@ func compactAgentMessages(msgs []*schema.Message) []*schema.Message {
 		}
 		out = append(out, &cp)
 	}
-	return out
+	return ai.SeparateConsecutiveAssistantMessages(out)
 }
 
 func summarizeToolResult(name, content string) string {
@@ -389,7 +392,8 @@ func (s *MCPSession) playWithEinoADK(ctx context.Context, model ai.ChatModel, se
 // unfinishedSpeechModel retries Generate in the same ReAct turn when the model
 // speaks without tools while the live window is still unfinished. A retry that
 // returns tools keeps leftover MaxIterations; a retry that only speaks again
-// keeps the first speech. No continue phrase, no forced tool call.
+// keeps the first speech. Continuation places a user separator between
+// assistant turns so the request never has two consecutive assistants.
 type unfinishedSpeechModel struct {
 	inner model.ToolCallingChatModel
 	sess  *MCPSession
@@ -423,7 +427,7 @@ func (m *unfinishedSpeechModel) Generate(ctx context.Context, input []*schema.Me
 	if !liveBuildIncomplete(m.sess) {
 		return m.stripInvokeContent(msg), err
 	}
-	next := append(append([]*schema.Message{}, input...), msg)
+	next := append(append([]*schema.Message{}, input...), msg, schema.UserMessage(ai.AssistantTurnSeparator))
 	first := msg
 	for i := 0; i < leftoverUnfinishedAgents; i++ {
 		retry, rerr := m.inner.Generate(ctx, next, opts...)
@@ -437,7 +441,7 @@ func (m *unfinishedSpeechModel) Generate(ctx context.Context, input []*schema.Me
 		if len(retry.ToolCalls) > 0 {
 			return retry, nil
 		}
-		next = append(next, retry)
+		next = append(next, retry, schema.UserMessage(ai.AssistantTurnSeparator))
 		if spokenText(schemaAssistantText(first)) == "" && spokenText(schemaAssistantText(retry)) != "" {
 			first = retry
 		}
@@ -522,8 +526,10 @@ func (m *unfinishedSpeechModel) withDeadWriteResults(msg *schema.Message) []*sch
 		args := parseSchemaToolArgs(tc)
 		if stored := m.sess.lastFailedToolJSON(name, args); stored != "" {
 			body = stored
-		} else if stored := m.sess.lastFailedToolJSONByName(name); stored != "" {
-			body = stored
+		} else if lookupToolConsecutiveRetry(name) {
+			if stored := m.sess.lastFailedToolJSONByName(name); stored != "" {
+				body = stored
+			}
 		} else if name == ToolEditEquipment {
 			switch m.sess.deadEquipmentKind(args) {
 			case "unobtainableAffix":

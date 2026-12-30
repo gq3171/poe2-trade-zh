@@ -1,6 +1,7 @@
 package webpob
 
 import (
+	"strconv"
 	"strings"
 )
 
@@ -143,8 +144,19 @@ func (s *MCPSession) toolEditAttribute(args map[string]any) map[string]any {
 	if nodeID <= 0 {
 		return toolFail("webpob_edit_attribute requires a positive nodeId.")
 	}
+	live := s.live()
+	allocated := allocatedTravelNodeIDs(live)
+	if _, ok := treeNode(nodeID); !ok {
+		return attributeNodeRefuse("unknownNode", "nodeId "+strconv.Itoa(nodeID)+" 不是天賦樹上的節點，沒有寫入。請用 allocatedTravelNodes 裡已配置的旅行節點改力量／敏捷／智慧。", allocated)
+	}
+	if !hasNode(live, nodeID) {
+		return attributeNodeRefuse("unallocatedNode", "nodeId "+strconv.Itoa(nodeID)+" 還沒點在目前天賦樹上，沒有寫入。請用 allocatedTravelNodes 裡已配置的旅行節點改力量／敏捷／智慧。", allocated)
+	}
+	if !nodeIsAttributeTravel(nodeID) {
+		return attributeNodeRefuse("notTravelNode", "nodeId "+strconv.Itoa(nodeID)+" 不是可改屬性的旅行節點，沒有寫入。請用 allocatedTravelNodes 裡已配置的旅行節點改力量／敏捷／智慧。", allocated)
+	}
 	attr := strings.ToLower(strings.TrimSpace(asString(args["attr"])))
-	next := cloneSnap(s.live())
+	next := cloneSnap(live)
 	next.AttrStr = dropInt(next.AttrStr, nodeID)
 	next.AttrDex = dropInt(next.AttrDex, nodeID)
 	next.AttrInt = dropInt(next.AttrInt, nodeID)
@@ -162,6 +174,17 @@ func (s *MCPSession) toolEditAttribute(args map[string]any) map[string]any {
 	}
 	syncActiveTreeSpec(&next)
 	return s.localResult(next, "屬性覆蓋", string(partTree))
+}
+
+func attributeNodeRefuse(reason, detail string, allocated []int) map[string]any {
+	out := toolFail(detail)
+	out["reason"] = reason
+	out["detailTw"] = detail
+	if allocated == nil {
+		allocated = []int{}
+	}
+	out["allocatedTravelNodes"] = allocated
+	return out
 }
 
 func (s *MCPSession) toolEditMastery(args map[string]any) map[string]any {
