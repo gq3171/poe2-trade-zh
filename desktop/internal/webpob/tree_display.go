@@ -198,6 +198,14 @@ func displayedPassiveBudget(level int) int {
 	return (level - 1) + quest + martyr
 }
 
+func treeFitsLevel(snap Snapshot) bool {
+	budget := displayedPassiveBudget(snap.Level)
+	if budget < 1 {
+		budget = 1
+	}
+	return displayedPassiveCount(snap) <= budget
+}
+
 func treeShortOfLevel(message string, snap Snapshot) bool {
 	want := requestedCharLevel(message)
 	if want <= 0 {

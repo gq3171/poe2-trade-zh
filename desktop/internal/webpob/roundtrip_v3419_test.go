@@ -318,8 +318,7 @@ func TestNewBuildTenItemsThenPassivesApplyThroughChat(t *testing.T) {
 		if strings.Contains(blob, "你剛才對玩家說") || strings.Contains(blob, "不要再呼叫工具") {
 			return ai.TurnResult{Content: judgment}, nil
 		}
-		if (strings.Contains(blob, "天賦還只有職業起點") || strings.Contains(blob, "還沒點到符合等級")) &&
-			len(tools) > 0 && !alreadyCalled(messages, ToolEditPassives) {
+		if alreadyCalled(messages, ToolNewBuild) && len(tools) > 0 && !alreadyCalled(messages, ToolEditPassives) {
 			return callTool(ToolEditPassives, map[string]any{"nodes": intsAsAny(full)}), nil
 		}
 		if alreadyCalled(messages, ToolEditPassives) {
@@ -465,8 +464,7 @@ func TestTurn2EditPassivesAndRenameKeepsAscendancy(t *testing.T) {
 		if strings.Contains(blob, "你剛才對玩家說") || strings.Contains(blob, "不要再呼叫工具") {
 			return ai.TurnResult{Content: turn1Judgment}, nil
 		}
-		if (strings.Contains(blob, "天賦還只有職業起點") || strings.Contains(blob, "還沒點到符合等級")) &&
-			len(tools) > 0 && !alreadyCalled(messages, ToolEditPassives) {
+		if alreadyCalled(messages, ToolNewBuild) && len(tools) > 0 && !alreadyCalled(messages, ToolEditPassives) {
 			return callTool(ToolEditPassives, map[string]any{"nodes": intsAsAny(full)}), nil
 		}
 		if alreadyCalled(messages, ToolEditPassives) {

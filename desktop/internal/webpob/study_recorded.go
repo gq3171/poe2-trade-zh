@@ -175,6 +175,6 @@ func recordedStudyAnalysis() map[string]any {
 			"擊殺爆炸（Zealous Inquisition）和燃油擲彈點燃是可以拆開重組的機制，不必連同 Explosive Grenade 的五連輔助一起抄。",
 			"集中範圍縮小範圍；範圍清圖不該把縮小範圍掛在主清圖技能上。",
 		},
-		"instruction": "這些是 " + recordedStudyCaptured + " 的公開頁觀察，只是分析用參考，不是可匯入成品，沒有 PoB 碼或 XML。不要 import。不要把其中一個樣本的主技能＋輔助＋裝備套餐整組複製當成新 BD。同一主技能可以留，但輔助組合與機制互動必須自己組。理解差異與還沒被用的互動後，用 webpob_read_description 與 webpob_calc 核對。",
+		"instruction": "這些是 " + recordedStudyCaptured + " 的公開頁觀察，只是分析用參考，不是可匯入成品，沒有 PoB 碼或 XML。不要 import。不要把 Zensaki 的爆炸擲彈＋燃油擲彈＋烈焰射擊＋灰燼之捷套餐整組複製當成新 BD。同一主技能可以留，但輔助、副技能與機制互動必須自己組。理解差異與還沒被用的互動後，用 webpob_read_description 與 webpob_calc 核對。",
 	}
 }

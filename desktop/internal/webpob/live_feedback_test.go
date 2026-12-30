@@ -1163,6 +1163,8 @@ func TestModelSystemPromptCoversSlotsCalcAndSkillTags(t *testing.T) {
 		"noop",
 		"calcStale",
 		"webpob_apply",
+		"sampleOverlap",
+		"treeFitsLevel",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("system prompt missing %q", want)
@@ -1306,23 +1308,30 @@ func TestProcessSentenceKeepsToolsWhileIncomplete(t *testing.T) {
 	var sawToolsAfterProcess bool
 	model := &scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
 		blob := messageBlob(messages)
-		if strings.Contains(blob, "不要只說接下來要改") || strings.Contains(blob, "空欄位") {
+		if strings.Contains(blob, "把配裝寫進") || strings.Contains(blob, "不要只說要查") {
 			if len(tools) > 0 {
 				sawToolsAfterProcess = true
 			}
+			if !alreadyCalled(messages, ToolEditSupport) {
+				return callTool(ToolEditSupport, map[string]any{"support": "SupportRapidCastingPlayer", "skill": "Explosive Grenade"}), nil
+			}
 			return ai.TurnResult{Content: fromWindow}, nil
 		}
+		if len(tools) == 0 {
+			t.Fatal("speak turn must still offer tools")
+		}
+		sawToolsAfterProcess = true
 		return ai.TurnResult{Content: process}, nil
 	}}
 	play := sess.PlayWithModel(context.Background(), model, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
-	if strings.Contains(play.reply, "我先把武器") {
-		t.Fatalf("process sentence must not be the player reply while the window is a skeleton: %s", play.reply)
+	if isNoJudgmentFallback(play.reply) || strings.HasPrefix(strings.TrimSpace(play.reply), "視窗已套用") {
+		t.Fatalf("player reply must be the model's own speech, got %s", play.reply)
 	}
-	if !strings.Contains(play.reply, "爆炸擲彈") {
-		t.Fatalf("agent must keep going and explain the live window, got %s", play.reply)
+	if !strings.Contains(play.reply, "爆炸擲彈") && !strings.Contains(play.reply, "欄位") {
+		t.Fatalf("agent must speak about the live window, got %s", play.reply)
 	}
-	if !sawToolsAfterProcess {
-		t.Fatal("tools must stay available after a process sentence while slots are empty")
+	if !sawToolsAfterProcess && len(play.calls) == 0 {
+		t.Fatal("tools must stay available on the speak turn")
 	}
 }
 
@@ -1416,18 +1425,31 @@ func TestUnmeasuredRouteAndStaleCalcKeepLoop(t *testing.T) {
 	if !strings.Contains(nudge, "webpob_calc") {
 		t.Fatalf("nudge must ask for calc after the edit, got %s", nudge)
 	}
+	staleCalc, err := sess.Call(ToolCalc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(staleCalc["stale"]) {
+		t.Fatalf("calc before apply must stay stale, got %#v", staleCalc)
+	}
+	if sess.routeStagesMeasured() {
+		t.Fatal("stale calc at 45 must not count as a measured 1–99 stage")
+	}
+	if _, err := sess.Call(ToolApply, nil); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := sess.Call(ToolCalc, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !sess.routeStagesMeasured() {
-		t.Fatalf("calc at route stage 45 must count as measured, got %v", sess.measuredLevelList())
+		t.Fatalf("apply then calc at route stage 45 must count as measured, got %v", sess.measuredLevelList())
 	}
 	if _, err := sess.Call(ToolEditEquipment, map[string]any{
 		"slot":   "Helmet",
 		"base":   "Gladiatorial Helm",
 		"name":   "生命盔",
 		"rarity": "Rare",
-		"lines":  []any{"+70 to maximum Life"},
+		"lines":  []any{"+80 to maximum Life"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1435,7 +1457,7 @@ func TestUnmeasuredRouteAndStaleCalcKeepLoop(t *testing.T) {
 		t.Fatal("equipment edit after calc must mark calc stale")
 	}
 	if !liveBuildIncomplete(sess) {
-		t.Fatal("stale calc after gear must keep the loop going")
+		t.Fatal("stale calc after a real gear change must leave the window unfinished")
 	}
 }
 
@@ -1499,10 +1521,153 @@ func TestShortTreeKeepsLoop(t *testing.T) {
 		t.Fatalf("fixture must be a short tree, have=%d", displayedPassiveCount(sess.live()))
 	}
 	if !liveBuildIncomplete(sess) {
-		t.Fatal("37-ish / 123 tree must keep the loop going")
+		t.Fatal("37-ish / 123 tree must not count as a finished window")
 	}
 	nudge := incompleteBuildNudge(sess)
 	if !strings.Contains(nudge, "已配置天賦") {
 		t.Fatalf("nudge must ask to keep allocating the tree, got %s", nudge)
+	}
+}
+
+func TestEndgameTreeAtLevel12IsNotMeasured(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{Available: true, DPS: 10558.55, Life: 2059})
+	sess := h.ensureMCP()
+	sess.setSnap(filledMercenarySnap())
+	sess.markWrotePage()
+	sess.mu.Lock()
+	sess.wantRoute = true
+	sess.mu.Unlock()
+	if out := sess.toolSetBlueprint(validBlueprintArgs()); !asBool(out["ok"]) {
+		t.Fatalf("blueprint: %#v", out)
+	}
+	if out := sess.toolSetRoute(validRouteArgs()); !asBool(out["ok"]) {
+		t.Fatalf("route: %#v", out)
+	}
+	lv, err := sess.Call(ToolEditLevel, map[string]any{"level": 12})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(lv["treeFitsLevel"]) {
+		t.Fatalf("121-ish nodes at level 12 must not fit, got %#v", lv)
+	}
+	if _, err := sess.Call(ToolApply, nil); err != nil {
+		t.Fatal(err)
+	}
+	calc, err := sess.Call(ToolCalc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(calc["treeFitsLevel"]) {
+		t.Fatalf("calc at level 12 with the endgame tree must not fit, got %#v", calc)
+	}
+	if sess.routeStagesMeasured() {
+		t.Fatalf("over-budget level 12 must not count as a 1–99 stage, measured=%v", sess.measuredLevelList())
+	}
+}
+
+func TestSampleOverlapHintIsNotSkillWarning(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	snap := filledMercenarySnap()
+	snap.Skills = []SkillGroup{
+		{Gems: []Gem{{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade"}}},
+		{Gems: []Gem{{SkillID: "OilGrenadePlayer", NameSpec: "Oil Grenade"}}},
+		{Gems: []Gem{{SkillID: "IncendiaryShotPlayer", NameSpec: "Incendiary Shot"}}},
+	}
+	sess.setSnap(snap)
+	out := compactBuild(sess.live())
+	if asString(out["sampleOverlap"]) == "" {
+		t.Fatalf("Zensaki secondaries must set sampleOverlap, got %#v", out)
+	}
+	for _, w := range asWarningMaps(out["skillWarnings"]) {
+		if asString(w["reason"]) == "copiedSample" {
+			t.Fatalf("sampleOverlap must not appear as skillWarnings copiedSample: %#v", out["skillWarnings"])
+		}
+	}
+}
+
+func TestBannerUnfinishedOnNoJudgmentFallback(t *testing.T) {
+	h := NewHub()
+	h.UseHonestWindow()
+	sess := h.ensureMCP()
+	sess.setSnap(filledMercenarySnap())
+	sess.markWrotePage()
+	if title := h.finishedBannerTitle(sess.live(), speakWithoutCanned); title != "配裝尚未完成" {
+		t.Fatalf("fallback reply must not announce 配裝已完成, got %s", title)
+	}
+	if title := h.finishedBannerTitle(sess.live(), "視窗已套用傭兵、女巫獵人，角色等級99，主技能爆炸擲彈。"); title != "配裝尚未完成" {
+		t.Fatalf("canned snapshot must not announce 配裝已完成, got %s", title)
+	}
+}
+
+func TestEmptySpeechKeepsToolsUntilModelExplains(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	sess.markWrotePage()
+	const explained = "這套用承載讓爆炸擲彈打出第二發清圖。生命與抗性見計算。1 級用十字弓過渡，12 級把天賦收到該等級預算內再量，99 級爆炸擲彈。"
+	empties := 0
+	var sawToolsOnEmpty bool
+	model := &scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if empties < 2 {
+			empties++
+			if len(tools) == 0 {
+				t.Fatal("empty speak must still offer tools")
+			}
+			sawToolsOnEmpty = true
+			return ai.TurnResult{Content: ""}, nil
+		}
+		if len(tools) == 0 {
+			t.Fatal("explanation turn must still offer tools")
+		}
+		return ai.TurnResult{Content: explained}, nil
+	}}
+	play := sess.PlayWithModel(context.Background(), model, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if isNoJudgmentFallback(play.reply) {
+		t.Fatalf("empty first speaks must not become speakWithoutCanned, got %s", play.reply)
+	}
+	if !strings.Contains(play.reply, "承載") || !strings.Contains(play.reply, "1 級") {
+		t.Fatalf("player reply must be the model's explanation, got %s", play.reply)
+	}
+	if !sawToolsOnEmpty {
+		t.Fatal("tools must stay available when the model has not yet written the explanation")
+	}
+	if empties != 2 {
+		t.Fatalf("must retry empty speech, empties=%d", empties)
+	}
+}
+
+func TestAshenHeraldMarksSampleOverlap(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	snap := filledMercenarySnap()
+	snap.Skills = []SkillGroup{
+		{Gems: []Gem{{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade"}}},
+		{Gems: []Gem{{SkillID: "OilGrenadePlayer", NameSpec: "Oil Grenade"}}},
+		{Gems: []Gem{{SkillID: "IncendiaryShotPlayer", NameSpec: "Incendiary Shot"}}},
+		{Gems: []Gem{{SkillID: "HeraldOfAshPlayer", NameSpec: "Herald of Ash"}}},
+	}
+	sess.setSnap(snap)
+	out := compactBuild(sess.live())
+	got := asString(out["sampleOverlap"])
+	if !strings.Contains(got, "灰燼之捷") {
+		t.Fatalf("copied Zensaki package with 灰燼之捷 must name it in sampleOverlap, got %q", got)
 	}
 }

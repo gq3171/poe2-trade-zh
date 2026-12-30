@@ -1149,12 +1149,6 @@ func TestNewBuildStartNodeContinuesForTalents(t *testing.T) {
 		if strings.Contains(blob, "你剛才對玩家說") || strings.Contains(blob, "不要再呼叫工具") {
 			return ai.TurnResult{Content: judgment}, nil
 		}
-		if strings.Contains(blob, "天賦還只有職業起點") && len(tools) > 0 && !alreadyCalled(messages, ToolEditPassives) {
-			return callTool(ToolEditPassives, map[string]any{"nodes": intsAsAny(esManaPath)}), nil
-		}
-		if alreadyCalled(messages, ToolEditPassives) {
-			return ai.TurnResult{Content: judgment}, nil
-		}
 		if alreadyCalled(messages, ToolNewBuild) && supports < 2 && len(tools) > 0 {
 			supports++
 			name := "SupportArcaneSurgePlayer"
@@ -1162,6 +1156,12 @@ func TestNewBuildStartNodeContinuesForTalents(t *testing.T) {
 				name = "SupportLightningExposurePlayer"
 			}
 			return callTool(ToolEditSupport, map[string]any{"support": name, "skill": "SparkPlayer"}), nil
+		}
+		if alreadyCalled(messages, ToolNewBuild) && len(tools) > 0 && !alreadyCalled(messages, ToolEditPassives) {
+			return callTool(ToolEditPassives, map[string]any{"nodes": intsAsAny(esManaPath)}), nil
+		}
+		if alreadyCalled(messages, ToolEditPassives) {
+			return ai.TurnResult{Content: judgment}, nil
 		}
 		if alreadyCalled(messages, ToolNewBuild) {
 			return ai.TurnResult{Content: quota}, nil
@@ -1499,8 +1499,7 @@ func TestNewBuildLevel99ContinuesUntilTreeFitsLevel(t *testing.T) {
 		if strings.Contains(blob, "你剛才對玩家說") || strings.Contains(blob, "不要再呼叫工具") {
 			return ai.TurnResult{Content: judgment}, nil
 		}
-		if (strings.Contains(blob, "天賦還只有職業起點") || strings.Contains(blob, "還沒點到符合等級")) &&
-			len(tools) > 0 && !alreadyCalled(messages, ToolEditPassives) {
+		if alreadyCalled(messages, ToolNewBuild) && len(tools) > 0 && !alreadyCalled(messages, ToolEditPassives) {
 			return callTool(ToolEditPassives, map[string]any{"nodes": intsAsAny(full)}), nil
 		}
 		if alreadyCalled(messages, ToolEditPassives) {

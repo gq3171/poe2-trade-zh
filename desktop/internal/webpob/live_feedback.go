@@ -310,6 +310,14 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 	if affix, ok := out["itemWarnings"]; ok {
 		summary["itemWarnings"] = affix
 	}
+	out["treeFitsLevel"] = treeFitsLevel(snap)
+	if o := samplePackageOverlap(snap); o != "" {
+		out["sampleOverlap"] = o
+		summary["sampleOverlap"] = o
+		if _, ok := out["hint"]; !ok {
+			out["hint"] = o
+		}
+	}
 	out["summary"] = summary
 	if hint := liveFeedbackHint(empty, warns, calc, cwarns, unknown); hint != "" {
 		if _, ok := out["hint"]; !ok {
@@ -470,6 +478,44 @@ func skillWarnings(snap Snapshot) []map[string]any {
 	}
 	out = append(out, duplicateSupportWarnings(snap)...)
 	return out
+}
+
+func samplePackageOverlap(snap Snapshot) string {
+	var b strings.Builder
+	for _, grp := range snap.Skills {
+		for _, g := range grp.Gems {
+			if isSupportGem(g) {
+				continue
+			}
+			b.WriteString(strings.ToLower(g.SkillID))
+			b.WriteByte(' ')
+			b.WriteString(strings.ToLower(g.NameSpec))
+			b.WriteByte(' ')
+			if info := LookupGem(g.SkillID); info != nil {
+				b.WriteString(strings.ToLower(displayNameTW(info)))
+				b.WriteByte(' ')
+			}
+		}
+	}
+	text := b.String()
+	has := func(keys ...string) bool {
+		for _, k := range keys {
+			if strings.Contains(text, strings.ToLower(k)) {
+				return true
+			}
+		}
+		return false
+	}
+	if has("explosivegrenade", "爆炸擲彈", "explosive grenade") &&
+		has("oilgrenade", "燃油擲彈", "oil grenade") &&
+		has("incendiary", "烈焰射擊", "incendiary shot") {
+		pkg := "爆炸擲彈＋燃油擲彈＋烈焰射擊"
+		if has("heraldofash", "灰燼之捷", "herald of ash") {
+			pkg += "＋灰燼之捷"
+		}
+		return "目前技能組（" + pkg + "）和已研究樣本的副技能套餐相同。研究是為了拆機制再自己組，不是複製樣本。請改副技能／輔助，用 unusedInteractions。"
+	}
+	return ""
 }
 
 func duplicateSupportWarnings(snap Snapshot) []map[string]any {

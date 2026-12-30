@@ -1036,6 +1036,16 @@ func (s *MCPSession) toolEditLevel(args map[string]any) map[string]any {
 	out["ok"] = true
 	out["operation"] = OpLocal
 	out["kind"] = string(ChangeLocal)
+	have := displayedPassiveCount(next)
+	budget := displayedPassiveBudget(n)
+	asc := displayedAscendancyCount(next)
+	out["allocatedPassives"] = have
+	out["passiveBudget"] = budget
+	out["ascendancyUsed"] = asc
+	out["treeFitsLevel"] = have <= budget
+	if have > budget {
+		out["hint"] = "等級 " + strconv.Itoa(n) + " 的天賦預算是 " + strconv.Itoa(budget) + "，視窗仍配置 " + strconv.Itoa(have) + " 點、昇華 " + strconv.Itoa(asc) + "/8，這是終局樹不是這階段。請用 webpob_edit_passives 收到這等級能點的天賦、換成這等級能穿的裝備，webpob_apply 再 webpob_calc。現在這次不算 1–99 抽查。量完再改回終局。"
+	}
 	return out
 }
 
@@ -1278,16 +1288,26 @@ func (s *MCPSession) toolCalc() map[string]any {
 	if s != nil && s.hub != nil {
 		calc = s.hub.waitFreshCalc(0)
 	}
+	live := Snapshot{}
 	if s != nil {
-		s.noteMeasuredLevel(s.live().Level)
+		live = s.live()
+	}
+	fits := treeFitsLevel(live)
+	if s != nil && !stale && fits {
+		s.noteMeasuredLevel(live.Level)
 	}
 	out := liveCalcJSON(calc)
 	out["ok"] = true
 	out["operation"] = OpInspect
+	out["treeFitsLevel"] = fits
+	out["allocatedPassives"] = displayedPassiveCount(live)
+	out["passiveBudget"] = displayedPassiveBudget(live.Level)
 	if stale {
 		out["stale"] = true
 		out["calcStale"] = true
 		out["hint"] = "這些數字是改裝備／天賦／等級之前視窗回報的，不是目前這一套。請先 webpob_apply 再 webpob_calc，不要把舊 DPS／生命當成已量完。"
+	} else if !fits {
+		out["hint"] = "目前等級的已配置天賦超過預算，這次 calc 不能當 1–99 過渡抽查。請先把天賦與裝備改成這等級能用的，apply 再 calc。"
 	}
 	return out
 }

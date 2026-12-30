@@ -314,13 +314,16 @@ func chatFinishedCommand(snap Snapshot, goal Goal, reply string) Command {
 }
 
 func chatBannerTitle(snap Snapshot, reply string) string {
-	if buildNotReadyToAnnounceDone(snap, reply) {
+	if replyIsNotPlayerExplanation(reply) || buildNotReadyToAnnounceDone(snap, reply) {
 		return "配裝尚未完成"
 	}
 	return "配裝已完成"
 }
 
 func (h *Hub) finishedBannerTitle(snap Snapshot, reply string) string {
+	if replyIsNotPlayerExplanation(reply) {
+		return "配裝尚未完成"
+	}
 	if buildNotReadyToAnnounceDone(snap, reply) {
 		return "配裝尚未完成"
 	}
@@ -333,6 +336,11 @@ func (h *Hub) finishedBannerTitle(snap Snapshot, reply string) string {
 		}
 	}
 	return "配裝已完成"
+}
+
+func replyIsNotPlayerExplanation(reply string) bool {
+	s := strings.TrimSpace(reply)
+	return s == "" || isCannedWindowHeld(s) || isSnapshotOneLiner(s) || isNoJudgmentFallback(s)
 }
 
 func (h *Hub) playerSpeech() string {

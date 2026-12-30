@@ -234,7 +234,7 @@ func MCPTools() []map[string]any {
 			"minionItemSet": map[string]any{"type": "string"},
 			"nameSpec":      map[string]any{"type": "string"},
 		}),
-		obj(ToolEditLevel, OpLocal, "Local operation: set character level. You must pass level. Skills, tree, and equipment stay.", map[string]any{
+		obj(ToolEditLevel, OpLocal, "Local operation: set character level. You must pass level. The tree and gear are NOT rebuilt for you. If allocatedPassives is above passiveBudget (treeFitsLevel=false), this is still the endgame tree — unallocate to this level, swap campaign gear, webpob_apply, then webpob_calc. A calc with the endgame tree at a campaign level is not a 1–99 stage check. Restore the final level when done.", map[string]any{
 			"level": map[string]any{"type": "integer"},
 		}),
 		obj(ToolReadNotes, OpInspect, "Read the current build notes. Does not edit the build.", nil),
@@ -876,11 +876,15 @@ func compactBuild(s Snapshot) map[string]any {
 		"passiveBudget":     displayedPassiveBudget(s.Level),
 		"ascendancyUsed":    displayedAscendancyCount(s),
 		"ascendancyBudget":  8,
+		"treeFitsLevel":     treeFitsLevel(s),
 		"emptySlots":        emptyCoreSlots(s),
 		"xml":               RenderXML(s),
 	}
 	if w := skillWarnings(s); len(w) > 0 {
 		out["skillWarnings"] = w
+	}
+	if o := samplePackageOverlap(s); o != "" {
+		out["sampleOverlap"] = o
 	}
 	return out
 }
