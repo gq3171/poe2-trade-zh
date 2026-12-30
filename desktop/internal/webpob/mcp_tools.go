@@ -1170,7 +1170,7 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 		pick := map[string]any{}
 		for _, w := range itemWarns {
 			switch asString(w["reason"]) {
-			case "uniqueNameOnRare", "uniqueOnlyMod", "wrongSlot", "unknownBase", "unobtainableAffix", "invalidAffixFormat", "unrolledAffix", "tooManyPrefixes", "tooManySuffixes", "duplicateModGroup", "affixTooHighIlvl", "itemLevelTooHigh", "itemReqLevelTooHigh", "rawBaseStat", "twoHandedOffhand", "crossbowNoQuiver":
+			case "uniqueNameOnRare", "uniqueOnlyMod", "unknownUnique", "wrongSlot", "unknownBase", "unobtainableAffix", "invalidAffixFormat", "unrolledAffix", "tooManyPrefixes", "tooManySuffixes", "duplicateModGroup", "affixTooHighIlvl", "itemLevelTooHigh", "itemReqLevelTooHigh", "rawBaseStat", "twoHandedOffhand", "crossbowNoQuiver":
 				pick = w
 			}
 			if len(pick) > 0 {
@@ -1193,6 +1193,12 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 		}
 		if alts := pick["legalRolled"]; alts != nil {
 			out["legalRolled"] = alts
+		}
+		if prefs := pick["legalPrefixes"]; prefs != nil {
+			out["legalPrefixes"] = prefs
+		}
+		if sfx := pick["legalSuffixes"]; sfx != nil {
+			out["legalSuffixes"] = sfx
 		}
 		if line := asString(pick["line"]); line != "" {
 			out["illegalLine"] = line
@@ -1242,7 +1248,16 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 			if hint == "" {
 				hint = "前綴／後綴數量超過稀有上限，沒有寫入。"
 			}
-			hint += " 立刻拿掉多餘那一側再送一次，不要改其他欄、不要把同一組再送。"
+			if extra := legalPrefixSuffixHintTW(asStrings(out["legalPrefixes"]), asStrings(out["legalSuffixes"])); extra != "" && !strings.Contains(hint, "此欄可寫前綴") && !strings.Contains(hint, "此欄可寫後綴") {
+				hint += extra
+			}
+			hint += " 立刻拿掉多餘那一側、改用 legalPrefixes／legalSuffixes 成品再送一次，不要對同一護符／戒指／腰帶重寫幾十次。"
+			out["hint"] = hint
+		} else if asString(out["reason"]) == "unknownUnique" {
+			hint := asString(out["detailTw"])
+			if hint == "" {
+				hint = "Rarity: UNIQUE 必須是傳奇目錄裡的真實傳奇，並寫入該傳奇的官方詞綴。"
+			}
 			out["hint"] = hint
 		} else if asString(out["reason"]) == "twoHandedOffhand" || asString(out["reason"]) == "crossbowNoQuiver" {
 			hint := asString(out["detailTw"])
@@ -1273,7 +1288,9 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 			} else if asBool(out["currentEmpty"]) {
 				hint += " 目前這格是空的。"
 			}
-			if names := legalRolledNames(out["legalRolled"]); names != "" {
+			if extra := legalPrefixSuffixHintTW(asStrings(out["legalPrefixes"]), asStrings(out["legalSuffixes"])); extra != "" && !strings.Contains(hint, "此欄可寫前綴") && !strings.Contains(hint, "此欄可寫後綴") {
+				hint += extra
+			} else if names := legalRolledNames(out["legalRolled"]); names != "" {
 				hint += " 請改用 legalRolled 裡該底材能骰的高層傷害／防禦／抗性成品詞綴，例如 " + names + "。終局稀有請寫滿 3 前綴 + 3 後綴（5–6 條），不要把同一條再送一次。"
 			} else if lr := asString(out["legalRange"]); lr != "" && !strings.HasPrefix(lr, "none ") {
 				hint += " 請把數值改成 legalRange 列出的某一層裡的單一骰值。"
@@ -1281,7 +1298,7 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 			if n > 1 {
 				hint += " 同一條已拒絕 " + strconv.Itoa(n) + " 次，再送同一條也不會寫入。"
 			}
-			hint += " 立刻把 illegalLine 換成 legalRolled 其中一條再送一次。"
+			hint += " 立刻用 legalPrefixes／legalSuffixes 各 3–4 條成品一次寫入這一格，不要對同一護符重寫幾十次。"
 			out["hint"] = hint
 		} else if asString(out["reason"]) == "rawBaseStat" {
 			illegal := asString(out["illegalLine"])
@@ -1715,6 +1732,20 @@ func (s *MCPSession) toolEditLevel(args map[string]any) map[string]any {
 			out["hint"] = asString(out["hint"]) + " " + campaignEarlyNote
 		} else {
 			out["hint"] = campaignEarlyNote
+		}
+	}
+	if from >= 90 && n < 90 {
+		leftHave := displayedPassiveCount(live)
+		if leftHave < 100 {
+			out["endgamePassivesIncomplete"] = true
+			out["endgamePassives"] = leftHave
+			out["endgamePassiveBudget"] = displayedPassiveBudget(from)
+			phase := fmt.Sprintf("第一階段還沒做完：Lv.%d 天賦只有 %d/%d（少於 100 點）。請先把終局做到上限（123/123 天賦、8/8 昇華、抗性與輸出），再 webpob_edit_level 去 Lv.12／30／60。現在離開會把這套空殼存成終局快照。", from, leftHave, displayedPassiveBudget(from))
+			if prev := asString(out["hint"]); prev == "" {
+				out["hint"] = phase
+			} else if !strings.Contains(prev, "第一階段還沒做完") {
+				out["hint"] = prev + " " + phase
+			}
 		}
 	}
 	if probs := s.stageSetupProblemsHere(next); len(probs) > 0 {

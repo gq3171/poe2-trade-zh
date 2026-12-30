@@ -243,7 +243,7 @@ func MCPTools() []map[string]any {
 			"remove":  map[string]any{"type": "boolean"},
 			"replace": map[string]any{"type": "string", "description": "Existing support on that group to swap out."},
 		}),
-		obj(ToolEditEquipment, OpLocal, "Local operation: put the item you named into one slot, or remove the item in a slot. Put requires the item (slot plus base/name/lines). Generic type names (十字弓, Crossbow, 頭盔) map to a real base wearable at the current character level (resolvedBases). Exact jewellery generics (Ring, 戒指, Amulet, Belt) are refused as unknownBase with suggestedBases — do not write the word Ring; use a real catalog base such as Ruby Ring / Gold Ring. Exact flask generics (Life Flask, Mana Flask, Flask) are refused as unknownBase with suggestedBases of Lesser/Medium/Greater/Ultimate Life Flask and Mana Flask — write slot=Flask 1 / Flask 2 / Charm 1 with those real bases. Ranged local attack speed suffixes cap at 19%; 20%+ is spawn weight 0. Invented names (Driftwood Crossbow, Rusted Coif, Vaal Gauntlets, 精兵頭盔) are refused (unknownBase) with suggestedBases of real bases wearable at this character level (lv12 crossbows e.g. Makeshift/Tense/Sturdy; lv99 gloves e.g. Blacksteel Gauntlets/Vaal Wraps/Massive Mitts, not Stocky Mitts/Torn Gloves) — they are not replaced with Siege Crossbow / Gladiatorial Helm. An affix whose required item level is above the current character level (affixTooHighIlvl), or Item Level above the current character, is refused — campaign weapons at lv12/30/60 cannot take an ilvl-65 grenade-damage affix. A real catalog base that does not belong to that slot (Rough Greaves / Boots written to Helmet, Body Armour, Belt, Ring, or Amulet) is refused as wrongSlot with suggestedBases for that slot and is not written. The items list shows the calculated English base. Unique-only lines (Grants Skill, Sacrifice 300 Life to not consume the last bolt, unique names such as 臨終悲歌 / The Last Lament) on Rarity: RARE are refused (uniqueOnlyMod / uniqueNameOnRare) — equip the real Unique with rarity UNIQUE and the unique catalog name/base, never paste unique mods onto a Rare. When rarity is UNIQUE, the write always uses the unique catalog's canonical base and official Traditional Chinese name from poe2-metadata-index.json (臨終悲歌 on Desolate Crossbow / 蒼涼十字弓 — never The Last Lament on Siege Crossbow). Affixes must be obtainable on that base in the embedded PoE2 mod data. Spawn checks use ordered wk (first matching tag wins, including 0): ranged weapons cannot roll 20%+ local attack speed; str_armour cannot roll Armour and Evasion %. Write rolled values (Adds 100 to 180 Fire Damage, +72 to maximum Life), not catalog ranges such as +(60-79) or Adds (93-119) to (142-182). If an affix cannot exist on that base, a value is outside the embedded tier range, the line is still a catalog (lo-hi) range (unrolledAffix), prefix/suffix count exceeds the rarity limit (rare: 3 prefixes and 3 suffixes unless the item data says otherwise), or two explicits share the same mod group (json g), the item is not written; the result returns the reason (unobtainableAffix / unrolledAffix / tooManyPrefixes / tooManySuffixes / duplicateModGroup), illegalLine, legalRange, legalRolled (rolled lines that can spawn on that base), currentItem / currentEmpty for the slot, and spawnTag when a zero weight excluded it. Repeated unobtainableAffix still Call; change the line to a legalRolled example, do not resend the excluded family. Writing the same item already in that slot returns ok=false, progress=false, noop=true, repeated=true — that write is not progress; do not rewrite it; change the tree, other slots, calc, or the 1–99 route. A Quiver or any off-hand in Weapon 2 is refused (crossbowNoQuiver / twoHandedOffhand) when Weapon 1 is a Crossbow or other two-handed weapon — Crossbows are two-handed in PoE2 and cannot equip a Quiver. tooManySuffixes / unobtainableAffix / affixTooHighIlvl / itemReqLevelTooHigh return a one-retry hint (drop the extra suffix, replace illegalLine with one legalRolled, or use suggestedBases at this level) — do not spend 3–4 retries. After any real equipment change, webpob_apply then webpob_calc and look at both DPS and life / resists / armour / eHP. remove=true requires slot. Omitting the target returns an error.", map[string]any{
+		obj(ToolEditEquipment, OpLocal, "Local operation: put the item you named into one slot, or remove the item in a slot. Put requires the item (slot plus base/name/lines). Generic type names (十字弓, Crossbow, 頭盔) map to a real base wearable at the current character level (resolvedBases). Exact jewellery generics (Ring, 戒指, Amulet, Belt) are refused as unknownBase with suggestedBases — do not write the word Ring; use a real catalog base such as Ruby Ring / Gold Ring. Exact flask generics (Life Flask, Mana Flask, Flask) are refused as unknownBase with suggestedBases of Lesser/Medium/Greater/Ultimate Life Flask and Mana Flask — write slot=Flask 1 / Flask 2 / Charm 1 with those real bases. Ranged local attack speed suffixes cap at 19%; 20%+ is spawn weight 0. Invented names (Driftwood Crossbow, Rusted Coif, Vaal Gauntlets, 精兵頭盔) are refused (unknownBase) with suggestedBases of real bases wearable at this character level (lv12 crossbows e.g. Makeshift/Tense/Sturdy; lv99 gloves e.g. Blacksteel Gauntlets/Vaal Wraps/Massive Mitts, not Stocky Mitts/Torn Gloves) — they are not replaced with Siege Crossbow / Gladiatorial Helm. An affix whose required item level is above the current character level (affixTooHighIlvl), or Item Level above the current character, is refused — campaign weapons at lv12/30/60 cannot take an ilvl-65 grenade-damage affix. A real catalog base that does not belong to that slot (Rough Greaves / Boots written to Helmet, Body Armour, Belt, Ring, or Amulet) is refused as wrongSlot with suggestedBases for that slot and is not written. The items list shows the calculated English base. Unique-only lines (Grants Skill, Sacrifice 300 Life to not consume the last bolt, unique names such as 臨終悲歌 / The Last Lament) on Rarity: RARE are refused (uniqueOnlyMod / uniqueNameOnRare) — equip the real Unique with rarity UNIQUE and the unique catalog name/base, never paste unique mods onto a Rare. When rarity is UNIQUE, the write always uses the unique catalog's canonical base and official Traditional Chinese name from poe2-metadata-index.json (臨終悲歌 on Desolate Crossbow / 蒼涼十字弓 — never The Last Lament on Siege Crossbow) and automatically fills that unique's real rolled official mods (275% increased Physical Damage, attack speed, reduced reload, etc.); custom rare-style lines are ignored so a Unique can never be empty or fake-rare. Affixes must be obtainable on that base in the embedded PoE2 mod data. Spawn checks use ordered wk (first matching tag wins, including 0): ranged weapons cannot roll 20%+ local attack speed; str_armour cannot roll Armour and Evasion %. Write rolled values (Adds 100 to 180 Fire Damage, +72 to maximum Life), not catalog ranges such as +(60-79) or Adds (93-119) to (142-182). If an affix cannot exist on that base, a value is outside the embedded tier range, the line is still a catalog (lo-hi) range (unrolledAffix), prefix/suffix count exceeds the rarity limit (rare: 3 prefixes and 3 suffixes unless the item data says otherwise), or two explicits share the same mod group (json g), the item is not written; the result returns the reason (unobtainableAffix / unrolledAffix / tooManyPrefixes / tooManySuffixes / duplicateModGroup), illegalLine, legalRange, legalRolled (rolled lines that can spawn on that base), currentItem / currentEmpty for the slot, and spawnTag when a zero weight excluded it. Repeated unobtainableAffix still Call; change the line to a legalRolled example, do not resend the excluded family. Writing the same item already in that slot returns ok=false, progress=false, noop=true, repeated=true — that write is not progress; do not rewrite it; change the tree, other slots, calc, or the 1–99 route. A Quiver or any off-hand in Weapon 2 is refused (crossbowNoQuiver / twoHandedOffhand) when Weapon 1 is a Crossbow or other two-handed weapon — Crossbows are two-handed in PoE2 and cannot equip a Quiver. tooManySuffixes / tooManyPrefixes / unobtainableAffix / affixTooHighIlvl / itemReqLevelTooHigh return a one-retry hint with legalPrefixes and legalSuffixes (3–4 rolled examples each for that exact slot, especially Amulet / Ring / Belt) so jewellery can be fixed in 1 retry — do not rewrite the same amulet 80 times. After any real equipment change, webpob_apply then webpob_calc and look at both DPS and life / resists / armour / eHP. remove=true requires slot. Omitting the target returns an error.", map[string]any{
 			"slot":   map[string]any{"type": "string"},
 			"base":   map[string]any{"type": "string"},
 			"name":   map[string]any{"type": "string"},
@@ -266,7 +266,7 @@ func MCPTools() []map[string]any {
 			"minionItemSet": map[string]any{"type": "string"},
 			"nameSpec":      map[string]any{"type": "string"},
 		}),
-		obj(ToolEditLevel, OpLocal, "Local operation: set character level. You must pass level. Switching away saves this stage's tree/gems/gear/flasks and last calc; if that stage was edited after its last calc, it is automatically applied+calculated when the window can, otherwise unmeasuredLeaving warns so 12/30/60/99 are all measured. Returning to a saved stage (especially 99) restores that full snapshot and immediately applies + calculates so diagnostics never keep the previous stage's DPS/life as the current level — do not rewrite the restored tree with consecutive dummy node ids 2..123. First visit to a campaign level is NOT rebuilt for you (fittedToLevel only caps the tree/gems). Changing only passives is not a rebuilt stage. stageFitsLevel=false if the tree is over budget, gems are above or far below character level, a skill gem's unlock tier exceeds this character, equipped rares have 0 explicit affixes, equipped bases require a higher level (endgame Siege Crossbow at lv12), campaignGear still lists earlier-level armour/weapons/jewellery, slotsUnchangedFromStage still has the previous stage's weapon/belt/amulet/rings, or gearUnchangedFromStage matches a previous saved stage. Rebuild armour AND weapon/belt/amulet/rings with rolled affixes at that level, allocate that stage's passives + ascendancy + wearable gem levels, then webpob_calc on that stage to verify zero unmet attribute requirements, zero over-limit supports, and real DPS/resists before moving to the next stage. Do not start webpob_edit_level campaign stages while lv99 still has uncapped elemental resists or low DPS. Finish lv99 (Chaos res 75%, 123/123, Charm, Uniques, real high-DPS AoE — do not settle on ~500 single-pellet DPS) within about 65 rounds before switching to campaign; spend about 12 rounds EACH on Lv.12, Lv.30 (2/2 ascendancy, wearable gear, apply!), and Lv.60 (75/75 passives, 6/6 ascendancy, upgraded accessories, apply!), then restore 99. After every listed campaign stage, webpob_edit_level back to the endgame (99) to restore that set (auto apply+calc) before explaining. Do not explain while parked at lv12/30. Does not refuse the level change.", map[string]any{
+		obj(ToolEditLevel, OpLocal, "Local operation: set character level. You must pass level. Switching away saves this stage's tree/gems/gear/flasks and last calc; if that stage was edited after its last calc, it is automatically applied+calculated when the window can, otherwise unmeasuredLeaving warns so 12/30/60/99 are all measured. Returning to a saved stage (especially 99) restores that full snapshot and immediately applies + calculates so diagnostics never keep the previous stage's DPS/life as the current level — do not rewrite the restored tree with consecutive dummy node ids 2..123. First visit to a campaign level is NOT rebuilt for you (fittedToLevel only caps the tree/gems). Changing only passives is not a rebuilt stage. stageFitsLevel=false if the tree is over budget, gems are above or far below character level, a skill gem's unlock tier exceeds this character, equipped rares have 0 explicit affixes, equipped bases require a higher level (endgame Siege Crossbow at lv12), campaignGear still lists earlier-level armour/weapons/jewellery, slotsUnchangedFromStage still has the previous stage's weapon/belt/amulet/rings, or gearUnchangedFromStage matches a previous saved stage. Rebuild armour AND weapon/belt/amulet/rings with rolled affixes at that level, allocate that stage's passives + ascendancy + wearable gem levels, then webpob_calc on that stage to verify zero unmet attribute requirements, zero over-limit supports, and real DPS/resists before moving to the next stage. Do not start webpob_edit_level campaign stages while lv99 still has uncapped elemental resists, low DPS, or fewer than 100 allocated passives (endgamePassivesIncomplete warns in Traditional Chinese that Phase 1 must finish the Lv.99 ceiling FIRST — do not save a 0-passive skeleton as the endgame snapshot). Finish lv99 (Chaos res 75%, 123/123, Charm, Uniques, real high-DPS AoE — do not settle on ~500 single-pellet DPS) within about 65 rounds before switching to campaign; spend about 12 rounds EACH on Lv.12, Lv.30 (2/2 ascendancy, wearable gear, apply!), and Lv.60 (75/75 passives, 6/6 ascendancy, upgraded accessories, apply!), then restore 99. After every listed campaign stage, webpob_edit_level back to the endgame (99) to restore that set (auto apply+calc) before explaining. Do not explain while parked at lv12/30. Does not refuse the level change.", map[string]any{
 			"level": map[string]any{"type": "integer"},
 		}),
 		obj(ToolReadNotes, OpInspect, "Read the current build notes. Does not edit the build.", nil),
@@ -1565,7 +1565,7 @@ func itemSlotLabel(it Item) string {
 	return slot + ":" + en
 }
 
-func itemWindowLabel(it Item) string {
+func itemWindowDisplayName(it Item) string {
 	if itemRarityIsUnique(it.Lines) {
 		if g := uniqueFromItem(it); g != nil {
 			tw := strings.TrimSpace(g.ZhTw)
@@ -1576,15 +1576,59 @@ func itemWindowLabel(it Item) string {
 			if b := LookupItemBase(strings.TrimSpace(g.Base)); b != nil {
 				baseTw = strings.TrimSpace(b.ZhTw)
 			}
-			label := tw
 			if baseTw != "" && baseTw != tw {
-				label = tw + "（" + baseTw + "）"
+				return tw + "（" + baseTw + "）"
 			}
-			if slot := strings.TrimSpace(it.Slot); slot != "" {
-				return slot + ":" + label
-			}
-			return label
+			return tw
 		}
+	}
+	name := strings.TrimSpace(itemRareName(it.Lines))
+	if isFlaskOrCharmSlot(it.Slot) || looksLikeGenericRareFlaskName(name) {
+		base := itemSlotLabel(it)
+		slot := strings.TrimSpace(it.Slot)
+		if slot != "" && strings.HasPrefix(base, slot+":") {
+			return strings.TrimPrefix(base, slot+":")
+		}
+		return base
+	}
+	var en, tw string
+	if b := itemBaseOf(it); b != nil {
+		en = strings.TrimSpace(b.Name)
+		tw = strings.TrimSpace(b.ZhTw)
+	}
+	if en == "" {
+		en = strings.TrimSpace(itemDeclaredBase(it.Lines))
+	}
+	if en == "" {
+		en = strings.TrimSpace(itemCatalogBase(it))
+	}
+	if name == "" || strings.EqualFold(name, en) || (tw != "" && strings.EqualFold(name, tw)) {
+		if tw != "" {
+			return tw
+		}
+		return en
+	}
+	if tw != "" && !strings.Contains(name, tw) {
+		return name + "（" + tw + "）"
+	}
+	return name
+}
+
+func itemWindowLabel(it Item) string {
+	body := itemWindowDisplayName(it)
+	slot := strings.TrimSpace(it.Slot)
+	if slot == "" {
+		return body
+	}
+	if body == "" {
+		return slot
+	}
+	return slot + ":" + body
+}
+
+func itemAgentLabel(it Item) string {
+	if itemRarityIsUnique(it.Lines) {
+		return itemWindowLabel(it)
 	}
 	base := itemSlotLabel(it)
 	name := itemRareName(it.Lines)
@@ -1615,7 +1659,7 @@ func compactBuild(s Snapshot) map[string]any {
 	}
 	items := make([]string, 0, len(s.Items))
 	for _, it := range s.Items {
-		items = append(items, itemWindowLabel(it))
+		items = append(items, itemAgentLabel(it))
 	}
 	gems := make([]map[string]any, 0)
 	for _, grp := range s.Skills {

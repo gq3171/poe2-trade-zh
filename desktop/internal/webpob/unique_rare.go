@@ -104,33 +104,100 @@ func uniqueFromItem(it Item) *GemInfo {
 	return nil
 }
 
-func canonicalizeUniqueItem(it Item) Item {
-	if !itemRarityIsUnique(it.Lines) {
-		return it
+func uniqueCatalogIdentity(it Item) *GemInfo {
+	if g := lookupUniqueByName(itemRareName(it.Lines)); g != nil {
+		return g
 	}
-	g := uniqueFromItem(it)
+	if g := lookupUniqueByName(itemDeclaredBase(it.Lines)); g != nil {
+		return g
+	}
+	_, headers, _ := itemHeaderParts(it.Lines)
+	for _, h := range headers {
+		if g := lookupUniqueByName(h); g != nil {
+			return g
+		}
+	}
+	return nil
+}
+
+func officialUniqueModLines(g *GemInfo) []string {
 	if g == nil {
-		return it
+		return nil
+	}
+	if len(g.ItemLines) > 0 {
+		_, _, rest := itemHeaderParts(g.ItemLines)
+		class := uniqueItemClass(g.Slot)
+		var mods []string
+		for _, line := range rest {
+			t := strings.TrimSpace(line)
+			if t == "" {
+				continue
+			}
+			if t == "--------" {
+				if len(mods) > 0 && mods[len(mods)-1] != "--------" {
+					mods = append(mods, "--------")
+				}
+				continue
+			}
+			if class != "" && strings.EqualFold(t, class) {
+				continue
+			}
+			if strings.EqualFold(t, strings.TrimSpace(g.En)) || strings.EqualFold(t, strings.TrimSpace(g.ZhTw)) || strings.EqualFold(t, strings.TrimSpace(g.Base)) {
+				continue
+			}
+			mods = append(mods, t)
+		}
+		if len(mods) > 0 {
+			return mods
+		}
+	}
+	out := make([]string, 0, len(g.StatLines))
+	for _, line := range g.StatLines {
+		if t := strings.TrimSpace(line); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func officialUniquePaste(g *GemInfo) []string {
+	if g == nil {
+		return nil
 	}
 	tw := strings.TrimSpace(g.ZhTw)
 	if tw == "" {
 		tw = strings.TrimSpace(g.En)
 	}
 	base := strings.TrimSpace(g.Base)
-	if tw == "" && base == "" {
-		return it
-	}
-	_, _, rest := itemHeaderParts(it.Lines)
-	headers := []string{}
-	if tw != "" {
-		headers = append(headers, tw)
-	}
-	if base != "" && !strings.EqualFold(base, tw) {
-		headers = append(headers, base)
+	mods := officialUniqueModLines(g)
+	if (tw == "" && base == "") || len(mods) == 0 {
+		return nil
 	}
 	out := []string{"Rarity: UNIQUE"}
-	out = append(out, headers...)
-	it.Lines = append(out, rest...)
+	if tw != "" {
+		out = append(out, tw)
+	}
+	if base != "" && !strings.EqualFold(base, tw) {
+		out = append(out, base)
+	}
+	out = append(out, "--------")
+	out = append(out, mods...)
+	return out
+}
+
+func canonicalizeUniqueItem(it Item) Item {
+	if !itemRarityIsUnique(it.Lines) {
+		return it
+	}
+	g := uniqueCatalogIdentity(it)
+	if g == nil {
+		return it
+	}
+	lines := officialUniquePaste(g)
+	if len(lines) == 0 {
+		return it
+	}
+	it.Lines = lines
 	return it
 }
 

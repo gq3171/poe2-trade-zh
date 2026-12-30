@@ -589,3 +589,49 @@ func TestSiegeCrossbowThreePrefixThreeSuffixWrites(t *testing.T) {
 		t.Fatalf("want 3 prefixes and 3 suffixes, got %dP %dS lines=%v", nP, nS, it.Lines)
 	}
 }
+
+func TestAmuletUnobtainableAffixReturnsLegalPrefixAndSuffixExamples(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	out, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot":   "Amulet",
+		"base":   "Gold Amulet",
+		"name":   "假護符",
+		"rarity": "Rare",
+		"lines":  []any{"110% increased Grenade Damage", "+999 to maximum Life"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("illegal amulet affixes must be refused, got %#v", out)
+	}
+	if asString(out["reason"]) != "unobtainableAffix" && asString(out["reason"]) != "tooManyPrefixes" {
+		t.Fatalf("reason=%q want unobtainableAffix, got %#v", asString(out["reason"]), out)
+	}
+	prefs := jsonStrings(out["legalPrefixes"])
+	sfx := jsonStrings(out["legalSuffixes"])
+	if len(prefs) < 3 || len(prefs) > 4 {
+		t.Fatalf("legalPrefixes want 3–4 rolled examples, got %d %#v", len(prefs), prefs)
+	}
+	if len(sfx) < 3 || len(sfx) > 4 {
+		t.Fatalf("legalSuffixes want 3–4 rolled examples, got %d %#v", len(sfx), sfx)
+	}
+	hint := asString(out["hint"]) + asString(out["detailTw"])
+	if !strings.Contains(hint, "前綴") || !strings.Contains(hint, "後綴") {
+		t.Fatalf("hint must include prefix and suffix examples so jewellery is fixed in 1 retry, got %s", hint)
+	}
+	for _, line := range append(append([]string{}, prefs...), sfx...) {
+		if strings.Contains(line, "Grenade Damage") || strings.Contains(line, "+999") {
+			t.Fatalf("examples must not keep the refused line, got %q", line)
+		}
+	}
+}

@@ -581,6 +581,38 @@ func legalRolledSuffixesOnBaseAtLevel(base *ItemBase, refusedLine string, limit,
 	return legalRolledAffixesOnBaseAtLevelKind(base, refusedLine, limit, charLevel, "S")
 }
 
+func legalRolledPrefixesOnBaseAtLevel(base *ItemBase, refusedLine string, limit, charLevel int) []string {
+	return legalRolledAffixesOnBaseAtLevelKind(base, refusedLine, limit, charLevel, "P")
+}
+
+func attachLegalAffixExamples(row map[string]any, base *ItemBase, charLevel int) {
+	if row == nil || base == nil {
+		return
+	}
+	prefs := legalRolledPrefixesOnBaseAtLevel(base, "", 4, charLevel)
+	sfx := legalRolledSuffixesOnBaseAtLevel(base, "", 4, charLevel)
+	if len(prefs) > 0 {
+		row["legalPrefixes"] = append([]string(nil), prefs...)
+	}
+	if len(sfx) > 0 {
+		row["legalSuffixes"] = append([]string(nil), sfx...)
+	}
+}
+
+func legalPrefixSuffixHintTW(prefs, sfx []string) string {
+	var parts []string
+	if len(prefs) > 0 {
+		parts = append(parts, "此欄可寫前綴例如："+strings.Join(prefs, "；"))
+	}
+	if len(sfx) > 0 {
+		parts = append(parts, "此欄可寫後綴例如："+strings.Join(sfx, "；"))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, "。") + "。請用這些成品詞綴一次寫入（護符／戒指／腰帶尤其不要對同一格重寫幾十次）。"
+}
+
 func legalRolledAffixesOnBaseAtLevel(base *ItemBase, refusedLine string, limit, charLevel int) []string {
 	return legalRolledAffixesOnBaseAtLevelKind(base, refusedLine, limit, charLevel, "")
 }
@@ -1200,11 +1232,12 @@ func itemAffixWarningsForLevel(it Item, charLevel int) []map[string]any {
 		if len(alts) > 0 {
 			detail += "此底材可寫入的高層傷害／防禦／抗性成品詞綴例如：" + strings.Join(alts, "；") + "。終局稀有請寫滿 3 前綴 + 3 後綴。"
 		}
-		if isWeaponItemType(base.Type) {
-			sfx := legalRolledSuffixesOnBaseAtLevel(base, "", 4, charLevel)
-			if len(sfx) > 0 {
-				detail += "此底材可寫後綴例如：" + strings.Join(sfx, "；") + "（遠程本地攻速最高 19%，不要寫 20%+）。"
-			}
+		prefs := legalRolledPrefixesOnBaseAtLevel(base, "", 4, charLevel)
+		sfx := legalRolledSuffixesOnBaseAtLevel(base, "", 4, charLevel)
+		if extra := legalPrefixSuffixHintTW(prefs, sfx); extra != "" {
+			detail += extra
+		} else if isWeaponItemType(base.Type) && len(sfx) > 0 {
+			detail += "此底材可寫後綴例如：" + strings.Join(sfx, "；") + "（遠程本地攻速最高 19%，不要寫 20%+）。"
 		}
 		row := map[string]any{
 			"slot":     slot,
@@ -1216,6 +1249,7 @@ func itemAffixWarningsForLevel(it Item, charLevel int) []map[string]any {
 		if len(alts) > 0 {
 			row["legalRolled"] = append([]string(nil), alts...)
 		}
+		attachLegalAffixExamples(row, base, charLevel)
 		if spawnHit && (legal == "" || strings.HasPrefix(legal, "none ")) {
 			row["spawnTag"] = spawnTag
 			row["spawnWeight"] = spawnWeight
@@ -1249,7 +1283,7 @@ func itemAffixWarningsForLevel(it Item, charLevel int) []map[string]any {
 	}
 	splitTW := "前綴 " + formatAffixBucketTW(nP, maxP, prefixLines) + "，後綴 " + formatAffixBucketTW(nS, maxS, suffixLines)
 	if nP > maxP {
-		out = append(out, map[string]any{
+		row := map[string]any{
 			"slot":        slot,
 			"base":        base.Name,
 			"reason":      "tooManyPrefixes",
@@ -1259,10 +1293,17 @@ func itemAffixWarningsForLevel(it Item, charLevel int) []map[string]any {
 			"prefixLines": append([]string(nil), prefixLines...),
 			"suffixLines": append([]string(nil), suffixLines...),
 			"detailTw":    rarityTW + "裝備最多 " + strconv.Itoa(maxP) + " 個前綴與 " + strconv.Itoa(maxS) + " 個後綴（除非底材資料另有規定）。" + splitTW + "。請拿掉多餘前綴，不要原封不動再送一次。合法範圍：" + legalCount + "。",
-		})
+		}
+		attachLegalAffixExamples(row, base, charLevel)
+		prefs, _ := row["legalPrefixes"].([]string)
+		sfxEx, _ := row["legalSuffixes"].([]string)
+		if extra := legalPrefixSuffixHintTW(prefs, sfxEx); extra != "" {
+			row["detailTw"] = asString(row["detailTw"]) + extra
+		}
+		out = append(out, row)
 	}
 	if nS > maxS {
-		out = append(out, map[string]any{
+		row := map[string]any{
 			"slot":        slot,
 			"base":        base.Name,
 			"reason":      "tooManySuffixes",
@@ -1272,7 +1313,14 @@ func itemAffixWarningsForLevel(it Item, charLevel int) []map[string]any {
 			"prefixLines": append([]string(nil), prefixLines...),
 			"suffixLines": append([]string(nil), suffixLines...),
 			"detailTw":    rarityTW + "裝備最多 " + strconv.Itoa(maxP) + " 個前綴與 " + strconv.Itoa(maxS) + " 個後綴（除非底材資料另有規定）。" + splitTW + "。請拿掉多餘後綴，不要原封不動再送一次。合法範圍：" + legalCount + "。",
-		})
+		}
+		attachLegalAffixExamples(row, base, charLevel)
+		prefs, _ := row["legalPrefixes"].([]string)
+		sfxEx, _ := row["legalSuffixes"].([]string)
+		if extra := legalPrefixSuffixHintTW(prefs, sfxEx); extra != "" {
+			row["detailTw"] = asString(row["detailTw"]) + extra
+		}
+		out = append(out, row)
 	}
 	seenGroup := map[string]string{}
 	for _, line := range explicits {

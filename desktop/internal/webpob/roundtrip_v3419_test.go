@@ -10,14 +10,14 @@ import (
 func tenChineseGear() []any {
 	return []any{
 		map[string]any{"slot": "Weapon 1", "rarity": "Rare", "name": "電弧之觸", "base": "Siphoning Wand", "lines": []any{"+110 to maximum Mana", "Gain 20% of Damage as Extra Lightning Damage"}},
-		map[string]any{"slot": "Offhand", "rarity": "Unique", "name": "風暴之心", "base": "Expert Crackling Focus", "lines": []any{"增加 90% 能量護盾"}},
+		map[string]any{"slot": "Offhand", "rarity": "Unique", "name": "The Eternal Spark", "base": "Crystal Focus"},
 		map[string]any{"slot": "Helmet", "rarity": "Rare", "name": "雷鳴之冠", "base": "Jade Tiara", "lines": []any{"+40% 閃電抗性", "+70 最大能量護盾"}},
-		map[string]any{"slot": "Body", "rarity": "Unique", "name": "雷雲法衣", "base": "Expert Spellslinger Robe", "lines": []any{"+50% 閃電抗性"}},
+		map[string]any{"slot": "Body", "rarity": "Unique", "name": "Cloak of Flame", "base": "Silk Robe"},
 		map[string]any{"slot": "Gloves", "rarity": "Rare", "name": "織雷手套", "base": "Expert Stitched Gloves"},
-		map[string]any{"slot": "Boots", "rarity": "Unique", "name": "疾風之履", "base": "Expert Silk Slippers", "lines": []any{"+25% 移動速度", "+30% 火焰抗性"}},
+		map[string]any{"slot": "Boots", "rarity": "Unique", "name": "Wondertrap", "base": "Silk Slippers"},
 		map[string]any{"slot": "Amulet", "rarity": "Rare", "name": "風暴護符", "base": "Gold Amulet", "lines": []any{"+40% 冰冷抗性", "+80 最大生命"}},
 		map[string]any{"slot": "Ring 1", "rarity": "Rare", "name": "余燼戒指", "base": "Ruby Ring", "lines": []any{"+24% 火焰抗性", "+80 最大生命"}},
-		map[string]any{"slot": "ring2", "rarity": "Unique", "name": "靜電指環", "base": "Sapphire Ring", "lines": []any{"+40% 冰冷抗性"}},
+		map[string]any{"slot": "ring2", "rarity": "Unique", "name": "Dream Fragments", "base": "Sapphire Ring"},
 		map[string]any{"slot": "Belt", "rarity": "Rare", "name": "堅韌腰帶", "base": "Rawhide Belt", "lines": []any{"+25% 混沌抗性", "+40 最大生命"}},
 	}
 }
@@ -50,17 +50,9 @@ func assertTenChineseItems(t *testing.T, items []Item) {
 			if !strings.Contains(text, "電弧之觸") {
 				t.Fatalf("%s missing 電弧之觸: %q", slot, text)
 			}
-		case "Weapon 2":
-			if !strings.Contains(text, "風暴之心") {
-				t.Fatalf("%s missing 風暴之心: %q", slot, text)
-			}
-		case "Body Armour":
-			if !strings.Contains(text, "雷雲法衣") {
-				t.Fatalf("%s missing 雷雲法衣: %q", slot, text)
-			}
-		case "Boots":
-			if !strings.Contains(text, "疾風之履") {
-				t.Fatalf("%s missing 疾風之履: %q", slot, text)
+		case "Weapon 2", "Body Armour", "Boots", "Ring 2":
+			if !itemRarityIsUnique(it.Lines) {
+				t.Fatalf("%s must stay UNIQUE, got %q", slot, text)
 			}
 		}
 	}
@@ -69,6 +61,12 @@ func assertTenChineseItems(t *testing.T, items []Item) {
 func TestTenItemChineseUniqueRareRoundTrip(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	if err := LoadDescribedCatalogFromDisk(); err != nil {
+		t.Fatalf("load described: %v", err)
 	}
 	h := NewHub()
 	sess := h.ensureMCP()
@@ -231,6 +229,12 @@ func TestEditPassivesConnectsHundredAndAscendancy(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)
 	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	if err := LoadDescribedCatalogFromDisk(); err != nil {
+		t.Fatalf("load described: %v", err)
+	}
 	connected := walkNormalPassives(54447, 100)
 	asc := ascendancyNodeIDs("Stormweaver", true)
 	if len(connected) < 80 || len(asc) < 8 {
@@ -307,6 +311,12 @@ func TestEditPassivesUnknownNodesFromStartErrors(t *testing.T) {
 func TestNewBuildTenItemsThenPassivesApplyThroughChat(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	if err := LoadDescribedCatalogFromDisk(); err != nil {
+		t.Fatalf("load described: %v", err)
 	}
 	connected := walkNormalPassives(54447, 100)
 	asc := ascendancyNodeIDs("Stormweaver", true)

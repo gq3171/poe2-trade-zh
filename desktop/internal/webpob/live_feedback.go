@@ -1975,9 +1975,14 @@ func (s *MCPSession) campaignBeforeEndgameNote() string {
 		}
 	}
 	asc := displayedAscendancyCount(snap)
+	have := displayedPassiveCount(snap)
+	budget := displayedPassiveBudget(99)
 	var parts []string
 	if !measured99 {
 		parts = append(parts, "Lv.99 還沒有 webpob_apply／webpob_calc 量過。請先把終局天賦、昇華、裝備與寶石做完並 calc，再開始戰役路線。")
+	}
+	if have < 100 {
+		parts = append(parts, fmt.Sprintf("第一階段還沒做完：終局天賦只有 %d/%d（少於 100 點）。請先把 Lv.99 做到上限（123/123 天賦、8/8 昇華、抗性與輸出），再 webpob_edit_level 去 Lv.12／30／60。現在離開會把這套空殼存成終局快照。", have, budget))
 	}
 	if asc == 0 {
 		parts = append(parts, "終局昇華仍是 0/8。請先點完 8 點昇華並 calc，再開始戰役抽查。")

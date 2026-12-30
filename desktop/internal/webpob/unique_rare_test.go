@@ -127,6 +127,88 @@ func TestUniqueLastLamentStillWrites(t *testing.T) {
 	if !strings.Contains(blob, "Desolate Crossbow") {
 		t.Fatalf("UNIQUE write must keep canonical Desolate Crossbow, got %q", blob)
 	}
+	if !strings.Contains(blob, "275% increased Physical Damage") {
+		t.Fatalf("UNIQUE write must auto-fill official unique mods, got %q", blob)
+	}
+}
+
+func TestUniqueLastLamentIgnoresFabricatedRareMods(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	if err := LoadDescribedCatalogFromDisk(); err != nil {
+		t.Fatalf("load described: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+
+	out, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot":   "Weapon 1",
+		"base":   "Desolate Crossbow",
+		"name":   "The Last Lament",
+		"rarity": "UNIQUE",
+		"lines": []any{
+			"Adds 12 to 20 Fire Damage",
+			"Adds 10 to 18 Cold Damage",
+			"Adds 2 to 35 Lightning Damage",
+			"+50 to Dexterity",
+			"20% increased Critical Hit Chance",
+			"12% increased Skill Speed",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("UNIQUE Last Lament must write official mods, got %#v", out)
+	}
+	it := slotItem(sess.live(), "Weapon 1")
+	blob := strings.Join(it.Lines, "\n")
+	if strings.Contains(blob, "Fire Damage") || strings.Contains(blob, "Cold Damage") || strings.Contains(blob, "Lightning Damage") || strings.Contains(blob, "+50 to Dexterity") {
+		t.Fatalf("fabricated rare-style lines must not be kept on UNIQUE, got %q", blob)
+	}
+	if !strings.Contains(blob, "275% increased Physical Damage") || !strings.Contains(blob, "increased Attack Speed") || !strings.Contains(blob, "reduced Reload speed") {
+		t.Fatalf("must auto-fill real Last Lament mods, got %q", blob)
+	}
+	if !strings.Contains(blob, "臨終悲歌") || !strings.Contains(blob, "Desolate Crossbow") {
+		t.Fatalf("must keep official TW name and Desolate Crossbow, got %q", blob)
+	}
+}
+
+func TestUniqueLastLamentEmptyLinesFillOfficialMods(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	if err := LoadDescribedCatalogFromDisk(); err != nil {
+		t.Fatalf("load described: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+
+	out, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot":   "Weapon 1",
+		"base":   "Desolate Crossbow",
+		"name":   "臨終悲歌",
+		"rarity": "UNIQUE",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("UNIQUE with empty lines must still write official mods, got %#v", out)
+	}
+	blob := strings.Join(slotItem(sess.live(), "Weapon 1").Lines, "\n")
+	if !strings.Contains(blob, "275% increased Physical Damage") || !strings.Contains(blob, "Compose Requiem") {
+		t.Fatalf("empty UNIQUE lines must be filled from catalog, got %q", blob)
+	}
 }
 
 func TestUniqueLastLamentWrongBaseCanonicalized(t *testing.T) {

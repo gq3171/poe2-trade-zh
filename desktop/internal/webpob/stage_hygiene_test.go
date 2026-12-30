@@ -615,3 +615,47 @@ func TestEditLevelScalesSupportGemsToWearable(t *testing.T) {
 		t.Fatal("Payload support must still be on the group after edit_level")
 	}
 }
+
+func TestEditLevelWarnsWhenEndgamePassivesBelow100(t *testing.T) {
+	h := NewHub()
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	snap.Nodes = nil
+	sess.setSnap(snap)
+	out, err := sess.Call(ToolEditLevel, map[string]any{"level": 12})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("edit_level must not refuse, got %#v", out)
+	}
+	if !asBool(out["endgamePassivesIncomplete"]) {
+		t.Fatalf("leaving Lv.99 with 0 passives must set endgamePassivesIncomplete, got %#v", out)
+	}
+	if asInt(out["endgamePassives"]) >= 100 {
+		t.Fatalf("endgamePassives must be the unfinished count, got %#v", out)
+	}
+	hint := asString(out["hint"])
+	if !strings.Contains(hint, "第一階段") || !strings.Contains(hint, "123") {
+		t.Fatalf("must tell the Agent in Traditional Chinese to finish Phase 1 Lv.99 first, got %q", hint)
+	}
+}
+
+func TestWrapUpItemLabelsUseWindowDisplayAndCrimsonAmuletTW(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	helm := Item{Slot: "Helmet", Lines: []string{"Rarity: Rare", "鍛造頭盔", "Gladiatorial Helm", "+20 to maximum Life"}}
+	amulet := Item{Slot: "Amulet", Lines: []string{"Rarity: Rare", "Crimson Amulet"}}
+	label := itemWindowLabel(helm)
+	if !strings.Contains(label, "鍛造頭盔（衛士之盔）") {
+		t.Fatalf("wrap-up must use window label 鍛造頭盔（衛士之盔）, got %q", label)
+	}
+	am := itemWindowLabel(amulet)
+	if !strings.Contains(am, "赤紅項鍊") {
+		t.Fatalf("Crimson Amulet must display 赤紅項鍊, got %q", am)
+	}
+	if strings.Contains(am, "赤红项链") {
+		t.Fatalf("must not use Simplified 赤红项链, got %q", am)
+	}
+}

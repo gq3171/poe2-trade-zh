@@ -413,6 +413,17 @@ func resolveItemsForWrite(items []Item, hint baseHint) ([]Item, []map[string]any
 	var warns []map[string]any
 	for _, it := range items {
 		it = canonicalizeUniqueItem(it)
+		if itemRarityIsUnique(it.Lines) {
+			g := uniqueCatalogIdentity(it)
+			if g == nil || len(officialUniqueModLines(g)) == 0 {
+				warns = append(warns, map[string]any{
+					"slot":     normalizeEquipmentSlot(it.Slot),
+					"reason":   "unknownUnique",
+					"detailTw": "Rarity: UNIQUE 必須是傳奇目錄裡的真實傳奇，並寫入該傳奇的官方詞綴。請用 webpob_read_description 查傳奇名稱／底材（例如 臨終悲歌／The Last Lament、蒼涼十字弓／Desolate Crossbow），不要把自訂稀有詞綴或空白 lines 寫成 UNIQUE。",
+				})
+				continue
+			}
+		}
 		slotHint := hint
 		slotHint.Slot = normalizeEquipmentSlot(it.Slot)
 		it, res := resolveItemBase(it, slotHint)
