@@ -214,6 +214,9 @@ func TestPassiveOscillationLeavesBudgetForRoute(t *testing.T) {
 	if leftoverUnfinishedAgents < 1 || leftoverUnfinishedAgents > 8 {
 		t.Fatalf("leftover unfinished agents must stay leftover MaxIterations, got %d", leftoverUnfinishedAgents)
 	}
+	if repeatedDeadWriteRetries < 1 || repeatedDeadWriteRetries > 16 {
+		t.Fatalf("dead-write retries must stay leftover MaxIterations, got %d", repeatedDeadWriteRetries)
+	}
 
 	h := NewHub()
 	h.UseHonestWindow()
@@ -348,8 +351,12 @@ func TestParkedSpeechRestoresEndgameWindow(t *testing.T) {
 	if parked, _, endLv := sess.parkedOffEndgame(); !parked || endLv != 99 {
 		t.Fatalf("setup must be parked at 12 with a 99 snap, parked=%v end=%d", parked, endLv)
 	}
-	laterWork := "30／55／80 三個過渡階段還沒重建抽查，這是我接下來要補的。\n<invoke name=\"webpob_set_route\">{\"stages\":[{\"level\":12}]}</invoke>"
+	laterWork := "攻城十字弓需求 79，lv30 穿不了，我換成這階段能用的弩，並補齊其他部位。"
+	explained := "這套主技能是爆炸擲彈。99 級 DPS 2547.29，生命 2476，四抗 75。武器是焰心煉獄弩。"
 	model := &scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if len(tools) == 0 {
+			return ai.TurnResult{Content: explained}, nil
+		}
 		return ai.TurnResult{Content: laterWork}, nil
 	}}
 	play := sess.PlayWithModel(context.Background(), model, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
@@ -359,11 +366,78 @@ func TestParkedSpeechRestoresEndgameWindow(t *testing.T) {
 	if strings.Contains(play.reply, "<invoke") || strings.Contains(play.reply, "webpob_set_route") {
 		t.Fatalf("must strip invoke markup, got %s", play.reply)
 	}
-	if !strings.Contains(play.reply, "這是我接下來要補的") {
-		t.Fatalf("must keep the model's own sentence, got %s", play.reply)
+	if strings.Contains(play.reply, "lv30") || strings.Contains(play.reply, "攻城十字弓需求") {
+		t.Fatalf("final speech must observe the restored 99 window, not the parked campaign sentence, got %s", play.reply)
+	}
+	if !strings.Contains(play.reply, "爆炸擲彈") || !strings.Contains(play.reply, "99") {
+		t.Fatalf("final speech must be the model's own 99-window explanation, got %s", play.reply)
 	}
 	if strings.Contains(play.reply, speakWithoutCanned) {
 		t.Fatalf("must not replace the reply with host text, got %s", play.reply)
+	}
+}
+
+func TestRepeatedRefusedEquipmentLeavesBudgetForRoute(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	if einoMaxIterations != maxMCPTotalTurns {
+		t.Fatalf("must not raise MaxIterations, got %d want %d", einoMaxIterations, maxMCPTotalTurns)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	sess := h.ensureMCP()
+	live := mercenaryGrenadeSnap()
+	live.Level = 30
+	sess.setSnap(live)
+	sess.markWrotePage()
+	explained := "這套主技能是爆炸擲彈。 Sturdy Crossbow 那條火焰詞綴不能寫，我改別的底材並把 1–99 路線寫進去。"
+	args := map[string]any{
+		"slot":   "Weapon 1",
+		"base":   "Sturdy Crossbow",
+		"name":   "堅固十字弓",
+		"rarity": "Rare",
+		"lines":  []any{"Adds 20 to 30 Fire Damage to Attacks"},
+	}
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if alreadyCalled(messages, ToolSetRoute) {
+			return ai.TurnResult{Content: explained}, nil
+		}
+		if len(tools) == 0 {
+			return ai.TurnResult{Content: explained}, nil
+		}
+		blob := messageBlob(messages)
+		if strings.Contains(blob, `"repeated":true`) {
+			return callTool(ToolSetRoute, livePromptRouteArgs()), nil
+		}
+		return callTool(ToolEditEquipment, args), nil
+	}})
+	play := sess.PlayWithModel(context.Background(), h.AI, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if strings.Contains(play.reply, speakWithoutCanned) {
+		t.Fatalf("must not fill canned host text, got %s", play.reply)
+	}
+	nEquip := 0
+	sawRoute := false
+	for _, c := range sess.Calls() {
+		if c == "abortStuck" || c == "blockedWrites" || c == "unfinishedContinueNudge" || c == "stageNotRebuilt" {
+			t.Fatalf("must not reintroduce host gates, calls=%v", sess.Calls())
+		}
+		if c == ToolEditEquipment {
+			nEquip++
+		}
+		if c == ToolSetRoute {
+			sawRoute = true
+		}
+	}
+	if nEquip > 2 {
+		t.Fatalf("repeated refused equipment must not consume the ReAct loop, edit_equipment=%d calls=%v", nEquip, sess.Calls())
+	}
+	if !sawRoute {
+		t.Fatalf("after a repeated unobtainableAffix the model must still set_route, calls=%v", sess.Calls())
 	}
 }
 

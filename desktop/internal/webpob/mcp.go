@@ -750,6 +750,30 @@ func (s *MCPSession) repeatingPassiveNoopArgs(args map[string]any) bool {
 	return s.treeKeySeen(nodeSetKey(next.Nodes))
 }
 
+func (s *MCPSession) repeatingRefusedEquipmentArgs(args map[string]any) bool {
+	if s == nil || args == nil {
+		return false
+	}
+	it := itemFromModel(args)
+	if it.Slot == "" || len(it.Lines) == 0 {
+		items := itemsFromModel(firstPresent(args, "item", "equipment"))
+		if len(items) > 0 {
+			it = items[0]
+		}
+	}
+	fp := itemWriteFingerprint(it)
+	if fp == "" {
+		return false
+	}
+	s.mu.Lock()
+	n := 0
+	if s.refusedItems != nil {
+		n = s.refusedItems[fp]
+	}
+	s.mu.Unlock()
+	return n > 0
+}
+
 func (s *MCPSession) shrinkingPassiveOscillation(nextOp passiveOp, live, next Snapshot) bool {
 	if s == nil {
 		return false
