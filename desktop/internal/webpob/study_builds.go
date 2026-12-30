@@ -7,6 +7,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -16,11 +19,14 @@ import (
 )
 
 const (
-	studyPublicBuildsURL = "https://poe.ninja/poe2/builds"
-	studyFetchTimeout    = 8 * time.Second
-	studyCacheTTL        = 30 * time.Minute
-	studyMaxCache        = 32
-	studyMaxSamples      = 6
+	studyPublicBuildsURL  = "https://poe.ninja/poe2/builds"
+	studyDefaultLeague    = "conquerorsofwraeclast"
+	studyFetchTimeout     = 8 * time.Second
+	studyRenderTimeout    = 6 * time.Second
+	studyCacheTTL         = 30 * time.Minute
+	studyMaxCache         = 32
+	studyMaxSamples       = 6
+	studyMaxCharacterGets = 2
 )
 
 var (
@@ -30,7 +36,8 @@ var (
 	studyLastFetch time.Time
 	studyCache     = map[string]studyCacheEntry{}
 
-	studyLiveFetch = httpStudyFetch
+	studyLiveFetch  = httpStudyFetch
+	studyRenderPage = chromeDumpDOM
 )
 
 type studyCacheEntry struct {
@@ -86,7 +93,7 @@ func httpStudyFetch(ctx context.Context, rawURL string) (int, []byte, error) {
 		return 0, nil, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		return resp.StatusCode, nil, err
 	}
@@ -126,6 +133,7 @@ func (s *MCPSession) toolStudyBuilds(args map[string]any) map[string]any {
 	if class == "" && skill == "" && playstyle == "" && direction == "" {
 		return toolFail("webpob_study_builds requires a research direction you chose (class, ascendancy, skill, or playstyle).")
 	}
+	ensureGemCatalog()
 
 	key := strings.ToLower(strings.Join([]string{class, ascend, skill, playstyle, direction}, "|"))
 	now := time.Now()
@@ -136,20 +144,6 @@ func (s *MCPSession) toolStudyBuilds(args map[string]any) map[string]any {
 		cached["cached"] = true
 		return cached
 	}
-	gap := studyMinGap - now.Sub(studyLastFetch)
-	studyMu.Unlock()
-	if gap > 0 {
-		if gap > studyFetchTimeout {
-			gap = studyFetchTimeout
-		}
-		time.Sleep(gap)
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), studyFetchTimeout)
-	defer cancel()
-	status, body, fetchErr := studyLiveFetch(ctx, studyPublicBuildsURL)
-	studyMu.Lock()
-	studyLastFetch = time.Now()
 	studyMu.Unlock()
 
 	out := map[string]any{
@@ -157,8 +151,7 @@ func (s *MCPSession) toolStudyBuilds(args map[string]any) map[string]any {
 		"operation":  OpInspect,
 		"tool":       ToolStudyBuilds,
 		"importable": false,
-		"source":     "poe.ninja public page",
-		"url":        studyPublicBuildsURL,
+		"source":     "poe.ninja public rendered page",
 		"direction": map[string]any{
 			"class":      class,
 			"ascendancy": ascend,
@@ -168,44 +161,256 @@ func (s *MCPSession) toolStudyBuilds(args map[string]any) map[string]any {
 		},
 		"hint": "這不是可匯入的成品，也沒有 PoB 碼。理解機制後請自己組一套新 BD，用 webpob_read_description 與 webpob_calc 核對攻速／冷卻／DPS。不要呼叫 webpob_import_build 套樣本。",
 	}
-	local := localMechanicStudy(class, ascend, skill, playstyle)
-	if local != nil {
-		out["localMechanics"] = local
+
+	ctx, cancel := context.WithTimeout(context.Background(), studyFetchTimeout+studyRenderTimeout+2*time.Second)
+	defer cancel()
+	targets := studyListURLs(class, ascend, skill)
+	out["url"] = targets[0]
+
+	var (
+		samples   []map[string]any
+		seenURL   = map[string]bool{}
+		lastStat  int
+		blocked   bool
+		blockErr  string
+		shellOnly bool
+		fetched   []string
+	)
+	get := func(rawURL string) (int, []byte, error) {
+		return studyGetPublicPage(ctx, rawURL)
+	}
+	consume := func(rawURL string, status int, body []byte, fetchErr error) {
+		fetched = append(fetched, rawURL)
+		seenURL[rawURL] = true
+		if fetchErr != nil {
+			blocked = true
+			blockErr = "poe.ninja 目前無法連線（" + fetchErr.Error() + "）。沒有 poe.ninja 樣本。"
+			return
+		}
+		lastStat = status
+		if status == 403 || status == 429 || status == 503 || looksLikeCloudflareChallenge(status, body) {
+			blocked = true
+			blockErr = fmt.Sprintf("poe.ninja 目前被擋住（HTTP %d）。沒有 poe.ninja 樣本。", status)
+			return
+		}
+		if status < 200 || status >= 300 {
+			blocked = true
+			blockErr = fmt.Sprintf("poe.ninja 公開頁回 HTTP %d。沒有 poe.ninja 樣本。", status)
+			return
+		}
+		if !hasPublicBuildContent(body) {
+			shellOnly = true
+		}
+		samples = append(samples, parsePublicBuildPage(body, class, skill)...)
+		for _, cu := range characterURLsFromPage(body, "") {
+			if len(seenURL) >= 1+studyMaxCharacterGets {
+				break
+			}
+			if seenURL[cu] {
+				continue
+			}
+			st, b, err := get(cu)
+			if err != nil || st < 200 || st >= 300 || looksLikeCloudflareChallenge(st, b) {
+				continue
+			}
+			seenURL[cu] = true
+			fetched = append(fetched, cu)
+			lastStat = st
+			samples = append(samples, parsePublicBuildPage(b, class, skill)...)
+			if sampleCountWithSkills(samples) >= studyMaxSamples {
+				break
+			}
+		}
 	}
 
-	if fetchErr != nil {
-		out["reachable"] = false
-		out["error"] = "poe.ninja 目前無法連線（" + fetchErr.Error() + "）。沒有樣本配裝。請用內嵌寶石敘述繼續設計新 BD，不要發明天梯樣本。"
-		return cacheStudy(key, stripImportableCodes(out).(map[string]any))
+	for _, u := range targets {
+		if blocked || sampleCountWithSkills(samples) >= studyMaxSamples {
+			break
+		}
+		st, body, err := get(u)
+		consume(u, st, body, err)
 	}
-	if status == 403 || status == 503 || status == 429 {
+
+	out["httpStatus"] = lastStat
+	out["fetched"] = fetched
+	samples = filterStudySamples(dedupeStudyRows(samples))
+	if blocked && len(samples) == 0 {
 		out["reachable"] = false
-		out["httpStatus"] = status
-		out["error"] = fmt.Sprintf("poe.ninja 目前無法連線（HTTP %d Cloudflare／限流）。沒有樣本配裝。請用內嵌寶石敘述繼續設計新 BD，不要發明天梯樣本。", status)
-		return cacheStudy(key, stripImportableCodes(out).(map[string]any))
-	}
-	if status < 200 || status >= 300 {
-		out["reachable"] = false
-		out["httpStatus"] = status
-		out["error"] = fmt.Sprintf("poe.ninja 公開頁回 HTTP %d。沒有樣本配裝。請用內嵌寶石敘述繼續，不要發明樣本。", status)
-		return cacheStudy(key, stripImportableCodes(out).(map[string]any))
-	}
-	if looksLikeCloudflareChallenge(body) {
-		out["reachable"] = false
-		out["httpStatus"] = status
-		out["error"] = "poe.ninja 目前被 Cloudflare 挑戰擋住。沒有樣本配裝。請用內嵌寶石敘述繼續設計新 BD，不要發明天梯樣本。"
+		out["error"] = blockErr + "請用內嵌寶石敘述繼續設計新 BD，不要發明天梯樣本。內嵌敘述不是 poe.ninja 樣本。"
+		if local := localMechanicStudy(class, ascend, skill, playstyle); local != nil {
+			local["source"] = "embedded gem descriptions — not poe.ninja samples"
+			out["localMechanics"] = local
+		}
 		return cacheStudy(key, stripImportableCodes(out).(map[string]any))
 	}
 
 	out["reachable"] = true
-	out["httpStatus"] = status
-	samples := parsePublicBuildPage(body, class, skill)
 	if len(samples) > 0 {
 		out["samples"] = samples
 	} else {
-		out["note"] = "公開頁沒有可用的結構化配裝列表。下面只有內嵌寶石機制分析，沒有發明的樣本。"
+		msg := "公開頁已連上但沒有配裝列表"
+		if shellOnly {
+			msg = "公開頁是未渲染的空殼，沒有角色／技能列表"
+		}
+		out["error"] = msg + "。沒有 poe.ninja 樣本，不要把內嵌寶石敘述當成天梯樣本。"
+		if local := localMechanicStudy(class, ascend, skill, playstyle); local != nil {
+			local["source"] = "embedded gem descriptions — not poe.ninja samples"
+			out["localMechanics"] = local
+		}
 	}
 	return cacheStudy(key, stripImportableCodes(out).(map[string]any))
+}
+
+func studyListURLs(class, ascend, skill string) []string {
+	classParam := strings.TrimSpace(ascend)
+	if classParam == "" {
+		classParam = strings.TrimSpace(class)
+	}
+	if g := LookupGem(classParam); g != nil {
+		classParam = g.En
+	}
+	list := studyPublicBuildsURL + "/" + studyDefaultLeague
+	if classParam != "" {
+		list += "?class=" + url.QueryEscape(classParam)
+	}
+	_ = skill
+	return []string{list}
+}
+
+func studyGetPublicPage(ctx context.Context, rawURL string) (int, []byte, error) {
+	if studyURLForbidden(rawURL) {
+		return 0, nil, fmt.Errorf("refused non-public or protected poe.ninja URL")
+	}
+	waitStudyGap()
+	status, body, err := studyLiveFetch(ctx, rawURL)
+	studyMu.Lock()
+	studyLastFetch = time.Now()
+	studyMu.Unlock()
+	if err != nil {
+		return status, body, err
+	}
+	if status == 403 || looksLikeCloudflareChallenge(status, body) {
+		return status, body, nil
+	}
+	if status >= 200 && status < 300 && hasPublicBuildContent(body) {
+		return status, body, nil
+	}
+	if status >= 200 && status < 300 && studyRenderPage != nil {
+		waitStudyGap()
+		rendered, rerr := studyRenderPage(ctx, rawURL)
+		studyMu.Lock()
+		studyLastFetch = time.Now()
+		studyMu.Unlock()
+		if rerr == nil && len(rendered) > 0 && !looksLikeCloudflareChallenge(200, rendered) {
+			return 200, rendered, nil
+		}
+	}
+	return status, body, nil
+}
+
+func waitStudyGap() {
+	now := time.Now()
+	studyMu.Lock()
+	gap := studyMinGap - now.Sub(studyLastFetch)
+	studyMu.Unlock()
+	if gap <= 0 {
+		return
+	}
+	if gap > studyFetchTimeout {
+		gap = studyFetchTimeout
+	}
+	time.Sleep(gap)
+}
+
+func sampleCountWithSkills(samples []map[string]any) int {
+	n := 0
+	for _, s := range samples {
+		if asString(s["coreSkill"]) != "" || len(studyStringList(s["supportLinks"])) > 0 {
+			n++
+		}
+	}
+	return n
+}
+
+func filterStudySamples(samples []map[string]any) []map[string]any {
+	var out []map[string]any
+	for _, s := range samples {
+		if asString(s["coreSkill"]) == "" && asString(s["character"]) == "" {
+			continue
+		}
+		out = append(out, s)
+	}
+	if len(out) > studyMaxSamples {
+		out = out[:studyMaxSamples]
+	}
+	return out
+}
+
+func chromeDumpDOM(ctx context.Context, rawURL string) ([]byte, error) {
+	if studyURLForbidden(rawURL) {
+		return nil, fmt.Errorf("refused non-public or protected poe.ninja URL")
+	}
+	bin := lookForChrome()
+	if bin == "" {
+		return nil, fmt.Errorf("no chrome/edge for public page render")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	rctx, cancel := context.WithTimeout(ctx, studyRenderTimeout)
+	defer cancel()
+	dir, err := os.MkdirTemp("", "webpob-study-chrome-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	cmd := exec.CommandContext(rctx, bin,
+		"--headless=new",
+		"--disable-gpu",
+		"--no-sandbox",
+		"--disable-dev-shm-usage",
+		"--user-data-dir="+dir,
+		"--virtual-time-budget=4000",
+		"--timeout=5000",
+		"--dump-dom",
+		rawURL,
+	)
+	cmd.Env = os.Environ()
+	out, err := cmd.Output()
+	if len(out) > 0 {
+		return out, nil
+	}
+	return nil, err
+}
+
+func lookForChrome() string {
+	cands := []string{
+		os.Getenv("CHROME_PATH"),
+		os.Getenv("GOOGLE_CHROME_BIN"),
+		"/usr/local/bin/google-chrome",
+		"/usr/bin/google-chrome",
+		"/usr/bin/chromium",
+		"/usr/bin/chromium-browser",
+		filepath.Join(os.Getenv("ProgramFiles"), "Google", "Chrome", "Application", "chrome.exe"),
+		filepath.Join(os.Getenv("ProgramFiles"), "Microsoft", "Edge", "Application", "msedge.exe"),
+		filepath.Join(os.Getenv("ProgramFiles(x86)"), "Microsoft", "Edge", "Application", "msedge.exe"),
+	}
+	for _, p := range cands {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return p
+		}
+	}
+	if w, err := exec.LookPath("google-chrome"); err == nil {
+		return w
+	}
+	if w, err := exec.LookPath("msedge"); err == nil {
+		return w
+	}
+	return ""
 }
 
 func cacheStudy(key string, out map[string]any) map[string]any {
@@ -216,36 +421,6 @@ func cacheStudy(key string, out map[string]any) map[string]any {
 	}
 	studyCache[key] = studyCacheEntry{at: time.Now(), out: cloneAnyMap(out)}
 	return out
-}
-
-func looksLikeCloudflareChallenge(body []byte) bool {
-	low := strings.ToLower(string(body))
-	if strings.Contains(low, "just a moment") {
-		return true
-	}
-	if strings.Contains(low, "cf-mitigated") || strings.Contains(low, "managed-challenge") {
-		return true
-	}
-	return strings.Contains(low, "cloudflare") && strings.Contains(low, "challenge")
-}
-
-func parsePublicBuildPage(body []byte, class, skill string) []map[string]any {
-	html := string(body)
-	raw := extractNextDataJSON(html)
-	var samples []map[string]any
-	if len(raw) > 0 {
-		var root any
-		if json.Unmarshal(raw, &root) == nil {
-			samples = collectBuildSamples(root, class, skill)
-		}
-	}
-	if len(samples) == 0 {
-		samples = collectBuildSamplesFromText(html, class, skill)
-	}
-	if len(samples) > studyMaxSamples {
-		samples = samples[:studyMaxSamples]
-	}
-	return samples
 }
 
 func extractNextDataJSON(html string) []byte {
@@ -338,10 +513,6 @@ func supportsOf(row map[string]any) []string {
 
 func uniquesOf(row map[string]any) []string {
 	return studyStringList(row["keyUniques"])
-}
-
-func collectBuildSamplesFromText(html, class, skill string) []map[string]any {
-	return nil
 }
 
 func studyFirst(vals ...string) string {
@@ -653,7 +824,7 @@ func dedupeStudyRows(rows []map[string]any) []map[string]any {
 	seen := map[string]bool{}
 	var out []map[string]any
 	for _, r := range rows {
-		key := strings.ToLower(asString(r["coreSkill"]) + "|" + asString(r["class"]) + "|" + asString(r["ascendancy"]))
+		key := strings.ToLower(asString(r["character"]) + "|" + asString(r["coreSkill"]) + "|" + asString(r["class"]) + "|" + asString(r["ascendancy"]))
 		if key == "||" || seen[key] {
 			continue
 		}
