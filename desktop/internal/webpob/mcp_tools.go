@@ -874,20 +874,7 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 	fp := itemWriteFingerprint(it)
 	if itemWriteFingerprint(slotItem(live, it.Slot)) == fp && fp != "" {
 		n := s.noteWrittenItem(fp)
-		out := map[string]any{
-			"ok":          false,
-			"noop":        true,
-			"progress":    false,
-			"unchanged":   true,
-			"repeated":    true,
-			"repeatCount": n,
-			"reason":      "noop",
-			"slot":        it.Slot,
-			"operation":   OpLocal,
-			"kind":        string(ChangeLocal),
-			"part":        string(partItem),
-			"hint":        "這格已經是這件裝備，這次寫入不是進度。不要再寫同一件。請改天賦／昇華、補機制副技能與精魂、webpob_apply 再 webpob_calc、webpob_set_route 與 webpob_edit_level 抽查 1–99，或改其他欄位的詞綴。",
-		}
+		out := equipmentUnchangedResult(live, it, n)
 		attachResolvedBases(out, resolved, itemWarns)
 		return out
 	}
@@ -907,6 +894,59 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 	out["kind"] = string(ChangeLocal)
 	out["part"] = string(partItem)
 	attachResolvedBases(out, resolved, itemWarns)
+	return out
+}
+
+func equipmentUnchangedResult(live Snapshot, attempted Item, n int) map[string]any {
+	current := slotItem(live, attempted.Slot)
+	label := itemSlotLabel(current)
+	base := itemCatalogBase(current)
+	zh := ""
+	if b := itemBaseOf(current); b != nil {
+		zh = strings.TrimSpace(b.ZhTw)
+	}
+	hint := "這格沒有變。"
+	if label != "" {
+		hint = "目前這格是 " + label + "。這次寫入沒有改格子。"
+	}
+	if base != "" {
+		hint += " 不要再送同一件 " + base + "。"
+	} else {
+		hint += " 不要再送同一件。"
+	}
+	hint += " 請換成 suggestedBases 裡另一個終局底材、填 emptySlots 其他欄、webpob_apply 再 webpob_calc，或 webpob_set_route／edit_level。這次呼叫沒有被擋住。"
+	out := map[string]any{
+		"ok":          false,
+		"noop":        true,
+		"progress":    false,
+		"unchanged":   true,
+		"repeated":    true,
+		"repeatCount": n,
+		"reason":      "noop",
+		"slot":        attempted.Slot,
+		"currentItem": label,
+		"currentBase": base,
+		"currentZhTw": zh,
+		"operation":   OpLocal,
+		"kind":        string(ChangeLocal),
+		"part":        string(partItem),
+		"hint":        hint,
+	}
+	if name := itemRareName(current.Lines); name != "" {
+		out["currentName"] = name
+	}
+	if attemptedBase := itemCatalogBase(attempted); attemptedBase != "" {
+		out["attemptedBase"] = attemptedBase
+	}
+	compact := compactBuild(live)
+	out["items"] = compact["items"]
+	out["emptySlots"] = emptyCoreSlots(live)
+	if left := campaignGearLeft(live); len(left) > 0 {
+		out["campaignGear"] = left
+	}
+	if suggest := suggestWearableBases(baseHint{Slot: attempted.Slot, Level: live.Level}, 6); len(suggest) > 0 {
+		out["suggestedBases"] = suggest
+	}
 	return out
 }
 

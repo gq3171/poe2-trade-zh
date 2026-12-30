@@ -399,6 +399,9 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 		} else if !strings.Contains(prev, "calcStale") {
 			out["hint"] = prev + " " + staleNote
 		}
+	} else if calc.Available {
+		calcJSON["quoteTheseNumbers"] = true
+		out["quoteTheseNumbers"] = true
 	}
 	out["calc"] = calcJSON
 	if s != nil {
@@ -1445,6 +1448,7 @@ func (s *MCPSession) inspectWorkHint() string {
 	nRoute := s.countCalls(ToolSetRoute)
 	nCalc := s.countCalls(ToolCalc)
 	nNew := s.countCalls(ToolNewBuild)
+	nEquip := s.countCalls(ToolEditEquipment)
 	wrote := s.wroteNewPage()
 	hasRoute := s.hasLevelingRoute()
 	needRoute := s.needsLevelingRoute()
@@ -1463,6 +1467,9 @@ func (s *MCPSession) inspectWorkHint() string {
 		} else if nLevel == 0 {
 			parts = append(parts, "路線已寫入但還沒對列出的階段 webpob_edit_level 重建再 calc。")
 		}
+	}
+	if wrote && nEquip >= 8 && nLevel == 0 && nCalc == 0 {
+		parts = append(parts, "已 webpob_edit_equipment "+strconv.Itoa(nEquip)+" 次。重複寫同一格不是進度（看 currentItem）。請 webpob_apply 再 webpob_calc，需要 1–99 就 webpob_set_route 再抽查，或改 emptySlots 其他欄。")
 	}
 	if wrote && nCalc > 0 && nStudy > 0 && nLevel == 0 && !hasRoute {
 		parts = append(parts, "已有 live 視窗與 calc。再研究樣本不是重做。請抽查 1–99，或對玩家用 skillGroups／items 括號內官方繁中說明機制、輔助、裝備與防禦數字。")
@@ -1562,7 +1569,7 @@ func (s *MCPSession) afterCapWorkNote() string {
 	if s == nil {
 		return afterCapUnfinishedNudge
 	}
-	parts := []string{"工具輪次已到上限，工具仍然可用。不要再寫同一件已裝備物品（progress=false／noop 不是進度）。"}
+	parts := []string{"工具輪次已到上限，工具仍然可用。不要再寫同一件已裝備物品（progress=false／noop 不是進度；currentItem 是這格目前的裝備，格子沒有變）。"}
 	if s.calcNeedsRefresh() {
 		parts = append(parts, "上次寫入後還沒 webpob_apply＋webpob_calc。先前 apply 的 DPS／平均擊中／投射物不是目前這套。先 apply 再 calc，對玩家只用那次回傳且 quoteTheseNumbers 不是 false 的數字。")
 	} else {

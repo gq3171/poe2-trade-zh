@@ -181,6 +181,101 @@ func TestIdenticalNoopIsNotProgressInToolText(t *testing.T) {
 	if strings.Contains(text, `"ok":true`) {
 		t.Fatalf("identical no-op must not look like a successful write, got %s", text)
 	}
+	if !strings.Contains(text, "目前這格是") {
+		t.Fatalf("noop tool text must name the equipped slot item, got %s", text)
+	}
+	if !strings.Contains(text, "Siege Crossbow") && !strings.Contains(text, "攻城十字弓") {
+		t.Fatalf("noop tool text must show the current weapon, got %s", text)
+	}
+	if strings.Contains(text, "abortStuck") || strings.Contains(text, "blockedWrites") {
+		t.Fatalf("identical no-op must not abort or block the call, got %s", text)
+	}
+}
+
+func TestEquipmentUnchangedResultShowsCurrentSlotItem(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	live := Snapshot{
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Level:      99,
+		Items: []Item{
+			{Slot: "Gloves", Lines: []string{"Rarity: Rare", "烈焰護手", "Torn Gloves", "--------", "+20 to maximum Life"}},
+		},
+	}
+	out := equipmentUnchangedResult(live, Item{Slot: "Gloves", Lines: []string{"Rarity: Rare", "Torn Gloves"}}, 56)
+	if asBool(out["ok"]) {
+		t.Fatalf("unchanged write must not look successful, got %#v", out)
+	}
+	if !asBool(out["noop"]) || !asBool(out["unchanged"]) {
+		t.Fatalf("must mark noop/unchanged, got %#v", out)
+	}
+	if asString(out["reason"]) == "abortStuck" || asString(out["reason"]) == "blockedWrites" {
+		t.Fatalf("must not abort or block, got %#v", out)
+	}
+	cur := asString(out["currentItem"])
+	if !strings.Contains(cur, "Torn Gloves") || !strings.Contains(cur, "撕裂手套") {
+		t.Fatalf("currentItem must name the equipped gloves, got %#v", out)
+	}
+	if asString(out["currentBase"]) != "Torn Gloves" {
+		t.Fatalf("currentBase must be Torn Gloves, got %#v", out)
+	}
+	if asString(out["currentZhTw"]) != "撕裂手套" {
+		t.Fatalf("currentZhTw must be 撕裂手套, got %#v", out)
+	}
+	if asString(out["currentName"]) != "烈焰護手" {
+		t.Fatalf("currentName must keep the rare name from the window, got %#v", out)
+	}
+	hint := asString(out["hint"])
+	if !strings.Contains(hint, "沒有改") || !strings.Contains(hint, "沒有被擋住") {
+		t.Fatalf("hint must say nothing changed and the call was not blocked, got %s", hint)
+	}
+	if asInt(out["repeatCount"]) != 56 {
+		t.Fatalf("repeatCount must pass through, got %#v", out)
+	}
+}
+
+func TestRepeatedIdenticalNoopDoesNotAbortCall(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	sess.markWrotePage()
+	args := siegeCrossbowFireArgs(100, 180)
+	first, err := sess.Call(ToolEditEquipment, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(first["ok"]) {
+		t.Fatalf("first legal write must succeed, got %#v", first)
+	}
+	var last map[string]any
+	for i := 0; i < 56; i++ {
+		out, err := sess.Call(ToolEditEquipment, args)
+		if err != nil {
+			t.Fatalf("identical no-op must still Call, i=%d err=%v", i, err)
+		}
+		if asString(out["reason"]) == "abortStuck" || asString(out["reason"]) == "blockedWrites" {
+			t.Fatalf("must not abort/block identical writes, i=%d got %#v", i, out)
+		}
+		if asBool(out["ok"]) {
+			t.Fatalf("identical write must stay a no-op, i=%d got %#v", i, out)
+		}
+		last = out
+	}
+	if asInt(last["repeatCount"]) < 56 {
+		t.Fatalf("repeatCount must keep rising, got %#v", last)
+	}
+	if !strings.Contains(asString(last["currentItem"]), "Siege Crossbow") {
+		t.Fatalf("56th no-op must still show the equipped item, got %#v", last)
+	}
 }
 
 func TestEditLevelAppliesEvenIfPreviousStageUnrebuilt(t *testing.T) {
@@ -336,12 +431,56 @@ func TestWriteAfterApplyMarksCalcNotQuotable(t *testing.T) {
 	sess := h.ensureMCP()
 	sess.setSnap(mercenaryGrenadeSnap())
 	sess.markWrotePage()
-	if _, err := sess.Call(ToolApply, nil); err != nil {
+	apply, err := sess.Call(ToolApply, nil)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if !asBool(apply["quoteTheseNumbers"]) {
+		t.Fatalf("fresh apply must set quoteTheseNumbers true, got %#v", apply)
 	}
 	text := sess.runMCPTool(ToolEditLevel, map[string]any{"level": 98}, "")
 	if !strings.Contains(text, "calcStale") || !strings.Contains(text, "不要引用上一次 apply") {
 		t.Fatalf("write after apply must tell the model not to quote the old calc, got %s", text)
+	}
+}
+
+func TestFreshCalcQuoteTheseNumbersTrue(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{
+		Available:    true,
+		DPS:          7193.97,
+		Life:         1985,
+		EnergyShield: 6,
+		Armour:       1063,
+		Evasion:      233,
+		Block:        0,
+		EffectiveHP:  4149,
+		FireRes:      75,
+		ColdRes:      75,
+		LightningRes: 75,
+		ChaosRes:     0,
+	})
+	sess := h.ensureMCP()
+	sess.setSnap(filledMercenarySnap())
+	sess.markWrotePage()
+	sess.markCalcFresh()
+	out, err := sess.Call(ToolCalc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["calcStale"]) {
+		t.Fatalf("fresh calc must not be stale, got %#v", out)
+	}
+	if !asBool(out["quoteTheseNumbers"]) {
+		t.Fatalf("fresh calc must set quoteTheseNumbers true so the reply can describe the window, got %#v", out)
+	}
+	calc, _ := out["calc"].(map[string]any)
+	if !asBool(calc["quoteTheseNumbers"]) {
+		t.Fatalf("calc payload must set quoteTheseNumbers true, got %#v", calc)
 	}
 }
 

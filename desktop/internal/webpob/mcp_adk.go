@@ -130,10 +130,13 @@ func (s *MCPSession) runMCPTool(name string, args map[string]any, userMessage st
 	if asBool(out["noop"]) {
 		n := asInt(out["repeatCount"])
 		head := "progress=false noop=true 這次寫入不是進度，格子沒有變。"
-		if n > 0 {
-			head += " 同一件已重複 " + strconv.Itoa(n) + " 次。"
+		if cur := asString(out["currentItem"]); cur != "" {
+			head += " 目前這格是 " + cur + "。"
 		}
-		head += " 不要再送同一件。請改天賦／昇華、補副技能、webpob_apply 再 webpob_calc。"
+		if n > 0 {
+			head += " 同一件已重複 " + strconv.Itoa(n) + " 次，再送也不會寫入。"
+		}
+		head += " 這次呼叫沒有被擋住。請改其他欄或另一個底材、webpob_apply 再 webpob_calc。"
 		if s.hasLevelingRoute() {
 			head += " 1–99 路線已寫入，不要對玩家說還沒寫；對未抽查階段 webpob_edit_level 並換成該等級裝備。"
 		} else {
