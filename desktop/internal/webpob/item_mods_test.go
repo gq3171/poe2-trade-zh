@@ -1,6 +1,7 @@
 package webpob
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -201,5 +202,70 @@ func TestDuplicateLifeGroupRefused(t *testing.T) {
 	blob := strings.Join(it.Lines, "\n")
 	if strings.Contains(blob, "+120") && strings.Contains(blob, "+50") {
 		t.Fatalf("same-group life must not be written: %q", blob)
+	}
+}
+
+func siegeCrossbowFireArgs(min, max int) map[string]any {
+	return map[string]any{
+		"slot":   "Weapon 1",
+		"base":   "Siege Crossbow",
+		"name":   "烈焰攻城弩",
+		"rarity": "Rare",
+		"lines": []any{
+			fmt.Sprintf("Adds %d to %d Fire Damage", min, max),
+			"Adds 20 to 35 Physical Damage",
+			"18% increased Attack Speed",
+			"+25 to Dexterity",
+			"+30 to Strength",
+		},
+	}
+}
+
+func TestAddedFireMustFitOneCrossbowTier(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	out, err := sess.Call(ToolEditEquipment, siegeCrossbowFireArgs(60, 110))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("Adds 60 to 110 Fire Damage must be refused, got %#v", out)
+	}
+	lr := asString(out["legalRange"])
+	if strings.Contains(lr, "(2-143)") || strings.Contains(lr, "(5-216)") {
+		t.Fatalf("legalRange must not be a union that makes 60-110 look legal, got %q", lr)
+	}
+	for _, want := range []string{"(51-64) to (77-98)", "(67-89) to (102-137)", "(93-119) to (142-182)"} {
+		if !strings.Contains(lr, want) {
+			t.Fatalf("legalRange must name spawnable two-hand fire tiers, missing %s in %q", want, lr)
+		}
+	}
+	if asString(out["spawnTag"]) == "two_hand_weapon" {
+		t.Fatalf("out-of-range fire must not report two_hand_weapon=0 when two-hand fire tiers spawn: %#v", out)
+	}
+	if _, err := sess.Call(ToolEditEquipment, siegeCrossbowFireArgs(60, 110)); err != nil {
+		t.Fatal(err)
+	}
+	again, err := sess.Call(ToolEditEquipment, siegeCrossbowFireArgs(60, 110))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(again["repeated"]) {
+		t.Fatalf("identical refused weapon must set repeated, got %#v", again)
+	}
+	ok, err := sess.Call(ToolEditEquipment, siegeCrossbowFireArgs(100, 180))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(ok["ok"]) {
+		t.Fatalf("Adds 100 to 180 Fire Damage should fit TwoHand9, got %#v", ok)
 	}
 }

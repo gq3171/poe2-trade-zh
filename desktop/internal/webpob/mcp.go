@@ -114,6 +114,7 @@ type MCPSession struct {
 	callTrace      []map[string]any
 	measuredLevels []int
 	calcStale      bool
+	refusedItems   map[string]int
 }
 
 func (h *Hub) ensureMCP() *MCPSession {
@@ -550,7 +551,7 @@ func (s *MCPSession) Call(name string, args map[string]any) (map[string]any, err
 			s.markBuildDirty()
 		}
 	}
-	if asBool(out["ok"]) && shouldDecorateLiveFeedback(name) {
+	if shouldDecorateLiveFeedback(name) {
 		live := s.live()
 		s.attachLiveFeedback(out, live)
 		if rb, ok := out["readBack"].(map[string]any); ok {
@@ -558,6 +559,20 @@ func (s *MCPSession) Call(name string, args map[string]any) (map[string]any, err
 		}
 	}
 	return out, nil
+}
+
+func (s *MCPSession) noteRefusedItem(fp string) int {
+	fp = strings.TrimSpace(fp)
+	if s == nil || fp == "" {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.refusedItems == nil {
+		s.refusedItems = map[string]int{}
+	}
+	s.refusedItems[fp]++
+	return s.refusedItems[fp]
 }
 
 func toolDirtiesCalc(name string) bool {

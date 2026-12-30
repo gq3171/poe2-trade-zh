@@ -1157,6 +1157,8 @@ func TestModelSystemPromptCoversSlotsCalcAndSkillTags(t *testing.T) {
 		"webpob_set_blueprint",
 		"webpob_set_route",
 		"duplicateModGroup",
+		"legalRange",
+		"repeated",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("system prompt missing %q", want)
@@ -1284,6 +1286,39 @@ func TestOneLinerIsNotReplacedByStoredBlueprint(t *testing.T) {
 	}
 	if !sawToolsAfterOneLiner {
 		t.Fatal("tools must stay available after a window-snapshot one-liner")
+	}
+}
+
+func TestProcessSentenceKeepsToolsWhileIncomplete(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	sess.markWrotePage()
+	const process = "我先把武器那條被拒的詞綴改到合法範圍，再繼續補齊其他欄位。"
+	const fromWindow = "這套主技能是爆炸擲彈，輔助疾速施放。胸甲手套腰帶護符都還沒裝，昇華也還沒點。"
+	var sawToolsAfterProcess bool
+	model := &scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		blob := messageBlob(messages)
+		if strings.Contains(blob, "不要只說接下來要改") || strings.Contains(blob, "空欄位") {
+			if len(tools) > 0 {
+				sawToolsAfterProcess = true
+			}
+			return ai.TurnResult{Content: fromWindow}, nil
+		}
+		return ai.TurnResult{Content: process}, nil
+	}}
+	play := sess.PlayWithModel(context.Background(), model, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if strings.Contains(play.reply, "我先把武器") {
+		t.Fatalf("process sentence must not be the player reply while the window is a skeleton: %s", play.reply)
+	}
+	if !strings.Contains(play.reply, "爆炸擲彈") {
+		t.Fatalf("agent must keep going and explain the live window, got %s", play.reply)
+	}
+	if !sawToolsAfterProcess {
+		t.Fatal("tools must stay available after a process sentence while slots are empty")
 	}
 }
 

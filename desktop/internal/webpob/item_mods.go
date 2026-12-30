@@ -306,6 +306,16 @@ func skipAffixLine(line string) bool {
 	return !isItemModLine(s)
 }
 
+func itemWriteFingerprint(it Item) string {
+	slot := normalizeEquipmentSlot(it.Slot)
+	base := itemDeclaredBase(it.Lines)
+	if base == "" {
+		base = itemRareName(it.Lines)
+	}
+	mods := itemExplicitModLines(it.Lines)
+	return strings.ToLower(strings.TrimSpace(slot) + "|" + strings.TrimSpace(base) + "|" + strings.Join(mods, "|"))
+}
+
 func itemExplicitModLines(lines []string) []string {
 	var out []string
 	for _, line := range lines {
@@ -429,14 +439,26 @@ func formatAffixUnion(union [][2]float64) string {
 }
 
 func affixLegalRangeOnBase(line string, tags []string) string {
+	return strings.Join(affixLegalTiersOnBase(line, tags), "; ")
+}
+
+func affixLegalTiersOnBase(line string, tags []string) []string {
 	tpl := affixTemplate(line)
 	mods := matchItemMods(line)
-	var union [][2]float64
+	seen := map[string]bool{}
+	var tiers []string
 	for _, m := range mods {
+		if m == nil {
+			continue
+		}
+		k := strings.ToUpper(strings.TrimSpace(m.Kind))
+		if k != "P" && k != "S" {
+			continue
+		}
 		if !modSpawnsOn(m, tags) {
 			continue
 		}
-		for _, stat := range append(append([]string(nil), m.Stats...), m.StatsTW...) {
+		for _, stat := range m.Stats {
 			if affixTemplate(stat) != tpl {
 				continue
 			}
@@ -444,27 +466,15 @@ func affixLegalRangeOnBase(line string, tags []string) string {
 			if len(ranges) == 0 {
 				continue
 			}
-			if len(union) == 0 {
-				union = append([][2]float64(nil), ranges...)
+			s := formatAffixUnion(ranges)
+			if s == "" || seen[s] {
 				continue
 			}
-			if len(ranges) != len(union) {
-				continue
-			}
-			for i := range union {
-				if ranges[i][0] < union[i][0] {
-					union[i][0] = ranges[i][0]
-				}
-				if ranges[i][1] > union[i][1] {
-					union[i][1] = ranges[i][1]
-				}
-			}
+			seen[s] = true
+			tiers = append(tiers, s)
 		}
 	}
-	if len(union) == 0 {
-		return ""
-	}
-	return formatAffixUnion(union)
+	return tiers
 }
 
 func matchItemMods(line string) []*ItemMod {
@@ -641,26 +651,23 @@ func itemAffixWarningsFor(it Item) []map[string]any {
 		if ok {
 			continue
 		}
-		legal := affixLegalRangeOnBase(line, tags)
+		tiers := affixLegalTiersOnBase(line, tags)
+		legal := strings.Join(tiers, "; ")
 		spawnTag, spawnWeight, spawnHit := affixSpawnExclusion(line, tags)
 		detail := "詞綴「" + line + "」不能在 " + base.Name + " 上取得，不能寫入。"
 		if !matched {
 			detail = "詞綴「" + line + "」不在嵌入的 PoE2 詞綴資料裡，不能寫入。"
 		} else if outOfRange {
-			detail = "詞綴「" + line + "」的數值超出嵌入資料裡 " + base.Name + " 能骰出的層級範圍，不能寫入。"
+			detail = "詞綴「" + line + "」的數值不是 " + base.Name + " 上任何一個可骰層級，不能寫入。每個數字必須落在同一層裡，不要把不同層的上下限拼成一條。"
 			if legal != "" {
-				detail += "合法範圍：" + legal + "。"
+				detail += "可骰層級：" + legal + "。"
 			} else {
 				detail += "請改成該底材實際層級內的數值。"
 			}
-		} else if spawnHit && spawnWeight <= 0 {
+		} else if spawnHit && spawnWeight <= 0 && legal == "" {
 			detail += "第一個命中的生成權重是 " + spawnTag + "=" + strconv.Itoa(spawnWeight) + "（含 0 的排除，不是後面的正權重）。"
-			if legal != "" {
-				detail += "合法範圍：" + legal + "。"
-			} else {
-				detail += "此底材骰不出這條詞綴家族。"
-				legal = "none (spawn weight 0 on " + spawnTag + ")"
-			}
+			detail += "此底材骰不出這條詞綴家族。"
+			legal = "none (spawn weight 0 on " + spawnTag + ")"
 		} else {
 			detail += "請改成這個底材能骰出的詞綴。"
 		}
@@ -671,12 +678,15 @@ func itemAffixWarningsFor(it Item) []map[string]any {
 			"reason":   "unobtainableAffix",
 			"detailTw": detail,
 		}
-		if spawnHit {
+		if spawnHit && (legal == "" || strings.HasPrefix(legal, "none ")) {
 			row["spawnTag"] = spawnTag
 			row["spawnWeight"] = spawnWeight
 		}
 		if legal != "" {
 			row["legalRange"] = legal
+		}
+		if len(tiers) > 0 {
+			row["legalTiers"] = append([]string(nil), tiers...)
 		}
 		out = append(out, row)
 	}

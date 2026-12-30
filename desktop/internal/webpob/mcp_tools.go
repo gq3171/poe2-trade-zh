@@ -2,6 +2,7 @@ package webpob
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -223,16 +224,25 @@ func (s *MCPSession) toolNewBuild(args map[string]any) map[string]any {
 		}
 	}
 	incoming := itemsFromModel(firstPresent(args, "equipment", "items", "item"))
+	rawItems := append([]Item(nil), incoming...)
 	incoming, resolved, itemWarns := resolveItemsForWrite(incoming, baseHint{
 		Class: class,
 		Skill: info,
 		Level: next.Level,
 	})
+	written := map[string]bool{}
 	for _, it := range incoming {
 		if it.Slot == "" || len(it.Lines) == 0 {
 			continue
 		}
 		next = upsertItem(next, it)
+		written[normalizeEquipmentSlot(it.Slot)] = true
+	}
+	for _, it := range rawItems {
+		if written[normalizeEquipmentSlot(it.Slot)] {
+			continue
+		}
+		s.noteRefusedItem(itemWriteFingerprint(it))
 	}
 	s.mu.Lock()
 	s.goal.ClassName = class
@@ -253,6 +263,9 @@ func (s *MCPSession) toolNewBuild(args map[string]any) map[string]any {
 	out["classTw"] = classTW
 	out["skillTw"] = skillTW
 	attachResolvedBases(out, resolved, itemWarns)
+	if len(itemWarns) > 0 {
+		out["hint"] = "有裝備因詞綴不合法沒有寫入，那些欄位仍是空的。不要把同一組被拒詞綴再送一次。請把數值改成 itemWarnings.legalRange 列出的某一層（每個數字必須落在同一層），或先填 emptySlots 裡其他空欄。"
+	}
 	return out
 }
 
@@ -792,6 +805,12 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 	})
 	if len(fixed) == 0 {
 		out := toolFail("webpob_edit_equipment refused to write this item: an affix cannot exist on that base, a value is outside the embedded tier range, prefix/suffix count exceeds the rarity limit, or two explicits share the same mod group.")
+		n := s.noteRefusedItem(itemWriteFingerprint(it))
+		if n > 1 {
+			out["repeated"] = true
+			out["repeatCount"] = n
+			out["hint"] = "這件物品剛才已經被拒絕 " + strconv.Itoa(n) + " 次，不要用同一組詞綴再寫。請把數值改成 legalRange 列出的某一層（每個數字必須落在同一層），或先填 emptySlots 裡的其他空欄。"
+		}
 		attachResolvedBases(out, resolved, itemWarns)
 		pick := map[string]any{}
 		for _, w := range itemWarns {
