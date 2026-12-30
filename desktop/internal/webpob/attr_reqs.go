@@ -81,7 +81,7 @@ func estimatedCharacterAttributes(snap Snapshot) (str, dex, intel int) {
 			if added[i] || !itemSlotFilled(it) {
 				continue
 			}
-			_, needStr, needDex, needInt := itemAttributeNeed(it)
+			_, needStr, needDex, needInt := itemAttributeNeedOnBuild(snap, it)
 			if needStr > str || needDex > dex || needInt > intel {
 				continue
 			}
@@ -149,6 +149,41 @@ func itemAttributeNeed(it Item) (name string, str, dex, intel int) {
 	return label, base.Str, base.Dex, base.Int
 }
 
+func itemAttributeNeedOnBuild(snap Snapshot, it Item) (name string, str, dex, intel int) {
+	name, str, dex, intel = itemAttributeNeed(it)
+	if name == "" {
+		return name, str, dex, intel
+	}
+	if allocatedKeystoneID(snap, "Giant's Blood") != 0 && isMartialWeaponItem(it) {
+		return name, str * 3, dex * 3, intel * 3
+	}
+	return name, str, dex, intel
+}
+
+func isMartialWeaponItem(it Item) bool {
+	base := LookupItemBase(itemCatalogBase(it))
+	if base == nil {
+		return false
+	}
+	t := strings.ToLower(strings.TrimSpace(base.Type))
+	switch t {
+	case "wand", "staff", "sceptre", "focus", "shield", "quiver", "jewel", "amulet", "ring", "belt",
+		"helmet", "body armour", "gloves", "boots":
+		return false
+	}
+	blob := t
+	for _, tag := range base.Tags {
+		blob += " " + strings.ToLower(tag)
+	}
+	if strings.Contains(blob, "weapon") || strings.Contains(blob, "crossbow") || strings.Contains(blob, "bow") ||
+		strings.Contains(blob, "mace") || strings.Contains(blob, "sword") || strings.Contains(blob, "axe") ||
+		strings.Contains(blob, "spear") || strings.Contains(blob, "claw") || strings.Contains(blob, "dagger") ||
+		strings.Contains(blob, "flail") {
+		return true
+	}
+	return false
+}
+
 func sampleAllocatedAttributeChoiceNodes(snap Snapshot, limit int) []int {
 	ids := allocatedAttributeChoiceNodeIDs(snap)
 	if limit <= 0 {
@@ -193,7 +228,7 @@ func unmetAttributeWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 		if !itemSlotFilled(it) {
 			continue
 		}
-		label, needStr, needDex, needInt := itemAttributeNeed(it)
+		label, needStr, needDex, needInt := itemAttributeNeedOnBuild(snap, it)
 		if label == "" {
 			continue
 		}

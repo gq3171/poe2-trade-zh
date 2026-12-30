@@ -220,12 +220,16 @@ func TestMCPStoreOpsSurviveWindowXML(t *testing.T) {
 		t.Fatalf("override %+v", got.NodeOverrides)
 	}
 
+	const jewelSocket = 28544
+	cur := sess.live()
+	cur.Nodes = append(append([]int(nil), cur.Nodes...), jewelSocket)
+	sess.setSnap(cur)
 	got = mustOK(ToolSocketJewel, map[string]any{
-		"nodeId": 61259,
+		"nodeId": jewelSocket,
 		"name":   "Time-Lost Ruby",
 		"lines":  []any{"Rarity: RARE", "Time-Lost Ruby", "--------", "Jewel"},
 	})
-	if got.Jewels[61259] == 0 {
+	if got.Jewels[jewelSocket] == 0 {
 		t.Fatalf("jewel map %v", got.Jewels)
 	}
 
@@ -454,6 +458,100 @@ func TestEditAttributeRejectsNonAttributeChoiceNodes(t *testing.T) {
 	}
 	if asString(start["reason"]) != "notAttributeChoice" && asString(start["reason"]) != "notTravelNode" {
 		t.Fatalf("witchhunter reason=%v", start["reason"])
+	}
+}
+
+func TestEditAttributeSameAttrIsNoop(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	const attrChoice = 1207
+	snap := sparkLiveSnap()
+	snap.Nodes = append(append([]int(nil), snap.Nodes...), attrChoice)
+	snap.AttrDex = []int{attrChoice}
+	sess.setSnap(snap)
+	out, err := sess.Call(ToolEditAttribute, map[string]any{"nodeId": attrChoice, "attr": "dex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("rewriting dex onto a node that already has dex must be ok=false, got %#v", out)
+	}
+	if asString(out["reason"]) != "noOp" {
+		t.Fatalf("reason=%q want noOp, got %#v", asString(out["reason"]), out)
+	}
+	if !asBool(out["noop"]) {
+		t.Fatalf("must set noop=true, got %#v", out)
+	}
+}
+
+func TestSocketJewelRejectsAttributeNodeAndFakeBase(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	const attrNode = 1207
+	const jewelSocket = 28544
+	snap := sparkLiveSnap()
+	snap.Nodes = append(append([]int(nil), snap.Nodes...), attrNode, jewelSocket)
+	sess.setSnap(snap)
+
+	fake, err := sess.Call(ToolSocketJewel, map[string]any{
+		"nodeId": attrNode,
+		"name":   "Vivid Crimson Jewel",
+		"lines":  []any{"Rarity: RARE", "Vivid Crimson Jewel", "--------", "Jewel"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(fake["ok"]) {
+		t.Fatalf("attribute node must not take a jewel, got %#v", fake)
+	}
+	if asString(fake["reason"]) != "notJewelSocket" {
+		t.Fatalf("reason=%q want notJewelSocket, got %#v", asString(fake["reason"]), fake)
+	}
+	ids := intList(fake["allocatedJewelSockets"])
+	if !hasInt(ids, jewelSocket) {
+		t.Fatalf("must list allocated jewel sockets, got %v", ids)
+	}
+	if sess.live().Jewels[attrNode] != 0 {
+		t.Fatal("must not write jewel onto an attribute node")
+	}
+
+	unknown, err := sess.Call(ToolSocketJewel, map[string]any{
+		"nodeId": jewelSocket,
+		"name":   "Vivid Crimson Jewel",
+		"lines":  []any{"Rarity: RARE", "Vivid Crimson Jewel", "--------", "Jewel"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(unknown["ok"]) {
+		t.Fatalf("invented jewel base must be refused, got %#v", unknown)
+	}
+	if asString(unknown["reason"]) != "unknownJewelBase" {
+		t.Fatalf("reason=%q want unknownJewelBase, got %#v", asString(unknown["reason"]), unknown)
+	}
+
+	okOut, err := sess.Call(ToolSocketJewel, map[string]any{
+		"nodeId": jewelSocket,
+		"name":   "Time-Lost Ruby",
+		"lines":  []any{"Rarity: RARE", "Time-Lost Ruby", "--------", "Jewel"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(okOut["ok"]) {
+		t.Fatalf("catalog jewel on allocated socket must succeed, got %#v", okOut)
+	}
+	if sess.live().Jewels[jewelSocket] == 0 {
+		t.Fatal("jewel must be socketed")
 	}
 }
 

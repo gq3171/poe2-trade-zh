@@ -1064,10 +1064,24 @@ func itemAffixWarningsFor(it Item) []map[string]any {
 	return itemAffixWarningsForLevel(it, 0)
 }
 
+func itemAffixWarningsForJewel(it Item, charLevel int) []map[string]any {
+	it.Slot = ""
+	return itemAffixWarningsForLevel(it, charLevel)
+}
+
 func itemAffixWarningsForLevel(it Item, charLevel int) []map[string]any {
 	slot := normalizeEquipmentSlot(it.Slot)
-	if skipAffixSlot(slot) || itemRarityIsUnique(it.Lines) {
+	if itemRarityIsUnique(it.Lines) {
 		return nil
+	}
+	if skipAffixSlot(slot) {
+		baseName := itemDeclaredBase(it.Lines)
+		if baseName == "" {
+			baseName = itemRareName(it.Lines)
+		}
+		if !isJewelItemBase(LookupItemBase(baseName)) {
+			return nil
+		}
 	}
 	baseName := itemDeclaredBase(it.Lines)
 	if baseName == "" {

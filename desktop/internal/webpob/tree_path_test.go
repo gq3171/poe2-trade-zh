@@ -351,3 +351,78 @@ func TestApplyChosenPassivesDropsForeignAscendancy(t *testing.T) {
 		t.Fatalf("Witchhunter notable must still allocate, nodes=%v", next.Nodes)
 	}
 }
+
+func TestEditPassivesRejectsOracleExclusiveMechanic(t *testing.T) {
+	h := NewHub()
+	sess := h.ensureMCP()
+	live := Snapshot{
+		Name:       "流亡估價師配裝",
+		Level:      99,
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Nodes:      []int{50986, 7120},
+	}
+	sess.setSnap(live)
+	const hiddenForms = 479
+	out := sess.toolEditPassives(map[string]any{"add": []int{hiddenForms}})
+	if asBool(out["ok"]) {
+		t.Fatalf("Oracle exclusive mechanic node must be refused, got %#v", out)
+	}
+	if asString(out["reason"]) != "wrongAscendancy" {
+		t.Fatalf("reason=%q want wrongAscendancy, got %#v", asString(out["reason"]), out)
+	}
+	if hasNode(sess.live(), hiddenForms) {
+		t.Fatalf("Oracle exclusive node must not be written, nodes=%v", sess.live().Nodes)
+	}
+}
+
+func TestEditPassivesRefusesOverAscendancyCapAtCampaignLevel(t *testing.T) {
+	h := NewHub()
+	sess := h.ensureMCP()
+	paid := ascendancyNodeIDs("Witchhunter", true)
+	if len(paid) < 4 {
+		t.Fatalf("need Witchhunter paid nodes, got %d", len(paid))
+	}
+	live := Snapshot{
+		Name:       "流亡估價師配裝",
+		Level:      30,
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Nodes:      append([]int{50986, 7120}, paid[:4]...),
+	}
+	sess.setSnap(live)
+	if displayedAscendancyCount(live) < 4 {
+		t.Fatalf("fixture ascendancy %d, want >=4", displayedAscendancyCount(live))
+	}
+	out := sess.toolEditPassives(map[string]any{"add": []int{59779}})
+	if asBool(out["ok"]) {
+		t.Fatalf("lv30 with 4/2 ascendancy must not accept more writes, got %#v", out)
+	}
+	if asString(out["reason"]) != "overAscendancyCap" {
+		t.Fatalf("reason=%q want overAscendancyCap, got %#v", asString(out["reason"]), out)
+	}
+}
+
+func TestEditLevelTrimsOverAscendancyCap(t *testing.T) {
+	h := NewHub()
+	sess := h.ensureMCP()
+	paid := ascendancyNodeIDs("Witchhunter", true)
+	if len(paid) < 8 {
+		t.Fatalf("need 8 Witchhunter paid nodes, got %d", len(paid))
+	}
+	sess.setSnap(Snapshot{
+		Name:       "流亡估價師配裝",
+		Level:      99,
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Nodes:      append([]int{50986, 7120}, paid[:8]...),
+	})
+	out := sess.toolEditLevel(map[string]any{"level": 30})
+	if !asBool(out["ok"]) {
+		t.Fatalf("edit_level must succeed, got %#v", out)
+	}
+	got := displayedAscendancyCount(sess.live())
+	if got > 2 {
+		t.Fatalf("lv30 ascendancy cap is 2, got %d/8 nodes=%v", got, sess.live().Nodes)
+	}
+}

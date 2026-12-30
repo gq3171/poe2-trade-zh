@@ -3563,8 +3563,11 @@ func TestFinalWindowSpeakFactsUseLiveCalcNotAppliedWindow(t *testing.T) {
 		t.Fatalf("finalWindow fireRes must be live 11, got %#v", facts["fireRes"])
 	}
 	note := sess.closingWindowSpeakNote()
-	if !strings.Contains(note, "finalWindow") || !strings.Contains(note, "4321") {
+	if !strings.Contains(note, "4321") || !strings.Contains(note, "11") {
 		t.Fatalf("closing note must quote live numbers, got %s", note)
+	}
+	if strings.Contains(note, `"fireRes"`) || strings.Contains(note, "resGaps") || strings.Contains(note, "measuredLevels") {
+		t.Fatalf("closing note must not leak English JSON keys, got %s", note)
 	}
 }
 
@@ -3599,5 +3602,79 @@ func TestEditLevelNotesUnmeasuredEndgame(t *testing.T) {
 	}
 	if !strings.Contains(hint, "0/8") {
 		t.Fatalf("edit_level must note 0/8 ascendancy, got %s", hint)
+	}
+}
+
+func TestCalcFlagsBowSkillOnCrossbow(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	snap := mercenaryGrenadeSnap()
+	snap.Skills = []SkillGroup{{Gems: []Gem{
+		{SkillID: "DetonatingArrowPlayer", NameSpec: "Detonating Arrow", Level: 20},
+	}}}
+	snap.Items = []Item{{
+		Slot:  "Weapon 1",
+		Lines: assembleItemLines("RARE", "Crafted Item", "Siege Crossbow", []string{"Adds 8 to 12 Physical Damage"}),
+	}}
+	warns := calcWarnings(snap, LiveCalc{Available: true, DPS: 666, Life: 2000})
+	if !calcWarningHas(warns, "weaponTypeMismatch") {
+		t.Fatalf("bow skill on a crossbow must be flagged, got %#v", warns)
+	}
+}
+
+func TestCalcFlagsEmbraceTheNightWithHerald(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	snap := mercenaryGrenadeSnap()
+	snap.Nodes = append(append([]int(nil), snap.Nodes...), 14793)
+	snap.Skills = append(snap.Skills, SkillGroup{Gems: []Gem{
+		{SkillID: "HeraldOfAshPlayer", NameSpec: "Herald of Ash", Level: 20},
+	}})
+	warns := calcWarnings(snap, LiveCalc{Available: true, DPS: 666, Life: 2000, Spirit: 0, UnreservedSpirit: 0})
+	if !calcWarningHas(warns, "spiritKeystoneConflict") {
+		t.Fatalf("Embrace the Night with Herald of Ash must be flagged, got %#v", warns)
+	}
+}
+
+func TestCalcFlagsPlannedFuseWithoutDetonator(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	snap := mercenaryGrenadeSnap()
+	snap.Skills = []SkillGroup{{Gems: []Gem{
+		{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade", Level: 20},
+		{SkillID: "SupportPlannedFusePlayer", NameSpec: "Planned Fuse", Level: 20},
+	}}}
+	warns := calcWarnings(snap, LiveCalc{Available: true, DPS: 666, Life: 2000})
+	if !calcWarningHas(warns, "timedFuseNoDetonator") {
+		t.Fatalf("Planned Fuse on the only grenade without a detonator must be flagged, got %#v", warns)
+	}
+}
+
+func TestGiantsBloodTriplesMartialWeaponAttributeNeed(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	snap := mercenaryGrenadeSnap()
+	snap.Nodes = append(append([]int(nil), snap.Nodes...), 32349)
+	snap.Items = []Item{{
+		Slot:  "Weapon 1",
+		Lines: assembleItemLines("RARE", "Crafted Item", "Siege Crossbow", []string{"Adds 8 to 12 Physical Damage"}),
+	}}
+	_, needStr, needDex, _ := itemAttributeNeedOnBuild(snap, snap.Items[0])
+	if needStr < 200 || needDex < 200 {
+		t.Fatalf("Giant's Blood must triple Siege Crossbow reqs, got str=%d dex=%d", needStr, needDex)
+	}
+	warns := unmetAttributeWarnings(snap, LiveCalc{Available: true, Str: 100, Dex: 100, Int: 40})
+	if len(warns) == 0 {
+		t.Fatal("tripled martial-weapon requirements must surface unmet attributes")
 	}
 }

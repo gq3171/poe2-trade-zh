@@ -343,11 +343,17 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 	if len(setNodes) == 0 && len(addNodes) == 0 && len(removeNodes) == 0 {
 		return toolFail("webpob_edit_passives requires the nodes you chose (nodes, add, and/or remove). Omitting the change is not a recipe tree.")
 	}
-	if foreign := foreignAscendancyRequested(live.Ascendancy, setNodes, addNodes); len(foreign) > 0 {
+	foreign := foreignAscendancyRequested(live.Ascendancy, setNodes, addNodes)
+	setNodes = dropForeignAscendancyIDs(live.Ascendancy, setNodes)
+	addNodes = dropForeignAscendancyIDs(live.Ascendancy, addNodes)
+	if len(foreign) > 0 && len(setNodes)+len(addNodes)+len(removeNodes) == 0 {
 		return wrongAscendancyFail(live, foreign)
 	}
 	op := passiveOp{add: addNodes, remove: removeNodes, set: setNodes}
 	next := applyChosenPassives(live, setNodes, addNodes, removeNodes)
+	if over := overAscendancyCapFail(live, next, len(setNodes)+len(addNodes) > 0); over != nil {
+		return over
+	}
 	changed := !sameNodeSet(live.Nodes, next.Nodes)
 	if !changed && (len(setNodes)+len(addNodes)) > 0 && treeIsOnlyClassStart(next) {
 		return toolFail("webpob_edit_passives: those node ids did not connect from the current tree. Use nodeIds from webpob_read_description matches (kind=passive or ascendancy) that path from the currently allocated nodes.")
@@ -398,6 +404,22 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 	out["allocatedPassives"] = displayedPassiveCount(next)
 	out["passiveBudget"] = displayedPassiveBudget(next.Level)
 	out["ascendancyUsed"] = displayedAscendancyCount(next)
+	if len(foreign) > 0 {
+		ids := make([]int, 0, len(foreign))
+		names := make([]string, 0)
+		seenName := map[string]bool{}
+		for _, n := range foreign {
+			ids = append(ids, n.ID)
+			if n.Asc == "" || seenName[n.Asc] {
+				continue
+			}
+			seenName[n.Asc] = true
+			names = append(names, n.Asc)
+		}
+		label := strings.Join(names, "、")
+		out["droppedForeignNodes"] = ids
+		out["hint"] = "已略過其他昇華專屬節點（" + label + "）。PoB 不會點上那些 id，請只點目前昇華可點的天賦。"
+	}
 	return out
 }
 
@@ -501,6 +523,29 @@ func ascendancyIDsExcept(snap Snapshot, drop map[int]bool) []int {
 		seen[id] = true
 		out = append(out, id)
 	}
+	return out
+}
+
+func overAscendancyCapFail(live, next Snapshot, adding bool) map[string]any {
+	cap := maxAscendancyForLevel(next.Level)
+	used := displayedAscendancyCount(next)
+	prev := displayedAscendancyCount(live)
+	if used <= cap {
+		return nil
+	}
+	if !adding && used < prev {
+		return nil
+	}
+	out := toolFail(fmt.Sprintf("webpob_edit_passives refused: ascendancy %d/%d at character level %d (cap %d). Campaign caps are 0 at lv12, 2 at lv30, 6 at lv60, 8 at lv99.", used, 8, next.Level, cap))
+	out["reason"] = "overAscendancyCap"
+	out["ok"] = false
+	out["ascendancyUsed"] = used
+	out["ascendancyBudget"] = cap
+	out["level"] = next.Level
+	out["detailTw"] = fmt.Sprintf("目前角色等級 %d，昇華上限是 %d 點（戰役：12 級 0、30 級 2、60 級 6、99 級 8），這次會變成 %d/%d。沒有寫入。請 remove 多的昇華節點，或等更高等級再點。", next.Level, cap, used, cap)
+	out["hint"] = out["detailTw"]
+	out["allocatedPassives"] = displayedPassiveCount(live)
+	out["passiveBudget"] = displayedPassiveBudget(live.Level)
 	return out
 }
 
@@ -1408,6 +1453,9 @@ func (s *MCPSession) toolEditLevel(args map[string]any) map[string]any {
 		next.Level = n
 		next = fitSnapshotToLevel(next)
 	}
+	if displayedAscendancyCount(next) > maxAscendancyForLevel(n) || displayedPassiveCount(next) > displayedPassiveBudget(n) {
+		next = fitSnapshotToLevel(next)
+	}
 	s.setSnap(next)
 	s.noteTitle("等級")
 	out := compactBuild(next)
@@ -1506,7 +1554,10 @@ func (s *MCPSession) toolEditNotes(args map[string]any) map[string]any {
 	out["operation"] = OpLocal
 	out["kind"] = string(ChangeLocal)
 	out["notes"] = next.Notes
-	out["hint"] = "筆記已寫入，這不是給玩家的聊天回覆。請用官方繁中直接對玩家說明機制、玩法、輔助、防禦與你實際抽查過的 1–99。"
+	out["hint"] = "筆記已寫入，這不是給玩家的聊天回覆。請用官方繁中直接對玩家說明機制、玩法、輔助、防禦與你實際抽查過的 1–99。不要反覆 webpob_edit_notes；去 webpob_calc／webpob_apply，並對戰役階段 12／30／60 重建後 calc。"
+	if n := s.toolCallCount(ToolEditNotes); n >= 2 {
+		out["hint"] = asString(out["hint"]) + " 你已經寫過筆記。請停止 edit_notes／export，去把還沒抽查的戰役階段 calc／apply 做完。"
+	}
 	return out
 }
 
@@ -1552,6 +1603,10 @@ func (s *MCPSession) toolExportBuild(args map[string]any) map[string]any {
 		if code, err := EncodePobCode(xml); err == nil {
 			out["pobCode"] = code
 		}
+	}
+	out["hint"] = "匯出不改配裝、也不算抽查。不要反覆 webpob_export_build。請去 webpob_calc／webpob_apply，並對每個戰役階段 12／30／60 重建後 calc。"
+	if n := s.toolCallCount(ToolExportBuild); n >= 2 {
+		out["hint"] = asString(out["hint"]) + " 你已經匯出過。請停止 export／edit_notes，把缺少的戰役階段做完。"
 	}
 	return out
 }

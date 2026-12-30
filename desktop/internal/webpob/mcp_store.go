@@ -156,21 +156,49 @@ func (s *MCPSession) toolEditAttribute(args map[string]any) map[string]any {
 		return attributeNodeRefuse("notAttributeChoice", "nodeId "+strconv.Itoa(nodeID)+" 不是已配置的屬性旅行節點（Attribute Choice／屬性／+5 to any Attribute），沒有寫入。職業起點、昇華起點、能量護盾小點都不能改屬性。請用 allocatedAttributeChoiceNodes 裡的 id。", allocated)
 	}
 	attr := strings.ToLower(strings.TrimSpace(asString(args["attr"])))
+	want := ""
+	switch attr {
+	case "str", "strength":
+		want = "str"
+	case "dex", "dexterity":
+		want = "dex"
+	case "int", "intelligence":
+		want = "int"
+	case "", "null", "none", "clear":
+		want = ""
+	default:
+		return toolFail("webpob_edit_attribute attr must be str, dex, int, or empty to clear.")
+	}
+	current := nodeAttributeOverride(live, nodeID)
+	if current == want {
+		label := "力量"
+		switch want {
+		case "dex":
+			label = "敏捷"
+		case "int":
+			label = "智慧"
+		case "":
+			label = "未覆蓋"
+		}
+		out := attributeNodeRefuse("noOp", "nodeId "+strconv.Itoa(nodeID)+" 已經是"+label+"，沒有寫入。請改其他 allocatedAttributeChoiceNodes，或去 webpob_calc／webpob_apply／戰役階段。", allocated)
+		out["noop"] = true
+		out["progress"] = false
+		out["nodeId"] = nodeID
+		out["attr"] = want
+		out["hint"] = out["detailTw"]
+		return out
+	}
 	next := cloneSnap(live)
 	next.AttrStr = dropInt(next.AttrStr, nodeID)
 	next.AttrDex = dropInt(next.AttrDex, nodeID)
 	next.AttrInt = dropInt(next.AttrInt, nodeID)
-	switch attr {
-	case "str", "strength":
+	switch want {
+	case "str":
 		next.AttrStr = append(next.AttrStr, nodeID)
-	case "dex", "dexterity":
+	case "dex":
 		next.AttrDex = append(next.AttrDex, nodeID)
-	case "int", "intelligence":
+	case "int":
 		next.AttrInt = append(next.AttrInt, nodeID)
-	case "", "null", "none", "clear":
-		// cleared
-	default:
-		return toolFail("webpob_edit_attribute attr must be str, dex, int, or empty to clear.")
 	}
 	syncActiveTreeSpec(&next)
 	return s.localResult(next, "屬性覆蓋", string(partTree))
@@ -247,7 +275,25 @@ func (s *MCPSession) toolSocketJewel(args map[string]any) map[string]any {
 	if nodeID <= 0 {
 		return toolFail("webpob_socket_jewel requires nodeId you chose.")
 	}
-	next := cloneSnap(s.live())
+	live := s.live()
+	sockets := allocatedJewelSocketIDs(live)
+	if !nodeIsJewelSocket(nodeID) || !hasNode(live, nodeID) {
+		detail := "nodeId " + strconv.Itoa(nodeID) + " 不是已配置的珠寶孔（Jewel Socket），不能鑲嵌。不要把珠寶寫進普通屬性節點。"
+		if len(sockets) == 0 {
+			detail += " 目前天賦上沒有已配置的珠寶孔。請先 webpob_edit_passives 點上珠寶孔，再用那個 nodeId。"
+		} else {
+			detail += " 已配置珠寶孔：" + joinInts(sockets, "、") + "。"
+		}
+		out := toolFail("webpob_socket_jewel refused: " + detail)
+		out["reason"] = "notJewelSocket"
+		out["ok"] = false
+		out["nodeId"] = nodeID
+		out["allocatedJewelSockets"] = sockets
+		out["detailTw"] = detail
+		out["hint"] = detail
+		return out
+	}
+	next := cloneSnap(live)
 	if next.Jewels == nil {
 		next.Jewels = map[int]int{}
 	}
@@ -270,6 +316,9 @@ func (s *MCPSession) toolSocketJewel(args map[string]any) map[string]any {
 	if len(it.Lines) == 0 {
 		return toolFail("webpob_socket_jewel requires the jewel you chose (name/lines) or remove=true.")
 	}
+	if refuse := jewelSocketRefuse(it, live.Level, sockets); refuse != nil {
+		return refuse
+	}
 	it.Slot = ""
 	if it.ID <= 0 {
 		it.ID = nextItemID(next)
@@ -288,6 +337,79 @@ func (s *MCPSession) toolSocketJewel(args map[string]any) map[string]any {
 	next.Jewels[nodeID] = it.ID
 	syncActiveTreeSpec(&next)
 	return s.localResult(next, "鑲嵌珠寶", string(partTree))
+}
+
+func isJewelItemBase(b *ItemBase) bool {
+	if b == nil {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(b.Type), "Jewel") {
+		return true
+	}
+	for _, t := range b.Tags {
+		if strings.EqualFold(t, "jewel") {
+			return true
+		}
+	}
+	return false
+}
+
+func jewelSocketRefuse(it Item, charLevel int, sockets []int) map[string]any {
+	name := itemCatalogBase(it)
+	if name == "" {
+		name = firstNonEmptyLine(it.Lines)
+	}
+	base := LookupItemBase(name)
+	if base == nil {
+		base = LookupItemBase(itemRareName(it.Lines))
+	}
+	if base == nil || !isJewelItemBase(base) {
+		detail := "珠寶底材「" + strings.TrimSpace(name) + "」不在 PoE2 目錄。請用 Ruby／Emerald／Sapphire／Diamond 或 Time-Lost Ruby／Emerald／Sapphire／Diamond，不要寫 Vivid Crimson Jewel 這種杜撰名稱。"
+		out := toolFail("webpob_socket_jewel refused: " + detail)
+		out["reason"] = "unknownJewelBase"
+		out["ok"] = false
+		out["base"] = name
+		out["allocatedJewelSockets"] = sockets
+		out["detailTw"] = detail
+		out["hint"] = detail
+		return out
+	}
+	for _, w := range itemAffixWarningsForJewel(it, charLevel) {
+		reason := asString(w["reason"])
+		if reason == "" {
+			reason = "unobtainableAffix"
+		}
+		line := asString(w["line"])
+		detail := asString(w["detailTw"])
+		if detail == "" {
+			detail = "珠寶詞綴「" + line + "」無法寫入。"
+		}
+		out := toolFail("webpob_socket_jewel refused: " + detail)
+		out["reason"] = reason
+		out["ok"] = false
+		out["line"] = line
+		out["base"] = base.Name
+		out["allocatedJewelSockets"] = sockets
+		out["detailTw"] = detail
+		out["hint"] = detail
+		return out
+	}
+	return nil
+}
+
+func firstNonEmptyLine(lines []string) string {
+	for _, line := range lines {
+		s := strings.TrimSpace(line)
+		if s == "" || s == "--------" {
+			continue
+		}
+		low := strings.ToLower(s)
+		if strings.HasPrefix(low, "rarity:") {
+			continue
+		}
+		return s
+	}
+	return ""
 }
 
 func (s *MCPSession) toolEditTreeSpec(args map[string]any) map[string]any {

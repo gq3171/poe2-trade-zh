@@ -349,7 +349,7 @@ func MCPTools() []map[string]any {
 			"notes":               map[string]any{"type": "string"},
 		}),
 		obj(ToolResetPassives, OpLocal, "Local operation: reset the passive tree to class start (WebPoB resetPassiveTree). Skills, items, and class stay.", nil),
-		obj(ToolEditAttribute, OpLocal, "Local operation: set or clear a +5 to any Attribute override on an allocated Attribute Choice travel node (setAttributeOverride). You must pass nodeId and attr (str, dex, int, or null to clear). nodeId must be a genuine allocated Attribute Choice node (en Attribute / +5 to any Attribute / 屬性), not a class start, ascendancy start, Energy Shield small, notable, keystone, or invented id. Unknown, unallocated, or non-choice ids return ok=false with allocatedAttributeChoiceNodes listing the Attribute Choice nodes you can actually flip.", map[string]any{
+		obj(ToolEditAttribute, OpLocal, "Local operation: set or clear a +5 to any Attribute override on an allocated Attribute Choice travel node (setAttributeOverride). You must pass nodeId and attr (str, dex, int, or null to clear). nodeId must be a genuine allocated Attribute Choice node (en Attribute / +5 to any Attribute / 屬性), not a class start, ascendancy start, Energy Shield small, notable, keystone, or invented id. Setting the same attribute the node already has returns ok=false noOp. Unknown, unallocated, or non-choice ids return ok=false with allocatedAttributeChoiceNodes listing the Attribute Choice nodes you can actually flip.", map[string]any{
 			"nodeId": map[string]any{"type": "integer", "description": "Allocated Attribute Choice node id from allocatedAttributeChoiceNodes / the current tree. Invented ids and non-choice smalls are refused."},
 			"attr":   map[string]any{"type": "string", "description": "str, dex, int, or empty/null to clear."},
 		}),
@@ -365,7 +365,7 @@ func MCPTools() []map[string]any {
 			"stats":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 			"clear":       map[string]any{"type": "boolean"},
 		}),
-		obj(ToolSocketJewel, OpLocal, "Local operation: socket or unsocket a jewel on a tree jewel node (socketJewel). You must pass nodeId. Pass item lines/name to socket; remove=true unsockets. Jewels stay in the item pool.", map[string]any{
+		obj(ToolSocketJewel, OpLocal, "Local operation: socket or unsocket a jewel on an allocated Jewel Socket node (socketJewel). You must pass nodeId of an allocated Jewel Socket (isJewelSocket); ordinary Attribute nodes are refused with allocatedJewelSockets. Jewel base must exist in the PoE2 catalog (Ruby / Emerald / Sapphire / Diamond / Time-Lost *); invented names like Vivid Crimson Jewel are unknownJewelBase. Jewel affixes are validated like equipment. Pass item lines/name to socket; remove=true unsockets.", map[string]any{
 			"nodeId": map[string]any{"type": "integer"},
 			"remove": map[string]any{"type": "boolean"},
 			"name":   map[string]any{"type": "string"},
@@ -1010,7 +1010,7 @@ func supportGuessFailure(reason string) bool {
 
 func attributeGuessFailure(reason string) bool {
 	switch strings.TrimSpace(reason) {
-	case "unknownNode", "unallocatedNode", "notTravelNode", "notAttributeChoice":
+	case "unknownNode", "unallocatedNode", "notTravelNode", "notAttributeChoice", "noOp":
 		return true
 	default:
 		return false
@@ -1151,6 +1151,16 @@ func (s *MCPSession) Calls() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]string(nil), s.calls...)
+}
+
+func (s *MCPSession) toolCallCount(name string) int {
+	n := 0
+	for _, c := range s.Calls() {
+		if c == name {
+			n++
+		}
+	}
+	return n
 }
 
 func (s *MCPSession) noteFailedSupport(query string) {

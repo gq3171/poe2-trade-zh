@@ -768,29 +768,15 @@ func (s *MCPSession) speakOnceAboutLiveWindow(ctx context.Context, model ai.Chat
 		ctx = context.Background()
 	}
 	msgs := []ai.TurnMessage{{Role: "system", Content: modelSystemPrompt}}
-	if ctxJSON := s.buildContextJSON(); ctxJSON != "" {
-		msgs = append(msgs, ai.TurnMessage{
-			Role:    "system",
-			Content: "目前本機視窗裡的配裝：" + ctxJSON,
-		})
-	}
 	msgs = appendChatHistory(msgs, history)
 	if strings.TrimSpace(message) != "" {
 		msgs = append(msgs, ai.TurnMessage{Role: "user", Content: message})
 	}
-	speak := closingNoToolsSpeak + " 請用官方繁中對玩家說明目前本機視窗最後一次寫入後這一套：裝備名稱用目前 items 視窗標籤（含稀有名），空欄用 emptySlots，天賦／昇華用已配置數字。視窗橫幅若是「配裝尚未完成」，不要說這套已完成，要把還沒解決的警告講出來。不要套固定模板。"
+	speak := closingNoToolsSpeak + " 請用官方繁中對玩家說明目前本機視窗最後一次寫入後這一套：裝備名稱用目前物品視窗標籤（含稀有名），空欄要講出來，天賦／昇華用已配置數字。視窗橫幅若是「配裝尚未完成」，不要說這套已完成，要把還沒解決的警告講出來。不要套固定模板。不要唸內部英文欄位名。"
 	if s.hasLevelingRoute() {
 		speak += " 並講實際抽查過的 1–99。"
 	} else if s.needsLevelingRoute() {
 		speak += " 1–99 路線還沒寫入。對玩家說明用目前視窗這一套，不要唸內部欄位名。"
-	}
-	live := s.live()
-	if compact := slimToolOut(compactBuild(live)); len(compact) > 0 {
-		delete(compact, "xml")
-		delete(compact, "notes")
-		if raw, err := json.Marshal(compact); err == nil {
-			speak += " 最後一次寫入後目前視窗 liveWindow=" + string(raw) + "。"
-		}
 	}
 	parked, _, _ := s.parkedOffEndgame()
 	if extra := s.parkedOffEndgameNote(); extra != "" {
@@ -800,22 +786,16 @@ func (s *MCPSession) speakOnceAboutLiveWindow(ctx context.Context, model ai.Chat
 		speak += " " + note
 	}
 	if s.calcNeedsRefresh() || parked {
-		speak += " appliedWindow 或對話裡更早一次終局 apply 不是目前視窗。不要報那次 DPS／抗性／裝備。對玩家說明用目前 finalWindow。"
+		speak += " 對話裡更早一次終局 apply 不是目前視窗。不要報那次 DPS／抗性／裝備。對玩家說明用目前視窗最終數字。"
 	}
 	msgs = append(msgs, ai.TurnMessage{Role: "user", Content: speak})
-	shortSpeak := closingNoToolsSpeak + " 請用官方繁中對玩家說明目前本機視窗最後一次寫入後這一套。裝備名稱用 items 視窗標籤，天賦／昇華用已配置數字。不要套固定模板。"
+	shortSpeak := closingNoToolsSpeak + " 請用官方繁中對玩家說明目前本機視窗最後一次寫入後這一套。裝備名稱用物品視窗標籤，天賦／昇華用已配置數字。不要套固定模板。不要唸內部英文欄位名。"
 	if note := s.closingWindowSpeakNote(); note != "" {
 		shortSpeak += " " + note
 	}
 	short := []ai.TurnMessage{
 		{Role: "system", Content: modelSystemPrompt},
 		{Role: "user", Content: shortSpeak},
-	}
-	if ctxJSON := s.buildContextJSON(); ctxJSON != "" {
-		short = append([]ai.TurnMessage{short[0], {
-			Role:    "system",
-			Content: "目前本機視窗裡的配裝：" + ctxJSON,
-		}}, short[1:]...)
 	}
 	attempts := [][]ai.TurnMessage{msgs, short}
 	for i := 0; i < speakOnceMaxAttempts; i++ {

@@ -1,7 +1,6 @@
 package webpob
 
 import (
-	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
@@ -1323,6 +1322,9 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 	if unusedSpirit(snap, calc) {
 		add("unusedSpirit", "精魂完全沒花（沒有之捷／光環／持續精魂技能）。請用 webpob_edit_active 掛 Herald／精魂技能，不要留 100 精魂空著。")
 	}
+	for _, w := range mechanicConflictWarnings(snap, calc) {
+		out = append(out, w)
+	}
 	if snap.Level >= 20 && treeShortOfLevel("", snap) {
 		add("unspentPassives", fmt.Sprintf("已配置天賦 %d/%d，這階段還有大量未點天賦。請 webpob_edit_passives 把點花完，不要停。", displayedPassiveCount(snap), displayedPassiveBudget(snap.Level)))
 	}
@@ -1367,7 +1369,7 @@ func offenceLooksBroken(snap Snapshot, calc LiveCalc) bool {
 	liveAttrs := liveAttributesReported(calc)
 	for _, w := range calcWarnings(snap, calc) {
 		switch asString(w["reason"]) {
-		case "rateCollapsed", "cooldownSupport", "dpsTooLow", "dpsZero", "endgameOutputLow", "chaosResGap", "hitChanceLow", "unusedSpirit", "supportStrLimit", "supportDexLimit", "supportIntLimit":
+		case "rateCollapsed", "cooldownSupport", "dpsTooLow", "dpsZero", "endgameOutputLow", "chaosResGap", "hitChanceLow", "unusedSpirit", "supportStrLimit", "supportDexLimit", "supportIntLimit", "weaponTypeMismatch", "spiritKeystoneConflict", "spiritZeroConflict", "timedFuseNoDetonator", "giantsBloodReq":
 			return true
 		case "unmetStrength", "unmetDexterity", "unmetIntelligence":
 			if liveAttrs {
@@ -2120,6 +2122,272 @@ func hitChanceLow(calc LiveCalc) bool {
 	return calc.Available && calc.HitChance > 0 && calc.HitChance < 90
 }
 
+func mechanicConflictWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
+	var out []map[string]any
+	add := func(reason, detail string) {
+		out = append(out, map[string]any{
+			"reason":   reason,
+			"detailTw": detail,
+		})
+	}
+	for _, w := range weaponTypeMismatchWarnings(snap) {
+		out = append(out, w)
+	}
+	if id := allocatedKeystoneID(snap, "Embrace the Night"); id != 0 {
+		if names := enabledSpiritSkillNames(snap); len(names) > 0 {
+			add("spiritKeystoneConflict", "天賦「擁抱黑夜」會把精魂變成 0，但還啟用了精魂技能："+strings.Join(names, "、")+"。請立刻 webpob_edit_passives remove "+strconv.Itoa(id)+" 拿掉擁抱黑夜，或關掉／拿掉那些之捷。")
+		} else if calc.Available && calc.Spirit <= 0 {
+			add("spiritKeystoneConflict", "天賦「擁抱黑夜」把精魂變成 0/0。不要再掛之捷。若這套需要精魂技能，請 remove nodeId "+strconv.Itoa(id)+"。")
+		}
+	} else if calc.Available && calc.Spirit <= 0 {
+		if names := enabledSpiritSkillNames(snap); len(names) > 0 {
+			add("spiritZeroConflict", "目前最大精魂是 0，但還啟用了精魂技能："+strings.Join(names, "、")+"。請關掉那些技能，或拿掉把精魂歸零的天賦。")
+		}
+	}
+	if id := allocatedKeystoneID(snap, "Giant's Blood"); id != 0 {
+		add("giantsBloodReq", "天賦「巨人之血」會把軍用武器（含十字弓）的力量／敏捷／智慧需求變成三倍。未滿足屬性警告已按三倍計算。若裝備因此穿不上、DPS 崩掉，請 webpob_edit_passives remove "+strconv.Itoa(id)+" 拿掉巨人之血。")
+	}
+	if names := plannedFuseWithoutDetonator(snap); len(names) > 0 {
+		add("timedFuseNoDetonator", "輔助「計妥引線」掛在傷害擲彈 "+strings.Join(names, "、")+" 上，但配裝沒有其他引爆技能，擲彈不會爆炸。請拿掉計妥引線，或加一顆能引爆的擲彈／引爆技能。")
+	}
+	return out
+}
+
+func weaponTypeMismatchWarnings(snap Snapshot) []map[string]any {
+	weapon := slotItem(snap, "Weapon 1")
+	base := LookupItemBase(itemCatalogBase(weapon))
+	if base == nil {
+		return nil
+	}
+	have := strings.ToLower(strings.TrimSpace(base.Type) + " " + strings.Join(base.Tags, " "))
+	hasCrossbow := strings.Contains(have, "crossbow")
+	hasBow := strings.Contains(have, "bow") && !hasCrossbow
+	var out []map[string]any
+	for _, grp := range snap.Skills {
+		if grp.Disabled {
+			continue
+		}
+		for _, g := range grp.Gems {
+			if isSupportGem(g) || g.Disabled {
+				continue
+			}
+			info := LookupGem(g.SkillID)
+			if info == nil {
+				info = LookupGem(g.NameSpec)
+			}
+			if info == nil {
+				continue
+			}
+			need := weaponRequirementTypes(info)
+			needBow, needXbow := false, false
+			for _, t := range need {
+				switch strings.ToLower(t) {
+				case "bow":
+					needBow = true
+				case "crossbow", "crossbowammoskill":
+					needXbow = true
+				}
+			}
+			skillTw := displayNameTW(info)
+			if skillTw == "" {
+				skillTw = info.En
+			}
+			if needBow && !needXbow && hasCrossbow {
+				out = append(out, map[string]any{
+					"reason":   "weaponTypeMismatch",
+					"skill":    g.SkillID,
+					"skillTw":  skillTw,
+					"weapon":   base.Name,
+					"detailTw": "技能「" + skillTw + "」需要弓，但主手是十字弓（" + base.Name + "）。請換成弓，或把技能改成擲彈／弩彈藥。",
+				})
+			}
+			if needXbow && !needBow && hasBow {
+				out = append(out, map[string]any{
+					"reason":   "weaponTypeMismatch",
+					"skill":    g.SkillID,
+					"skillTw":  skillTw,
+					"weapon":   base.Name,
+					"detailTw": "技能「" + skillTw + "」需要十字弓，但主手是弓（" + base.Name + "）。請換成十字弓，或改技能。",
+				})
+			}
+		}
+	}
+	return out
+}
+
+func enabledSpiritSkillNames(snap Snapshot) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, grp := range snap.Skills {
+		if grp.Disabled {
+			continue
+		}
+		for _, g := range grp.Gems {
+			if isSupportGem(g) || g.Disabled {
+				continue
+			}
+			info := LookupGem(g.SkillID)
+			if info == nil {
+				info = LookupGem(g.NameSpec)
+			}
+			if !gemIsSpiritSkill(g, info) {
+				continue
+			}
+			name := g.NameSpec
+			if info != nil {
+				if tw := displayNameTW(info); tw != "" {
+					name = tw
+				} else if info.En != "" {
+					name = info.En
+				}
+			}
+			if name == "" || seen[name] {
+				continue
+			}
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+func gemIsSpiritSkill(g Gem, info *GemInfo) bool {
+	blob := strings.ToLower(g.SkillID + " " + g.NameSpec)
+	if info != nil {
+		blob += " " + strings.ToLower(info.ID+" "+info.En+" "+info.ZhTw+" "+strings.Join(info.Tags, " "))
+	}
+	if strings.Contains(blob, "herald") || strings.Contains(blob, "之捷") ||
+		strings.Contains(blob, "aura") || strings.Contains(blob, "光環") || strings.Contains(blob, "光环") ||
+		strings.Contains(blob, "spirit") || strings.Contains(blob, "精魂") ||
+		strings.Contains(blob, "banner") {
+		return true
+	}
+	if info == nil {
+		return false
+	}
+	for _, t := range info.Tags {
+		switch strings.ToLower(strings.TrimSpace(t)) {
+		case "herald", "aura", "spirit", "persistent", "banner":
+			return true
+		}
+	}
+	return false
+}
+
+func plannedFuseWithoutDetonator(snap Snapshot) []string {
+	var fused []string
+	hasOtherDetonator := false
+	fusedIDs := map[string]bool{}
+	for _, grp := range snap.Skills {
+		if grp.Disabled {
+			continue
+		}
+		var active Gem
+		var activeInfo *GemInfo
+		hasFuse := false
+		for _, g := range grp.Gems {
+			if g.Disabled {
+				continue
+			}
+			info := LookupGem(g.SkillID)
+			if info == nil {
+				info = LookupGem(g.NameSpec)
+			}
+			if isSupportGem(g) || (info != nil && strings.EqualFold(info.Cat, "support")) {
+				if gemIsPlannedFuse(g, info) {
+					hasFuse = true
+				}
+				continue
+			}
+			if active.SkillID == "" && info != nil {
+				active = g
+				activeInfo = info
+			}
+		}
+		if hasFuse && activeInfo != nil && skillIsGrenade(activeInfo) {
+			name := displayNameTW(activeInfo)
+			if name == "" {
+				name = activeInfo.En
+			}
+			fused = append(fused, name)
+			fusedIDs[strings.ToLower(active.SkillID)] = true
+			fusedIDs[strings.ToLower(activeInfo.ID)] = true
+			fusedIDs[strings.ToLower(activeInfo.En)] = true
+		}
+	}
+	if len(fused) == 0 {
+		return nil
+	}
+	for _, grp := range snap.Skills {
+		if grp.Disabled {
+			continue
+		}
+		for _, g := range grp.Gems {
+			if isSupportGem(g) || g.Disabled {
+				continue
+			}
+			info := LookupGem(g.SkillID)
+			if info == nil {
+				info = LookupGem(g.NameSpec)
+			}
+			if info == nil || !skillIsDetonator(info) {
+				continue
+			}
+			id := strings.ToLower(g.SkillID + " " + info.ID + " " + info.En)
+			skip := false
+			for k := range fusedIDs {
+				if k != "" && strings.Contains(id, k) {
+					skip = true
+					break
+				}
+			}
+			if !skip {
+				hasOtherDetonator = true
+				break
+			}
+		}
+	}
+	if hasOtherDetonator {
+		return nil
+	}
+	return fused
+}
+
+func gemIsPlannedFuse(g Gem, info *GemInfo) bool {
+	blob := strings.ToLower(g.SkillID + " " + g.NameSpec)
+	if info != nil {
+		blob += " " + strings.ToLower(info.ID+" "+info.En+" "+info.ZhTw)
+	}
+	return strings.Contains(blob, "planned fuse") || strings.Contains(blob, "plannedfuse") ||
+		strings.Contains(blob, "計妥引線") || strings.Contains(blob, "预设引信") || strings.Contains(blob, "預設引信")
+}
+
+func skillIsGrenade(info *GemInfo) bool {
+	if info == nil {
+		return false
+	}
+	for _, t := range append(append([]string{}, info.Tags...), info.Stypes...) {
+		if strings.EqualFold(strings.TrimSpace(t), "grenade") {
+			return true
+		}
+	}
+	blob := strings.ToLower(info.En + " " + info.ZhTw)
+	return strings.Contains(blob, "grenade") || strings.Contains(blob, "擲彈") || strings.Contains(blob, "榴弹")
+}
+
+func skillIsDetonator(info *GemInfo) bool {
+	if info == nil {
+		return false
+	}
+	for _, t := range append(append([]string{}, info.Tags...), info.Stypes...) {
+		if strings.EqualFold(strings.TrimSpace(t), "detonator") {
+			return true
+		}
+	}
+	blob := strings.ToLower(info.En + " " + info.ZhTw)
+	return strings.Contains(blob, "detonate") || strings.Contains(blob, "引爆")
+}
+
 func unusedSpirit(snap Snapshot, calc LiveCalc) bool {
 	if snap.Level < 40 {
 		return false
@@ -2264,15 +2532,81 @@ func (s *MCPSession) finalWindowSpeakFacts() map[string]any {
 }
 
 func (s *MCPSession) closingWindowSpeakNote() string {
-	facts := s.finalWindowSpeakFacts()
-	if len(facts) == 0 {
+	if s == nil {
 		return ""
 	}
-	raw, err := json.Marshal(facts)
-	if err != nil {
-		return ""
+	live := s.live()
+	calc := sessionCalc(s)
+	str, dex, intel := characterAttributes(live, calc)
+	classTw := live.ClassName
+	if _, tw := resolveClassName(live.ClassName); tw != "" {
+		classTw = tw
 	}
-	return "目前視窗最終數字 finalWindow=" + string(raw) + "。對玩家說明必須用這份 Level／職業／昇華／DPS／生命／能量護盾／護甲／閃避／格擋／有效生命／抗性／屬性／天賦／技能組／已抽查與缺少的戰役階段，不要引用對話裡更早一次 apply 的防禦或抗性。"
+	ascTw := live.Ascendancy
+	if _, tw := resolveAscendancy(live.Ascendancy); tw != "" {
+		ascTw = tw
+	}
+	var skills []string
+	for _, grp := range live.Skills {
+		label := strings.TrimSpace(grp.Label)
+		var gems []string
+		for _, g := range grp.Gems {
+			name := strings.TrimSpace(g.NameSpec)
+			if name == "" {
+				name = g.SkillID
+			}
+			if info := LookupGem(g.SkillID); info != nil {
+				if tw := displayNameTW(info); tw != "" {
+					name = tw
+				}
+			} else if info := LookupGem(g.NameSpec); info != nil {
+				if tw := displayNameTW(info); tw != "" {
+					name = tw
+				}
+			}
+			gems = append(gems, name)
+		}
+		line := strings.Join(gems, "、")
+		if label != "" {
+			line = label + "：" + line
+		}
+		if line != "" {
+			skills = append(skills, line)
+		}
+	}
+	var items []string
+	for _, it := range live.Items {
+		if name := itemWindowLabel(it); name != "" {
+			items = append(items, name)
+		}
+	}
+	measured := s.measuredLevelList()
+	missing := s.unmeasuredRouteStages()
+	var b strings.Builder
+	b.WriteString("目前視窗最終數字（請用這些白話數字對玩家說明，不要唸內部英文欄位名）：")
+	fmt.Fprintf(&b, "等級 %d。職業 %s。昇華 %s。", live.Level, classTw, ascTw)
+	fmt.Fprintf(&b, "DPS %.0f。生命 %.0f。能量護盾 %.0f。護甲 %.0f。閃避 %.0f。格擋 %.0f。有效生命 %.0f。", calc.DPS, calc.Life, calc.EnergyShield, calc.Armour, calc.Evasion, calc.Block, calc.EffectiveHP)
+	fmt.Fprintf(&b, "抗性 火 %.0f%%、冰 %.0f%%、電 %.0f%%、混沌 %.0f%%。", calc.FireRes, calc.ColdRes, calc.LightningRes, calc.ChaosRes)
+	fmt.Fprintf(&b, "屬性 力量 %d、敏捷 %d、智慧 %d。", str, dex, intel)
+	fmt.Fprintf(&b, "天賦 %d/%d。昇華點 %d/%d。", displayedPassiveCount(live), displayedPassiveBudget(live.Level), displayedAscendancyCount(live), maxAscendancyForLevel(live.Level))
+	if len(skills) > 0 {
+		b.WriteString("技能組：" + strings.Join(skills, "；") + "。")
+	}
+	if len(items) > 0 {
+		b.WriteString("裝備：" + strings.Join(items, "、") + "。")
+	}
+	if len(measured) > 0 {
+		b.WriteString("已抽查戰役階段：" + joinInts(measured, "、") + "。")
+	} else {
+		b.WriteString("已抽查戰役階段：無。")
+	}
+	if len(missing) > 0 {
+		b.WriteString("尚未抽查：" + joinInts(missing, "、") + "。請先對缺少的階段 webpob_edit_level 重建再 calc／apply，不要重複 export 或 edit_notes。")
+	} else {
+		b.WriteString("尚未抽查：無。")
+	}
+	b.WriteString("不要引用對話裡更早一次 apply 的防禦或抗性。")
+	return b.String()
 }
 
 func (s *MCPSession) routeLevelList() []int {

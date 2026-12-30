@@ -742,15 +742,19 @@ func TestClosingSummaryQuotesLiveWindowNumbers(t *testing.T) {
 	})
 	var sawFinalWindow bool
 	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
-		blob := messageBlob(messages)
-		if strings.Contains(blob, "finalWindow") && strings.Contains(blob, "4321") && strings.Contains(blob, `"fireRes":11`) {
+		wrap := ""
+		if len(messages) > 0 {
+			wrap = messages[len(messages)-1].Content
+		}
+		if strings.Contains(wrap, "目前視窗最終數字") && strings.Contains(wrap, "4321") && strings.Contains(wrap, "11") &&
+			!strings.Contains(wrap, `"fireRes"`) && !strings.Contains(wrap, "resGaps") && !strings.Contains(wrap, "measuredLevels") {
 			sawFinalWindow = true
 		}
 		if len(tools) == 0 {
-			if !strings.Contains(blob, "4321") {
-				t.Fatalf("closing no-tools prompt must quote live life 4321, got %s", blob)
+			if !strings.Contains(wrap, "4321") {
+				t.Fatalf("closing no-tools prompt must quote live life 4321, got %s", wrap)
 			}
-			if strings.Contains(blob, `"life":1800`) && !strings.Contains(blob, "4321") {
+			if strings.Contains(wrap, `"life":1800`) && !strings.Contains(wrap, "4321") {
 				t.Fatal("closing prompt must not prefer stale appliedWindow life 1800")
 			}
 			return ai.TurnResult{Content: explained}, nil
@@ -762,7 +766,7 @@ func TestClosingSummaryQuotesLiveWindowNumbers(t *testing.T) {
 		t.Fatalf("wrap-up must keep the model's own summary, got %q", play.reply)
 	}
 	if !sawFinalWindow {
-		t.Fatal("closing prompt must include finalWindow with the live calc")
+		t.Fatal("closing prompt must include Traditional Chinese live-window numbers")
 	}
 }
 

@@ -32,6 +32,8 @@ type treeNodeMeta struct {
 	en                string
 	st                []string
 	isAttributeChoice bool
+	unlockAsc         string
+	unlockNodes       []int
 	adj               []int
 }
 
@@ -47,14 +49,20 @@ type treeIndexFile struct {
 	Nodes             []treeIndexNode `json:"nodes"`
 }
 
+type treeUnlockJSON struct {
+	Asc string `json:"asc"`
+	N   []int  `json:"n"`
+}
+
 type treeIndexNode struct {
-	ID  int      `json:"id"`
-	K   string   `json:"k"`
-	Asc string   `json:"asc"`
-	Sid string   `json:"sid"`
-	En  string   `json:"en"`
-	St  []string `json:"st"`
-	Adj []int    `json:"adj"`
+	ID  int             `json:"id"`
+	K   string          `json:"k"`
+	Asc string          `json:"asc"`
+	Sid string          `json:"sid"`
+	En  string          `json:"en"`
+	St  []string        `json:"st"`
+	Adj []int           `json:"adj"`
+	UC  *treeUnlockJSON `json:"uc"`
 }
 
 func ensureTreeIndex() {
@@ -109,6 +117,10 @@ func setTreeIndex(raw []byte) error {
 			en:   n.En,
 			st:   append([]string(nil), n.St...),
 			adj:  append([]int(nil), n.Adj...),
+		}
+		if n.UC != nil {
+			meta.unlockAsc = strings.TrimSpace(n.UC.Asc)
+			meta.unlockNodes = append([]int(nil), n.UC.N...)
 		}
 		meta.isAttributeChoice = nodeMetaIsAttributeChoice(meta)
 		idx[n.ID] = meta
@@ -188,14 +200,86 @@ func nodeIsAscendancy(id int) bool {
 
 func nodeForeignAscendancy(id int, current string) bool {
 	n, ok := treeNode(id)
-	if !ok || n.asc == "" {
+	if !ok {
 		return false
 	}
 	current = strings.TrimSpace(current)
 	if current == "" {
 		return false
 	}
-	return !strings.EqualFold(n.asc, current)
+	if n.asc != "" && !strings.EqualFold(n.asc, current) {
+		return true
+	}
+	if n.unlockAsc != "" && !strings.EqualFold(n.unlockAsc, current) {
+		return true
+	}
+	return false
+}
+
+func nodeExclusiveAscendancy(id int) string {
+	n, ok := treeNode(id)
+	if !ok {
+		return ""
+	}
+	if n.asc != "" {
+		return n.asc
+	}
+	return n.unlockAsc
+}
+
+func nodeIsJewelSocket(id int) bool {
+	n, ok := treeNode(id)
+	if !ok {
+		return false
+	}
+	if n.kind == "J" {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(n.en), "Jewel Socket")
+}
+
+func allocatedJewelSocketIDs(snap Snapshot) []int {
+	seen := map[int]bool{}
+	var out []int
+	for _, id := range snap.Nodes {
+		if id == 0 || seen[id] || !nodeIsJewelSocket(id) {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	sort.Ints(out)
+	return out
+}
+
+func nodeAttributeOverride(snap Snapshot, nodeID int) string {
+	if hasInt(snap.AttrStr, nodeID) {
+		return "str"
+	}
+	if hasInt(snap.AttrDex, nodeID) {
+		return "dex"
+	}
+	if hasInt(snap.AttrInt, nodeID) {
+		return "int"
+	}
+	return ""
+}
+
+func allocatedKeystoneID(snap Snapshot, en string) int {
+	en = strings.TrimSpace(en)
+	if en == "" {
+		return 0
+	}
+	for _, id := range snap.Nodes {
+		n, ok := treeNode(id)
+		if !ok || n.kind != "K" {
+			continue
+		}
+		if strings.EqualFold(n.en, en) {
+			return id
+		}
+	}
+	return 0
 }
 
 type foreignAscNode struct {
@@ -212,11 +296,24 @@ func foreignAscendancyRequested(current string, groups ...[]int) []foreignAscNod
 				continue
 			}
 			seen[id] = true
-			n, _ := treeNode(id)
-			out = append(out, foreignAscNode{ID: id, Asc: n.asc})
+			out = append(out, foreignAscNode{ID: id, Asc: nodeExclusiveAscendancy(id)})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+func dropForeignAscendancyIDs(current string, ids []int) []int {
+	if len(ids) == 0 {
+		return ids
+	}
+	out := make([]int, 0, len(ids))
+	for _, id := range ids {
+		if id == 0 || nodeForeignAscendancy(id, current) {
+			continue
+		}
+		out = append(out, id)
+	}
 	return out
 }
 
@@ -376,7 +473,7 @@ func walkNormalPassives(start, want int) []int {
 			}
 			seen[nb] = true
 			nn, ok := treeNode(nb)
-			if !ok || nn.kind == "S" || nn.asc != "" {
+			if !ok || nn.kind == "S" || nn.asc != "" || nn.unlockAsc != "" {
 				continue
 			}
 			out = append(out, nb)

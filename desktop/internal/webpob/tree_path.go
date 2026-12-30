@@ -25,7 +25,10 @@ func connectPassiveTargets(snap Snapshot, targets []int) Snapshot {
 		budget = 0
 	}
 	remainingReg := budget - displayedPassiveCount(out)
-	remainingAsc := 8 - displayedAscendancyCount(out)
+	remainingAsc := maxAscendancyForLevel(out.Level) - displayedAscendancyCount(out)
+	if remainingAsc < 0 {
+		remainingAsc = 0
+	}
 	seenTarget := map[int]bool{}
 	for _, t := range targets {
 		if t == 0 || seenTarget[t] {
@@ -69,8 +72,17 @@ func connectPassiveTargets(snap Snapshot, targets []int) Snapshot {
 			remainingAsc -= paid
 			continue
 		}
+		if nodeForeignAscendancy(t, out.Ascendancy) {
+			continue
+		}
 		path := shortestPathFromAllocated(out, t, func(n treeNodeMeta) bool {
-			return n.asc == ""
+			if n.asc != "" {
+				return false
+			}
+			if n.unlockAsc != "" && !strings.EqualFold(n.unlockAsc, out.Ascendancy) {
+				return false
+			}
+			return true
 		})
 		if len(path) == 0 {
 			continue
