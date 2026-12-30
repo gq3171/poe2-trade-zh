@@ -35,6 +35,35 @@ func TestStripInvokeMarkup(t *testing.T) {
 	}
 }
 
+func TestStripStrayClosingInvoke(t *testing.T) {
+	raw := "這套還沒完成，主技能是爆炸擲彈。\n</invoke>"
+	if !containsToolMarkup(raw) {
+		t.Fatal("stray </invoke> must be detected as tool markup")
+	}
+	got, marked := cleanSpeak(raw)
+	if !marked {
+		t.Fatal("cleanSpeak must report stray </invoke>")
+	}
+	if strings.Contains(got, "</invoke>") || strings.Contains(got, "<invoke") {
+		t.Fatalf("must strip stray </invoke>, got %q", got)
+	}
+	if !strings.Contains(got, "這套還沒完成") || !strings.Contains(got, "爆炸擲彈") {
+		t.Fatalf("must keep the model's own sentence, got %q", got)
+	}
+
+	blocks := "這套還沒完成，主技能是爆炸擲彈，請繼續改裝備。\n<invoke name=\"webpob_read_description\">{\"query\":\"Stun IV\"}</invoke>\n<invoke name=\"webpob_read_description\">{\"query\":\"Stun V\"}</invoke>\n<invoke name=\"webpob_new_build\">{\"class\":\"Mercenary\"}</invoke>\n<invoke name=\"webpob_edit_support\">{\"support\":\"Stun III\"}</invoke>\n<invoke name=\"webpob_apply\">{}</invoke>\n</invoke>"
+	out, marked := cleanSpeak(blocks)
+	if !marked {
+		t.Fatal("paired invokes plus stray close must be marked")
+	}
+	if strings.Contains(out, "<invoke") || strings.Contains(out, "</invoke>") {
+		t.Fatalf("must strip paired and stray invoke tags, got %q", out)
+	}
+	if !strings.Contains(out, "這套還沒完成") || !strings.Contains(out, "爆炸擲彈") {
+		t.Fatalf("must keep player text, got %q", out)
+	}
+}
+
 func TestStripDSMLAndWebPoBMarkup(t *testing.T) {
 	raw := "<｜DSML｜function_calls begin｜>\nDSML invoke webpob_apply {\"xml\":\"<Build/>\"}\n<tool_call>webpob_apply</tool_call>\nwebpob_calc {}"
 	if !containsToolMarkup(raw) {

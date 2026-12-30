@@ -1503,7 +1503,7 @@ func (s *MCPSession) toolReadDescription(args map[string]any) map[string]any {
 			info = matches[0]
 		}
 		if info == nil {
-			return map[string]any{"ok": false, "error": "not found", "query": query, "kind": kind}
+			return descriptionNotFound(query, kind)
 		}
 		out := map[string]any{
 			"ok":         true,
@@ -1542,7 +1542,7 @@ func (s *MCPSession) toolReadDescription(args map[string]any) map[string]any {
 		return out
 	}
 	if info == nil {
-		return map[string]any{"ok": false, "error": "not found", "query": query}
+		return descriptionNotFound(query, kind)
 	}
 	out := map[string]any{
 		"ok":        true,
@@ -1811,6 +1811,24 @@ func findSupportByName(query string) *GemInfo {
 		}
 	}
 	return nil
+}
+
+func descriptionNotFound(query, kind string) map[string]any {
+	out := map[string]any{"ok": false, "error": "not found", "query": query, "reason": "notFound"}
+	if strings.TrimSpace(kind) != "" {
+		out["kind"] = kind
+	}
+	matches := closestCatalogNames(query, maxClosestCatalogMatches)
+	if len(matches) > 0 {
+		out["closestMatches"] = matches
+	}
+	if maxTier, above := catalogFamilyCeiling(query); maxTier != "" && above {
+		out["maxTier"] = maxTier
+		out["hint"] = "沒有更高層級（現有最高 " + maxTier + "）。請改用 closestMatches 裡的真實名稱，不要再枚舉羅馬數字。"
+	} else if len(matches) > 0 {
+		out["hint"] = "找不到這個名稱。請改用 closestMatches 裡的真實名稱，不要猜測不存在的層級。"
+	}
+	return out
 }
 
 func attachCompatibleSupports(out map[string]any, live Snapshot, groupIdx int) {

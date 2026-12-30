@@ -1766,3 +1766,63 @@ func TestRepeatedFailedSupportLeavesBudgetForRoute(t *testing.T) {
 		t.Fatalf("after repeated failed supports the model must still set_route, calls=%v", sess.Calls())
 	}
 }
+
+func TestConsecutiveFailedReadDescLeavesBudgetForBuild(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if einoMaxIterations != maxMCPTotalTurns {
+		t.Fatalf("must not raise MaxIterations, got %d want %d", einoMaxIterations, maxMCPTotalTurns)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	sess := h.ensureMCP()
+	explained := "Stun 沒有 IV 以上，我改用已知名稱開新配裝。"
+	stuns := []string{"Stun IV", "Stun V", "Stun VI", "Stun VII", "Stun VIII", "Stun IX", "Stun X", "Stun XI", "Stun XII", "Stun XIII"}
+	nQuery := 0
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if alreadyCalled(messages, ToolNewBuild) {
+			return ai.TurnResult{Content: explained}, nil
+		}
+		if len(tools) == 0 {
+			return ai.TurnResult{Content: explained}, nil
+		}
+		blob := messageBlob(messages)
+		if strings.Contains(blob, `"repeated":true`) || strings.Contains(blob, "consecutiveFailedTool") {
+			return callTool(ToolNewBuild, map[string]any{
+				"class": "Mercenary",
+				"skill": "Explosive Grenade",
+				"level": 99,
+			}), nil
+		}
+		q := stuns[0]
+		if nQuery < len(stuns) {
+			q = stuns[nQuery]
+		}
+		nQuery++
+		return callTool(ToolReadDesc, map[string]any{"query": q}), nil
+	}})
+	play := sess.PlayWithModel(context.Background(), h.AI, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if strings.Contains(play.reply, speakWithoutCanned) {
+		t.Fatalf("must not fill canned host text, got %s", play.reply)
+	}
+	nRead := 0
+	sawBuild := false
+	for _, c := range sess.Calls() {
+		if c == "abortStuck" || c == "blockedWrites" || c == "unfinishedContinueNudge" || c == "stageNotRebuilt" {
+			t.Fatalf("must not reintroduce host gates, calls=%v", sess.Calls())
+		}
+		if c == ToolReadDesc {
+			nRead++
+		}
+		if c == ToolNewBuild {
+			sawBuild = true
+		}
+	}
+	if nRead > consecutiveFailedToolLimit+1 {
+		t.Fatalf("consecutive failed read_description must not enumerate roman numerals, read_description=%d calls=%v", nRead, sess.Calls())
+	}
+	if !sawBuild {
+		t.Fatalf("after 3 consecutive failed read_description the model must still new_build, calls=%v", sess.Calls())
+	}
+}

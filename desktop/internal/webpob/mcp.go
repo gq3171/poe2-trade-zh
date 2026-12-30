@@ -94,39 +94,42 @@ type mcpToolCall struct {
 
 // MCPSession is one model's working copy of the local WebPoB build.
 type MCPSession struct {
-	mu               sync.Mutex
-	hub              *Hub
-	snap             Snapshot
-	goal             Goal
-	users            []string
-	calls            []string
-	titles           []string
-	past             []Snapshot
-	future           []Snapshot
-	skipHistory      bool
-	failedSupports   []string
-	descQueries      map[string]int
-	blueprint        map[string]any
-	route            map[string]any
-	wantRoute        bool
-	wrotePage        bool
-	lastCalc         LiveCalc
-	callTrace        []map[string]any
-	measuredLevels   []int
-	measuredStageDPS map[int]float64
-	calcStale        bool
-	refusedItems     map[string]int
-	writtenItems     map[string]int
-	slotWriteFPs     map[string][]string
-	recentTrees      []string
-	recentPassiveOps []passiveOp
-	stageSnaps       map[int]Snapshot
-	appliedSnap      Snapshot
-	appliedCalc      LiveCalc
-	hasAppliedWindow bool
-	failedToolCounts map[string]int
-	failedToolLast   map[string]string
-	failedToolOrder  []string
+	mu                   sync.Mutex
+	hub                  *Hub
+	snap                 Snapshot
+	goal                 Goal
+	users                []string
+	calls                []string
+	titles               []string
+	past                 []Snapshot
+	future               []Snapshot
+	skipHistory          bool
+	failedSupports       []string
+	descQueries          map[string]int
+	blueprint            map[string]any
+	route                map[string]any
+	wantRoute            bool
+	wrotePage            bool
+	lastCalc             LiveCalc
+	callTrace            []map[string]any
+	measuredLevels       []int
+	measuredStageDPS     map[int]float64
+	calcStale            bool
+	refusedItems         map[string]int
+	writtenItems         map[string]int
+	slotWriteFPs         map[string][]string
+	recentTrees          []string
+	recentPassiveOps     []passiveOp
+	stageSnaps           map[int]Snapshot
+	appliedSnap          Snapshot
+	appliedCalc          LiveCalc
+	hasAppliedWindow     bool
+	failedToolCounts     map[string]int
+	failedToolLast       map[string]string
+	failedToolLastByName map[string]string
+	failedToolOrder      []string
+	failedToolStreakName string
+	failedToolStreak     int
 }
 
 // passiveOp is one webpob_edit_passives attempt. Add 11366 then remove 14934
@@ -565,6 +568,8 @@ func (s *MCPSession) Call(name string, args map[string]any) (map[string]any, err
 			out["parseError"] = rec["parseError"]
 			out["receivedRaw"] = rec["raw"]
 		}
+	} else {
+		s.clearFailedToolStreak()
 	}
 	if asBool(out["ok"]) {
 		switch {
@@ -817,6 +822,8 @@ func toolCallFingerprint(name string, args map[string]any) string {
 	return name + "|" + string(raw)
 }
 
+const consecutiveFailedToolLimit = 3
+
 func (s *MCPSession) noteFailedToolCall(name string, args, out map[string]any) {
 	fp := toolCallFingerprint(name, args)
 	if s == nil || fp == "" {
@@ -829,6 +836,15 @@ func (s *MCPSession) noteFailedToolCall(name string, args, out map[string]any) {
 	}
 	if s.failedToolLast == nil {
 		s.failedToolLast = map[string]string{}
+	}
+	if s.failedToolLastByName == nil {
+		s.failedToolLastByName = map[string]string{}
+	}
+	if s.failedToolStreakName == name {
+		s.failedToolStreak++
+	} else {
+		s.failedToolStreakName = name
+		s.failedToolStreak = 1
 	}
 	s.failedToolCounts[fp]++
 	s.failedToolOrder = append(s.failedToolOrder, fp)
@@ -856,6 +872,12 @@ func (s *MCPSession) noteFailedToolCall(name string, args, out map[string]any) {
 			body["compatibleSupports"] = comps
 			body["hint"] = "這次呼叫與稍早失敗的相同，沒有寫入。請改用 compatibleSupports 裡的真實輔助，或改做其他有效動作，不要再送同一個失敗呼叫。"
 		}
+		if matches := out["closestMatches"]; matches != nil {
+			body["closestMatches"] = matches
+		}
+		if maxTier := asString(out["maxTier"]); maxTier != "" {
+			body["maxTier"] = maxTier
+		}
 		if d := asString(out["detailTw"]); d != "" {
 			body["detailTw"] = d
 		}
@@ -865,6 +887,37 @@ func (s *MCPSession) noteFailedToolCall(name string, args, out map[string]any) {
 	}
 	raw, _ := json.Marshal(body)
 	s.failedToolLast[fp] = string(raw)
+	consec := map[string]any{
+		"ok":       false,
+		"progress": false,
+		"repeated": true,
+		"reason":   "consecutiveFailedTool",
+		"tool":     name,
+		"hint":     "同一個工具已連續失敗 3 次以上（參數即使不同也算）。請停止再呼叫這個工具，改用其他有效動作：用 closestMatches／已知真實名稱 webpob_new_build／webpob_edit_support／webpob_set_route 建立或更新配裝，不要再枚舉不存在的名稱。",
+	}
+	if out != nil {
+		if matches := out["closestMatches"]; matches != nil {
+			consec["closestMatches"] = matches
+		}
+		if maxTier := asString(out["maxTier"]); maxTier != "" {
+			consec["maxTier"] = maxTier
+		}
+		if h := asString(out["hint"]); h != "" {
+			consec["hint"] = h + " 同一個工具已連續失敗 3 次以上。請停止再呼叫這個工具，改做其他有效動作。"
+		}
+	}
+	craw, _ := json.Marshal(consec)
+	s.failedToolLastByName[name] = string(craw)
+}
+
+func (s *MCPSession) clearFailedToolStreak() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failedToolStreakName = ""
+	s.failedToolStreak = 0
 }
 
 func (s *MCPSession) repeatingFailedToolArgs(name string, args map[string]any) bool {
@@ -875,6 +928,9 @@ func (s *MCPSession) repeatingFailedToolArgs(name string, args map[string]any) b
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.failedToolCounts[fp] > 0 {
+		return true
+	}
+	if s.failedToolStreak >= consecutiveFailedToolLimit && s.failedToolStreakName == name {
 		return true
 	}
 	return failedToolABAB(s.failedToolOrder, fp)
@@ -896,6 +952,16 @@ func (s *MCPSession) lastFailedToolJSON(name string, args map[string]any) string
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.failedToolLast[fp]
+}
+
+func (s *MCPSession) lastFailedToolJSONByName(name string) string {
+	name = strings.TrimSpace(name)
+	if s == nil || name == "" {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.failedToolLastByName[name]
 }
 
 // deadEquipmentKind is a repeated refused write, an identical equipped no-op,

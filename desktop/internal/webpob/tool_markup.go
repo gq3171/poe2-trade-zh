@@ -16,6 +16,7 @@ var (
 	reToolCallBlock     = regexp.MustCompile(`(?is)<tool_calls?>.*?</tool_calls?>`)
 	reFunctionCallBlock = regexp.MustCompile(`(?is)<function_calls?>.*?</function_calls?>`)
 	reInvokeXML         = regexp.MustCompile(`(?is)<invoke\b[^>]*>.*?</invoke>`)
+	reInvokeTag         = regexp.MustCompile(`(?is)</?invoke\b[^>]*>`)
 	reWebPoBInvokeLine  = regexp.MustCompile(`(?i)^\s*(?:DSML\b.*)?webpob_[a-z0-9_]+(\s|$|\{|<)`)
 	reWebPoBBare        = regexp.MustCompile(`(?i)\bwebpob_[a-z0-9_]+\b`)
 	reMultiSpace        = regexp.MustCompile(`[ \t]{2,}`)
@@ -37,7 +38,7 @@ func containsToolMarkup(s string) bool {
 	if strings.Contains(low, "<function_call") {
 		return true
 	}
-	if strings.Contains(low, "<invoke") {
+	if strings.Contains(low, "<invoke") || strings.Contains(low, "</invoke>") {
 		return true
 	}
 	if reWebPoBInvokeLine.MatchString(strings.TrimSpace(s)) {
@@ -65,7 +66,7 @@ func isToolMarkupLine(s string) bool {
 	if strings.HasPrefix(low, "<function_call") {
 		return true
 	}
-	if strings.HasPrefix(low, "<invoke") || strings.Contains(low, "<invoke") {
+	if strings.HasPrefix(low, "<invoke") || strings.HasPrefix(low, "</invoke") || strings.Contains(low, "<invoke") || strings.Contains(low, "</invoke") {
 		return true
 	}
 	return reWebPoBInvokeLine.MatchString(s)
@@ -78,6 +79,7 @@ func stripToolMarkup(s string) string {
 	s = reToolCallBlock.ReplaceAllString(s, "\n")
 	s = reFunctionCallBlock.ReplaceAllString(s, "\n")
 	s = reInvokeXML.ReplaceAllString(s, "\n")
+	s = reInvokeTag.ReplaceAllString(s, "\n")
 	s = reDSMLToken.ReplaceAllString(s, "\n")
 	s = reToolCallXML.ReplaceAllString(s, "\n")
 	var lines []string

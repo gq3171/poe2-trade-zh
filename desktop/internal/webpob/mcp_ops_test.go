@@ -898,3 +898,42 @@ func TestRawBaseStatLineRejected(t *testing.T) {
 		t.Fatalf("reason=%q want rawBaseStat, got %#v", asString(out["reason"]), out)
 	}
 }
+
+func TestReadDescriptionNotFoundReturnsClosestMatches(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	out, err := sess.Call(ToolReadDesc, map[string]any{"query": "Stun IV"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("Stun IV must not exist, got %#v", out)
+	}
+	if asString(out["reason"]) != "notFound" {
+		t.Fatalf("reason=%q want notFound, got %#v", asString(out["reason"]), out)
+	}
+	got := jsonStrings(out["closestMatches"])
+	if !containsStr(got, "Stun II") || !containsStr(got, "Stun III") {
+		t.Fatalf("closestMatches must include Stun II and Stun III, got %v", got)
+	}
+	if containsStr(got, "Stun IV") {
+		t.Fatalf("closestMatches must not include the missing query, got %v", got)
+	}
+	if asString(out["maxTier"]) != "Stun III" {
+		t.Fatalf("maxTier=%q want Stun III, got %#v", asString(out["maxTier"]), out)
+	}
+	if !strings.Contains(asString(out["hint"]), "沒有更高層級") || !strings.Contains(asString(out["hint"]), "Stun III") {
+		t.Fatalf("hint must say no higher tier exists, got %s", asString(out["hint"]))
+	}
+
+	ok, err := sess.Call(ToolReadDesc, map[string]any{"query": "Stun III"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(ok["ok"]) {
+		t.Fatalf("Stun III must exist, got %#v", ok)
+	}
+}

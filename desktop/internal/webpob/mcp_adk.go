@@ -32,9 +32,11 @@ const leftoverUnfinishedAgents = 2
 
 // repeatedDeadWriteRetries is how many extra Generate calls may follow a
 // repeated webpob_edit_passives noop, identical refused equipment write,
-// equipment no-op, ABAB slot flip, or any repeated identical failed tool
-// call (including edit_support ABAB) in the same ReAct turn. It is not a
-// raise of einoMaxIterations and does not refuse the first write.
+// equipment no-op, ABAB slot flip, any repeated identical failed tool
+// call (including edit_support ABAB), or the same tool failing 3+ times
+// in a row with different arguments (including read_description) in the
+// same ReAct turn. It is not a raise of einoMaxIterations and does not
+// refuse the first write.
 const repeatedDeadWriteRetries = 8
 
 // speakOnceMaxAttempts is how many ChatTurns wrap-up will ask the model to
@@ -405,7 +407,7 @@ func (m *unfinishedSpeechModel) Generate(ctx context.Context, input []*schema.Me
 	if err != nil || msg == nil {
 		return msg, err
 	}
-	if m == nil || m.sess == nil || !liveBuildIncomplete(m.sess) {
+	if m == nil || m.sess == nil {
 		return m.stripInvokeContent(msg), err
 	}
 	if ctx != nil && ctx.Err() != nil {
@@ -417,6 +419,9 @@ func (m *unfinishedSpeechModel) Generate(ctx context.Context, input []*schema.Me
 	}
 	if len(msg.ToolCalls) > 0 {
 		return msg, err
+	}
+	if !liveBuildIncomplete(m.sess) {
+		return m.stripInvokeContent(msg), err
 	}
 	next := append(append([]*schema.Message{}, input...), msg)
 	first := msg
@@ -516,6 +521,8 @@ func (m *unfinishedSpeechModel) withDeadWriteResults(msg *schema.Message) []*sch
 		name := strings.TrimSpace(tc.Function.Name)
 		args := parseSchemaToolArgs(tc)
 		if stored := m.sess.lastFailedToolJSON(name, args); stored != "" {
+			body = stored
+		} else if stored := m.sess.lastFailedToolJSONByName(name); stored != "" {
 			body = stored
 		} else if name == ToolEditEquipment {
 			switch m.sess.deadEquipmentKind(args) {
