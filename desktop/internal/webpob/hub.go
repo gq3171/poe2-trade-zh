@@ -30,6 +30,7 @@ type Hub struct {
 	lastDPSValid  bool
 	lastCalc      LiveCalc
 	lastCalcGen   int
+	lastCalcLevel int
 	calcWaiters   map[int][]chan LiveCalc
 	chat          []ChatMessage
 	reply         string
@@ -218,6 +219,15 @@ func (h *Hub) Generation() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.generation
+}
+
+func (h *Hub) liveCalcLevel() int {
+	if h == nil {
+		return 0
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.lastCalcLevel
 }
 
 // Ack records that the WebPoB window applied seq. Missing generation (0)
@@ -573,6 +583,9 @@ func (h *Hub) storeLiveCalcLocked(calc LiveCalc) []chan LiveCalc {
 	calc.Available = true
 	h.lastCalc = calc
 	h.lastCalcGen = h.generation
+	if h.lastSnap.Level > 0 {
+		h.lastCalcLevel = h.lastSnap.Level
+	}
 	if h.calcWaiters == nil {
 		return nil
 	}

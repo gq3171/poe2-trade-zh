@@ -121,6 +121,7 @@ type MCPSession struct {
 	recentTrees          []string
 	recentPassiveOps     []passiveOp
 	stageSnaps           map[int]Snapshot
+	stageCalcs           map[int]LiveCalc
 	appliedSnap          Snapshot
 	appliedCalc          LiveCalc
 	hasAppliedWindow     bool
@@ -258,7 +259,7 @@ func MCPTools() []map[string]any {
 			"minionItemSet": map[string]any{"type": "string"},
 			"nameSpec":      map[string]any{"type": "string"},
 		}),
-		obj(ToolEditLevel, OpLocal, "Local operation: set character level. You must pass level. The tree, gems, ascendancy, and gear are NOT rebuilt for you. Changing only passives is not a rebuilt stage. stageFitsLevel=false if the tree is over budget, gems are above or far below character level, a skill gem's unlock tier exceeds this character, equipped rares have 0 explicit affixes, equipped bases require a higher level (endgame Siege Crossbow at lv12), campaignGear still lists earlier-level armour/weapons/jewellery, slotsUnchangedFromStage still has the previous stage's weapon/belt/amulet/rings, or gearUnchangedFromStage matches a previous saved stage. Rebuild armour AND weapon/belt/amulet/rings with rolled affixes at that level, allocate that stage's passives + ascendancy + wearable gem levels, then webpob_calc on that stage to verify zero unmet attribute requirements, zero over-limit supports, and real DPS/resists before moving to the next stage. Do not start webpob_edit_level campaign stages while lv99 still has uncapped elemental resists or low DPS. Finish lv99 (capped resists, defense, full talents, Spirit) before switching to campaign, or restore 99 after campaign and finish it. After every listed campaign stage, webpob_edit_level back to the endgame (99) to restore that set and apply before explaining. Do not explain while parked at lv12/30. Does not refuse the level change.", map[string]any{
+		obj(ToolEditLevel, OpLocal, "Local operation: set character level. You must pass level. Switching away saves this stage's tree/gems/gear/flasks and last calc. Returning to a saved stage (especially 99) restores that full snapshot and immediately applies + calculates so diagnostics never keep the previous stage's DPS/life as the current level — do not rewrite the restored tree with consecutive dummy node ids 2..123. First visit to a campaign level is NOT rebuilt for you (fittedToLevel only caps the tree/gems). Changing only passives is not a rebuilt stage. stageFitsLevel=false if the tree is over budget, gems are above or far below character level, a skill gem's unlock tier exceeds this character, equipped rares have 0 explicit affixes, equipped bases require a higher level (endgame Siege Crossbow at lv12), campaignGear still lists earlier-level armour/weapons/jewellery, slotsUnchangedFromStage still has the previous stage's weapon/belt/amulet/rings, or gearUnchangedFromStage matches a previous saved stage. Rebuild armour AND weapon/belt/amulet/rings with rolled affixes at that level, allocate that stage's passives + ascendancy + wearable gem levels, then webpob_calc on that stage to verify zero unmet attribute requirements, zero over-limit supports, and real DPS/resists before moving to the next stage. Do not start webpob_edit_level campaign stages while lv99 still has uncapped elemental resists or low DPS. Finish lv99 (capped resists, defense, full talents, Spirit) within about 65–75 rounds before switching to campaign; spend about 10–12 rounds each on 12/30/60, then restore 99. After every listed campaign stage, webpob_edit_level back to the endgame (99) to restore that set (auto apply+calc) before explaining. Do not explain while parked at lv12/30. Does not refuse the level change.", map[string]any{
 			"level": map[string]any{"type": "integer"},
 		}),
 		obj(ToolReadNotes, OpInspect, "Read the current build notes. Does not edit the build.", nil),
@@ -580,6 +581,8 @@ func (s *MCPSession) Call(name string, args map[string]any) (map[string]any, err
 		case name == ToolCalc && !asBool(out["stale"]):
 			s.markCalcFresh()
 		case name == ToolApply:
+			s.markCalcFresh()
+		case name == ToolEditLevel && asBool(out["restoredStage"]) && asBool(out["restoredCalcFresh"]):
 			s.markCalcFresh()
 		case toolDirtiesCalc(name) && !asBool(out["noop"]):
 			s.markBuildDirty()

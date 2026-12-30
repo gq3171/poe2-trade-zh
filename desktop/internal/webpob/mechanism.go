@@ -555,7 +555,35 @@ func (s *MCPSession) saveStageSnap(lv int, snap Snapshot) {
 	if s.stageSnaps == nil {
 		s.stageSnaps = map[int]Snapshot{}
 	}
+	if prev, ok := s.stageSnaps[lv]; ok && looksLikeSequentialDummyNodes(snap.Nodes) && !looksLikeSequentialDummyNodes(prev.Nodes) {
+		return
+	}
 	s.stageSnaps[lv] = cloneSnap(snap)
+}
+
+func (s *MCPSession) saveStageCalc(lv int, calc LiveCalc) {
+	if s == nil || lv <= 0 || !calcLooksLive(calc) {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stageCalcs == nil {
+		s.stageCalcs = map[int]LiveCalc{}
+	}
+	s.stageCalcs[lv] = calc
+}
+
+func (s *MCPSession) loadStageCalc(lv int) (LiveCalc, bool) {
+	if s == nil || lv <= 0 {
+		return LiveCalc{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	calc, ok := s.stageCalcs[lv]
+	if !ok || !calcLooksLive(calc) {
+		return LiveCalc{}, false
+	}
+	return calc, true
 }
 
 func (s *MCPSession) loadStageSnap(lv int) (Snapshot, bool) {

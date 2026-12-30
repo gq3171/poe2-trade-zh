@@ -343,6 +343,9 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 	if len(setNodes) == 0 && len(addNodes) == 0 && len(removeNodes) == 0 {
 		return toolFail("webpob_edit_passives requires the nodes you chose (nodes, add, and/or remove). Omitting the change is not a recipe tree.")
 	}
+	if looksLikeSequentialDummyNodes(setNodes) {
+		return toolFail("webpob_edit_passives: those node ids are a consecutive dummy range (for example 2..123), not talent-tree nodes. Use nodeIds from webpob_read_description (kind=passive or ascendancy). A restored Lv.99 snapshot must not be rewritten from scratch.")
+	}
 	foreign := foreignAscendancyRequested(live.Ascendancy, setNodes, addNodes)
 	setNodes = dropForeignAscendancyIDs(live.Ascendancy, setNodes)
 	addNodes = dropForeignAscendancyIDs(live.Ascendancy, addNodes)
@@ -1455,6 +1458,11 @@ func (s *MCPSession) toolEditLevel(args map[string]any) map[string]any {
 		campaignEarlyNote = s.campaignBeforeEndgameNote()
 	}
 	s.saveStageSnap(from, live)
+	if !s.calcNeedsRefresh() {
+		if calc := sessionCalc(s); calcLooksLive(calc) {
+			s.saveStageCalc(from, calc)
+		}
+	}
 	var next Snapshot
 	restored := false
 	if saved, ok := s.loadStageSnap(n); ok {
@@ -1466,7 +1474,9 @@ func (s *MCPSession) toolEditLevel(args map[string]any) map[string]any {
 		next.Level = n
 		next = fitSnapshotToLevel(next)
 	}
-	if displayedAscendancyCount(next) > maxAscendancyForLevel(n) || displayedPassiveCount(next) > displayedPassiveBudget(n) {
+	if !restored && (displayedAscendancyCount(next) > maxAscendancyForLevel(n) || displayedPassiveCount(next) > displayedPassiveBudget(n)) {
+		next = fitSnapshotToLevel(next)
+	} else if restored && (displayedAscendancyCount(next) > maxAscendancyForLevel(n) || displayedPassiveCount(next) > displayedPassiveBudget(n)) {
 		next = fitSnapshotToLevel(next)
 	}
 	s.setSnap(next)
@@ -1490,7 +1500,15 @@ func (s *MCPSession) toolEditLevel(args map[string]any) map[string]any {
 	out["treeFitsLevel"] = have <= budget
 	s.attachStageFit(out, next)
 	if restored {
-		out["hint"] = "已還原等級 " + strconv.Itoa(n) + " 上次存的天賦／昇華／寶石／裝備。99 不該留下戰役珠寶或戰役樹。這次呼叫沒有被擋住。"
+		savedCalc, _ := s.loadStageCalc(n)
+		calc := s.applyRestoredSnapshot(next, savedCalc)
+		if calcLooksLive(calc) {
+			out["restoredCalcFresh"] = true
+			out["quoteTheseNumbers"] = true
+			out["hint"] = "已還原等級 " + strconv.Itoa(n) + " 上次存的整套天賦／昇華／寶石／裝備／珠寶／藥劑，並已套用且計算。這次 calc 才是目前 " + strconv.Itoa(n) + " 的數字，不要引用其他等級的 DPS／生命／抗性，也不要重寫天賦（不要送 2..123 連續假 nodeId）。這次呼叫沒有被擋住。"
+		} else {
+			out["hint"] = "已還原等級 " + strconv.Itoa(n) + " 上次存的整套天賦／昇華／寶石／裝備。請立刻 webpob_apply 再 webpob_calc，不要把上一階段的 DPS／生命當成這一級，也不要重寫天賦。這次呼叫沒有被擋住。"
+		}
 	} else if from != n {
 		out["hint"] = "這個等級還沒存檔。已把天賦／昇華／寶石收到等級 " + strconv.Itoa(n) + " 的上限。請換成該等級底材再 apply。只改天賦不算這個階段重建。回到終局會還原剛才存的 99 套。"
 	}
@@ -1830,6 +1848,9 @@ func (s *MCPSession) toolCalc() map[string]any {
 	stageOK := s.stageFitsHere(live)
 	if s != nil && !stale && stageOK {
 		s.noteMeasuredStage(live.Level, calc.DPS)
+		if calcLooksLive(calc) {
+			s.saveStageCalc(live.Level, calc)
+		}
 	}
 	out := liveWindowCalcJSON(live, calc)
 	out["ok"] = true
@@ -1913,6 +1934,9 @@ func (s *MCPSession) toolApply() map[string]any {
 		s.noteMeasuredStage(live.Level, calc.DPS)
 	}
 	s.saveStageSnap(live.Level, live)
+	if calcLooksLive(calc) {
+		s.saveStageCalc(live.Level, calc)
+	}
 	s.noteAppliedWindow(live, calc)
 	out := map[string]any{
 		"ok":            true,

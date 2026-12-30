@@ -3781,7 +3781,7 @@ func TestCalcSeparatesUnspentAscendancyFromPassives(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)
 	}
-	connected := walkNormalPassives(50986, 123)
+	connected := walkNormalPassives(50986, 160)
 	paid := ascendancyNodeIDs("Witchhunter", true)
 	if len(connected) < 80 || len(paid) < 4 {
 		t.Fatalf("tree walk too small: passives=%d ascendancy=%d", len(connected), len(paid))
@@ -3789,15 +3789,19 @@ func TestCalcSeparatesUnspentAscendancyFromPassives(t *testing.T) {
 	snap := mercenaryGrenadeSnap()
 	snap.Level = 99
 	snap.Nodes = append(append([]int(nil), connected...), paid[:4]...)
-	if displayedPassiveCount(snap) < displayedPassiveBudget(99)*3/4 {
-		t.Fatalf("fixture passives %d/%d too small", displayedPassiveCount(snap), displayedPassiveBudget(99))
+	for displayedPassiveCount(snap) < displayedPassiveBudget(99) && len(connected) < 400 {
+		connected = walkNormalPassives(50986, len(connected)+20)
+		snap.Nodes = append(append([]int(nil), connected...), paid[:4]...)
+	}
+	if displayedPassiveCount(snap) < displayedPassiveBudget(99) {
+		t.Fatalf("fixture passives %d/%d not full", displayedPassiveCount(snap), displayedPassiveBudget(99))
 	}
 	if displayedAscendancyCount(snap) != 4 {
 		t.Fatalf("fixture ascendancy %d, want 4", displayedAscendancyCount(snap))
 	}
 	warns := calcWarnings(snap, LiveCalc{Available: true, DPS: 5000, Life: 4000, FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 75})
 	if calcWarningHas(warns, "unspentPassives") {
-		t.Fatalf("123-capable tree must not report unspent passives, got %#v", warns)
+		t.Fatalf("123/123 tree must not report unspent passives, got %#v", warns)
 	}
 	if !calcWarningHas(warns, "unspentAscendancy") {
 		t.Fatalf("4/8 ascendancy must report unspentAscendancy, got %#v", warns)
@@ -3956,4 +3960,153 @@ func TestEditNotesStripsInternalDiagnosticFlags(t *testing.T) {
 	if !strings.Contains(got, "終局還弱") || !strings.Contains(got, "精魂還有剩") {
 		t.Fatalf("must keep Traditional Chinese notes, got %q", got)
 	}
+}
+
+func TestEditLevelRestoreQuotesSavedCalcNotCampaign(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	sess := h.ensureMCP()
+	end := filledMercenarySnap()
+	end.Level = 99
+	end.Items = append(end.Items,
+		Item{Slot: "Flask 1", Lines: []string{"Rarity: Normal", "終極生命藥劑", "Ultimate Life Flask"}},
+		Item{Slot: "Flask 2", Lines: []string{"Rarity: Normal", "終極魔力藥劑", "Ultimate Mana Flask"}},
+	)
+	calc99 := LiveCalc{
+		Available: true, DPS: 2177, Life: 2779, EffectiveHP: 4139, Armour: 4139,
+		FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 75,
+		Str: 200, Dex: 180, Int: 40, Speed: 1.2,
+	}
+	sess.setSnap(end)
+	h.ReportLiveCalc(h.Generation(), 1, calc99)
+	sess.markWrotePage()
+	sess.markCalcFresh()
+	sess.noteAppliedWindow(end, calc99)
+	sess.saveStageSnap(99, end)
+	sess.saveStageCalc(99, calc99)
+
+	if _, err := sess.Call(ToolEditLevel, map[string]any{"level": 12}); err != nil {
+		t.Fatal(err)
+	}
+	camp := sess.live()
+	calc12 := LiveCalc{Available: true, DPS: 2, Life: 443, EffectiveHP: 421, ColdRes: -40, LightningRes: -50, Str: 41, Dex: 36}
+	h.ReportLiveCalc(h.Generation(), 1, calc12)
+	sess.markCalcFresh()
+	sess.noteAppliedWindow(camp, calc12)
+	sess.saveStageSnap(12, camp)
+	sess.saveStageCalc(12, calc12)
+
+	out, err := sess.Call(ToolEditLevel, map[string]any{"level": 99})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) || !asBool(out["restoredStage"]) || !asBool(out["restoredCalcFresh"]) {
+		t.Fatalf("restore 99 must be fresh, got %#v", out)
+	}
+	if sess.live().Level != 99 {
+		t.Fatalf("live level %d, want 99", sess.live().Level)
+	}
+	calc, _ := out["calc"].(map[string]any)
+	if asFloat(calc["dps"]) < 2000 || asFloat(calc["life"]) < 2000 {
+		t.Fatalf("restored 99 must quote saved 99 calc, not lv12 DPS 2 / Life 443, got %#v", calc)
+	}
+	if asBool(out["calcStale"]) || !asBool(out["quoteTheseNumbers"]) {
+		t.Fatalf("restored 99 must be quotable, got %#v", out)
+	}
+
+	note := sess.closingWindowSpeakNote()
+	if !strings.Contains(note, "等級 99") || !strings.Contains(note, "2177") || !strings.Contains(note, "2779") {
+		t.Fatalf("wrap-up must quote live 99 numbers, got %s", note)
+	}
+	if i99 := strings.Index(note, "等級 99"); i99 >= 0 {
+		head := note[i99:]
+		if cut := strings.Index(head, "各階段已存快照"); cut > 0 {
+			head = head[:cut]
+		}
+		if strings.Contains(head, "DPS 2。") || strings.Contains(head, "生命 443") {
+			t.Fatalf("Lv.99 header must not quote lv12 DPS/life, got %s", head)
+		}
+	}
+	if !strings.Contains(note, "終極生命藥劑") && !strings.Contains(note, "Ultimate Life Flask") {
+		t.Fatalf("wrap-up must name the live 99 flasks, got %s", note)
+	}
+}
+
+func TestCalcFlagsEndgameApsLocalPhysAndUnspent(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	connected := walkNormalPassives(50986, 93)
+	snap := mercenaryGrenadeSnap()
+	snap.Level = 99
+	snap.Nodes = connected
+	snap.Skills = []SkillGroup{{Gems: []Gem{
+		{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade", Level: 18, Quality: 0},
+		{SkillID: "SupportPlannedFusePlayer", NameSpec: "Planned Fuse", Level: 20},
+	}}}
+	snap.Items = []Item{{
+		Slot:  "Weapon 1",
+		Lines: assembleItemLines("RARE", "鍛造十字弓", "Siege Crossbow", []string{"Adds 8 to 12 Physical Damage", "18% increased Attack Speed"}),
+	}}
+	warns := calcWarnings(snap, LiveCalc{Available: true, DPS: 2177, Life: 2779, Speed: 0.26, FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 75})
+	if !calcWarningHas(warns, "timedFuseNoDetonator") {
+		t.Fatalf("Planned Fuse without detonator must be flagged, got %#v", warns)
+	}
+	if !calcWarningHas(warns, "endgameApsLow") {
+		t.Fatalf("0.26 APS at lv99 must be flagged as a ceiling bottleneck, got %#v", warns)
+	}
+	if !calcWarningHas(warns, "weaponMissingLocalPhys") {
+		t.Fatalf("Siege Crossbow without local phys %% must be flagged, got %#v", warns)
+	}
+	if !calcWarningHas(warns, "unspentPassives") {
+		t.Fatalf("93/123 unspent passives must be flagged, got %#v", warns)
+	}
+	blob := fmt.Sprintf("%v", warns)
+	if !strings.Contains(blob, "計妥引線") || !strings.Contains(blob, "0.26") || !strings.Contains(blob, "increased Physical Damage") {
+		t.Fatalf("bottleneck details missing, got %s", blob)
+	}
+}
+
+func TestEditPassivesRefusesSequentialDummyIDs(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	live := filledMercenarySnap()
+	sess.setSnap(live)
+	dummy := make([]any, 122)
+	for i := range dummy {
+		dummy[i] = i + 2
+	}
+	out, err := sess.Call(ToolEditPassives, map[string]any{"nodes": dummy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("dummy 2..123 must be refused, got %#v", out)
+	}
+	if sameNodeSet(sess.live().Nodes, dummyInts(dummy)) {
+		t.Fatal("restored tree must not be replaced with dummy 2..123")
+	}
+	if !sameNodeSet(sess.live().Nodes, live.Nodes) {
+		t.Fatalf("tree must stay the restored 99 nodes, got %v", sess.live().Nodes)
+	}
+}
+
+func dummyInts(vals []any) []int {
+	out := make([]int, 0, len(vals))
+	for _, v := range vals {
+		out = append(out, asInt(v))
+	}
+	return out
 }

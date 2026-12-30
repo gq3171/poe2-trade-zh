@@ -349,6 +349,7 @@ func TestParkedSpeechRestoresEndgameWindow(t *testing.T) {
 	end.Level = 99
 	sess.setSnap(end)
 	sess.saveStageSnap(99, end)
+	sess.saveStageCalc(99, LiveCalc{Available: true, DPS: 2547.29, Life: 2476, FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 75})
 	camp := mercenaryGrenadeSnap()
 	camp.Level = 12
 	sess.setSnap(camp)

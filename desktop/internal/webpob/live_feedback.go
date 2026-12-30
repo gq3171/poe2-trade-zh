@@ -805,10 +805,7 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 	} else {
 		delete(out, "itemWarnings")
 	}
-	calc := LiveCalc{}
-	if s != nil && s.hub != nil {
-		calc = s.hub.liveCalc()
-	}
+	calc := sessionCalc(s)
 	calcJSON := liveWindowCalcJSON(snap, calc)
 	if s != nil && s.calcNeedsRefresh() {
 		for _, k := range []string{"dps", "life", "energyShield", "effectiveHP", "fireRes", "coldRes", "lightningRes", "chaosRes", "armour", "evasion", "block", "speed", "hitDps", "averageHit", "hitChance", "spirit", "spiritUnreserved", "str", "dex", "int", "resGaps"} {
@@ -1320,9 +1317,9 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 		add("missingWeapon", "主手是空的，攻擊技能 DPS 會是 0。請放真實 PoE2 底材。")
 	}
 	if calc.Available && calc.Speed > 0 && calc.Speed <= 0.25 {
-		if mainSkillLooksGrenade(snap) && calc.DPS >= 100 {
-			// Grenade skills often display <1/s; hundreds of thousands of DPS at 0.2/s is not the broken 18 DPS / 0.13/s case.
-		} else {
+		if mainSkillLooksGrenade(snap) && calc.DPS >= 100 && snap.Level < 90 {
+			// Campaign grenades often display <1/s; hundreds of thousands of DPS at 0.2/s is not the broken 18 DPS / 0.13/s case.
+		} else if snap.Level < 90 || calc.DPS < 100 {
 			add("rateCollapsed", fmt.Sprintf("主技能頻率約 %.2f/s 且 DPS 只有 %.0f，像被冷卻鎖死（例如 8 秒冷卻 → 0.13/s 配兩位數傷害）。這不是完成的 90/99 配裝。請檢查輔助裡誰加了冷卻（例如新星投射物 II），換成不鎖冷卻的輔助，再 webpob_calc。擲彈在 DPS 很高時，顯示 <1/s 不一定是壞的。", calc.Speed, calc.DPS))
 		}
 	}
@@ -1360,8 +1357,8 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 		out = append(out, w)
 	}
 	if snap.Level >= 20 {
-		if n := unspentPassiveCount(snap); n > 0 && displayedPassiveCount(snap) < displayedPassiveBudget(snap.Level)*3/4 {
-			add("unspentPassives", fmt.Sprintf("已配置天賦 %d/%d，這階段還有大量未點天賦。請 webpob_edit_passives 把點花完，不要停。", displayedPassiveCount(snap), displayedPassiveBudget(snap.Level)))
+		if n := unspentPassiveCount(snap); n > 0 && (snap.Level >= 90 || displayedPassiveCount(snap) < displayedPassiveBudget(snap.Level)*3/4) {
+			add("unspentPassives", fmt.Sprintf("已配置天賦 %d/%d，還有 %d 點沒花。請 webpob_edit_passives 把點花完，終局要 123/123，不要停。", displayedPassiveCount(snap), displayedPassiveBudget(snap.Level), n))
 		}
 		if n := unspentAscendancyCount(snap); n > 0 {
 			add("unspentAscendancy", fmt.Sprintf("昇華天賦還有 %d 點未分配（目前 %d/%d）。請 webpob_edit_passives 把昇華點完，這不是未點的主天賦。", n, displayedAscendancyCount(snap), maxAscendancyForLevel(snap.Level)))
@@ -1423,10 +1420,27 @@ func offenceLooksBroken(snap Snapshot, calc LiveCalc) bool {
 }
 
 func sessionCalc(s *MCPSession) LiveCalc {
-	if s == nil || s.hub == nil {
+	if s == nil {
 		return LiveCalc{}
 	}
-	return s.hub.liveCalc()
+	liveLv := s.live().Level
+	hubCalc := LiveCalc{}
+	calcLv := 0
+	if s.hub != nil {
+		hubCalc = s.hub.liveCalc()
+		calcLv = s.hub.liveCalcLevel()
+	}
+	levelOK := calcLv == 0 || liveLv == 0 || calcLv == liveLv
+	if !s.calcNeedsRefresh() && levelOK && calcLooksLive(hubCalc) {
+		return hubCalc
+	}
+	if saved, ok := s.loadStageCalc(liveLv); ok {
+		return saved
+	}
+	if !s.calcNeedsRefresh() && levelOK {
+		return hubCalc
+	}
+	return LiveCalc{}
 }
 
 func twoHandedDuplicated(snap Snapshot) bool {
@@ -2198,7 +2212,7 @@ func mechanicConflictWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 		add("giantsBloodReq", "天賦「巨人之血」會把軍用武器（含十字弓）的力量／敏捷／智慧需求變成三倍。未滿足屬性警告已按三倍計算。若裝備因此穿不上、DPS 崩掉，請 webpob_edit_passives remove "+strconv.Itoa(id)+" 拿掉巨人之血。")
 	}
 	if names := plannedFuseWithoutDetonator(snap); len(names) > 0 {
-		add("timedFuseNoDetonator", "輔助「計妥引線」掛在傷害擲彈 "+strings.Join(names, "、")+" 上，但配裝沒有其他引爆技能，擲彈不會爆炸。請拿掉計妥引線，或加一顆能引爆的擲彈／引爆技能。")
+		add("timedFuseNoDetonator", "輔助「計妥引線」掛在 "+strings.Join(names, "、")+" 上，但配裝沒有引爆技能，技能不會爆炸（冷卻擲彈只是在等引爆）。請拿掉計妥引線，或加爆破箭矢／閃光擲彈等能引爆的技能，或改成可連射的弩彈藥／多重擊中技能，再 webpob_calc 比較輸出。")
 	}
 	if id := allocatedKeystoneID(snap, "Withering Disintegration"); id != 0 {
 		if names := enabledDoTOrIgniteSupportNames(snap); len(names) > 0 {
@@ -2354,20 +2368,32 @@ func plannedFuseWithoutDetonator(snap Snapshot) []string {
 				}
 				continue
 			}
-			if active.SkillID == "" && info != nil {
+			if active.SkillID == "" && active.NameSpec == "" {
 				active = g
 				activeInfo = info
 			}
 		}
-		if hasFuse && activeInfo != nil && skillIsGrenade(activeInfo) {
-			name := displayNameTW(activeInfo)
+		if hasFuse && (activeInfo != nil || active.SkillID != "" || active.NameSpec != "") {
+			name := strings.TrimSpace(active.NameSpec)
+			if activeInfo != nil {
+				if tw := displayNameTW(activeInfo); tw != "" {
+					name = tw
+				} else if activeInfo.En != "" {
+					name = activeInfo.En
+				}
+			}
 			if name == "" {
-				name = activeInfo.En
+				name = active.SkillID
+			}
+			if name == "" {
+				name = "計妥引線所在技能"
 			}
 			fused = append(fused, name)
 			fusedIDs[strings.ToLower(active.SkillID)] = true
-			fusedIDs[strings.ToLower(activeInfo.ID)] = true
-			fusedIDs[strings.ToLower(activeInfo.En)] = true
+			if activeInfo != nil {
+				fusedIDs[strings.ToLower(activeInfo.ID)] = true
+				fusedIDs[strings.ToLower(activeInfo.En)] = true
+			}
 		}
 	}
 	if len(fused) == 0 {
@@ -2795,7 +2821,67 @@ func endgameHeadroomLines(snap Snapshot, calc LiveCalc) []map[string]any {
 	if equippedFlaskCount(snap) == 0 {
 		add("flasksMissing", "還沒配藥劑。請 webpob_edit_equipment 寫入 slot=Flask 1 的 Ultimate Life Flask（戰役用 Lesser／Medium／Greater Life Flask）、slot=Flask 2 的 Ultimate Mana Flask、slot=Charm 1 的 Staunching Charm 或 Thawing Charm；泛稱 Life Flask 會回 suggestedBases。寫入後 webpob_toggle_flask。")
 	}
+	if calc.Available && calc.Speed > 0 && calc.Speed < 0.5 {
+		add("endgameApsLow", fmt.Sprintf("主技能每秒攻擊／施放只有 %.2f（低於 0.5/s）。這通常是冷卻鎖定的擲彈（例如爆炸擲彈掛計妥引線卻沒有引爆技能）。終局請用 calculate 比較可連射的弩彈藥／多重擊中／真實技能對技能引爆，不要停在 0.26/s 的兩三千 DPS。", calc.Speed))
+	}
+	if it := slotItem(snap, "Weapon 1"); itemSlotFilled(it) && weaponWantsLocalPhysPercent(it) && !weaponHasLocalPhysPercent(it.Lines) {
+		add("weaponMissingLocalPhys", "主手沒有本地 #% increased Physical Damage（物理／轉傷攻擊的第一傷害倍率）。請用 legalRolled 寫入該底材的本地增加物理傷害前綴，並把寶石升到 20／品質 20，再 calc。")
+	}
+	if wear := maxWearableGemLevel(snap.Level); highestGemLevel(snap) > 0 && (highestGemLevel(snap) < wear || highestGemQuality(snap) < 20) {
+		add("gemLevelQualityHeadroom", fmt.Sprintf("主技能寶石等級 %d、品質 %d。終局請升到接近等級 %d／品質 20 再 calc。", highestGemLevel(snap), highestGemQuality(snap), wear))
+	}
 	return out
+}
+
+func highestGemQuality(snap Snapshot) int {
+	best := 0
+	for _, grp := range snap.Skills {
+		for _, g := range grp.Gems {
+			if g.Disabled || isSupportGem(g) {
+				continue
+			}
+			if g.Quality > best {
+				best = g.Quality
+			}
+		}
+	}
+	return best
+}
+
+func weaponWantsLocalPhysPercent(it Item) bool {
+	base := LookupItemBase(itemCatalogBase(it))
+	if base == nil {
+		return false
+	}
+	blob := strings.ToLower(strings.TrimSpace(base.Type) + " " + strings.Join(base.Tags, " "))
+	if strings.Contains(blob, "wand") || strings.Contains(blob, "sceptre") || strings.Contains(blob, "focus") {
+		return false
+	}
+	if strings.Contains(blob, "staff") && !strings.Contains(blob, "quarterstaff") {
+		return false
+	}
+	for _, k := range []string{"crossbow", "bow", "sword", "axe", "mace", "claw", "spear", "quarterstaff", "dagger", "flail"} {
+		if strings.Contains(blob, k) {
+			return true
+		}
+	}
+	return false
+}
+
+func weaponHasLocalPhysPercent(lines []string) bool {
+	for _, line := range lines {
+		low := strings.ToLower(strings.TrimSpace(line))
+		if low == "" {
+			continue
+		}
+		if strings.Contains(low, "increased physical damage") || strings.Contains(line, "增加物理傷害") || strings.Contains(line, "增加物理伤害") {
+			if strings.Contains(low, "to attacks") || strings.Contains(low, "with ") || strings.Contains(line, "攻擊") || strings.Contains(line, "攻击") {
+				continue
+			}
+			return true
+		}
+	}
+	return false
 }
 
 func spiritSkillEquipped(snap Snapshot) bool {
@@ -2845,8 +2931,8 @@ func unfinishedWindowWorkHint(snap Snapshot, calc LiveCalc) string {
 		parts = append(parts, "副技能輔助不足："+strings.Join(under, "、")+"。請把副技能輔助補齊。")
 	}
 	if snap.Level >= 20 {
-		if n := unspentPassiveCount(snap); n > 0 && displayedPassiveCount(snap) < displayedPassiveBudget(snap.Level)*3/4 {
-			parts = append(parts, fmt.Sprintf("已配置天賦 %d/%d 遠少於這等級預算。請繼續 webpob_edit_passives 把這階段點完。", displayedPassiveCount(snap), displayedPassiveBudget(snap.Level)))
+		if n := unspentPassiveCount(snap); n > 0 && (snap.Level >= 90 || displayedPassiveCount(snap) < displayedPassiveBudget(snap.Level)*3/4) {
+			parts = append(parts, fmt.Sprintf("已配置天賦 %d/%d，還有 %d 點沒花。請繼續 webpob_edit_passives 把這階段點完。", displayedPassiveCount(snap), displayedPassiveBudget(snap.Level), n))
 		}
 		if n := unspentAscendancyCount(snap); n > 0 {
 			parts = append(parts, fmt.Sprintf("昇華天賦還有 %d 點未分配。請 webpob_edit_passives 把昇華點完。", n))
@@ -2989,15 +3075,25 @@ func (s *MCPSession) closingWindowSpeakNote() string {
 	var b strings.Builder
 	b.WriteString("目前視窗最終數字（請用這些白話數字對玩家說明，不要唸內部英文欄位名）：")
 	fmt.Fprintf(&b, "等級 %d。職業 %s。昇華 %s。", live.Level, classTw, ascTw)
-	fmt.Fprintf(&b, "DPS %.0f。生命 %.0f。能量護盾 %.0f。護甲 %.0f。閃避 %.0f。格擋 %.0f。有效生命 %.0f。", calc.DPS, calc.Life, calc.EnergyShield, calc.Armour, calc.Evasion, calc.Block, calc.EffectiveHP)
-	fmt.Fprintf(&b, "抗性 火 %.0f%%、冰 %.0f%%、電 %.0f%%、混沌 %.0f%%。", calc.FireRes, calc.ColdRes, calc.LightningRes, calc.ChaosRes)
-	fmt.Fprintf(&b, "屬性 力量 %d、敏捷 %d、智慧 %d。", str, dex, intel)
+	if calcLooksLive(calc) {
+		fmt.Fprintf(&b, "DPS %.0f。生命 %.0f。能量護盾 %.0f。護甲 %.0f。閃避 %.0f。格擋 %.0f。有效生命 %.0f。", calc.DPS, calc.Life, calc.EnergyShield, calc.Armour, calc.Evasion, calc.Block, calc.EffectiveHP)
+		fmt.Fprintf(&b, "抗性 火 %.0f%%、冰 %.0f%%、電 %.0f%%、混沌 %.0f%%。", calc.FireRes, calc.ColdRes, calc.LightningRes, calc.ChaosRes)
+		fmt.Fprintf(&b, "屬性 力量 %d、敏捷 %d、智慧 %d。", str, dex, intel)
+	} else {
+		b.WriteString("這個等級還沒有對應的新 calc，不要引用其他等級的 DPS／生命／抗性。")
+	}
 	fmt.Fprintf(&b, "天賦 %d/%d。昇華點 %d/%d。", displayedPassiveCount(live), displayedPassiveBudget(live.Level), displayedAscendancyCount(live), maxAscendancyForLevel(live.Level))
 	if len(skills) > 0 {
 		b.WriteString("技能組：" + strings.Join(skills, "；") + "。")
 	}
 	if len(items) > 0 {
 		b.WriteString("裝備：" + strings.Join(items, "、") + "。")
+	}
+	if flasks := wrapUpFlaskLabels(live); flasks != "" {
+		b.WriteString("藥劑：" + flasks + "。")
+	}
+	if stages := s.wrapUpStageSnapshotsNote(); stages != "" {
+		b.WriteString(stages)
 	}
 	if len(measured) > 0 {
 		b.WriteString("已抽查戰役階段：" + joinInts(measured, "、") + "。")
@@ -3009,7 +3105,75 @@ func (s *MCPSession) closingWindowSpeakNote() string {
 	} else {
 		b.WriteString("尚未抽查：無。")
 	}
-	b.WriteString("不要引用對話裡更早一次 apply 的防禦或抗性。")
+	b.WriteString("對玩家說明時，Lv.99 只能用上面等級 99 的那一行數字與裝備名，不要把 Lv.12 的 DPS／生命／藥劑講成 99，也不要把 鍛造十字弓 講成 圍城十字弓、把 中魔力藥劑 講成 終極魔力藥劑。不要引用對話裡更早一次 apply 的防禦或抗性。")
+	return b.String()
+}
+
+func wrapUpFlaskLabels(snap Snapshot) string {
+	var out []string
+	for _, slot := range []string{"Flask 1", "Flask 2", "Charm 1"} {
+		it := slotItem(snap, slot)
+		if !itemSlotFilled(it) {
+			continue
+		}
+		if name := itemWindowLabel(it); name != "" {
+			out = append(out, name)
+		}
+	}
+	return strings.Join(out, "、")
+}
+
+func (s *MCPSession) wrapUpStageSnapshotsNote() string {
+	if s == nil {
+		return ""
+	}
+	s.mu.Lock()
+	levels := make([]int, 0, len(s.stageSnaps))
+	for lv := range s.stageSnaps {
+		levels = append(levels, lv)
+	}
+	s.mu.Unlock()
+	if len(levels) == 0 {
+		return ""
+	}
+	sort.Ints(levels)
+	var parts []string
+	for _, lv := range levels {
+		snap, ok := s.loadStageSnap(lv)
+		if !ok {
+			continue
+		}
+		calc, _ := s.loadStageCalc(lv)
+		parts = append(parts, formatStageSpeakLine(lv, snap, calc))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "各階段已存快照（Lv.99 只能引用 Lv.99 那一行）：" + strings.Join(parts, "；") + "。"
+}
+
+func formatStageSpeakLine(lv int, snap Snapshot, calc LiveCalc) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Lv.%d：", lv)
+	if calcLooksLive(calc) {
+		fmt.Fprintf(&b, "DPS %.0f、生命 %.0f、有效生命 %.0f、護甲 %.0f、抗性 火%.0f%%/冰%.0f%%/電%.0f%%", calc.DPS, calc.Life, calc.EffectiveHP, calc.Armour, calc.FireRes, calc.ColdRes, calc.LightningRes)
+		if calc.Str != 0 || calc.Dex != 0 || calc.Int != 0 {
+			fmt.Fprintf(&b, "、屬性 力%d/敏%d/智%d", calc.Str, calc.Dex, calc.Int)
+		}
+	} else {
+		b.WriteString("尚未有對應 calc")
+	}
+	fmt.Fprintf(&b, "、天賦 %d/%d", displayedPassiveCount(snap), displayedPassiveBudget(lv))
+	var items []string
+	for _, it := range snap.Items {
+		if name := itemWindowLabel(it); name != "" {
+			items = append(items, name)
+		}
+	}
+	if len(items) > 0 {
+		b.WriteString("、裝備：")
+		b.WriteString(strings.Join(items, "、"))
+	}
 	return b.String()
 }
 
@@ -3102,9 +3266,109 @@ func (s *MCPSession) restoreParkedEndgame() bool {
 		return false
 	}
 	s.saveStageSnap(liveLv, s.live())
+	if !s.calcNeedsRefresh() {
+		if calc := sessionCalc(s); calcLooksLive(calc) {
+			s.saveStageCalc(liveLv, calc)
+		}
+	}
 	saved.Level = endLv
-	s.setSnap(saved)
+	savedCalc, _ := s.loadStageCalc(endLv)
+	s.applyRestoredSnapshot(saved, savedCalc)
 	return true
+}
+
+func (s *MCPSession) applyRestoredSnapshot(snap Snapshot, saved LiveCalc) LiveCalc {
+	if s == nil {
+		return saved
+	}
+	snap = cloneSnap(snap)
+	s.setSnap(snap)
+	if s.hub == nil {
+		if calcLooksLive(saved) {
+			s.noteAppliedWindow(snap, saved)
+			s.saveStageCalc(snap.Level, saved)
+			s.markCalcFresh()
+			s.markWrotePage()
+		}
+		return saved
+	}
+	xml := RenderXML(snap)
+	s.mu.Lock()
+	goal := s.goal
+	s.mu.Unlock()
+	goal = fillDisplayNames(goal, snap)
+	reply := ChatReply(goal, snap, s.Titles(), false, ChangeNewAttempt, partNone, "", s.Calls())
+	c := chatFinishedCommand(snap, goal, reply)
+	c.Source = "mcp"
+	c.XML = xml
+	bannerCalc := saved
+	if !calcLooksLive(bannerCalc) {
+		bannerCalc = sessionCalc(s)
+	}
+	c.TitleTW = applyBannerTitle(s, snap, bannerCalc, reply)
+	c.DetailTW = applyBannerDetail(c.TitleTW, goal, snap, bannerCalc)
+	if push := s.hub.beginRun("mcp", ChatNote, []Command{c}); push != nil {
+		push()
+	}
+	if calcLooksLive(saved) {
+		s.hub.ReportLiveCalc(s.hub.Generation(), c.Seq, saved)
+	}
+	calc := s.hub.waitFreshCalc(0)
+	if !calcLooksLive(calc) && calcLooksLive(saved) {
+		calc = saved
+	}
+	if !calcLooksLive(calc) {
+		s.markBuildDirty()
+		return LiveCalc{}
+	}
+	c.TitleTW = applyBannerTitle(s, snap, calc, reply)
+	c.DetailTW = applyBannerDetail(c.TitleTW, goal, snap, calc)
+	s.hub.updateCommandBanner(c.Seq, c.TitleTW, c.DetailTW)
+	if s.stageFitsHere(snap) {
+		s.noteMeasuredStage(snap.Level, calc.DPS)
+	}
+	s.saveStageSnap(snap.Level, snap)
+	s.saveStageCalc(snap.Level, calc)
+	s.noteAppliedWindow(snap, calc)
+	s.markCalcFresh()
+	s.markWrotePage()
+	return calc
+}
+
+func (s *MCPSession) ensureEndgameWrapUp() bool {
+	if s == nil {
+		return false
+	}
+	restored := false
+	if parked, _, _ := s.parkedOffEndgame(); parked {
+		restored = s.restoreParkedEndgame()
+	}
+	live := s.live()
+	if live.Level < 90 {
+		return restored
+	}
+	if saved, ok := s.loadStageSnap(live.Level); ok {
+		if looksLikeSequentialDummyNodes(live.Nodes) && !looksLikeSequentialDummyNodes(saved.Nodes) {
+			savedCalc, _ := s.loadStageCalc(live.Level)
+			s.applyRestoredSnapshot(saved, savedCalc)
+			return true
+		}
+	}
+	if restored {
+		return true
+	}
+	stale := s.calcNeedsRefresh()
+	calc := sessionCalc(s)
+	mismatch := false
+	if win := s.appliedWindowJSON(); len(win) > 0 && asBool(win["appliedWindowNotCurrentLevel"]) {
+		mismatch = true
+	}
+	savedCalc, hasSaved := s.loadStageCalc(live.Level)
+	if (stale || mismatch || !calcLooksLive(calc)) && hasSaved {
+		s.applyRestoredSnapshot(live, savedCalc)
+		return true
+	}
+	return false
 }
 
 func (s *MCPSession) parkedOffEndgameNote() string {

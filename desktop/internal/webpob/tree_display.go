@@ -363,6 +363,34 @@ func displayedAscendancyCount(snap Snapshot) int {
 	return n
 }
 
+func looksLikeSequentialDummyNodes(ids []int) bool {
+	seen := map[int]bool{}
+	var cleaned []int
+	for _, id := range ids {
+		if id <= 0 || seen[id] {
+			continue
+		}
+		seen[id] = true
+		cleaned = append(cleaned, id)
+	}
+	if len(cleaned) < 20 {
+		return false
+	}
+	sort.Ints(cleaned)
+	run, maxRun := 1, 1
+	for i := 1; i < len(cleaned); i++ {
+		if cleaned[i] == cleaned[i-1]+1 {
+			run++
+			if run > maxRun {
+				maxRun = run
+			}
+		} else {
+			run = 1
+		}
+	}
+	return cleaned[0] <= 10 && maxRun >= 20 && maxRun*4 >= len(cleaned)*3
+}
+
 func unspentPassiveCount(snap Snapshot) int {
 	n := displayedPassiveBudget(snap.Level) - displayedPassiveCount(snap)
 	if n < 0 {
