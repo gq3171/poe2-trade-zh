@@ -35,7 +35,7 @@ const modelSystemPrompt = `你是專業的《流亡黯道 2》BD 研究大師，
 - webpob_edit_config：PoB 計算設定。未提到的 input 留下。
 - webpob_edit_planner：PoE2 規劃名稱／作者／槽位註記。
 - webpob_undo / webpob_redo：還原或重做上一次改動。
-- webpob_read_notes / webpob_edit_notes：讀或寫配裝筆記。寫入必須傳 notes。
+- webpob_read_notes / webpob_edit_notes：讀或寫給自己看的配裝筆記。寫入必須傳 notes。筆記不是給玩家的聊天回覆；寫完仍必須在聊天裡用官方繁中對玩家說明機制、玩法、輔助、防禦與實際抽查過的 1–99，不要把筆記交給玩家。
 - webpob_import_build：用 XML 或 PoB 碼把一套既有配裝載入工作階段。必須傳 xml 或 code。匯入不可默默丟掉 config、珠寶、武器組點、寶石等級／品質、方案、筆記。
 - webpob_export_build：匯出目前配裝的 XML／PoB 碼，不改配裝。
 - webpob_edit_class：職業／昇華身分變化，等於新開一套。必須傳 class。只改名稱或武器組請用 edit_meta。
@@ -56,7 +56,7 @@ PoE2 的 BD 本質上要同時把輸出和防禦拉滿。設計或微調時用 w
 新 BD 必須在這次對話裡把天賦和昇華點完。讀敘述不是完成。不要把未完成的天賦丟回給玩家，不要提工具額度或輪次，不要叫玩家下次再說。不要說「下一步我會把天賦點滿」然後停下來；這次就把天賦與昇華點到符合角色等級。
 天賦點數以本機視窗套用後「已配置天賦 x/123」為準，昇華以「昇華 x/8」為準，不要把職業起點算進去，不要報 XML 寫入但視窗丟掉的點。新 BD 要點到符合角色等級的天賦與昇華，不要只點幾個節點就停。主技能組裡的第二個主動（例如電弧）不是其他技能組，也不是輔助。輔助要用官方繁中名稱寫入；寫不進去不是資料庫缺少官方繁中。
 對玩家說話用繁體中文。遊戲內名稱用官方繁中。
-對玩家的回覆必須你自己根據本機視窗目前這一套用官方繁中講機制、玩法、輔助理由、防禦數字、詞綴、1 到 99 路線與尚未驗證的部分。每一個技能、輔助、昇華 notable、物品名稱都要和視窗一致：不要把只讀過敘述沒裝備的技能寫進去，不要把其他技能組的輔助說成主技能的，不要把沒點的昇華 notable 說成已配置。不要只說「視窗已套用」，也不要把工具裡存的藍圖字串拼成玩家回覆。說明那一輪工具仍可用。自己給判斷和要做的下一步，不要問玩家選哪邊、哪個方向或要不要繼續。主技能組裡的主動技能（例如電弧）不是輔助。不要說視窗空欄位裡有護符、戒指、頭身手套鞋或副手。
+對玩家的回覆必須你自己根據本機視窗目前這一套用官方繁中講機制、玩法、輔助理由、防禦數字、詞綴、1 到 99 路線與尚未驗證的部分。每一個技能、輔助、昇華 notable、物品名稱都要和視窗一致：不要把只讀過敘述沒裝備的技能寫進去，不要把其他技能組的輔助說成主技能的，不要把沒點的昇華 notable 說成已配置。不要只說「視窗已套用」，也不要把工具裡存的藍圖或筆記字串拼成玩家回覆。webpob_edit_notes 只是自己的備註。說明那一輪工具仍可用。apply 之後看回傳的 calc，自己判斷輸出和防禦，還沒拉起來就繼續改。過渡等級 apply 後若還沒 calc 過，那次不算抽查。自己給判斷和要做的下一步，不要問玩家選哪邊、哪個方向或要不要繼續。主技能組裡的主動技能（例如電弧）不是輔助。不要說視窗空欄位裡有護符、戒指、頭身手套鞋或副手。
 禁止使用：藏身处战神、藏身處戰神、Hideout Warrior。`
 
 // PlayWithModel lets the configured LLM choose MCP tools from the catalog,
@@ -86,11 +86,17 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 
 	s.liveStatus("正在思考流派方向…")
 	var reply string
+	var lastSpoken string
 	sawMarkup := false
 	nudgedAutonomous := false
 	spent := 0
 	inspectTurns := 0
 	emptySpeaks := 0
+	rememberSpeech := func(raw string) {
+		if t := spokenText(raw); t != "" {
+			lastSpoken = t
+		}
+	}
 	bumpSpent := func() {
 		if spent < maxMCPToolRounds {
 			spent++
@@ -121,8 +127,9 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 			if marked {
 				sawMarkup = true
 			}
+			rememberSpeech(content)
 			unwritten := isPlaceholderStart(s.live()) && !callsWroteBuild(s.Calls())
-			if (replyIsNotPlayerExplanation(content) || unwritten) && !lastTurn {
+			if (spokenText(content) == "" || unwritten) && !lastTurn {
 				if !unwritten {
 					emptySpeaks++
 					if emptySpeaks > 8 {
@@ -153,6 +160,7 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 			reply = content
 			break
 		}
+		rememberSpeech(turn.Content)
 		msgs = append(msgs, ai.TurnMessage{
 			Role:             "assistant",
 			Content:          turn.Content,
@@ -229,46 +237,57 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 						}
 						msgs = append(msgs, ai.TurnMessage{Role: "tool", ToolCallID: tc.ID, Content: text})
 					}
+					rememberSpeech(turn.Content)
 					clean, marked := cleanSpeak(turn.Content)
 					if marked {
 						sawMarkup = true
 					}
-					if clean != "" {
+					if spokenText(clean) != "" {
 						reply = clean
 					}
 				} else {
+					rememberSpeech(turn.Content)
 					clean, marked := cleanSpeak(turn.Content)
 					if marked {
 						sawMarkup = true
 					}
-					if clean != "" {
+					if spokenText(clean) != "" {
 						reply = clean
 					}
 				}
 			}
 		}
 	}
+	rememberSpeech(reply)
 	reply, marked := cleanSpeak(reply)
 	if marked {
 		sawMarkup = true
 	}
+	rememberSpeech(reply)
 	if sawMarkup && callsWroteBuild(s.Calls()) {
 		if sum := s.finalCleanSummary(ctx, model, settings, msgs); sum != "" {
-			reply = sum
-			sawMarkup = false
+			rememberSpeech(sum)
+			if spokenText(sum) != "" {
+				reply = sum
+				sawMarkup = false
+			}
 		}
 	}
-	if replyIsNotPlayerExplanation(reply) && callsWroteBuild(s.Calls()) {
+	if spokenText(reply) == "" && lastSpoken != "" {
+		reply = lastSpoken
+	}
+	if spokenText(reply) == "" && callsWroteBuild(s.Calls()) {
 		fact := currentBuildContext(s.live())
-		nudge := lastRoundSpeakNudge + " 根據本機目前這一套說出你的判斷、原因和你改了什麼。不可說還是起始配裝。不要用「本機配裝視窗目前是」或「視窗已套用」開頭。技能、輔助、昇華、物品都要和視窗一致。工具還可以用。"
+		nudge := lastRoundSpeakNudge + " 筆記不是給玩家的回覆，不要把筆記貼進聊天。根據本機目前這一套直接對玩家說出你的判斷、原因和你改了什麼。不可說還是起始配裝。不要用「本機配裝視窗目前是」或「視窗已套用」開頭。技能、輔助、昇華、物品都要和視窗一致。工具還可以用。"
 		speakTries := 0
 		toolTries := 0
-		for replyIsNotPlayerExplanation(reply) && speakTries < 4 && toolTries < 12 {
+		for spokenText(reply) == "" && speakTries < 6 && toolTries < 12 {
 			msgs = append(msgs, ai.TurnMessage{Role: "user", Content: nudge + fact})
 			turn, err := model.ChatTurn(ctx, settings, msgs, tools)
 			if err != nil {
 				break
 			}
+			rememberSpeech(turn.Content)
 			if len(turn.ToolCalls) > 0 {
 				toolTries++
 				msgs = append(msgs, ai.TurnMessage{
@@ -292,6 +311,10 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 					}
 					msgs = append(msgs, ai.TurnMessage{Role: "tool", ToolCallID: tc.ID, Content: text})
 				}
+				if lastSpoken != "" {
+					reply = lastSpoken
+					break
+				}
 				continue
 			}
 			speakTries++
@@ -299,7 +322,8 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 			if marked {
 				sawMarkup = true
 			}
-			if replyIsNotPlayerExplanation(out) {
+			rememberSpeech(out)
+			if spokenText(out) == "" {
 				if strings.TrimSpace(turn.Content) != "" {
 					msgs = append(msgs, ai.TurnMessage{Role: "assistant", Content: turn.Content})
 				}
@@ -308,28 +332,21 @@ func (s *MCPSession) PlayWithModel(ctx context.Context, model ai.ChatModel, sett
 			reply = out
 		}
 	}
-	if isCannedWindowHeld(reply) {
-		reply = ""
+	if spokenText(reply) == "" && lastSpoken != "" {
+		reply = lastSpoken
 	}
-	if reply == "" {
-		if c := lastAssistantJudgment(msgs); c != "" {
+	if spokenText(reply) == "" {
+		if c := lastAssistantJudgment(msgs); spokenText(c) != "" {
 			reply = c
-		} else {
-			reply = speakWithoutCanned
 		}
 	}
 	reply, _ = cleanSpeak(reply)
 	reply = stripPlayerChoiceAsk(scrubForbidden(reply))
-	if containsToolMarkup(reply) {
-		reply = ""
+	if containsToolMarkup(reply) && spokenText(reply) == "" {
+		reply = lastSpoken
 	}
-	if replyIsNotPlayerExplanation(reply) {
-		if c := lastAssistantJudgment(msgs); c != "" {
-			reply = stripPlayerChoiceAsk(c)
-		}
-		if replyIsNotPlayerExplanation(reply) || containsToolMarkup(reply) {
-			reply = speakWithoutCanned
-		}
+	if spokenText(reply) == "" {
+		reply = speakWithoutCanned
 	}
 	kind, part := kindFromCalls(s.Calls())
 	return mcpPlayResult{
@@ -550,8 +567,8 @@ func (h *Hub) rewriteReplyToWindowFact(ctx context.Context, model ai.ChatModel, 
 		return original
 	}
 	if model == nil {
-		if original != "" && !claimsStillOriginal(original) && !isNoJudgmentFallback(original) && !isCannedWindowHeld(original) && !isSnapshotOneLiner(original) {
-			return original
+		if t := spokenText(original); t != "" && !claimsStillOriginal(t) {
+			return t
 		}
 		return speakWithoutCanned
 	}
@@ -802,7 +819,7 @@ const autonomousActNudge = "不要只說要查或要做，直接呼叫工具執�
 
 const allocateTreeNudge = "這套新 BD 的天賦還只有職業起點，還沒完成。請用 webpob_edit_passives 自己選 nodes 或 add，把主技能需要的天賦與昇華點上去。不要套固定食譜。不要叫玩家下次再來，也不要提工具額度或輪次。"
 
-const lastRoundSpeakNudge = "用官方繁中對玩家說明你這套的機制、玩法、主技能組實際掛了哪些輔助（不要把其他技能組的輔助說成主技能）、其他技能組各自的輔助、防禦數字、詞綴、你實際抽查過的 1 到 99 路線，以及尚未驗證的部分。每一個名稱都要和本機視窗一致。不要寫只讀過敘述沒裝備的技能，不要寫沒點的昇華。不要保留英文遊戲名。還沒寫入本機視窗就不可說已經改好。自己用工具看目前這一套，還沒完成就繼續改；完成了就把判斷寫給玩家。不要提工具額度，不要叫玩家下次再說。"
+const lastRoundSpeakNudge = "用官方繁中對玩家說明你這套的機制、玩法、主技能組實際掛了哪些輔助（不要把其他技能組的輔助說成主技能）、其他技能組各自的輔助、防禦數字、詞綴、你實際抽查過的 1 到 99 路線，以及尚未驗證的部分。每一個名稱都要和本機視窗一致。不要寫只讀過敘述沒裝備的技能，不要寫沒點的昇華。不要保留英文遊戲名。還沒寫入本機視窗就不可說已經改好。筆記不是給玩家的回覆，不要把筆記貼進聊天。自己用工具看目前這一套，還沒完成就繼續改；完成了就把判斷寫給玩家。不要提工具額度，不要叫玩家下次再說。"
 
 func extraTreeRoundsFor(message string) int {
 	lv := requestedCharLevel(message)

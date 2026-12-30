@@ -238,7 +238,7 @@ func MCPTools() []map[string]any {
 			"level": map[string]any{"type": "integer"},
 		}),
 		obj(ToolReadNotes, OpInspect, "Read the current build notes. Does not edit the build.", nil),
-		obj(ToolEditNotes, OpLocal, "Local operation: write build notes. You must pass notes. append=true adds to existing notes. Does not change skills, tree, or equipment.", map[string]any{
+		obj(ToolEditNotes, OpLocal, "Local operation: write private build notes for yourself. You must pass notes. append=true adds to existing notes. Notes are NOT the player-facing chat reply — after writing, speak to the player in Traditional Chinese. Does not change skills, tree, or equipment.", map[string]any{
 			"notes":  map[string]any{"type": "string"},
 			"append": map[string]any{"type": "boolean"},
 		}),

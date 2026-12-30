@@ -1077,6 +1077,7 @@ func (s *MCPSession) toolEditNotes(args map[string]any) map[string]any {
 	out["operation"] = OpLocal
 	out["kind"] = string(ChangeLocal)
 	out["notes"] = next.Notes
+	out["hint"] = "筆記已寫入，這不是給玩家的聊天回覆。請用官方繁中直接對玩家說明機制、玩法、輔助、防禦與你實際抽查過的 1–99。"
 	return out
 }
 
@@ -1308,6 +1309,8 @@ func (s *MCPSession) toolCalc() map[string]any {
 		out["hint"] = "這些數字是改裝備／天賦／等級之前視窗回報的，不是目前這一套。請先 webpob_apply 再 webpob_calc，不要把舊 DPS／生命當成已量完。"
 	} else if !fits {
 		out["hint"] = "目前等級的已配置天賦超過預算，這次 calc 不能當 1–99 過渡抽查。請先把天賦與裝備改成這等級能用的，apply 再 calc。"
+	} else {
+		out["hint"] = "自己看這次 calc 的輸出和防禦。還沒拉起來就繼續改裝備／天賦再 apply+calc。過渡等級不要留終局裝。筆記不是給玩家的回覆。"
 	}
 	return out
 }
@@ -1332,15 +1335,28 @@ func (s *MCPSession) toolApply() map[string]any {
 	if push := s.hub.beginRun("mcp", ChatNote, []Command{c}); push != nil {
 		push()
 	}
-	_ = s.hub.waitFreshCalc(0)
+	calc := s.hub.waitFreshCalc(0)
 	back := ParseSnapshot(xml)
-	return map[string]any{
-		"ok":        true,
-		"operation": OpLocal,
-		"applied":   true,
-		"titleTw":   c.TitleTW,
-		"readBack":  slimToolOut(compactBuild(back)),
+	fits := treeFitsLevel(live)
+	if fits {
+		s.noteMeasuredLevel(live.Level)
 	}
+	out := map[string]any{
+		"ok":            true,
+		"operation":     OpLocal,
+		"applied":       true,
+		"titleTw":       c.TitleTW,
+		"readBack":      slimToolOut(compactBuild(back)),
+		"calc":          liveCalcJSON(calc),
+		"treeFitsLevel": fits,
+		"level":         live.Level,
+	}
+	if !fits {
+		out["hint"] = "treeFitsLevel=false，這次 apply 不算 1–99 抽查。請把天賦與裝備改成這等級能用的再 apply。回傳的 calc 仍是目前視窗數字。"
+	} else {
+		out["hint"] = "這次 apply 已帶目前視窗 calc，這個等級算抽查過。自己看輸出和防禦；過渡等級不要留終局裝。還沒拉起來就繼續改再 apply。量完改回終局。筆記不是給玩家的回覆。"
+	}
+	return out
 }
 
 func (s *MCPSession) Titles() []string {

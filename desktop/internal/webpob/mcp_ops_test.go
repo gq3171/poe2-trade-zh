@@ -392,6 +392,9 @@ func TestReadWriteNotes(t *testing.T) {
 	if !asBool(out["ok"]) {
 		t.Fatalf("write notes: %v", out)
 	}
+	if !strings.Contains(asString(out["hint"]), "不是給玩家") {
+		t.Fatalf("edit_notes must say notes are not the player reply, got %#v", out["hint"])
+	}
 	after := sess.live()
 	if after.Notes != "研究筆記：電球清圖" {
 		t.Fatalf("notes=%q", after.Notes)

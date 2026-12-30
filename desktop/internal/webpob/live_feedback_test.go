@@ -1671,3 +1671,110 @@ func TestAshenHeraldMarksSampleOverlap(t *testing.T) {
 		t.Fatalf("copied Zensaki package with 灰燼之捷 must name it in sampleOverlap, got %q", got)
 	}
 }
+
+func TestNotesAreNotThePlayerReply(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	sess.markWrotePage()
+	const notesToken = "內部備註XYZ請勿交給玩家"
+	const notesBody = "燃油擲彈鋪油 → 集束擲彈覆蓋 → 爆炸擲彈引爆。" + notesToken
+	const explained = "這套用燃油擲彈鋪油，再集束擲彈覆蓋，最後爆炸擲彈引爆。生命與抗性見計算。1 級用十字弓過渡，12 級把天賦收到該等級預算內再量，99 級爆炸擲彈。"
+	model := &scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if !alreadyCalled(messages, ToolEditNotes) && len(tools) > 0 {
+			return callTool(ToolEditNotes, map[string]any{"notes": notesBody}), nil
+		}
+		if len(tools) == 0 {
+			t.Fatal("after notes the model must still get tools")
+		}
+		return ai.TurnResult{Content: explained}, nil
+	}}
+	play := sess.PlayWithModel(context.Background(), model, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if isNoJudgmentFallback(play.reply) {
+		t.Fatalf("player reply must not be speakWithoutCanned, got %s", play.reply)
+	}
+	if strings.Contains(play.reply, notesToken) {
+		t.Fatalf("must not paste notes into chat: %s", play.reply)
+	}
+	if !strings.Contains(play.reply, "燃油擲彈") || !strings.Contains(play.reply, "1 級") {
+		t.Fatalf("player reply must be the model's spoken explanation, got %s", play.reply)
+	}
+	if sess.live().Notes == "" || !strings.Contains(sess.live().Notes, notesToken) {
+		t.Fatalf("notes must still be stored on the build, got %q", sess.live().Notes)
+	}
+}
+
+func TestRewriteKeepsModelSpeechInsteadOfFallback(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	orig := "這套主技能是爆炸擲彈，輔助疾速施放。1 級用十字弓過渡，99 級用爆炸擲彈。"
+	h := NewHub()
+	model := &scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		return ai.TurnResult{Content: speakWithoutCanned}, nil
+	}}
+	h.useModel(model)
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	fact := "本機配裝視窗實際持有：" + windowHeldTW(sess.live())
+	out := h.rewriteReplyToWindowFact(context.Background(), model, testAISettings(), orig, fact, sess.live())
+	if isNoJudgmentFallback(out) {
+		t.Fatalf("rewrite must not replace the model's speech with speakWithoutCanned, got %s", out)
+	}
+	if !strings.Contains(out, "爆炸擲彈") {
+		t.Fatalf("must keep the model's explanation, got %s", out)
+	}
+}
+
+func TestApplyMeasuresWhenTreeFitsLevel(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{Available: true, DPS: 808.71, Life: 1099})
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	snap.Level = 12
+	sess.setSnap(snap)
+	sess.markWrotePage()
+	sess.mu.Lock()
+	sess.wantRoute = true
+	sess.mu.Unlock()
+	if !treeFitsLevel(sess.live()) {
+		t.Fatalf("fixture must fit level 12, have=%d budget=%d", displayedPassiveCount(sess.live()), displayedPassiveBudget(12))
+	}
+	if out := sess.toolSetBlueprint(validBlueprintArgs()); !asBool(out["ok"]) {
+		t.Fatalf("blueprint: %#v", out)
+	}
+	if out := sess.toolSetRoute(validRouteArgs()); !asBool(out["ok"]) {
+		t.Fatalf("route: %#v", out)
+	}
+	apply, err := sess.Call(ToolApply, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(apply["treeFitsLevel"]) {
+		t.Fatalf("apply at a fitting tree must report treeFitsLevel, got %#v", apply)
+	}
+	calc, _ := apply["calc"].(map[string]any)
+	if asFloat(calc["dps"]) != 808.71 {
+		t.Fatalf("apply must return the window calc, got %#v", apply["calc"])
+	}
+	got := sess.measuredLevelList()
+	found := false
+	for _, lv := range got {
+		if lv == 12 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("apply at a fitting level 12 must record the stage, measured=%v", got)
+	}
+}

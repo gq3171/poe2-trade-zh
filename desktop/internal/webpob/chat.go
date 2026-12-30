@@ -339,8 +339,23 @@ func (h *Hub) finishedBannerTitle(snap Snapshot, reply string) string {
 }
 
 func replyIsNotPlayerExplanation(reply string) bool {
-	s := strings.TrimSpace(reply)
-	return s == "" || isCannedWindowHeld(s) || isSnapshotOneLiner(s) || isNoJudgmentFallback(s)
+	return spokenText(reply) == ""
+}
+
+func spokenText(reply string) string {
+	s, _ := cleanSpeak(reply)
+	s = strings.TrimSpace(s)
+	if s == "" || isNoJudgmentFallback(s) || isCannedWindowHeld(s) || isSnapshotOneLiner(s) {
+		return ""
+	}
+	if !hasCJK(s) {
+		return ""
+	}
+	return s
+}
+
+func spokenByModel(reply string) bool {
+	return spokenText(reply) != ""
 }
 
 func (h *Hub) playerSpeech() string {
@@ -516,8 +531,12 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 		kind = classifyChange(prevSnap, snap)
 	}
 	reply, _ := cleanSpeak(play.reply)
-	if reply == "" || isCannedWindowHeld(reply) || isSnapshotOneLiner(reply) || (containsToolMarkup(play.reply) && playerTextTooThin(reply)) {
-		reply = speakWithoutCanned
+	if spokenText(reply) == "" {
+		if t := spokenText(play.reply); t != "" {
+			reply = t
+		} else {
+			reply = speakWithoutCanned
+		}
 	}
 	reply = scrubForbidden(reply)
 	reply, _ = cleanSpeak(reply)
