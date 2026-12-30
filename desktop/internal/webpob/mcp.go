@@ -694,9 +694,16 @@ func (s *MCPSession) recordPassiveOp(op passiveOp) {
 	}
 }
 
-// shrinkingPassiveOscillation is add X / remove Y ping-pong that would drop
-// allocated passives after that remove (or mix) has already been used. The
-// write is still a Call; it is not applied, like an identical equipment write.
+func passiveOpsABAB(a, b, c, d passiveOp) bool {
+	if a.kind() != "add" || b.kind() != "remove" || c.kind() != "add" || d.kind() != "remove" {
+		return false
+	}
+	return a.sameTargets(c) && b.sameTargets(d)
+}
+
+// shrinkingPassiveOscillation is only add X / remove Y / add X / remove Y
+// ping-pong that would drop allocated passives. A later remove of a previously
+// seen id after other work still applies.
 func (s *MCPSession) shrinkingPassiveOscillation(nextOp passiveOp, live, next Snapshot) bool {
 	if s == nil {
 		return false
@@ -706,13 +713,16 @@ func (s *MCPSession) shrinkingPassiveOscillation(nextOp passiveOp, live, next Sn
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.recentPassiveOps) < 1 {
+	hist := s.recentPassiveOps
+	n := len(hist)
+	if n < 3 {
 		return false
 	}
-	for _, old := range s.recentPassiveOps {
-		if old.sameTargets(nextOp) {
-			return true
-		}
+	if passiveOpsABAB(hist[n-3], hist[n-2], hist[n-1], nextOp) {
+		return true
+	}
+	if n >= 4 && passiveOpsABAB(hist[n-4], hist[n-3], hist[n-2], hist[n-1]) && hist[n-1].sameTargets(nextOp) {
+		return true
 	}
 	return false
 }

@@ -125,6 +125,79 @@ func TestMaxIterationsUnfinishedKeepsTools(t *testing.T) {
 	}
 }
 
+func TestWrapUpEmptyTurnRetriesModelSpeech(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	prev := einoMaxIterations
+	prevExtra := afterCapMaxIterations
+	einoMaxIterations = 2
+	afterCapMaxIterations = 2
+	defer func() {
+		einoMaxIterations = prev
+		afterCapMaxIterations = prevExtra
+	}()
+
+	explained := "這套傭兵女巫獵人主技能是爆炸擲彈。視窗還在 99 級，冰抗與閃電抗還沒補滿，1–99 戰役階段也還沒抽查完。"
+	emptyTurns := 0
+	h := NewHub()
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if len(tools) == 0 {
+			emptyTurns++
+			if emptyTurns == 1 {
+				return ai.TurnResult{}, ai.ErrEmptyTurn
+			}
+			return ai.TurnResult{Content: explained}, nil
+		}
+		if !alreadyCalled(messages, ToolReadBuild) {
+			return callTool(ToolReadBuild, nil), nil
+		}
+		return callTool(ToolCalc, nil), nil
+	}})
+	res := h.StartChat("帮我做一个从lv1到99都强势的范围攻击佣兵的BD", "")
+	if strings.Contains(res.Reply, speakWithoutCanned) {
+		t.Fatalf("must not fill an empty wrap-up with canned host text, got %s", res.Reply)
+	}
+	if res.Reply != explained {
+		t.Fatalf("wrap-up must retry until the model speaks, got %s", res.Reply)
+	}
+	if emptyTurns < 2 {
+		t.Fatalf("empty wrap-up turn must be retried, emptyTurns=%d", emptyTurns)
+	}
+}
+
+func TestWrapUpEmptyDoesNotInsertCanned(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	prev := einoMaxIterations
+	prevExtra := afterCapMaxIterations
+	einoMaxIterations = 2
+	afterCapMaxIterations = 2
+	defer func() {
+		einoMaxIterations = prev
+		afterCapMaxIterations = prevExtra
+	}()
+
+	h := NewHub()
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if len(tools) == 0 {
+			return ai.TurnResult{}, ai.ErrEmptyTurn
+		}
+		if !alreadyCalled(messages, ToolReadBuild) {
+			return callTool(ToolReadBuild, nil), nil
+		}
+		return callTool(ToolCalc, nil), nil
+	}})
+	res := h.StartChat("帮我做一个从lv1到99都强势的范围攻击佣兵的BD", "")
+	if strings.Contains(res.Reply, speakWithoutCanned) || strings.Contains(res.Reply, "模型沒有說出判斷") {
+		t.Fatalf("must not substitute canned host text, got %s", res.Reply)
+	}
+	if strings.TrimSpace(res.Reply) != "" {
+		t.Fatalf("empty wrap-up must stay empty without host fill, got %s", res.Reply)
+	}
+}
+
 func TestPassiveOscillationLeavesBudgetForRoute(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)
@@ -146,9 +219,6 @@ func TestPassiveOscillationLeavesBudgetForRoute(t *testing.T) {
 	live.Nodes = append([]int(nil), mercenaryProjectile...)
 	sess.setSnap(live)
 	sess.markWrotePage()
-	sess.recordPassiveOp(passiveOp{add: []int{11311}})
-	sess.recordPassiveOp(passiveOp{remove: []int{97}})
-	sess.recordPassiveOp(passiveOp{add: []int{11311}})
 	before := displayedPassiveCount(sess.live())
 	explained := "冰抗和混沌抗還沒補，最後一點天賦也還沒點。1–99 路線我寫進視窗了，戰役階段還要抽查。"
 	flip := 0

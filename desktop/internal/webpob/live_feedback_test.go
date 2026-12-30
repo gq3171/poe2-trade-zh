@@ -2254,6 +2254,40 @@ func TestPassiveAddRemoveOscillationDoesNotStripTree(t *testing.T) {
 	}
 }
 
+func TestLaterPassiveRemoveIsNotOscillation(t *testing.T) {
+	h := NewHub()
+	sess := h.ensureMCP()
+	live := mercenaryGrenadeSnap()
+	live.Nodes = append([]int(nil), mercenaryProjectile...)
+	sess.setSnap(live)
+	first := sess.toolEditPassives(map[string]any{"remove": intsAsAny([]int{97})})
+	if !asBool(first["ok"]) || asBool(first["oscillating"]) {
+		t.Fatalf("first remove must apply, got %#v", first)
+	}
+	restored := sess.toolEditPassives(map[string]any{"add": intsAsAny([]int{97})})
+	if !asBool(restored["ok"]) && !asBool(restored["changed"]) {
+		// add 97 may already be connected; either apply or unchanged is fine
+	}
+	other := sess.toolEditPassives(map[string]any{"add": intsAsAny(mercenaryExtraArmour)})
+	if asBool(other["oscillating"]) {
+		t.Fatalf("unrelated add must not be marked oscillating, got %#v", other)
+	}
+	before := displayedPassiveCount(sess.live())
+	later := sess.toolEditPassives(map[string]any{"remove": intsAsAny([]int{97})})
+	if asBool(later["oscillating"]) {
+		t.Fatalf("a later remove after other work must still apply, got %#v", later)
+	}
+	if asBool(later["noop"]) && asBool(later["repeated"]) && displayedPassiveCount(sess.live()) == before {
+		if !asBool(later["changed"]) && displayedPassiveCount(sess.live()) == before {
+			// 97 was not on the tree; not an oscillation skip
+			return
+		}
+	}
+	if asBool(later["ok"]) && displayedPassiveCount(sess.live()) > before {
+		t.Fatalf("later remove should not grow the tree, have %d start %d", displayedPassiveCount(sess.live()), before)
+	}
+}
+
 func livePromptRouteArgs() map[string]any {
 	return map[string]any{
 		"stages": []any{
