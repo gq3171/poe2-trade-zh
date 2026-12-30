@@ -106,6 +106,8 @@ type MCPSession struct {
 	skipHistory          bool
 	failedSupports       []string
 	descQueries          map[string]int
+	lastDescKey          string
+	lastDescStreak       int
 	blueprint            map[string]any
 	route                map[string]any
 	wantRoute            bool
@@ -197,7 +199,7 @@ func MCPTools() []map[string]any {
 		obj(ToolReadBuild, OpRefresh, "Reread the current build (class, skillGroups with per-group supports, tree, equipment, emptySlots, skillWarnings, live calc/resGaps). Supports in skillGroups belong only to that active skill — do not list another group's supports on the main skill. Two-handed weapons have no offhand slot. Like looking at the open page. Does not replace it. Same family as refresh, not new-page.", nil),
 		obj(ToolNewBuild, OpNewPage, "New page: create a new complete BD you chose. Call webpob_set_blueprint first with a mechanism that differs from studied samples. Use for 「我想做一套炸裂的bd」. You must pass class and skill (and optionally ascendancy, supports, nodes, equipment, level). If the player asked for level 99 (including 从lv1到99), pass level=99; do not stop at the default 90. The skill must be usable by that class: Mercenary area damage is grenades/crossbow ammo, not Warrior slams such as Sunder/大地震擊. Equipment bases must be real WebPoB item types; affixes must exist in embedded PoE2 mod data for that base. Spawn checks walk ordered generation weights (wk), first matching tag wins, including weight 0 exclusions: 20%+ local attack speed cannot spawn on ranged (ranged=0 before weapon=1); hybrid Armour and Evasion cannot spawn on str_armour (str_armour=0 before body_armour=1). An affix that cannot exist on that base, a value outside the embedded tier range, prefix/suffix count over the rarity limit (rare: 3 prefixes and 3 suffixes unless the item data says otherwise), or two explicits from the same mod group (embedded json g, e.g. two LocalIncreasedAttackSpeed or two IncreasedLife) is refused: the item is not written, and the result includes the reason plus legalRange (and spawnTag when a zero weight excluded it). Generic type names (十字弓, Crossbow, 頭盔) map to a real base the character can wear at the current level, returned as resolvedBases — not the highest-requirement base in the catalog. Invented names (Driftwood Crossbow, Rusted Coif, Vaal Gauntlets, 精兵頭盔) are not silently replaced with an endgame base; the write is refused with unknownBase and suggestedBases (real bases wearable at this level, e.g. Makeshift/Tense/Sturdy Crossbow at lv12, Blacksteel Gauntlets/Vaal Wraps at lv99 — not Stocky Mitts/Torn Gloves). read_build items list the calculated English base, not the rare name. skillWarnings classMismatch means pick another skill. skillWarnings tooManySupports means the group has more supports than the gem's sockets. skillWarnings areaReduced means a support shrinks area on an area skill. The same support gem cannot be socketed in two skill groups unless gem data allows it (duplicateSupport). Change one thing, then webpob_calc, and raise offense and defense together. Do not send only player speech. Missing fields return an error so you can choose. This is a new build, not a local modification.", map[string]any{
 			"class":      map[string]any{"type": "string", "description": "Class you chose, e.g. Monk or 僧侶."},
-			"ascendancy": map[string]any{"type": "string", "description": "Ascendancy you chose, e.g. Invoker."},
+			"ascendancy": map[string]any{"type": "string", "description": "Real PoE2 ascendancy for the chosen class only. Mercenary: Witchhunter / 女巫獵人, Gemling Legionnaire / 古靈軍團, Tactician / 智勇軍師. Grenadier is an ordinary notable, not an ascendancy — fake names are refused with validAscendancies."},
 			"skill":      map[string]any{"type": "string", "description": "Main skill id or official name you chose."},
 			"supports":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 			"nodes":      map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Target node ids you chose. Each is allocated along the shortest path from the class start / current tree, like clicking a node in WebPoB."},
@@ -217,9 +219,9 @@ func MCPTools() []map[string]any {
 			"level":   map[string]any{"type": "integer", "description": "Character level. If the player asked for 99 (including 从lv1到99 / 從 lv1 做到 99), pass 99; do not stop at the default 90."},
 			"request": map[string]any{"type": "string", "description": "Optional player speech for notes. Not a recipe."},
 		}),
-		obj(ToolEditPassives, OpLocal, "Local operation: change only the passive tree. Use for 「天赋加点有点不对」 (指哪打哪). Pass target node ids (notables, keystones, ascendancy notables). Each target is allocated along the shortest path from the current tree — class start for regular passives, the current ascendancy start for ascendancy — like clicking a node in WebPoB. Nodes exclusive to another ascendancy are refused (wrongAscendancy); PoB ignores those ids, so do not spend points on them. Main-tree (123) and ascendancy (8) budgets are separate: nodes retargets the main tree from class start and keeps allocated ascendancy unless those ids are in remove or ascendancy changes; ascendancy-only nodes keep the main tree. Pass nodes and/or add and remove. Omitting the change returns an error. Skills, supports, equipment, and class stay.", map[string]any{
+		obj(ToolEditPassives, OpLocal, "Local operation: change only the passive tree. Use for 「天赋加点有点不对」 (指哪打哪). Pass target node ids (notables, keystones, ascendancy notables). Each target is allocated along the shortest path from the current tree — class start for regular passives, the current ascendancy start for ascendancy — like clicking a node in WebPoB. Nodes exclusive to another ascendancy are refused (wrongAscendancy); PoB ignores those ids, so do not spend points on them. Main-tree (123) and ascendancy (8) budgets are separate: nodes retargets the main tree from class start and keeps allocated ascendancy unless those ids are in remove or ascendancy changes; ascendancy-only nodes keep the main tree. A small nodes SET that would wipe more than half of an already-allocated main tree (including fake notable ids treated as ascendancy) is merged instead of replacing. Allocate ascendancy with add / add_nodes — never rewrite the 123-point tree to add 8 ascendancy points. Pass nodes and/or add and remove. Omitting the change returns an error. Skills, supports, equipment, and class stay.", map[string]any{
 			"nodes":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Main-tree target node ids you chose. Connected from class start along shortest paths. Existing ascendancy stays unless listed in remove."},
-			"add":    map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Allocate these target nodes along the shortest path from the current tree."},
+			"add":    map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Allocate these target nodes along the shortest path from the current tree. Use this (or add_nodes) for ascendancy so the main tree is not replaced."},
 			"remove": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Unallocate these nodes. Use when allocated passives are wrong."},
 		}),
 		obj(ToolEditSkill, OpLocal, "Local operation: set the main skill to the skill you pass. You must pass skill. Omitting it returns an error. Other skill groups stay.", map[string]any{
@@ -278,9 +280,9 @@ func MCPTools() []map[string]any {
 			"class":      map[string]any{"type": "string"},
 			"ascendancy": map[string]any{"type": "string"},
 		}),
-		obj(ToolReadDesc, OpInspect, "Inspect: read a skill, support, item, passive, ascendancy, or rune description. For active skill gems, also returns tags, skillTypes, weaponRequirements, and compatibleSupports from the embedded gem data (mechanic-specific supports first). For kind=passive or kind=ascendancy, also returns matches[] (up to 18) from the tree, prioritizing notables, keystones, and the current ascendancy. Repeat queries are marked. A live window is already a build — rereading descriptions does not write 1–99 stages, set a route, or replace gear. After you have the tags you need, call edit_support / set_route / edit_level / calc instead of searching the same gem again. Does not edit the build.", map[string]any{
+		obj(ToolReadDesc, OpInspect, "Inspect: read a skill, support, item, passive, ascendancy, or rune description. For active skill gems, also returns tags, skillTypes, weaponRequirements, and compatibleSupports from the embedded gem data (mechanic-specific supports first). For kind=passive, matches[] are tree notables/keystones. For kind=ascendancy, ONLY real ascendancies and ascendancy nodes are searched — ordinary notables such as Grenadier are refused with validAscendancies for the current class. The exact same query twice in a row is marked repeated; a third identical call is refused so you move on. A live window is already a build — rereading descriptions does not write 1–99 stages, set a route, or replace gear. After you have the tags you need, call edit_support / set_route / edit_level / calc instead of searching the same gem again. Does not edit the build.", map[string]any{
 			"query": map[string]any{"type": "string"},
-			"kind":  map[string]any{"type": "string", "description": "skill, support, passive, ascendancy, item, or rune."},
+			"kind":  map[string]any{"type": "string", "description": "skill, support, passive, ascendancy, item, or rune. kind=ascendancy never falls back to ordinary passives."},
 		}),
 		obj(ToolJudgePair, OpInspect, "Inspect: judge whether two descriptions interact. Does not edit the build.", map[string]any{
 			"left":  map[string]any{"type": "string"},
@@ -746,7 +748,7 @@ func passiveOpsABAB(a, b, c, d passiveOp) bool {
 // seen id after other work still applies.
 func parsePassiveOp(args map[string]any) passiveOp {
 	return passiveOp{
-		add:    asInts(firstPresent(args, "add", "allocate")),
+		add:    asInts(firstPresent(args, "add", "allocate", "add_nodes", "addNodes")),
 		remove: asInts(firstPresent(args, "remove", "unallocate", "drop")),
 		set:    asInts(firstPresent(args, "nodes", "passives")),
 	}
@@ -1221,13 +1223,13 @@ func (s *MCPSession) supportWritePending() bool {
 	return len(s.failedSupports) > 0
 }
 
-func (s *MCPSession) noteDescQuery(kind, query string) int {
+func (s *MCPSession) noteDescQuery(kind, query string) (total, streak int) {
 	if s == nil {
-		return 1
+		return 1, 1
 	}
 	key := strings.ToLower(strings.TrimSpace(kind)) + "\x00" + strings.ToLower(strings.TrimSpace(query))
 	if strings.TrimSpace(query) == "" {
-		return 1
+		return 1, 1
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1235,7 +1237,15 @@ func (s *MCPSession) noteDescQuery(kind, query string) int {
 		s.descQueries = map[string]int{}
 	}
 	s.descQueries[key]++
-	return s.descQueries[key]
+	total = s.descQueries[key]
+	if key == s.lastDescKey {
+		s.lastDescStreak++
+	} else {
+		s.lastDescKey = key
+		s.lastDescStreak = 1
+	}
+	streak = s.lastDescStreak
+	return total, streak
 }
 
 func marshalRPC(resp jsonRPCResponse) []byte {

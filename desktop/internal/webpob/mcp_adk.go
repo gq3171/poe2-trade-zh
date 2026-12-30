@@ -735,7 +735,7 @@ func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, setti
 			}
 		}
 		if !afterCap {
-			restored = s.ensureEndgameWrapUp()
+			restored = s.prepareEndgameWrapUp()
 		}
 		if spokenText(reply) == "" || (extraRan && !extraSpoke) || restored {
 			if out := s.speakOnceAboutLiveWindow(ctx, model, settings, history, message); spokenText(out) != "" {
@@ -747,7 +747,7 @@ func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, setti
 		reply = "模型呼叫失敗：" + runErr.Error() + "。這不是本機規則配裝，也沒有假裝模型已經判斷。"
 	}
 	if !afterCap && !isMaxIterationsErr(runErr) {
-		restored = s.ensureEndgameWrapUp()
+		restored = s.prepareEndgameWrapUp()
 		if restored {
 			if out := s.speakOnceAboutLiveWindow(ctx, model, settings, history, message); spokenText(out) != "" {
 				reply = out

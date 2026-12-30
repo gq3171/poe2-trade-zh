@@ -4076,6 +4076,68 @@ func TestCalcFlagsEndgameApsLocalPhysAndUnspent(t *testing.T) {
 	}
 }
 
+func TestCalcFlagsSpellAffixOnAttackAndLowDpsHeadroom(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	snap := mercenaryGrenadeSnap()
+	snap.Level = 99
+	snap.Skills = []SkillGroup{{Gems: []Gem{
+		{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade", Level: 20, Quality: 20},
+	}}}
+	snap.Items = []Item{
+		{Slot: "Weapon 1", Lines: assembleItemLines("RARE", "鍛造十字弓", "Siege Crossbow", []string{
+			"Adds 40 to 68 Physical Damage",
+			"174% increased Physical Damage",
+			"+40 to Accuracy Rating",
+			"18% increased Attack Speed",
+			"+25% to Critical Hit Chance",
+			"+30% to Critical Damage Bonus",
+		})},
+		{Slot: "Ring 1", Lines: assembleItemLines("RARE", "稀有戒指", "Ruby Ring", []string{
+			"+12% to Fire Resistance",
+			"30% increased Critical Hit Chance for Spells",
+		})},
+		{Slot: "Ring 2", Lines: assembleItemLines("RARE", "稀有戒指", "Sapphire Ring", []string{
+			"+12% to Cold Resistance",
+			"25% increased Critical Hit Chance for Spells",
+		})},
+	}
+	warns := calcWarnings(snap, LiveCalc{Available: true, DPS: 1048, Life: 2702, Speed: 0.33, FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 75})
+	if !calcWarningHas(warns, "wastedSpellAffixOnAttack") {
+		t.Fatalf("spell crit on an attack build must be flagged, got %#v", warns)
+	}
+	if !calcWarningHas(warns, "endgameDpsHeadroom") {
+		t.Fatalf("1048 DPS on a 6-affix weapon must be flagged as headroom, got %#v", warns)
+	}
+	blob := fmt.Sprintf("%v", warns)
+	if !strings.Contains(blob, "for Spells") && !strings.Contains(blob, "法術") {
+		t.Fatalf("spell-affix detail missing, got %s", blob)
+	}
+	if !strings.Contains(blob, "1048") || !strings.Contains(blob, "calculate") {
+		t.Fatalf("DPS headroom must urge calculate, got %s", blob)
+	}
+}
+
+func TestDirtyWrapUpDoesNotQuoteSavedCalc(t *testing.T) {
+	h := NewHub()
+	sess := h.ensureMCP()
+	end := mercenaryGrenadeSnap()
+	end.Level = 99
+	stale := LiveCalc{Available: true, DPS: 1048, Life: 2646, EffectiveHP: 7882, Str: 51, Dex: 386}
+	sess.setSnap(end)
+	sess.markWrotePage()
+	sess.markCalcFresh()
+	sess.saveStageCalc(99, stale)
+	sess.markBuildDirty()
+	if calcLooksLive(sessionCalc(sess)) {
+		t.Fatal("dirty live 99 must not quote the previous apply's Life 2646")
+	}
+}
+
 func TestEditPassivesRefusesSequentialDummyIDs(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load gems: %v", err)

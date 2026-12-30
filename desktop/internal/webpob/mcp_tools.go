@@ -213,7 +213,11 @@ func (s *MCPSession) toolNewBuild(args map[string]any) map[string]any {
 		skillName = info.ID
 	}
 	skillTW := displayNameTW(info)
-	ascend, ascendTW := resolveAscendancy(firstArg(args, "ascendancy", "ascend"))
+	rawAsc := firstArg(args, "ascendancy", "ascend")
+	if refused := rejectFakeAscendancy(class, rawAsc); refused != nil {
+		return refused
+	}
+	ascend, ascendTW := resolveAscendancy(rawAsc)
 	class, classTW = coerceClassForAscendancy(class, classTW, ascend)
 	next := Snapshot{
 		Name:       "流亡估價師配裝",
@@ -338,7 +342,7 @@ func assembleBuild(goal Goal) Snapshot {
 func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 	live := s.live()
 	setNodes := asInts(firstPresent(args, "nodes", "passives"))
-	addNodes := asInts(firstPresent(args, "add", "allocate"))
+	addNodes := asInts(firstPresent(args, "add", "allocate", "add_nodes", "addNodes"))
 	removeNodes := asInts(firstPresent(args, "remove", "unallocate", "drop"))
 	if len(setNodes) == 0 && len(addNodes) == 0 && len(removeNodes) == 0 {
 		return toolFail("webpob_edit_passives requires the nodes you chose (nodes, add, and/or remove). Omitting the change is not a recipe tree.")
@@ -353,7 +357,7 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 		return wrongAscendancyFail(live, foreign)
 	}
 	op := passiveOp{add: addNodes, remove: removeNodes, set: setNodes}
-	next := applyChosenPassives(live, setNodes, addNodes, removeNodes)
+	next, mergedMain := applyChosenPassivesDetail(live, setNodes, addNodes, removeNodes)
 	if over := overAscendancyCapFail(live, next, len(setNodes)+len(addNodes) > 0); over != nil {
 		return over
 	}
@@ -407,6 +411,10 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 	out["allocatedPassives"] = displayedPassiveCount(next)
 	out["passiveBudget"] = displayedPassiveBudget(next.Level)
 	out["ascendancyUsed"] = displayedAscendancyCount(next)
+	if mergedMain && len(setNodes) > 0 {
+		out["mergedMainTree"] = true
+		out["hint"] = "nodes 只含昇華或少數點時不會重寫已點的主天賦（不會把 123/123 清掉）。加昇華請用 add／add_nodes。"
+	}
 	if len(foreign) > 0 {
 		ids := make([]int, 0, len(foreign))
 		names := make([]string, 0)
@@ -435,6 +443,11 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 // regular nodes never evicts allocated ascendancy nodes unless those ids
 // are in remove; replacing only ascendancy ids never wipes the main tree.
 func applyChosenPassives(live Snapshot, set, add, remove []int) Snapshot {
+	next, _ := applyChosenPassivesDetail(live, set, add, remove)
+	return next
+}
+
+func applyChosenPassivesDetail(live Snapshot, set, add, remove []int) (Snapshot, bool) {
 	ensureTreeIndex()
 	out := cloneSnap(live)
 	if live.Ascendancy != "" {
@@ -453,13 +466,20 @@ func applyChosenPassives(live Snapshot, set, add, remove []int) Snapshot {
 	keptAsc := ascendancyIDsExcept(live, drop)
 	keptReg := regularIDsExcept(live, drop)
 	replacedReg := false
+	mergedMain := false
 	if len(set) > 0 {
 		setReg, setAsc := partitionTreeIDs(set)
 		setReg = knownRegularIDs(setReg)
-		if len(setReg) > 0 {
+		keepMain := shouldKeepMainTreeOnSet(live, setReg, setAsc)
+		if keepMain {
+			mergedMain = true
+		}
+		if len(setReg) > 0 && !keepMain {
 			replacedReg = true
 			out.Nodes = classStart(live.ClassName)
 			out = withNodes(out, keptAsc)
+			out = connectPassiveTargets(out, setReg)
+		} else if len(setReg) > 0 {
 			out = connectPassiveTargets(out, setReg)
 		}
 		if len(setAsc) > 0 {
@@ -481,7 +501,28 @@ func applyChosenPassives(live Snapshot, set, add, remove []int) Snapshot {
 	if !replacedReg {
 		out = withNodes(out, keptReg)
 	}
-	return out
+	return out, mergedMain
+}
+
+func shouldKeepMainTreeOnSet(live Snapshot, setReg, setAsc []int) bool {
+	if len(setReg) == 0 && len(setAsc) > 0 {
+		return true
+	}
+	liveN := displayedPassiveCount(live)
+	if liveN < 40 || len(setReg) == 0 {
+		return false
+	}
+	trial := cloneSnap(live)
+	trial.Nodes = classStart(live.ClassName)
+	trial = connectPassiveTargets(trial, setReg)
+	trialN := displayedPassiveCount(trial)
+	if trialN*2 >= liveN {
+		return false
+	}
+	if len(setAsc) > 0 {
+		return true
+	}
+	return len(setReg) <= 20
 }
 
 func partitionTreeIDs(ids []int) (reg, asc []int) {
@@ -1652,7 +1693,11 @@ func (s *MCPSession) toolEditClass(args map[string]any) map[string]any {
 	if class == "" {
 		return toolFail("webpob_edit_class requires class you chose.")
 	}
-	ascend, ascendTW := resolveAscendancy(firstArg(args, "ascendancy", "ascend"))
+	rawAsc := firstArg(args, "ascendancy", "ascend")
+	if refused := rejectFakeAscendancy(class, rawAsc); refused != nil {
+		return refused
+	}
+	ascend, ascendTW := resolveAscendancy(rawAsc)
 	class, classTW = coerceClassForAscendancy(class, classTW, ascend)
 	next := Snapshot{
 		Name:       "流亡估價師配裝",
@@ -1685,6 +1730,13 @@ func (s *MCPSession) toolReadDescription(args map[string]any) map[string]any {
 		query = strings.TrimSpace(asString(args["id"]))
 	}
 	kind := firstArg(args, "kind")
+	total, streak := s.noteDescQuery(kind, query)
+	if streak > 2 {
+		return s.repeatedDescFail(query, kind)
+	}
+	if isAscendancyDescKind(kind) {
+		return s.readAscendancyDescription(query, total)
+	}
 	info := LookupDescribed(query)
 	if info == nil {
 		info = LookupGem(query)
@@ -1731,7 +1783,7 @@ func (s *MCPSession) toolReadDescription(args map[string]any) map[string]any {
 			}
 		}
 		out["matches"] = recs
-		if n := s.noteDescQuery(searchKind, query); n > 1 {
+		if total > 1 {
 			out["repeated"] = true
 			out["note"] = "你已經查過這個 query。matches 已優先給 notable／keystone／目前昇華。請改用其中還沒點的 nodeId 呼叫 webpob_edit_passives，或改查不同 notable／昇華名稱，不要重複搜同一個小天賦。"
 		}
@@ -1776,14 +1828,7 @@ func (s *MCPSession) toolReadDescription(args map[string]any) map[string]any {
 		}
 	}
 	decorateSkillDescription(out, info)
-	kindKey := kind
-	if kindKey == "" {
-		kindKey = info.Cat
-		if kindKey == "" {
-			kindKey = "skill"
-		}
-	}
-	if n := s.noteDescQuery(kindKey, query); n > 1 {
+	if total > 1 {
 		out["repeated"] = true
 		out["note"] = "你已經查過這個技能／輔助。請用 tags／skillTypes／compatibleSupports 選真正匹配的輔助，呼叫 webpob_edit_support，再用 webpob_calc 核對，不要連查同一顆寶石幾十次。"
 		if s != nil {
@@ -2168,27 +2213,33 @@ func resolveClassName(s string) (string, string) {
 	}
 }
 
-// classOwningAscendancy is the PoE2 class that owns an ascendancy.
-// Stormweaver belongs to Sorceress, not Witch.
-func classOwningAscendancy(ascend string) (string, string) {
-	switch strings.TrimSpace(ascend) {
-	case "Stormweaver", "Chronomancer":
-		return "Sorceress", "女術者"
-	case "Infernalist", "Blood Mage", "Lich":
-		return "Witch", "女巫"
-	case "Invoker", "Acolyte of Chayula", "Martial Artist":
-		return "Monk", "僧侶"
-	case "Tactician", "Witchhunter", "Gemling Legionnaire":
-		return "Mercenary", "傭兵"
-	case "Deadeye", "Pathfinder":
-		return "Ranger", "遊俠"
-	case "Amazon", "Ritualist":
-		return "Huntress", "女獵手"
-	case "Titan", "Warbringer":
-		return "Warrior", "戰士"
-	default:
+func effectiveClassName(class, ascend string) string {
+	if owner, _ := classOwningAscendancy(ascend); owner != "" {
+		return owner
+	}
+	if strings.TrimSpace(class) == "" {
+		return "Sorceress"
+	}
+	return class
+}
+
+func resolveAscendancy(s string) (string, string) {
+	spec, ok := lookupAscendancySpec(s)
+	if !ok {
 		return "", ""
 	}
+	return spec.En, spec.ZhTw
+}
+
+func rejectFakeAscendancy(class, raw string) map[string]any {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	if ascend, _ := resolveAscendancy(raw); ascend == "" {
+		return unknownAscendancyFail(class, raw)
+	}
+	return nil
 }
 
 func coerceClassForAscendancy(class, classTW, ascend string) (string, string) {
@@ -2202,49 +2253,99 @@ func coerceClassForAscendancy(class, classTW, ascend string) (string, string) {
 	return class, classTW
 }
 
-func effectiveClassName(class, ascend string) string {
-	if owner, _ := classOwningAscendancy(ascend); owner != "" {
-		return owner
+func (s *MCPSession) liveClassName() string {
+	if s == nil {
+		return ""
 	}
-	if strings.TrimSpace(class) == "" {
-		return "Sorceress"
-	}
-	return class
+	return strings.TrimSpace(s.live().ClassName)
 }
 
-func resolveAscendancy(s string) (string, string) {
-	orig := strings.TrimSpace(tradify(s))
-	if orig == "" {
-		return "", ""
+func (s *MCPSession) repeatedDescFail(query, kind string) map[string]any {
+	out := map[string]any{
+		"ok":       false,
+		"error":    "already read",
+		"reason":   "repeatedDescQuery",
+		"repeated": true,
+		"query":    query,
+		"hint":     "這個 query 已連續讀過 2 次。請不要再呼叫同一個 read_description。拿到 nodeId 就 webpob_edit_passives add，或改查不同名稱／改做 webpob_calc。",
 	}
-	raw := strings.ToLower(orig)
-	known := map[string][2]string{
-		"stormweaver":        {"Stormweaver", "風暴編織者"},
-		"風暴編織者":              {"Stormweaver", "風暴編織者"},
-		"invoker":            {"Invoker", "祈靈者"},
-		"祈靈者":                {"Invoker", "祈靈者"},
-		"infernalist":        {"Infernalist", "獄火師"},
-		"獄火師":                {"Infernalist", "獄火師"},
-		"witchhunter":        {"Witchhunter", "女巫獵人"},
-		"女巫獵人":               {"Witchhunter", "女巫獵人"},
-		"deadeye":            {"Deadeye", "銳眼"},
-		"pathfinder":         {"Pathfinder", "追獵者"},
-		"amazon":             {"Amazon", "亞馬遜"},
-		"ritualist":          {"Ritualist", "祭祀者"},
-		"titan":              {"Titan", "泰坦"},
-		"warbringer":         {"Warbringer", "戰爭使者"},
-		"tactician":          {"Tactician", "戰略家"},
-		"chronomancer":       {"Chronomancer", "時空之術士"},
-		"blood mage":         {"Blood Mage", "血法師"},
-		"acolyte of chayula": {"Acolyte of Chayula", "夏烏拉侍僧"},
+	if strings.TrimSpace(kind) != "" {
+		out["kind"] = kind
 	}
-	if v, ok := known[raw]; ok {
-		return v[0], v[1]
+	if isAscendancyDescKind(kind) {
+		class := s.liveClassName()
+		if rows := validAscendancyRows(class); len(rows) > 0 {
+			out["validAscendancies"] = rows
+			out["class"] = class
+		}
+		out["hint"] = "這個昇華 query 已連續讀過 2 次，沒有新的 nodeId。請立刻 webpob_edit_passives add 真實昇華節點，或改用 validAscendancies 裡的名稱。不要再查 Grenadier 這種普通 notable。"
 	}
-	if v, ok := known[orig]; ok {
-		return v[0], v[1]
+	return out
+}
+
+func (s *MCPSession) readAscendancyDescription(query string, total int) map[string]any {
+	class := s.liveClassName()
+	asc := ""
+	if s != nil {
+		asc = s.live().Ascendancy
 	}
-	return orig, orig
+	searchQ := query
+	if named, _ := resolveAscendancy(query); named != "" {
+		if class != "" && !ascendancyBelongsToClass(named, class) {
+			return unknownAscendancyFail(class, query)
+		}
+		searchQ = named
+		if strings.TrimSpace(asc) == "" {
+			asc = named
+		}
+	}
+	matches := searchTreeMatches(searchQ, "ascendancy", asc, maxPassiveMatches)
+	var real []*GemInfo
+	for _, g := range matches {
+		if g == nil || g.Kind != KindAscendancy {
+			continue
+		}
+		real = append(real, g)
+	}
+	if len(real) == 0 {
+		return unknownAscendancyFail(class, query)
+	}
+	info := real[0]
+	out := map[string]any{
+		"ok":         true,
+		"operation":  OpInspect,
+		"id":         info.ID,
+		"en":         info.En,
+		"zhTw":       scrubForbidden(info.ZhTw),
+		"kind":       KindAscendancy,
+		"cat":        info.Cat,
+		"desc":       scrubForbidden(info.Desc),
+		"descZhTw":   scrubForbidden(info.DescZhTw),
+		"nodeId":     info.NodeID,
+		"slot":       info.Slot,
+		"ascendancy": info.Ascendancy,
+	}
+	recs := make([]map[string]any, 0, len(real))
+	for _, g := range real {
+		if rec := treeMatchRecord(g); rec != nil {
+			recs = append(recs, rec)
+		}
+	}
+	out["matches"] = recs
+	if total > 1 {
+		out["repeated"] = true
+		out["note"] = "你已經查過這個昇華。請用 matches 裡的 nodeId 呼叫 webpob_edit_passives add，不要再讀同一個昇華。"
+	}
+	if s != nil && s.wroteNewPage() {
+		out["windowExists"] = true
+		extra := "本機視窗已有配裝。再讀敘述不會寫入 1–99。請 webpob_edit_passives add 真實昇華節點，或用 skillGroups／items 視窗標籤對玩家說明。"
+		if note := asString(out["note"]); note == "" {
+			out["note"] = extra
+		} else if !strings.Contains(note, extra) {
+			out["note"] = note + " " + extra
+		}
+	}
+	return out
 }
 
 func isRarityWord(s string) bool {

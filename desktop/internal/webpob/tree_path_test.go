@@ -426,3 +426,121 @@ func TestEditLevelTrimsOverAscendancyCap(t *testing.T) {
 		t.Fatalf("lv30 ascendancy cap is 2, got %d/8 nodes=%v", got, sess.live().Nodes)
 	}
 }
+
+func TestNewBuildRejectsFakeAscendancyGrenadier(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	out := sess.toolNewBuild(map[string]any{
+		"class":      "Mercenary",
+		"skill":      "ExplosiveGrenadePlayer",
+		"ascendancy": "Grenadier",
+		"level":      99,
+	})
+	if asBool(out["ok"]) {
+		t.Fatalf("Grenadier must be refused, got %#v", out)
+	}
+	if asString(out["reason"]) != "unknownAscendancy" {
+		t.Fatalf("reason=%q want unknownAscendancy, got %#v", asString(out["reason"]), out)
+	}
+	rows, _ := out["validAscendancies"].([]map[string]any)
+	if len(rows) != 3 {
+		t.Fatalf("mercenary validAscendancies want 3, got %#v", out["validAscendancies"])
+	}
+	seen := map[string]bool{}
+	for _, row := range rows {
+		seen[asString(row["en"])] = true
+	}
+	for _, want := range []string{"Witchhunter", "Gemling Legionnaire", "Tactician"} {
+		if !seen[want] {
+			t.Fatalf("missing %s in %#v", want, rows)
+		}
+	}
+	hint := asString(out["hint"])
+	if !strings.Contains(hint, "女巫獵人") || !strings.Contains(hint, "古靈軍團") || !strings.Contains(hint, "智勇軍師") {
+		t.Fatalf("hint must list official TW names, got %s", hint)
+	}
+	if sess.live().Ascendancy == "Grenadier" {
+		t.Fatal("fake ascendancy must not be written")
+	}
+}
+
+func TestReadDescriptionAscendancyDoesNotReturnGrenadierNotable(t *testing.T) {
+	if err := LoadDescribedCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(Snapshot{ClassName: "Mercenary", Ascendancy: "Witchhunter", Level: 99, Nodes: []int{50986}})
+	out := sess.toolReadDescription(map[string]any{"query": "Grenadier", "kind": "ascendancy"})
+	if asBool(out["ok"]) {
+		t.Fatalf("kind=ascendancy must not match the Grenadier notable, got %#v", out)
+	}
+	if asString(out["reason"]) != "unknownAscendancy" {
+		t.Fatalf("reason=%q want unknownAscendancy, got %#v", asString(out["reason"]), out)
+	}
+	if asInt(out["nodeId"]) == 58714 {
+		t.Fatal("must not leak ordinary notable node 58714")
+	}
+	rows, _ := out["validAscendancies"].([]map[string]any)
+	if len(rows) != 3 {
+		t.Fatalf("must list mercenary ascendancies, got %#v", out)
+	}
+}
+
+func TestReadDescriptionIdenticalQueryStopsAfterTwo(t *testing.T) {
+	if err := LoadDescribedCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(Snapshot{ClassName: "Sorceress", Ascendancy: "Stormweaver", Level: 99, Nodes: []int{54447, 40721}})
+	args := map[string]any{"query": "Lightning Damage", "kind": "passive"}
+	first := sess.toolReadDescription(args)
+	if !asBool(first["ok"]) {
+		t.Fatalf("first read must succeed: %#v", first)
+	}
+	second := sess.toolReadDescription(args)
+	if !asBool(second["ok"]) || !asBool(second["repeated"]) {
+		t.Fatalf("second identical read must still succeed with repeated: %#v", second)
+	}
+	third := sess.toolReadDescription(args)
+	if asBool(third["ok"]) {
+		t.Fatalf("third identical read must stop the loop, got %#v", third)
+	}
+	if asString(third["reason"]) != "repeatedDescQuery" {
+		t.Fatalf("reason=%q want repeatedDescQuery, got %#v", asString(third["reason"]), third)
+	}
+	if !strings.Contains(asString(third["hint"]), "已連續讀過") {
+		t.Fatalf("must tell the model to move on, got %#v", third)
+	}
+}
+
+func TestEditPassivesSmallSetDoesNotWipeFinishedTree(t *testing.T) {
+	if err := LoadDescribedCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	turn1 := turn1StormweaverFullTree(t)
+	wantReg := displayedPassiveCount(turn1)
+	if wantReg < 100 {
+		t.Fatalf("need a finished main tree, got %d", wantReg)
+	}
+	grenadier := 58714
+	if info := LookupDescribed("Grenadier"); info != nil && info.NodeID != 0 {
+		grenadier = info.NodeID
+	}
+	next := applyChosenPassives(turn1, []int{grenadier}, nil, nil)
+	got := displayedPassiveCount(next)
+	if got < wantReg {
+		t.Fatalf("SET of one notable must not wipe %d → %d", wantReg, got)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(turn1)
+	_ = sess.toolEditPassives(map[string]any{"nodes": []any{grenadier}})
+	if displayedPassiveCount(sess.live()) < wantReg {
+		t.Fatalf("tool SET must keep main tree, got %d want >= %d", displayedPassiveCount(sess.live()), wantReg)
+	}
+}

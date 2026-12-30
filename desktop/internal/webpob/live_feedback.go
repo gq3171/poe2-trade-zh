@@ -1423,6 +1423,9 @@ func sessionCalc(s *MCPSession) LiveCalc {
 	if s == nil {
 		return LiveCalc{}
 	}
+	if s.calcNeedsRefresh() {
+		return LiveCalc{}
+	}
 	liveLv := s.live().Level
 	hubCalc := LiveCalc{}
 	calcLv := 0
@@ -1431,13 +1434,13 @@ func sessionCalc(s *MCPSession) LiveCalc {
 		calcLv = s.hub.liveCalcLevel()
 	}
 	levelOK := calcLv == 0 || liveLv == 0 || calcLv == liveLv
-	if !s.calcNeedsRefresh() && levelOK && calcLooksLive(hubCalc) {
+	if levelOK && calcLooksLive(hubCalc) {
 		return hubCalc
 	}
 	if saved, ok := s.loadStageCalc(liveLv); ok {
 		return saved
 	}
-	if !s.calcNeedsRefresh() && levelOK {
+	if levelOK {
 		return hubCalc
 	}
 	return LiveCalc{}
@@ -2830,7 +2833,88 @@ func endgameHeadroomLines(snap Snapshot, calc LiveCalc) []map[string]any {
 	if wear := maxWearableGemLevel(snap.Level); highestGemLevel(snap) > 0 && (highestGemLevel(snap) < wear || highestGemQuality(snap) < 20) {
 		add("gemLevelQualityHeadroom", fmt.Sprintf("主技能寶石等級 %d、品質 %d。終局請升到接近等級 %d／品質 20 再 calc。", highestGemLevel(snap), highestGemQuality(snap), wear))
 	}
+	if mainSkillLooksAttack(snap) {
+		if slots := spellOnlyAffixSlotsOnAttack(snap); len(slots) > 0 {
+			add("wastedSpellAffixOnAttack", "這是攻擊／擲彈／十字弓構築，但 "+strings.Join(slots, "、")+" 寫了法術專用進攻詞綴（例如 increased Critical Hit Chance for Spells）。請改成攻擊暴擊／攻速／投射物技能等級，再 calc。")
+		}
+	}
+	if snap.Level >= 90 && calc.Available && calc.DPS > 0 && calc.DPS < 5000 {
+		if it := slotItem(snap, "Weapon 1"); weaponLooksFullyAffixed(it) {
+			add("endgameDpsHeadroom", fmt.Sprintf("目前主技能 DPS 只有 %.0f，主手已是 6 詞綴武器。這不是終局天花板：請用 calculate 比較可連射的弩彈藥／真實引爆連段／+投射物技能等級／攻速／傳奇，不要停在 0.33/s 的爆炸擲彈一千 DPS。", calc.DPS))
+		}
+	}
 	return out
+}
+
+func mainSkillLooksAttack(snap Snapshot) bool {
+	if mainSkillLooksGrenade(snap) {
+		return true
+	}
+	info := LookupGem(mainSkillID(snap))
+	if info == nil {
+		return false
+	}
+	if gemHasType(info, "Attack") || hasTag(info, "attack") {
+		return true
+	}
+	blob := strings.ToLower(info.En + " " + info.ZhTw + " " + info.Zh)
+	return strings.Contains(blob, "crossbow") || strings.Contains(info.ZhTw, "十字弓")
+}
+
+func spellOnlyOffensiveAffix(line string) bool {
+	s := strings.TrimSpace(line)
+	if s == "" {
+		return false
+	}
+	low := strings.ToLower(s)
+	if strings.Contains(low, "for spells") || strings.Contains(low, "to spells") {
+		return true
+	}
+	if strings.Contains(low, "spell") && (strings.Contains(low, "critical") || strings.Contains(low, "damage") || strings.Contains(low, "skill")) {
+		return true
+	}
+	if strings.Contains(s, "法術暴擊") || strings.Contains(s, "法术暴击") || strings.Contains(s, "法術傷害") || strings.Contains(s, "法术伤害") {
+		return true
+	}
+	return false
+}
+
+func spellOnlyAffixSlotsOnAttack(snap Snapshot) []string {
+	var out []string
+	for _, it := range snap.Items {
+		if !itemSlotFilled(it) {
+			continue
+		}
+		hit := false
+		for _, line := range it.Lines {
+			if spellOnlyOffensiveAffix(line) {
+				hit = true
+				break
+			}
+		}
+		if !hit {
+			continue
+		}
+		slot := normalizeEquipmentSlot(it.Slot)
+		label := itemWindowLabel(it)
+		if label == "" {
+			label = slot
+		}
+		out = append(out, label)
+	}
+	return out
+}
+
+func weaponLooksFullyAffixed(it Item) bool {
+	if !itemSlotFilled(it) {
+		return false
+	}
+	nP, nS, total := itemPrefixSuffixCounts(it)
+	filled := nP + nS
+	if filled == 0 {
+		filled = total
+	}
+	return filled >= 5
 }
 
 func highestGemQuality(snap Snapshot) int {
@@ -3358,17 +3442,51 @@ func (s *MCPSession) ensureEndgameWrapUp() bool {
 		return true
 	}
 	stale := s.calcNeedsRefresh()
-	calc := sessionCalc(s)
 	mismatch := false
 	if win := s.appliedWindowJSON(); len(win) > 0 && asBool(win["appliedWindowNotCurrentLevel"]) {
 		mismatch = true
 	}
 	savedCalc, hasSaved := s.loadStageCalc(live.Level)
-	if (stale || mismatch || !calcLooksLive(calc)) && hasSaved {
+	if mismatch && hasSaved && !stale {
 		s.applyRestoredSnapshot(live, savedCalc)
 		return true
 	}
 	return false
+}
+
+func (s *MCPSession) refreshWrapUpCalc() LiveCalc {
+	if s == nil {
+		return LiveCalc{}
+	}
+	live := s.live()
+	if live.Level < 90 {
+		return sessionCalc(s)
+	}
+	seed := LiveCalc{}
+	if !s.calcNeedsRefresh() {
+		if c := sessionCalc(s); calcLooksLive(c) {
+			seed = c
+		} else if saved, ok := s.loadStageCalc(live.Level); ok {
+			seed = saved
+		}
+	}
+	return s.applyRestoredSnapshot(live, seed)
+}
+
+func (s *MCPSession) prepareEndgameWrapUp() bool {
+	if s == nil {
+		return false
+	}
+	dirty := s.calcNeedsRefresh() && s.live().Level >= 90
+	restored := s.ensureEndgameWrapUp()
+	if restored {
+		return true
+	}
+	if !dirty {
+		return false
+	}
+	calc := s.refreshWrapUpCalc()
+	return calcLooksLive(calc)
 }
 
 func (s *MCPSession) parkedOffEndgameNote() string {
