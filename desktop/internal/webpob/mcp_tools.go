@@ -1151,14 +1151,31 @@ func (s *MCPSession) toolEditLevel(args map[string]any) map[string]any {
 	if n > 100 {
 		n = 100
 	}
-	next := cloneSnap(live)
-	next.Level = n
+	from := live.Level
+	s.saveStageSnap(from, live)
+	var next Snapshot
+	restored := false
+	if saved, ok := s.loadStageSnap(n); ok {
+		next = saved
+		next.Level = n
+		restored = true
+	} else {
+		next = cloneSnap(live)
+		next.Level = n
+		next = fitSnapshotToLevel(next)
+	}
 	s.setSnap(next)
 	s.noteTitle("等級")
 	out := compactBuild(next)
 	out["ok"] = true
 	out["operation"] = OpLocal
 	out["kind"] = string(ChangeLocal)
+	out["fromLevel"] = from
+	if restored {
+		out["restoredStage"] = true
+	} else if from != n {
+		out["fittedToLevel"] = true
+	}
 	have := displayedPassiveCount(next)
 	budget := displayedPassiveBudget(n)
 	asc := displayedAscendancyCount(next)
@@ -1167,9 +1184,20 @@ func (s *MCPSession) toolEditLevel(args map[string]any) map[string]any {
 	out["ascendancyUsed"] = asc
 	out["treeFitsLevel"] = have <= budget
 	out["stageFitsLevel"] = stageFitsLevel(next)
+	if restored {
+		out["hint"] = "已還原等級 " + strconv.Itoa(n) + " 上次存的天賦／昇華／寶石／裝備。99 不該留下戰役珠寶或戰役樹。這次呼叫沒有被擋住。"
+	} else if from != n {
+		out["hint"] = "這個等級還沒存檔。已把天賦／昇華／寶石收到等級 " + strconv.Itoa(n) + " 的上限。請換成該等級底材再 apply。回到終局會還原剛才存的 99 套。"
+	}
 	if probs := stageSetupProblems(next); len(probs) > 0 {
 		out["stageProblems"] = probs
-		out["hint"] = stageProblemsHint(next)
+		if extra := stageProblemsHint(next); extra != "" {
+			if asString(out["hint"]) != "" {
+				out["hint"] = asString(out["hint"]) + " " + extra
+			} else {
+				out["hint"] = extra
+			}
+		}
 	}
 	if left := campaignGearLeft(next); len(left) > 0 {
 		out["campaignGear"] = left
@@ -1504,12 +1532,19 @@ func (s *MCPSession) toolApply() map[string]any {
 		push()
 	}
 	calc := s.hub.waitFreshCalc(0)
+	if !calcLooksLive(calc) {
+		if liveCalc := s.hub.liveCalc(); calcLooksLive(liveCalc) {
+			calc = liveCalc
+		}
+	}
 	back := ParseSnapshot(xml)
 	fits := treeFitsLevel(live)
 	stageOK := stageFitsLevel(live)
 	if stageOK {
 		s.noteMeasuredLevel(live.Level)
 	}
+	s.saveStageSnap(live.Level, live)
+	s.noteAppliedWindow(live, calc)
 	out := map[string]any{
 		"ok":             true,
 		"operation":      OpLocal,

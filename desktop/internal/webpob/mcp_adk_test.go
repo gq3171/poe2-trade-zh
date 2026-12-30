@@ -525,6 +525,165 @@ func TestRingmailGauntletsFlaggedOn99(t *testing.T) {
 	}
 }
 
+func TestReturnTo99RestoresEndgameTreeAndGear(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	nodes := make([]int, 40)
+	for i := range nodes {
+		nodes[i] = 3000 + i
+	}
+	endgame := Snapshot{
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Level:      99,
+		Nodes:      append([]int{50986}, nodes...),
+		Skills:     []SkillGroup{{Gems: []Gem{{SkillID: "ExplosiveGrenadePlayer", Level: 20}}}},
+		Items: []Item{
+			{Slot: "Weapon 1", Lines: []string{"Rarity: Rare", "破城弩", "Siege Crossbow"}},
+			{Slot: "Amulet", Lines: []string{"Rarity: Rare", "Gold Amulet"}},
+			{Slot: "Belt", Lines: []string{"Rarity: Rare", "Heavy Belt"}},
+		},
+	}
+	sess.setSnap(endgame)
+	down, err := sess.Call(ToolEditLevel, map[string]any{"level": 12})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asString(down["reason"]) == "stageNotRebuilt" {
+		t.Fatalf("must not refuse edit_level, got %#v", down)
+	}
+	if displayedPassiveCount(sess.live()) > displayedPassiveBudget(12) {
+		t.Fatalf("level 12 must clip talents to budget, have=%d budget=%d", displayedPassiveCount(sess.live()), displayedPassiveBudget(12))
+	}
+	if highestGemLevel(sess.live()) > 12 {
+		t.Fatalf("level 12 must cap gems, got %d", highestGemLevel(sess.live()))
+	}
+	campaign := sess.live()
+	campaign.Items = []Item{
+		{Slot: "Gloves", Lines: []string{"Rarity: Rare", "Stocky Mitts"}},
+		{Slot: "Amulet", Lines: []string{"Rarity: Rare", "Amber Amulet"}},
+		{Slot: "Belt", Lines: []string{"Rarity: Rare", "Rawhide Belt"}},
+	}
+	sess.setSnap(campaign)
+	back, err := sess.Call(ToolEditLevel, map[string]any{"level": 99})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(back["restoredStage"]) {
+		t.Fatalf("return to 99 must restore the saved stage, got %#v", back)
+	}
+	live := sess.live()
+	if live.Level != 99 {
+		t.Fatalf("level must be 99, got %d", live.Level)
+	}
+	if displayedPassiveCount(live) != displayedPassiveCount(endgame) {
+		t.Fatalf("99 tree must come back, have=%d want=%d", displayedPassiveCount(live), displayedPassiveCount(endgame))
+	}
+	if highestGemLevel(live) != 20 {
+		t.Fatalf("99 gems must come back, got %d", highestGemLevel(live))
+	}
+	if itemCatalogBase(slotItem(live, "Weapon 1")) != "Siege Crossbow" {
+		t.Fatalf("99 weapon must come back, got %q", slotItem(live, "Weapon 1").Lines)
+	}
+	if itemCatalogBase(slotItem(live, "Amulet")) != "Gold Amulet" {
+		t.Fatalf("99 must not keep campaign amulet, got %q", slotItem(live, "Amulet").Lines)
+	}
+	if itemCatalogBase(slotItem(live, "Belt")) != "Heavy Belt" {
+		t.Fatalf("99 must not keep campaign belt, got %q", slotItem(live, "Belt").Lines)
+	}
+	if itemCatalogBase(slotItem(live, "Gloves")) == "Stocky Mitts" {
+		t.Fatal("99 must not keep campaign gloves")
+	}
+}
+
+func TestAppliedWindowFactsMatchLastApply(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{
+		Available:    true,
+		DPS:          2714.17,
+		Life:         1907,
+		EnergyShield: 0,
+		Armour:       1494,
+		Evasion:      428,
+		Block:        0,
+		EffectiveHP:  4399,
+		FireRes:      75,
+		ColdRes:      75,
+		LightningRes: 75,
+		ChaosRes:     32,
+	})
+	sess := h.ensureMCP()
+	snap := filledMercenarySnap()
+	for i, it := range snap.Items {
+		if normalizeEquipmentSlot(it.Slot) == "Weapon 1" {
+			snap.Items[i].Lines = []string{"Rarity: Rare", "破城弩", "Siege Crossbow", "--------", "18% increased Attack Speed"}
+		}
+	}
+	sess.setSnap(snap)
+	sess.markWrotePage()
+	apply, err := sess.Call(ToolApply, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	win, _ := apply["appliedWindow"].(map[string]any)
+	if win == nil {
+		t.Fatalf("apply must attach appliedWindow, got %#v", apply)
+	}
+	if asInt(win["fireRes"]) != 75 || asInt(win["coldRes"]) != 75 || asInt(win["lightningRes"]) != 75 {
+		t.Fatalf("appliedWindow must quote window resists 75/75/75, got %#v", win)
+	}
+	if !strings.Contains(fmt.Sprint(win["items"]), "破城弩") {
+		t.Fatalf("appliedWindow items must include the window rare name 破城弩, got %#v", win["items"])
+	}
+	if _, err := sess.Call(ToolEditLevel, map[string]any{"level": 98}); err != nil {
+		t.Fatal(err)
+	}
+	read, err := sess.Call(ToolReadBuild, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(read["calcStale"]) || asBool(read["quoteTheseNumbers"]) {
+		t.Fatalf("edits after apply must be stale and not quotable, got %#v", read)
+	}
+	again, _ := read["appliedWindow"].(map[string]any)
+	if asInt(again["fireRes"]) != 75 || asInt(again["allocatedPassives"]) != displayedPassiveCount(snap) {
+		t.Fatalf("stale tools must still show the applied window facts, got %#v", again)
+	}
+}
+
+func TestAmberAmuletAndRawhideBeltFlaggedOn99(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	snap := Snapshot{
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Level:      99,
+		Items: []Item{
+			{Slot: "Amulet", Lines: []string{"Rarity: Rare", "Amber Amulet"}},
+			{Slot: "Belt", Lines: []string{"Rarity: Rare", "Rawhide Belt"}},
+		},
+	}
+	left := campaignGearLeft(snap)
+	blob := fmt.Sprint(left)
+	if !strings.Contains(blob, "Amber Amulet") || !strings.Contains(blob, "Rawhide Belt") {
+		t.Fatalf("99 must flag campaign jewellery, got %#v", left)
+	}
+}
+
 func TestContinueDroppedTreeUsesEinoADK(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join("mcp_model.go"))
 	if err != nil {

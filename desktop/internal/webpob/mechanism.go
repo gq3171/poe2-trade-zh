@@ -423,6 +423,93 @@ func (s *MCPSession) calcNeedsRefresh() bool {
 	return s.wrotePage && s.calcStale
 }
 
+func (s *MCPSession) saveStageSnap(lv int, snap Snapshot) {
+	if s == nil || lv <= 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stageSnaps == nil {
+		s.stageSnaps = map[int]Snapshot{}
+	}
+	s.stageSnaps[lv] = cloneSnap(snap)
+}
+
+func (s *MCPSession) loadStageSnap(lv int) (Snapshot, bool) {
+	if s == nil || lv <= 0 {
+		return Snapshot{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	snap, ok := s.stageSnaps[lv]
+	if !ok {
+		return Snapshot{}, false
+	}
+	return cloneSnap(snap), true
+}
+
+func (s *MCPSession) noteAppliedWindow(snap Snapshot, calc LiveCalc) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.appliedSnap = cloneSnap(snap)
+	s.appliedCalc = calc
+	s.hasAppliedWindow = true
+}
+
+func (s *MCPSession) appliedWindowJSON() map[string]any {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	if !s.hasAppliedWindow {
+		s.mu.Unlock()
+		return nil
+	}
+	snap := cloneSnap(s.appliedSnap)
+	calc := s.appliedCalc
+	s.mu.Unlock()
+	items := make([]string, 0, len(snap.Items))
+	for _, it := range snap.Items {
+		items = append(items, itemWindowLabel(it))
+	}
+	out := map[string]any{
+		"level":             snap.Level,
+		"class":             snap.ClassName,
+		"ascendancy":        snap.Ascendancy,
+		"allocatedPassives": displayedPassiveCount(snap),
+		"passiveBudget":     displayedPassiveBudget(snap.Level),
+		"ascendancyUsed":    displayedAscendancyCount(snap),
+		"ascendancyBudget":  8,
+		"items":             items,
+		"emptySlots":        emptyCoreSlots(snap),
+		"dps":               calc.DPS,
+		"life":              calc.Life,
+		"energyShield":      calc.EnergyShield,
+		"effectiveHP":       calc.EffectiveHP,
+		"fireRes":           calc.FireRes,
+		"coldRes":           calc.ColdRes,
+		"lightningRes":      calc.LightningRes,
+		"chaosRes":          calc.ChaosRes,
+		"armour":            calc.Armour,
+		"evasion":           calc.Evasion,
+		"block":             calc.Block,
+		"quoteTheseNumbers": calc.Available,
+	}
+	if _, tw := resolveClassName(snap.ClassName); tw != "" {
+		out["classTw"] = tw
+	}
+	if _, tw := resolveAscendancy(snap.Ascendancy); tw != "" {
+		out["ascendancyTw"] = tw
+	}
+	if left := campaignGearLeft(snap); len(left) > 0 {
+		out["campaignGear"] = left
+	}
+	return out
+}
+
 func isSnapshotOneLiner(reply string) bool {
 	s := strings.TrimSpace(reply)
 	return strings.HasPrefix(s, "本機配裝視窗目前是") || strings.HasPrefix(s, "視窗已套用")

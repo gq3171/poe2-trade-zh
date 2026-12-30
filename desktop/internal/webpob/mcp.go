@@ -94,29 +94,33 @@ type mcpToolCall struct {
 
 // MCPSession is one model's working copy of the local WebPoB build.
 type MCPSession struct {
-	mu             sync.Mutex
-	hub            *Hub
-	snap           Snapshot
-	goal           Goal
-	users          []string
-	calls          []string
-	titles         []string
-	past           []Snapshot
-	future         []Snapshot
-	skipHistory    bool
-	failedSupports []string
-	descQueries    map[string]int
-	blueprint      map[string]any
-	route          map[string]any
-	wantRoute      bool
-	wrotePage      bool
-	lastCalc       LiveCalc
-	callTrace      []map[string]any
-	measuredLevels []int
-	calcStale      bool
-	refusedItems   map[string]int
-	writtenItems   map[string]int
-	recentTrees    []string
+	mu               sync.Mutex
+	hub              *Hub
+	snap             Snapshot
+	goal             Goal
+	users            []string
+	calls            []string
+	titles           []string
+	past             []Snapshot
+	future           []Snapshot
+	skipHistory      bool
+	failedSupports   []string
+	descQueries      map[string]int
+	blueprint        map[string]any
+	route            map[string]any
+	wantRoute        bool
+	wrotePage        bool
+	lastCalc         LiveCalc
+	callTrace        []map[string]any
+	measuredLevels   []int
+	calcStale        bool
+	refusedItems     map[string]int
+	writtenItems     map[string]int
+	recentTrees      []string
+	stageSnaps       map[int]Snapshot
+	appliedSnap      Snapshot
+	appliedCalc      LiveCalc
+	hasAppliedWindow bool
 }
 
 func (h *Hub) ensureMCP() *MCPSession {
@@ -917,6 +921,19 @@ func itemSlotLabel(it Item) string {
 		return slot + ":" + en + "（" + tw + "）"
 	}
 	return slot + ":" + en
+}
+
+func itemWindowLabel(it Item) string {
+	base := itemSlotLabel(it)
+	name := itemRareName(it.Lines)
+	if name == "" || strings.Contains(base, name) {
+		return base
+	}
+	slot := strings.TrimSpace(it.Slot)
+	if slot != "" && strings.HasPrefix(base, slot+":") {
+		return slot + ":" + name + " " + strings.TrimPrefix(base, slot+":")
+	}
+	return name + " " + base
 }
 
 func compactBuild(s Snapshot) map[string]any {

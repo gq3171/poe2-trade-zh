@@ -283,3 +283,147 @@ func walkNormalPassives(start, want int) []int {
 	}
 	return out
 }
+
+func fitSnapshotToLevel(snap Snapshot) Snapshot {
+	out := cloneSnap(snap)
+	lv := out.Level
+	if lv < 1 {
+		lv = 1
+	}
+	capGems := func(groups []SkillGroup) {
+		for i := range groups {
+			for j := range groups[i].Gems {
+				if groups[i].Gems[j].Level > lv {
+					groups[i].Gems[j].Level = lv
+				}
+			}
+		}
+	}
+	capGems(out.Skills)
+	for i := range out.SkillSets {
+		capGems(out.SkillSets[i].Skills)
+	}
+	budget := displayedPassiveBudget(lv)
+	maxAsc := maxAscendancyForLevel(lv)
+	if displayedPassiveCount(out) <= budget && displayedAscendancyCount(out) <= maxAsc {
+		return out
+	}
+	out.Nodes = trimNodesToLevel(out, budget, maxAsc)
+	return out
+}
+
+func trimNodesToLevel(snap Snapshot, budget, maxAsc int) []int {
+	if budget < 0 {
+		budget = 0
+	}
+	if maxAsc < 0 {
+		maxAsc = 0
+	}
+	allocated := map[int]bool{}
+	for _, id := range snap.Nodes {
+		if id != 0 {
+			allocated[id] = true
+		}
+	}
+	starts := classStart(snap.ClassName)
+	keep := make([]int, 0, len(snap.Nodes))
+	seen := map[int]bool{}
+	add := func(id int) {
+		if id == 0 || seen[id] {
+			return
+		}
+		seen[id] = true
+		keep = append(keep, id)
+	}
+	q := make([]int, 0, len(starts)+len(snap.Nodes))
+	for _, id := range starts {
+		add(id)
+		q = append(q, id)
+	}
+	paid, ascPaid := 0, 0
+	for len(q) > 0 {
+		id := q[0]
+		q = q[1:]
+		n, ok := treeNode(id)
+		if !ok {
+			continue
+		}
+		for _, nb := range n.adj {
+			if !allocated[nb] || seen[nb] {
+				continue
+			}
+			if nodeIsClassStart(nb, snap.ClassName) {
+				add(nb)
+				q = append(q, nb)
+				continue
+			}
+			if nodeIsAscendancy(nb) {
+				if nodeIsFreeAscendancyStart(nb) {
+					add(nb)
+					q = append(q, nb)
+					continue
+				}
+				if ascPaid >= maxAsc {
+					continue
+				}
+				ascPaid++
+				add(nb)
+				q = append(q, nb)
+				continue
+			}
+			if paid >= budget {
+				continue
+			}
+			paid++
+			add(nb)
+			q = append(q, nb)
+		}
+	}
+	if paid == 0 && displayedPassiveCount(snap) > 0 {
+		return prefixNodesToLevel(snap, budget, maxAsc)
+	}
+	return keep
+}
+
+func prefixNodesToLevel(snap Snapshot, budget, maxAsc int) []int {
+	keep := make([]int, 0, len(snap.Nodes))
+	seen := map[int]bool{}
+	add := func(id int) {
+		if id == 0 || seen[id] {
+			return
+		}
+		seen[id] = true
+		keep = append(keep, id)
+	}
+	for _, id := range classStart(snap.ClassName) {
+		add(id)
+	}
+	paid, ascPaid := 0, 0
+	for _, id := range snap.Nodes {
+		if seen[id] {
+			continue
+		}
+		if nodeIsClassStart(id, snap.ClassName) {
+			add(id)
+			continue
+		}
+		if nodeIsAscendancy(id) {
+			if nodeIsFreeAscendancyStart(id) {
+				add(id)
+				continue
+			}
+			if ascPaid >= maxAsc {
+				continue
+			}
+			ascPaid++
+			add(id)
+			continue
+		}
+		if paid >= budget {
+			continue
+		}
+		paid++
+		add(id)
+	}
+	return keep
+}

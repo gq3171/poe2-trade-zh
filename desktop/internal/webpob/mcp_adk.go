@@ -356,12 +356,17 @@ func (s *MCPSession) speakOnceAboutLiveWindow(ctx context.Context, model ai.Chat
 	if strings.TrimSpace(message) != "" {
 		msgs = append(msgs, ai.TurnMessage{Role: "user", Content: message})
 	}
-	speak := "工具輪次已結束。請用官方繁中對玩家說明目前本機視窗這一套：機制、輔助、裝備名稱用 items 括號內與 skillGroups 的官方繁中，並講實際抽查過的 1–99。不要套固定模板。"
+	speak := "工具輪次已結束。請用官方繁中對玩家說明目前本機視窗這一套：機制、輔助、裝備名稱用 appliedWindow／items 裡的視窗標籤（含稀有名與括號內官方繁中），並講實際抽查過的 1–99。不要套固定模板。"
 	if work := s.inspectWorkHint(); work != "" {
 		speak += " " + work
 	}
+	if win := s.appliedWindowJSON(); len(win) > 0 {
+		if raw, err := json.Marshal(win); err == nil {
+			speak += " 最後一次 apply 的視窗 appliedWindow=" + string(raw) + "。對玩家說明用這些 DPS／抗性／天賦／昇華，不要用 stale calc。"
+		}
+	}
 	if s.calcNeedsRefresh() {
-		speak += " calcStale=true，不要報上一次 apply 的 DPS／平均擊中／投射物。"
+		speak += " calcStale=true，不要報改動前的 DPS／抗性；用 appliedWindow。"
 	}
 	msgs = append(msgs, ai.TurnMessage{Role: "user", Content: speak})
 	turn, err := model.ChatTurn(ctx, settings, msgs, nil)

@@ -1509,8 +1509,14 @@ func TestStaleCalcDoesNotMarkFresh(t *testing.T) {
 	if !sess.calcNeedsRefresh() {
 		t.Fatal("stale calc must not mark the session fresh")
 	}
-	if asFloat(out["dps"]) != 29.79 {
-		t.Fatalf("stale payload may still echo the last window report, got dps=%v", out["dps"])
+	if asBool(out["quoteTheseNumbers"]) {
+		t.Fatalf("stale calc must not be quotable, got %#v", out)
+	}
+	if calc, _ := out["calc"].(map[string]any); asBool(calc["quoteTheseNumbers"]) || calc["dps"] != nil {
+		t.Fatalf("stale calc JSON must not carry quotable DPS/resists, got %#v", calc)
+	}
+	if _, ok := out["dps"]; ok {
+		t.Fatalf("stale calc must not leave top-level dps, got %#v", out)
 	}
 }
 
@@ -1571,15 +1577,19 @@ func TestEndgameTreeAtLevel12IsNotMeasured(t *testing.T) {
 	if out := sess.toolSetRoute(validRouteArgs()); !asBool(out["ok"]) {
 		t.Fatalf("route: %#v", out)
 	}
+	beforeNodes := append([]int(nil), sess.live().Nodes...)
 	lv, err := sess.Call(ToolEditLevel, map[string]any{"level": 12})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if asBool(lv["treeFitsLevel"]) {
-		t.Fatalf("121-ish nodes at level 12 must not fit, got %#v", lv)
+	if !asBool(lv["treeFitsLevel"]) {
+		t.Fatalf("first visit to 12 must clip the tree to the level budget, got %#v", lv)
 	}
 	if asBool(lv["stageFitsLevel"]) {
-		t.Fatalf("over-budget tree at level 12 must not be a fitting stage, got %#v", lv)
+		t.Fatalf("endgame gear at level 12 must not be a fitting stage, got %#v", lv)
+	}
+	if highestGemLevel(sess.live()) > 12 {
+		t.Fatalf("gems at level 12 must be capped, got %d", highestGemLevel(sess.live()))
 	}
 	if _, err := sess.Call(ToolApply, nil); err != nil {
 		t.Fatal(err)
@@ -1588,11 +1598,21 @@ func TestEndgameTreeAtLevel12IsNotMeasured(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if asBool(calc["treeFitsLevel"]) {
-		t.Fatalf("calc at level 12 with the endgame tree must not fit, got %#v", calc)
+	if asBool(calc["stageFitsLevel"]) {
+		t.Fatalf("calc at level 12 with endgame gear must not count as rebuilt, got %#v", calc)
 	}
 	if sess.routeStagesMeasured() {
-		t.Fatalf("over-budget level 12 must not count as a 1–99 stage, measured=%v", sess.measuredLevelList())
+		t.Fatalf("unrebuilt level 12 must not count as a 1–99 stage, measured=%v", sess.measuredLevelList())
+	}
+	back, err := sess.Call(ToolEditLevel, map[string]any{"level": 99})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(back["restoredStage"]) {
+		t.Fatalf("return to 99 must restore the saved endgame snapshot, got %#v", back)
+	}
+	if !sameNodeSet(beforeNodes, sess.live().Nodes) {
+		t.Fatalf("return to 99 must restore the endgame tree, have=%v want=%v", sess.live().Nodes, beforeNodes)
 	}
 }
 

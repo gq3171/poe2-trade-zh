@@ -388,11 +388,15 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 	}
 	calcJSON := liveCalcJSON(calc)
 	if s != nil && s.calcNeedsRefresh() {
+		for _, k := range []string{"dps", "life", "energyShield", "effectiveHP", "fireRes", "coldRes", "lightningRes", "chaosRes", "armour", "evasion", "block", "speed", "hitDps", "averageHit", "resGaps"} {
+			delete(out, k)
+			delete(calcJSON, k)
+		}
 		calcJSON["stale"] = true
 		calcJSON["quoteTheseNumbers"] = false
 		out["calcStale"] = true
 		out["quoteTheseNumbers"] = false
-		staleNote := "calcStale=true。這個 calc 的 DPS／averageHit／projectiles 是改動前視窗，不是目前這套。對玩家說明前先 webpob_apply 再 webpob_calc，只用新回傳且 quoteTheseNumbers 不是 false 的數字。"
+		staleNote := "calcStale=true。這個 calc 的 DPS／抗性不是目前視窗。對玩家說明請用 appliedWindow 的數字（最後一次 apply 的視窗），或先 webpob_apply 再 webpob_calc。"
 		prev := strings.TrimSpace(asString(out["hint"]))
 		if prev == "" {
 			out["hint"] = staleNote
@@ -404,6 +408,15 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 		out["quoteTheseNumbers"] = true
 	}
 	out["calc"] = calcJSON
+	if s != nil {
+		if win := s.appliedWindowJSON(); len(win) > 0 {
+			out["appliedWindow"] = win
+		}
+	}
+	out["allocatedPassives"] = displayedPassiveCount(snap)
+	out["passiveBudget"] = displayedPassiveBudget(snap.Level)
+	out["ascendancyUsed"] = displayedAscendancyCount(snap)
+	out["ascendancyBudget"] = 8
 	if s != nil {
 		s.attachSessionProgress(out)
 	}
@@ -1171,7 +1184,7 @@ func campaignLeftoverItem(snap Snapshot, it Item) (bool, *ItemBase) {
 		return false, nil
 	}
 	switch normalizeEquipmentSlot(it.Slot) {
-	case "Helmet", "Body Armour", "Gloves", "Boots", "Weapon 1", "Weapon 2":
+	case "Helmet", "Body Armour", "Gloves", "Boots", "Weapon 1", "Weapon 2", "Amulet", "Belt", "Ring 1", "Ring 2":
 	default:
 		return false, nil
 	}
@@ -1186,8 +1199,13 @@ func campaignLeftoverItem(snap Snapshot, it Item) (bool, *ItemBase) {
 	if baseLv > 16 {
 		return false, nil
 	}
+	slot := normalizeEquipmentSlot(it.Slot)
+	jewellery := slot == "Amulet" || slot == "Belt" || slot == "Ring 1" || slot == "Ring 2"
 	if snap.Level >= 80 {
 		return true, b
+	}
+	if jewellery {
+		return false, nil
 	}
 	if snap.Level >= 25 && snap.Level < 90 {
 		return true, b
@@ -1570,8 +1588,11 @@ func (s *MCPSession) afterCapWorkNote() string {
 		return afterCapUnfinishedNudge
 	}
 	parts := []string{"工具輪次已到上限，工具仍然可用。不要再寫同一件已裝備物品（progress=false／noop 不是進度；currentItem 是這格目前的裝備，格子沒有變）。"}
+	if win := s.appliedWindowJSON(); len(win) > 0 {
+		parts = append(parts, "對玩家說明用 appliedWindow：DPS "+strconv.FormatFloat(asFloat(win["dps"]), 'f', 2, 64)+"，抗性 "+strconv.Itoa(asInt(win["fireRes"]))+"/"+strconv.Itoa(asInt(win["coldRes"]))+"/"+strconv.Itoa(asInt(win["lightningRes"]))+"/"+strconv.Itoa(asInt(win["chaosRes"]))+"，天賦 "+strconv.Itoa(asInt(win["allocatedPassives"]))+"/"+strconv.Itoa(asInt(win["passiveBudget"]))+"，昇華 "+strconv.Itoa(asInt(win["ascendancyUsed"]))+"/8。不要引用 stale calc。")
+	}
 	if s.calcNeedsRefresh() {
-		parts = append(parts, "上次寫入後還沒 webpob_apply＋webpob_calc。先前 apply 的 DPS／平均擊中／投射物不是目前這套。先 apply 再 calc，對玩家只用那次回傳且 quoteTheseNumbers 不是 false 的數字。")
+		parts = append(parts, "上次寫入後還沒 webpob_apply＋webpob_calc。不要引用 stale calc 的 DPS／抗性。先 apply 再 calc，或用 appliedWindow。")
 	} else {
 		parts = append(parts, "請 webpob_calc 讀目前視窗 DPS／生命／能量護盾／護甲／閃避／格擋／有效生命／抗性。")
 	}

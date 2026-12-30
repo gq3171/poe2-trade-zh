@@ -25,7 +25,7 @@ const modelSystemPrompt = `你是專業的《流亡黯道 2》BD 研究大師，
 - webpob_edit_support：在你指定的技能組上加、換或拿掉輔助。必須傳 support 和 skill（掛在哪一組）。缺了就回錯誤，不要預設掛到第一組。
 - webpob_edit_equipment：局部換裝備，必須傳你選的物品；remove=true 並傳 slot 可卸下該格。泛稱（十字弓／頭盔）會改成目前角色等級可穿的真實底材。不存在的名字（Driftwood Crossbow、Rusted Coif、Vaal Gauntlets、精兵頭盔）會拒絕（unknownBase）並在 suggestedBases 列出目前角色等級可穿的真實底材（lv12 十字弓例如 Makeshift／Tense／Sturdy Crossbow；lv99 手套例如 Blacksteel Gauntlets／Vaal Wraps／Massive Mitts，不是 Stocky Mitts／Torn Gloves／Golden Bracers），不會默默換成圍城十字弓或角鬥頭盔。底材類型必須屬於該欄：Boots 底材（Rough Greaves）寫進 Helmet／胸甲／腰帶／戒指／護符會拒絕（wrongSlot），不會寫入。items 顯示實際計算用的英文底材。
 - webpob_edit_gem：改寶石欄位（level、quality、enabled、count、stage、skillPart、statSet、minion／幽魂盟友）。必須傳 skill 與至少一個欄位。角色已到終局等級卻還穿戰役底材時，先換裝備，不要把剩餘輪次花在升寶石上。
-- webpob_edit_level：設定角色等級，必須傳 level。不會重做天賦／昇華／寶石／裝備；treeFitsLevel 只看天賦預算，stageFitsLevel 還看昇華、寶石等級與裝備需求。改到 80+ 後若回 campaignGear，必須立刻 webpob_edit_equipment 換成終局底材再升寶石。
+- webpob_edit_level：設定角色等級，必須傳 level。切走前會存目前這級的天賦／昇華／寶石／裝備；回到已存的等級（例如 99）會還原那一套，不會把戰役樹或戰役珠寶留在終局。第一次去某個戰役等級會把天賦／寶石收到該等級上限（fittedToLevel），你還要換成該等級底材。treeFitsLevel 只看天賦預算，stageFitsLevel 還看昇華、寶石等級與裝備需求。改到 80+ 後若回 campaignGear（含 Amber Amulet／Rawhide Belt），必須立刻 webpob_edit_equipment 換成終局底材再升寶石。
 - webpob_edit_meta：改名稱、武器組、次要昇華等，不抹掉技能與裝備。
 - webpob_reset_passives：天賦重置到職業起點。
 - webpob_edit_attribute / webpob_edit_mastery / webpob_edit_node_override / webpob_socket_jewel / webpob_edit_weapon_set_nodes：屬性覆蓋、精通、征服名望、珠寶孔、武器組專屬點。
