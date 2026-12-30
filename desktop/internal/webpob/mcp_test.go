@@ -262,3 +262,43 @@ func TestMCPEditSkillKeepsClassAndTree(t *testing.T) {
 		t.Fatal("must replace 電球")
 	}
 }
+
+func TestBlueprintAndRouteSchemasDeclareRequiredFields(t *testing.T) {
+	has := func(raw any, want string) bool {
+		switch t := raw.(type) {
+		case []any:
+			for _, x := range t {
+				if asString(x) == want {
+					return true
+				}
+			}
+		case []string:
+			for _, x := range t {
+				if x == want {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for _, tool := range MCPTools() {
+		name, _ := tool["name"].(string)
+		schema, _ := tool["inputSchema"].(map[string]any)
+		switch name {
+		case ToolSetBlueprint:
+			props, _ := schema["properties"].(map[string]any)
+			for _, k := range []string{"explanation", "unusedInteraction", "chosenVsSamples", "comparedDirections", "damage_delivery", "clear", "boss", "defense", "sustain", "spirit"} {
+				if _, ok := props[k]; !ok {
+					t.Errorf("blueprint schema missing %s", k)
+				}
+			}
+			if !has(schema["required"], "explanation") || !has(schema["required"], "comparedDirections") {
+				t.Fatalf("blueprint required=%v", schema["required"])
+			}
+		case ToolSetRoute:
+			if !has(schema["required"], "stages") {
+				t.Fatalf("route required=%v", schema["required"])
+			}
+		}
+	}
+}

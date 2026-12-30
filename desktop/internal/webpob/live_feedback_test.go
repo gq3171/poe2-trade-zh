@@ -618,17 +618,10 @@ func TestCopiedSampleWarningKeepsLoopingPackageNotSkill(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	found := false
 	for _, w := range asWarningMaps(read["skillWarnings"]) {
 		if asString(w["reason"]) == "copiedSample" {
-			found = true
+			t.Fatalf("distinctive secondaries must not drive the loop with copiedSample: %#v", read["skillWarnings"])
 		}
-	}
-	if !found {
-		t.Fatalf("Explosive Grenade + Oil Grenade + Incendiary Shot must warn copiedSample even with different supports: %#v", read["skillWarnings"])
-	}
-	if !liveBuildIncomplete(sess) {
-		t.Fatal("copied secondary package must keep the autonomous loop going")
 	}
 
 	fresh, err := sess.Call(ToolNewBuild, map[string]any{
@@ -975,21 +968,10 @@ func TestCopiedPackageWithSecondaryAndMostSupports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	found := false
 	for _, w := range asWarningMaps(read["skillWarnings"]) {
 		if asString(w["reason"]) == "copiedSample" {
-			found = true
+			t.Fatalf("distinctive secondaries must not drive the loop with copiedSample: %#v", read["skillWarnings"])
 		}
-	}
-	if !found {
-		t.Fatalf("Explosive Grenade + Oil Grenade + Incendiary Shot must warn copiedSample: %#v", read["skillWarnings"])
-	}
-	if !liveBuildIncomplete(sess) {
-		t.Fatal("copied package must keep the loop going")
-	}
-	nudge := treeOrSupportNudge("帮我做一个从lv1到99都强势的范围攻击佣兵的BD", sess)
-	if !strings.Contains(nudge, "copiedSample") && !strings.Contains(nudge, "副技能") {
-		t.Fatalf("after a write, the continue nudge must still surface copiedSample, got %s", nudge)
 	}
 }
 
@@ -1060,8 +1042,14 @@ func TestIncompleteBuildKeepsToolsForBlueprintAndRoute(t *testing.T) {
 	if !sawToolsOnFollow && !containsStr(play.calls, ToolSetBlueprint) {
 		t.Fatal("tools must stay available after the first speak")
 	}
-	if play.reply != explained {
-		t.Fatalf("player reply must be the model's own explanation, got %s", play.reply)
+	if strings.Contains(play.reply, "視窗已套用") {
+		t.Fatalf("player reply must not be the window snapshot one-liner, got %s", play.reply)
+	}
+	if !strings.Contains(play.reply, "承載") && !strings.Contains(play.reply, "機制") {
+		t.Fatalf("player reply must include the mechanism, got %s", play.reply)
+	}
+	if !strings.Contains(play.reply, "1 級") && !strings.Contains(play.reply, "十字弓") {
+		t.Fatalf("player reply must include the 1–99 route, got %s", play.reply)
 	}
 	if strings.Contains(play.reply, "不要發明") || strings.Contains(play.reply, "剛才的回覆太短") {
 		t.Fatal("must not paste the follow-up instruction as the player reply")
@@ -1160,7 +1148,7 @@ func TestModelSystemPromptCoversSlotsCalcAndSkillTags(t *testing.T) {
 		"classMismatch",
 		"從 lv1 做到 99",
 		"大地震擊",
-		"copiedSample",
+		"receivedKeys",
 		"unobtainableAffix",
 		"areaReduced",
 		"tooManySupports",
@@ -1168,9 +1156,189 @@ func TestModelSystemPromptCoversSlotsCalcAndSkillTags(t *testing.T) {
 		"升級路線",
 		"webpob_set_blueprint",
 		"webpob_set_route",
+		"2800",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("system prompt missing %q", want)
 		}
 	}
+}
+
+func filledMercenarySnap() Snapshot {
+	item := func(slot, name, base string, mods ...string) Item {
+		lines := []string{"Rarity: Rare", name, base, "--------"}
+		lines = append(lines, mods...)
+		return Item{Slot: slot, Lines: lines}
+	}
+	return Snapshot{
+		Name:       "流亡估價師配裝",
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Level:      99,
+		Nodes:      []int{50986, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118},
+		Skills: []SkillGroup{{Gems: []Gem{
+			{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade"},
+			{SkillID: "SupportRapidCastingPlayer", NameSpec: "Rapid Casting"},
+		}}},
+		Items: []Item{
+			item("Weapon 1", "圍城十字弓", "Siege Crossbow", "18% increased Attack Speed"),
+			item("Helmet", "鬥士之冠", "Gladiatorial Helm", "+70 to maximum Life"),
+			item("Body Armour", "瓦爾胸甲", "Vaal Cuirass", "+80 to maximum Life", "80% increased Armour"),
+			item("Gloves", "傭兵手套", "Steel Gauntlets", "+40 to maximum Life"),
+			item("Boots", "傭兵靴子", "Steeltoe Boots", "+25% to Fire Resistance"),
+			item("Amulet", "黃金護符", "Gold Amulet", "+80 to maximum Life"),
+			item("Ring 1", "紅玉戒指", "Ruby Ring", "+24% to Fire Resistance"),
+			item("Ring 2", "藍玉戒指", "Sapphire Ring", "+24% to Cold Resistance"),
+			item("Belt", "皮革腰帶", "Leather Belt", "+40 to maximum Life"),
+		},
+	}
+}
+
+func hybridDefenseBlueprint() map[string]any {
+	args := validBlueprintArgs()
+	cov := asAnyMap(args["coverage"])
+	cov["defense"] = "armour/evasion hybrid bases and evasion stacking"
+	args["coverage"] = cov
+	return args
+}
+
+func TestEmptyBlueprintArgsEchoReceivedKeys(t *testing.T) {
+	h := NewHub()
+	sess := h.ensureMCP()
+	out, err := sess.Call(ToolSetBlueprint, map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("empty blueprint must fail: %#v", out)
+	}
+	if !asBool(out["receivedEmpty"]) {
+		t.Fatalf("empty call must record receivedEmpty: %#v", out)
+	}
+	if out["receivedKeys"] == nil {
+		t.Fatalf("empty call must echo receivedKeys: %#v", out)
+	}
+}
+
+func TestFlattenedBlueprintCoverageAccepted(t *testing.T) {
+	h := NewHub()
+	sess := h.ensureMCP()
+	out := sess.toolSetBlueprint(map[string]any{
+		"explanation":        "承載讓爆炸擲彈打出第二發。",
+		"unusedInteraction":  "承載二次擲彈。",
+		"chosenVsSamples":    "不用燃油擲彈加烈焰射擊。",
+		"comparedDirections": []any{"承載二次爆炸擲彈", "永凍彈凍結連擊"},
+		"damage_delivery":    "爆炸擲彈與承載第二發",
+		"clear":              "範圍爆炸清包",
+		"boss":               "易怒縮引線",
+		"defense":            "生命加護甲與抗性",
+		"sustain":            "擊中回血",
+		"spirit":             "精魂掛元素匯流",
+	})
+	if !asBool(out["ok"]) {
+		t.Fatalf("top-level coverage strings must be accepted: %#v", out)
+	}
+}
+
+func TestOneLinerIsReplacedByMechanismAndRoute(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	sess.markWrotePage()
+	model := &scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if !alreadyCalled(messages, ToolSetBlueprint) {
+			return callTool(ToolSetBlueprint, validBlueprintArgs()), nil
+		}
+		if !alreadyCalled(messages, ToolSetRoute) {
+			return callTool(ToolSetRoute, validRouteArgs()), nil
+		}
+		return ai.TurnResult{Content: "視窗已套用傭兵、女巫獵人，角色等級99，主技能爆炸擲彈。"}, nil
+	}}
+	play := sess.PlayWithModel(context.Background(), model, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if strings.HasPrefix(strings.TrimSpace(play.reply), "視窗已套用") {
+		t.Fatalf("one-liner must be replaced with the tool-backed brief, got %s", play.reply)
+	}
+	if !strings.Contains(play.reply, "承載") {
+		t.Fatalf("brief must include the mechanism, got %s", play.reply)
+	}
+	if !strings.Contains(play.reply, "1 級") && !strings.Contains(play.reply, "十字弓") {
+		t.Fatalf("brief must include the 1–99 route, got %s", play.reply)
+	}
+}
+
+func TestWeakDefenseAndHybridBodyKeepLoopAndBanner(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{
+		Available:    true,
+		DPS:          5382,
+		Life:         1944,
+		Armour:       761,
+		Evasion:      514,
+		Block:        0,
+		ChaosRes:     25,
+		FireRes:      75,
+		ColdRes:      75,
+		LightningRes: 75,
+		EffectiveHP:  1944,
+	})
+	sess := h.ensureMCP()
+	sess.setSnap(filledMercenarySnap())
+	sess.markWrotePage()
+	sess.mu.Lock()
+	sess.wantRoute = true
+	sess.mu.Unlock()
+	if out := sess.toolSetBlueprint(hybridDefenseBlueprint()); !asBool(out["ok"]) {
+		t.Fatalf("blueprint: %#v", out)
+	}
+	if asString(outDefenseMismatch(sess)) == "" && asString(sess.toolAuditBuild()["defenseMismatch"]) == "" {
+		t.Fatal("Vaal Cuirass vs hybrid defense must be a fact mismatch")
+	}
+	if out := sess.toolSetRoute(validRouteArgs()); !asBool(out["ok"]) {
+		t.Fatalf("route: %#v", out)
+	}
+	if _, err := sess.Call(ToolCalc, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !liveBuildIncomplete(sess) {
+		t.Fatal("5382 DPS / 1944 life / 761 armour at 99, unmeasured route, and hybrid-on-str_armour must keep the loop going")
+	}
+	if title := h.finishedBannerTitle(sess.live(), "視窗已套用傭兵、女巫獵人，角色等級99，主技能爆炸擲彈。"); title != "配裝尚未完成" {
+		t.Fatalf("banner must stay unfinished, got %s", title)
+	}
+	nudge := incompleteBuildNudge(sess)
+	if !strings.Contains(nudge, "生命") && !strings.Contains(nudge, "DPS") && !strings.Contains(nudge, "護甲") {
+		t.Fatalf("nudge must tell the agent to raise offense and defense, got %s", nudge)
+	}
+	if sess.routeStagesMeasured() {
+		t.Fatal("calc at 99 must not count as measuring a campaign/mid stage")
+	}
+	if _, err := sess.Call(ToolEditLevel, map[string]any{"level": 45}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sess.Call(ToolCalc, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !sess.routeStagesMeasured() {
+		t.Fatalf("calc at route stage 45 must count as measured, got %v", sess.measuredLevelList())
+	}
+}
+
+func outDefenseMismatch(s *MCPSession) string {
+	if s == nil {
+		return ""
+	}
+	s.mu.Lock()
+	bp := s.blueprint
+	s.mu.Unlock()
+	return defensePlanConflict(bp, s.live())
 }

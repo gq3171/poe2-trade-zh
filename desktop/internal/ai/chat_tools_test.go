@@ -483,3 +483,24 @@ func TestChatTurnDecodesArrayAndNullContent(t *testing.T) {
 		t.Fatalf("null content with tools: %+v", res)
 	}
 }
+
+func TestChatTurnUsesHigherMaxTokensWithTools(t *testing.T) {
+	withTools := captureChatTurnBody(t, Settings{Provider: "custom", Model: "m"}, []TurnMessage{
+		{Role: "user", Content: "bd"},
+	}, []ToolDef{{
+		Name:        "webpob_set_blueprint",
+		Description: "blueprint",
+		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
+	}})
+	n, _ := withTools["max_tokens"].(float64)
+	if n < 4000 {
+		t.Fatalf("tool turns must have room for blueprint arguments, max_tokens=%v", withTools["max_tokens"])
+	}
+	without := captureChatTurnBody(t, Settings{Provider: "custom", Model: "m"}, []TurnMessage{
+		{Role: "user", Content: "bd"},
+	}, nil)
+	speak, _ := without["max_tokens"].(float64)
+	if speak < 2000 {
+		t.Fatalf("speak turns must have room for a 1–99 explanation, max_tokens=%v", without["max_tokens"])
+	}
+}

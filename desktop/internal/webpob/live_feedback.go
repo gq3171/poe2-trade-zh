@@ -246,9 +246,6 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 	empty := emptyCoreSlots(snap)
 	out["emptySlots"] = empty
 	warns := skillWarnings(snap)
-	if s != nil && s.hub != nil {
-		warns = append(warns, copiedStudyWarnings(snap, s.hub.studySamples())...)
-	}
 	if len(warns) > 0 {
 		out["skillWarnings"] = warns
 	} else {
@@ -333,11 +330,7 @@ func liveFeedbackHint(empty []string, warns []map[string]any, calc LiveCalc, cwa
 				}
 				parts = append(parts, "skillWarnings classMismatch："+detail+" 請立刻用 webpob_edit_skill 或 webpob_new_build 換成該職業能用、也符合玩家要求的技能。")
 			case "copiedSample":
-				detail := asString(w["detailTw"])
-				if detail == "" {
-					detail = "主技能與樣本的副技能套餐相同。"
-				}
-				parts = append(parts, "skillWarnings copiedSample："+detail)
+				// Copy detection is not a loop driver. Study facts already named unused interactions.
 			case "areaReduced":
 				detail := asString(w["detailTw"])
 				if detail == "" {
@@ -859,11 +852,8 @@ func decorateSkillDescription(out map[string]any, info *GemInfo) {
 }
 
 func sessionSkillWarnings(s *MCPSession, snap Snapshot) []map[string]any {
-	warns := skillWarnings(snap)
-	if s != nil && s.hub != nil {
-		warns = append(warns, copiedStudyWarnings(snap, s.hub.studySamples())...)
-	}
-	return warns
+	_ = s
+	return skillWarnings(snap)
 }
 
 func mergeWarningMaps(dst, src []map[string]any) []map[string]any {
@@ -933,6 +923,20 @@ func liveBuildIncomplete(s *MCPSession) bool {
 	if s.needsLevelingRoute() && s.wroteNewPage() && !s.hasLevelingRoute() {
 		return true
 	}
+	if s.needsLevelingRoute() && s.wroteNewPage() && s.hasLevelingRoute() && !s.routeStagesMeasured() {
+		return true
+	}
+	if s.hasMechanismPlan() {
+		s.mu.Lock()
+		bp := s.blueprint
+		s.mu.Unlock()
+		if defensePlanConflict(bp, snap) != "" {
+			return true
+		}
+	}
+	if defenseLooksWeak(snap, calc) || offenceLooksWeak(snap, calc) {
+		return true
+	}
 	return calc.Available && len(resGaps(calc)) > 0
 }
 
@@ -956,11 +960,6 @@ func incompleteBuildNudge(s *MCPSession) string {
 				}
 				parts = append(parts, detail+" 請立刻用 webpob_edit_skill 或 webpob_new_build 換成該職業能用、也符合玩家要求（例如傭兵範圍攻擊用擲彈／弩彈藥）的技能。")
 			case "copiedSample":
-				detail := asString(w["detailTw"])
-				if detail == "" {
-					detail = "主技能與樣本的副技能套餐相同。"
-				}
-				parts = append(parts, "skillWarnings copiedSample："+detail+" 同一主技能可以留，但請改用研究裡尚未被用的互動，不要整組留下樣本副技能。先 webpob_set_blueprint 再改技能。")
 			case "areaReduced":
 				detail := asString(w["detailTw"])
 				if detail == "" {
@@ -1008,6 +1007,23 @@ func incompleteBuildNudge(s *MCPSession) string {
 	}
 	if s.needsLevelingRoute() && s.wroteNewPage() && !s.hasLevelingRoute() {
 		parts = append(parts, "玩家要求從 lv1 做到 99，請用 webpob_set_route 從終局往回寫階段（含 ≤20 與 ≥90），再用 webpob_edit_level 抽查並 webpob_calc。")
+	}
+	if s.needsLevelingRoute() && s.wroteNewPage() && s.hasLevelingRoute() && !s.routeStagesMeasured() {
+		parts = append(parts, "1–99 路線已寫入但還沒在過渡等級 webpob_edit_level 加 webpob_calc。請抽查一個 ≤75 的階段，再改回終局。")
+	}
+	if s.hasMechanismPlan() {
+		s.mu.Lock()
+		bp := s.blueprint
+		s.mu.Unlock()
+		if conflict := defensePlanConflict(bp, snap); conflict != "" {
+			parts = append(parts, conflict)
+		}
+	}
+	if defenseLooksWeak(snap, calc) {
+		parts = append(parts, "90/99 級生命／有效生命或純護甲胸的護甲還太低。改完傷害詞綴後必須再拉生命、抗性、護甲，輸出和防禦一起拉。")
+	}
+	if offenceLooksWeak(snap, calc) {
+		parts = append(parts, "90/99 級主技能 DPS 還只有幾千，這套還沒完成。請改輔助／武器／天賦後再 calc。")
 	}
 	parts = append(parts, "選輔助前先看主動技能的 tags／skillTypes 與 compatibleSupports，並用 webpob_calc 核對有掛上。一次改一件，輸出和防禦一起拉。同時配上符合機制的副技能與精魂（Spirit）持續增益。")
 	return strings.Join(parts, " ")

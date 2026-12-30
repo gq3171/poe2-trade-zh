@@ -332,9 +332,6 @@ func (h *Hub) finishedBannerTitle(snap Snapshot, reply string) string {
 			return "配裝尚未完成"
 		}
 	}
-	if len(copiedStudyWarnings(snap, h.studySamples())) > 0 {
-		return "配裝尚未完成"
-	}
 	return "配裝已完成"
 }
 
@@ -511,15 +508,24 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 		kind = classifyChange(prevSnap, snap)
 	}
 	reply, _ := cleanSpeak(play.reply)
-	if reply == "" || (containsToolMarkup(play.reply) && playerTextTooThin(reply)) {
-		reply = "模型沒有說出判斷。本機視窗以目前這一套為準。"
+	if reply == "" || isSnapshotOneLiner(reply) || (containsToolMarkup(play.reply) && playerTextTooThin(reply)) {
+		if brief := composePlayerBrief(sess); brief != "" {
+			reply = brief
+		} else if reply == "" || (containsToolMarkup(play.reply) && playerTextTooThin(reply)) {
+			reply = "模型沒有說出判斷。本機視窗以目前這一套為準。"
+		}
 	}
+	reply = deliverPlayerReply(sess, reply)
 	reply = scrubForbidden(reply)
 	reply, _ = cleanSpeak(reply)
 
 	applied := !isPlaceholderStart(snap)
 	if applied && strings.Contains(reply, "模型呼叫失敗") {
-		reply = windowHeldAfterApply(snap)
+		if brief := composePlayerBrief(sess); brief != "" {
+			reply = brief
+		} else {
+			reply = windowHeldAfterApply(snap)
+		}
 	}
 	xml := ""
 	windowSnap := Snapshot{}
@@ -587,6 +593,7 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 				calc := h.waitFreshCalc(0)
 				reply = alignReplyToLatestCalc(reply, calc)
 				reply = tidyBrokenReplyPunct(scrubForbidden(reply))
+				reply = deliverPlayerReply(sess, reply)
 				h.updateCommandBanner(cmd.Seq, h.finishedBannerTitle(windowSnap, reply), finishedDetailTW(windowSnap, goal, reply, kind, followUp))
 			}
 		}

@@ -269,28 +269,8 @@ func packageCopiesSampleBuild(snap Snapshot, sample map[string]any) bool {
 }
 
 func copiedStudyWarnings(snap Snapshot, samples []map[string]any) []map[string]any {
-	if len(samples) == 0 {
-		return nil
-	}
-	var out []map[string]any
-	for _, sample := range samples {
-		if !packageCopiesSampleBuild(snap, sample) {
-			continue
-		}
-		core := asString(sample["coreSkill"])
-		who := asString(sample["character"])
-		detail := "主技能與樣本"
-		if who != "" {
-			detail += " " + who
-		}
-		detail += " 的副技能套餐相同（例如燃油擲彈＋燃燒彈一起留下）。這是分析用參考，不是可複製的套餐。同一主技能可以留，但請改用研究裡尚未被用的互動，不要整組抄副技能。"
-		out = append(out, map[string]any{
-			"skill":     mainSkillID(snap),
-			"sample":    who,
-			"reason":    "copiedSample",
-			"detailTw":  detail,
-			"coreSkill": core,
-		})
-	}
-	return out
+	// Distinctive-secondary matching is not a loop driver. Study tools already
+	// return unused interactions as facts; the Agent decides from those.
+	_, _ = snap, samples
+	return nil
 }

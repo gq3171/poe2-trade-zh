@@ -1239,6 +1239,9 @@ func (s *MCPSession) toolCalc() map[string]any {
 	if s != nil && s.hub != nil {
 		calc = s.hub.waitFreshCalc(0)
 	}
+	if s != nil {
+		s.noteMeasuredLevel(s.live().Level)
+	}
 	out := liveCalcJSON(calc)
 	out["ok"] = true
 	out["operation"] = OpInspect

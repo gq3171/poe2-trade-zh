@@ -70,10 +70,14 @@ func (c *Client) ChatTurn(ctx context.Context, s Settings, messages []TurnMessag
 	if c == nil {
 		return TurnResult{}, fmt.Errorf("no AI client")
 	}
+	maxTok := 4096
+	if len(tools) > 0 {
+		maxTok = 8192
+	}
 	req := chatRequest{
 		Model:       s.Model,
 		Messages:    encodeTurnMessages(messages),
-		MaxTokens:   1200,
+		MaxTokens:   maxTok,
 		Temperature: 0.3,
 	}
 	if len(tools) > 0 {
@@ -224,7 +228,13 @@ func parseToolArgs(raw json.RawMessage) map[string]any {
 			return out
 		}
 	}
-	_ = json.Unmarshal(b, &out)
+	if err := json.Unmarshal(b, &out); err != nil {
+		raw := string(b)
+		if len(raw) > 400 {
+			raw = raw[:400]
+		}
+		return map[string]any{"_parseError": err.Error(), "_raw": raw}
+	}
 	if out == nil {
 		return map[string]any{}
 	}
