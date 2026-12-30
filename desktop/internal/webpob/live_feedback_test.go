@@ -1174,6 +1174,8 @@ func TestModelSystemPromptCoversSlotsCalcAndSkillTags(t *testing.T) {
 		"appliedWindow",
 		"stageDPS",
 		"endgameWeakerThanStage",
+		"endgameOutputLow",
+		"寒霜雙子",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("system prompt missing %q", want)
@@ -2397,6 +2399,7 @@ func TestEndgameStrongerThanCampaignCanFinish(t *testing.T) {
 	strong.EnergyShield = 400
 	strong.Block = 25
 	strong.Armour = 2400
+	strong.ChaosRes = 75
 	h.ReportLiveCalc(0, 1, strong)
 	sess := h.ensureMCP()
 	snap := liveRoute99ReadySnap(t)
@@ -2411,5 +2414,115 @@ func TestEndgameStrongerThanCampaignCanFinish(t *testing.T) {
 	}
 	if title := h.finishedBannerTitle(sess.live(), "這套主技能是集束擲彈，終局 DPS 92000，生命與抗性見計算。"); title != "配裝已完成" {
 		t.Fatalf("stronger 99 must allow 配裝已完成, got %s", title)
+	}
+}
+
+func TestWeak99WindowStaysIncompleteWhenStrongerThanCampaign(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	calc := LiveCalc{
+		Available:    true,
+		DPS:          827.66,
+		Speed:        1.4,
+		Life:         1933,
+		EnergyShield: 27,
+		Armour:       772,
+		Evasion:      341,
+		Block:        0,
+		EffectiveHP:  4263,
+		FireRes:      75,
+		ColdRes:      75,
+		LightningRes: 75,
+		ChaosRes:     26,
+	}
+	h.ReportLiveCalc(0, 1, calc)
+	sess := h.ensureMCP()
+	snap := liveRoute99ReadySnap(t)
+	snap.Items = []Item{
+		{Slot: "Weapon 1", Lines: []string{"Rarity: Rare", "寒霜雙子", "Gemini Crossbow"}},
+		{Slot: "Helmet", Lines: []string{"Rarity: Rare", "霜衛頭盔", "Gladiatorial Helm", "--------", "+70 to maximum Life"}},
+		{Slot: "Body Armour", Lines: []string{"Rarity: Rare", "霜衛胸甲", "Vaal Cuirass", "--------", "+80 to maximum Life"}},
+		{Slot: "Gloves", Lines: []string{"Rarity: Rare", "黑鋼護手", "Blacksteel Gauntlets", "--------", "+40 to maximum Life"}},
+		{Slot: "Boots", Lines: []string{"Rarity: Rare", "黑鋼脛甲", "Blacksteel Sabatons", "--------", "+25% to Fire Resistance"}},
+		{Slot: "Amulet", Lines: []string{"Rarity: Rare", "黃金護符", "Gold Amulet", "--------", "+80 to maximum Life"}},
+		{Slot: "Ring 1", Lines: []string{"Rarity: Rare", "金戒指", "Gold Ring", "--------", "+24% to Fire Resistance"}},
+		{Slot: "Ring 2", Lines: []string{"Rarity: Rare", "三相戒指", "Prismatic Ring", "--------", "+24% to Cold Resistance"}},
+		{Slot: "Belt", Lines: []string{"Rarity: Rare", "厚重腰帶", "Heavy Belt", "--------", "+40 to maximum Life"}},
+	}
+	sess.setSnap(snap)
+	sess.markWrotePage()
+	if out := sess.toolSetRoute(map[string]any{
+		"stages": []any{
+			map[string]any{"level": 12, "plan": "十字弓過渡"},
+			map[string]any{"level": 45, "plan": "中期擲彈"},
+			map[string]any{"level": 75, "plan": "後期戰役"},
+			map[string]any{"level": 99, "plan": "終局分裂彈藥"},
+		},
+	}); !asBool(out["ok"]) {
+		t.Fatalf("route: %#v", out)
+	}
+	sess.noteMeasuredStage(12, 1.64)
+	sess.noteMeasuredStage(45, 20.85)
+	sess.noteMeasuredStage(75, 249.89)
+	sess.noteMeasuredStage(99, 827.66)
+	if !sess.routeStagesMeasured() {
+		t.Fatalf("12/45/75 must count as measured, got %v", sess.measuredLevelList())
+	}
+	if sess.endgameWeakerThanMeasuredStage() {
+		t.Fatal("99 DPS 827 above campaign 249 must not use endgameWeakerThanStage as the only lever")
+	}
+	if !endgameOutputLow(snap, calc) {
+		t.Fatal("827 DPS at 99 must count as endgameOutputLow")
+	}
+	if !endgameChaosOpen(snap, calc) {
+		t.Fatal("chaos 26 at 99 must count as an open res gap")
+	}
+	if !liveBuildIncomplete(sess) {
+		t.Fatal("828 DPS and 26% chaos must stay unfinished even when 99 beats weak campaign stages")
+	}
+	apply, err := sess.Call(ToolApply, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	win, _ := apply["appliedWindow"].(map[string]any)
+	if win == nil {
+		t.Fatalf("apply must attach appliedWindow, got %#v", apply)
+	}
+	if !asBool(win["endgameOutputLow"]) {
+		t.Fatalf("appliedWindow must flag endgameOutputLow, got %#v", win)
+	}
+	if !strings.Contains(fmt.Sprint(win["resGaps"]), "chaos") {
+		t.Fatalf("appliedWindow resGaps must include chaos, got %#v", win["resGaps"])
+	}
+	items := fmt.Sprint(win["items"])
+	for _, want := range []string{"寒霜雙子", "霜衛頭盔", "霜衛胸甲"} {
+		if !strings.Contains(items, want) {
+			t.Fatalf("appliedWindow items must show rare name %s, got %s", want, items)
+		}
+	}
+	read, err := sess.Call(ToolReadBuild, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob := fmt.Sprint(read["items"])
+	if !strings.Contains(blob, "寒霜雙子") {
+		t.Fatalf("read_build items must show the window rare name, got %s", blob)
+	}
+	explained := "做好了。這套主技能是分裂彈藥，DPS 827.66，無抗性缺口，抗性 75/75/75。"
+	model := &scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		return ai.TurnResult{Content: explained}, nil
+	}}
+	play := sess.PlayWithModel(context.Background(), model, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if play.reply != explained {
+		t.Fatalf("must keep the model's own reply, got %s", play.reply)
+	}
+	if title := h.finishedBannerTitle(sess.live(), play.reply); title != "配裝尚未完成" {
+		t.Fatalf("banner must not say 配裝已完成 for 828 DPS / 26%% chaos, got %s", title)
 	}
 }

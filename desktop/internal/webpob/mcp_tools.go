@@ -1380,7 +1380,7 @@ func (s *MCPSession) toolReadDescription(args map[string]any) map[string]any {
 		}
 		if s != nil && s.wroteNewPage() {
 			out["windowExists"] = true
-			extra := "本機視窗已有配裝。再讀敘述不會寫入 1–99。請 webpob_set_route、webpob_edit_level 重建階段再 calc，或用 skillGroups／items 括號內官方繁中對玩家說明。"
+			extra := "本機視窗已有配裝。再讀敘述不會寫入 1–99。請 webpob_set_route、webpob_edit_level 重建階段再 calc，或用 skillGroups／items 視窗標籤（含稀有名）對玩家說明。"
 			if note := asString(out["note"]); note == "" {
 				out["note"] = extra
 			} else if !strings.Contains(note, extra) {
@@ -1422,14 +1422,14 @@ func (s *MCPSession) toolReadDescription(args map[string]any) map[string]any {
 			if s.hub != nil {
 				calc = s.hub.liveCalc()
 			}
-			if hint := liveFeedbackHint(emptyCoreSlots(live), skillWarnings(live), calc, calcWarnings(live, calc), unknownItemBases(live)); hint != "" {
+			if hint := liveFeedbackHint(emptyCoreSlots(live), skillWarnings(live), live, calc, calcWarnings(live, calc), unknownItemBases(live)); hint != "" {
 				out["hint"] = hint
 			}
 		}
 	}
 	if s != nil && s.wroteNewPage() {
 		out["windowExists"] = true
-		extra := "本機視窗已有配裝。再讀敘述不會寫入 1–99，也不會重做技能。請 webpob_set_route、webpob_edit_level 重建階段再 calc，或用 skillGroups／items 括號內官方繁中對玩家說明。"
+		extra := "本機視窗已有配裝。再讀敘述不會寫入 1–99，也不會重做技能。請 webpob_set_route、webpob_edit_level 重建階段再 calc，或用 skillGroups／items 視窗標籤（含稀有名）對玩家說明。"
 		if note := asString(out["note"]); note == "" {
 			out["note"] = extra
 		} else if !strings.Contains(note, extra) {
@@ -1479,7 +1479,7 @@ func (s *MCPSession) toolCalc() map[string]any {
 	if s != nil && !stale && stageOK {
 		s.noteMeasuredStage(live.Level, calc.DPS)
 	}
-	out := liveCalcJSON(calc)
+	out := liveWindowCalcJSON(live, calc)
 	out["ok"] = true
 	out["operation"] = OpInspect
 	out["treeFitsLevel"] = fits
@@ -1551,7 +1551,7 @@ func (s *MCPSession) toolApply() map[string]any {
 		"applied":        true,
 		"titleTw":        c.TitleTW,
 		"readBack":       slimToolOut(compactBuild(back)),
-		"calc":           liveCalcJSON(calc),
+		"calc":           liveWindowCalcJSON(live, calc),
 		"treeFitsLevel":  fits,
 		"stageFitsLevel": stageOK,
 		"level":          live.Level,

@@ -22,7 +22,7 @@ var einoMaxIterations = maxMCPTotalTurns
 // of einoMaxIterations.
 var afterCapMaxIterations = 12
 
-const afterCapUnfinishedNudge = "工具輪次已到上限，但本機配裝尚未完成。工具仍然可用。請立刻 webpob_calc 讀 DPS／生命／能量護盾／護甲／閃避／格擋／有效生命／抗性，用 webpob_set_route 與 webpob_edit_level 抽查 1–99（每個戰役階段都要重建再 calc），不要再寫同一件已裝備物品（progress=false／noop 不是進度）。對玩家說明時用視窗 items 括號內的官方繁中與 ascendancyTw，不要自己翻譯底材或昇華。"
+const afterCapUnfinishedNudge = "工具輪次已到上限，但本機配裝尚未完成。工具仍然可用。請立刻 webpob_calc 讀 DPS／生命／能量護盾／護甲／閃避／格擋／有效生命／抗性，用 webpob_set_route 與 webpob_edit_level 抽查 1–99（每個戰役階段都要重建再 calc），不要再寫同一件已裝備物品（progress=false／noop 不是進度）。對玩家說明時用視窗 items 標籤（含稀有名）與 ascendancyTw，不要只唸底材官方譯名，不要自己翻譯底材或昇華。"
 
 func isMaxIterationsErr(err error) bool {
 	if err == nil {

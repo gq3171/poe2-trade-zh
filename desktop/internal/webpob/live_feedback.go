@@ -327,7 +327,37 @@ func resGaps(c LiveCalc) map[string]float64 {
 	return gaps
 }
 
+func windowResGaps(snap Snapshot, c LiveCalc) map[string]float64 {
+	gaps := resGaps(c)
+	if snap.Level >= 80 && c.Available && c.ChaosRes < elementalResCap {
+		gaps["chaos"] = elementalResCap - c.ChaosRes
+	}
+	return gaps
+}
+
+func endgameDPSFloor(level int) float64 {
+	if level < 90 {
+		return 0
+	}
+	return float64(level) * 100
+}
+
+func endgameOutputLow(snap Snapshot, calc LiveCalc) bool {
+	if snap.Level < 90 || !calc.Available || calc.DPS <= 0 {
+		return false
+	}
+	return calc.DPS < endgameDPSFloor(snap.Level)
+}
+
+func endgameChaosOpen(snap Snapshot, calc LiveCalc) bool {
+	return snap.Level >= 80 && calc.Available && calc.ChaosRes < elementalResCap
+}
+
 func liveCalcJSON(c LiveCalc) map[string]any {
+	return liveWindowCalcJSON(Snapshot{}, c)
+}
+
+func liveWindowCalcJSON(snap Snapshot, c LiveCalc) map[string]any {
 	return map[string]any{
 		"available":    c.Available,
 		"dps":          c.DPS,
@@ -346,7 +376,7 @@ func liveCalcJSON(c LiveCalc) map[string]any {
 		"projectiles":  c.Projectiles,
 		"hitDps":       c.HitDPS,
 		"averageHit":   c.AverageHit,
-		"resGaps":      resGaps(c),
+		"resGaps":      windowResGaps(snap, c),
 	}
 }
 
@@ -386,7 +416,7 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 	if s != nil && s.hub != nil {
 		calc = s.hub.liveCalc()
 	}
-	calcJSON := liveCalcJSON(calc)
+	calcJSON := liveWindowCalcJSON(snap, calc)
 	if s != nil && s.calcNeedsRefresh() {
 		for _, k := range []string{"dps", "life", "energyShield", "effectiveHP", "fireRes", "coldRes", "lightningRes", "chaosRes", "armour", "evasion", "block", "speed", "hitDps", "averageHit", "resGaps"} {
 			delete(out, k)
@@ -495,7 +525,7 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 		}
 	}
 	out["summary"] = summary
-	if hint := liveFeedbackHint(empty, warns, calc, cwarns, unknown); hint != "" {
+	if hint := liveFeedbackHint(empty, warns, snap, calc, cwarns, unknown); hint != "" {
 		if _, ok := out["hint"]; !ok {
 			out["hint"] = hint
 		}
@@ -509,11 +539,19 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 				out["hint"] = prev + " " + extra
 			}
 		}
+		if extra := endgameWindowWorkHint(snap, calc); extra != "" {
+			prev := strings.TrimSpace(asString(out["hint"]))
+			if prev == "" {
+				out["hint"] = extra
+			} else if !strings.Contains(prev, extra) {
+				out["hint"] = prev + " " + extra
+			}
+		}
 	}
 	return out
 }
 
-func liveFeedbackHint(empty []string, warns []map[string]any, calc LiveCalc, cwarns []map[string]any, unknown []map[string]any) string {
+func liveFeedbackHint(empty []string, warns []map[string]any, snap Snapshot, calc LiveCalc, cwarns []map[string]any, unknown []map[string]any) string {
 	var parts []string
 	if len(empty) > 0 {
 		parts = append(parts, "emptySlots 仍空："+strings.Join(empty, "、")+"。請用真實 PoE2 底材／傳奇與詞綴填滿所有核心欄位，不要只放 4 件占位。")
@@ -551,8 +589,12 @@ func liveFeedbackHint(empty []string, warns []map[string]any, calc LiveCalc, cwa
 		}
 	}
 	if calc.Available {
-		if gaps := resGaps(calc); len(gaps) > 0 {
-			parts = append(parts, "calc.resGaps 顯示元素抗未到 75%。請改詞綴／天賦補抗，不可說四抗拉滿或抗性已接近上限。")
+		if gaps := windowResGaps(snap, calc); len(gaps) > 0 {
+			if _, ok := gaps["chaos"]; ok {
+				parts = append(parts, "calc.resGaps 顯示抗性未到 75%（含混沌抗）。請改詞綴／天賦補抗，不可說無抗性缺口或四抗拉滿。")
+			} else {
+				parts = append(parts, "calc.resGaps 顯示元素抗未到 75%。請改詞綴／天賦補抗，不可說四抗拉滿或抗性已接近上限。")
+			}
 		}
 	}
 	if len(cwarns) > 0 {
@@ -560,6 +602,10 @@ func liveFeedbackHint(empty []string, warns []map[string]any, calc LiveCalc, cwa
 			parts = append(parts, "calcWarnings：主技能頻率被冷卻或輔助壓垮（常見約 0.13/s）。立刻換掉加冷卻的輔助（例如新星投射物 II），再 webpob_calc；兩位數 DPS 不是完成的 90/99 配裝。")
 		} else if calcWarningHas(cwarns, "dpsTooLow") {
 			parts = append(parts, "calcWarnings：90/99 級主技能 DPS 只有兩位數。這套還沒完成，請改輔助／武器／天賦後再 calc。")
+		} else if calcWarningHas(cwarns, "endgameOutputLow") {
+			parts = append(parts, "calcWarnings：終局 DPS 還是視窗上的低輸出，不是做完的 90/99。請繼續改裝備／天賦／輔助，不要因為高於更弱的戰役階段就停。")
+		} else if calcWarningHas(cwarns, "chaosResGap") {
+			parts = append(parts, "calcWarnings：混沌抗未到 75%。resGaps 有缺口，不可說無抗性缺口。")
 		} else if calcWarningHas(cwarns, "endgameWeakerThanStage") {
 			parts = append(parts, "calcWarnings：終局 DPS 低於已量測戰役階段。這套還沒完成，繼續改裝備／天賦／輔助把 99 的輸出和防禦拉上去。")
 		} else {
@@ -876,6 +922,12 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 	if calc.Available && calc.DPS > 0 && calc.DPS < 100 && snap.Level >= 90 {
 		add("dpsTooLow", fmt.Sprintf("角色已是 %d 級但主技能 DPS 只有 %.0f（兩位數）。這套還沒完成，不要停。", snap.Level, calc.DPS))
 	}
+	if endgameOutputLow(snap, calc) {
+		add("endgameOutputLow", fmt.Sprintf("目前 %d 級主技能 DPS %.2f。這是視窗現在的輸出，還是戰役量級，不是做完的 90/99 配裝。請繼續改裝備／天賦／輔助把輸出拉上去，不要因為高於更弱的戰役階段就停。", snap.Level, calc.DPS))
+	}
+	if endgameChaosOpen(snap, calc) {
+		add("chaosResGap", fmt.Sprintf("混沌抗只有 %.0f%%，未到 75%%。resGaps 有缺口，不可說無抗性缺口。", calc.ChaosRes))
+	}
 	return out
 }
 
@@ -891,7 +943,7 @@ func calcWarningHas(warns []map[string]any, reason string) bool {
 func offenceLooksBroken(snap Snapshot, calc LiveCalc) bool {
 	for _, w := range calcWarnings(snap, calc) {
 		switch asString(w["reason"]) {
-		case "rateCollapsed", "cooldownSupport", "dpsTooLow":
+		case "rateCollapsed", "cooldownSupport", "dpsTooLow", "endgameOutputLow", "chaosResGap":
 			return true
 		}
 	}
@@ -1280,7 +1332,7 @@ func campaignGearHint(snap Snapshot) string {
 		return ""
 	}
 	if snap.Level >= 80 {
-		return "角色等級 " + strconv.Itoa(snap.Level) + " 仍穿戰役底材（" + strings.Join(parts, "、") + "）。先 webpob_edit_equipment 換成終局底材（含手套），suggestedBases 是該欄可穿的英文底材，items 括號內是視窗官方繁中。不要把剩餘輪次花在升寶石或重寫同一件戰役底材上。"
+		return "角色等級 " + strconv.Itoa(snap.Level) + " 仍穿戰役底材（" + strings.Join(parts, "、") + "）。先 webpob_edit_equipment 換成終局底材（含手套），suggestedBases 是該欄可穿的英文底材，items 視窗標籤含稀有名。不要把剩餘輪次花在升寶石或重寫同一件戰役底材上。"
 	}
 	return "角色等級 " + strconv.Itoa(snap.Level) + " 仍穿更低等的戰役底材（" + strings.Join(parts, "、") + "）。這個階段要把裝備換成接近該等級可穿的底材（suggestedBases），不要留 lv12 手套／鞋。這次不算重建抽查。"
 }
@@ -1336,7 +1388,10 @@ func liveBuildIncomplete(s *MCPSession) bool {
 	if s.endgameWeakerThanMeasuredStage() {
 		return true
 	}
-	return calc.Available && len(resGaps(calc)) > 0
+	if endgameOutputLow(snap, calc) || endgameChaosOpen(snap, calc) {
+		return true
+	}
+	return calc.Available && len(windowResGaps(snap, calc)) > 0
 }
 
 func incompleteBuildNudge(s *MCPSession) string {
@@ -1417,8 +1472,11 @@ func incompleteBuildNudge(s *MCPSession) string {
 		}
 	}
 	calc := sessionCalc(s)
-	if calc.Available && len(resGaps(calc)) > 0 {
-		parts = append(parts, "抗性未到 75%。請改詞綴／天賦補抗，不可說四抗拉滿。")
+	if calc.Available && len(windowResGaps(snap, calc)) > 0 {
+		parts = append(parts, "抗性未到 75%（含混沌抗）。請改詞綴／天賦補抗，不可說無抗性缺口或四抗拉滿。")
+	}
+	if extra := endgameWindowWorkHint(snap, calc); extra != "" {
+		parts = append(parts, extra)
 	}
 	if offenceLooksBroken(snap, calc) {
 		parts = append(parts, "主技能頻率或 DPS 不像完成的 90/99 配裝（常見約 0.13/s 或兩位數 DPS）。請檢查輔助裡誰加了冷卻，換成不鎖冷卻的輔助，再 webpob_calc。")
@@ -1515,7 +1573,7 @@ func (s *MCPSession) inspectWorkHint() string {
 		parts = append(parts, "已 webpob_edit_equipment "+strconv.Itoa(nEquip)+" 次。重複寫同一格不是進度（看 currentItem）。請 webpob_apply 再 webpob_calc，需要 1–99 就 webpob_set_route 再抽查，或改 emptySlots 其他欄。")
 	}
 	if wrote && nCalc > 0 && nStudy > 0 && nLevel == 0 && !hasRoute {
-		parts = append(parts, "已有 live 視窗與 calc。再研究樣本不是重做。請抽查 1–99，或對玩家用 skillGroups／items 括號內官方繁中說明機制、輔助、裝備與防禦數字。")
+		parts = append(parts, "已有 live 視窗與 calc。再研究樣本不是重做。請抽查 1–99，或對玩家用 skillGroups／items 視窗標籤（含稀有名）說明機制、輔助、裝備與防禦數字。")
 	}
 	if s.calcNeedsRefresh() {
 		parts = append(parts, "上次寫入後還沒 apply＋calc。不要引用上一次 apply 的 DPS／平均擊中／投射物。")
@@ -1525,6 +1583,20 @@ func (s *MCPSession) inspectWorkHint() string {
 	}
 	if extra := s.stageDPSWorkHint(); extra != "" {
 		parts = append(parts, extra)
+	}
+	if extra := endgameWindowWorkHint(s.live(), sessionCalc(s)); extra != "" {
+		parts = append(parts, extra)
+	}
+	return strings.Join(parts, " ")
+}
+
+func endgameWindowWorkHint(snap Snapshot, calc LiveCalc) string {
+	var parts []string
+	if endgameOutputLow(snap, calc) {
+		parts = append(parts, fmt.Sprintf("endgameOutputLow=true：目前 %d 級 DPS %.2f。這是視窗現在的輸出，還不是做完的終局數字；不要因為高於更弱的戰役階段就停。請繼續改裝備／天賦／輔助。", snap.Level, calc.DPS))
+	}
+	if endgameChaosOpen(snap, calc) {
+		parts = append(parts, fmt.Sprintf("resGaps.chaos：混沌抗 %.0f%%，未到 75%%。不可說無抗性缺口。", calc.ChaosRes))
 	}
 	return strings.Join(parts, " ")
 }
@@ -1631,6 +1703,9 @@ func (s *MCPSession) afterCapWorkNote() string {
 	if extra := s.stageDPSWorkHint(); extra != "" {
 		parts = append(parts, extra)
 	}
+	if extra := endgameWindowWorkHint(s.live(), sessionCalc(s)); extra != "" {
+		parts = append(parts, extra)
+	}
 	if s.calcNeedsRefresh() {
 		parts = append(parts, "上次寫入後還沒 webpob_apply＋webpob_calc。不要引用 stale calc 的 DPS／抗性。先 apply 再 calc，或用 appliedWindow。")
 	} else {
@@ -1647,7 +1722,7 @@ func (s *MCPSession) afterCapWorkNote() string {
 	if hint := campaignGearHint(s.live()); hint != "" {
 		parts = append(parts, hint)
 	}
-	parts = append(parts, "對玩家說明時用 items 括號內與 skillGroups 的官方繁中，數字用最新一次 apply＋calc。")
+	parts = append(parts, "對玩家說明時用 items 視窗標籤（含稀有名，例如 寒霜雙子，不要只說底材 雙子十字弓）與 skillGroups 的官方繁中，數字用最新一次 apply＋calc。")
 	return strings.Join(parts, " ")
 }
 

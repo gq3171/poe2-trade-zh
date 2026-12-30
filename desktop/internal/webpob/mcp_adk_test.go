@@ -155,6 +155,33 @@ func TestCompactBuildUsesOfficialZhTw(t *testing.T) {
 	}
 }
 
+func TestCompactBuildItemsUseWindowRareNames(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	snap := Snapshot{
+		Name:       "流亡估價師配裝",
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Level:      99,
+		Items: []Item{
+			{Slot: "Weapon 1", Lines: []string{"Rarity: Rare", "寒霜雙子", "Gemini Crossbow"}},
+			{Slot: "Helmet", Lines: []string{"Rarity: Rare", "霜衛頭盔", "Gladiatorial Helm"}},
+			{Slot: "Body Armour", Lines: []string{"Rarity: Rare", "霜衛胸甲", "Vaal Cuirass"}},
+		},
+	}
+	out := compactBuild(snap)
+	blob := strings.Join(jsonStrings(out["items"]), "\n")
+	for _, want := range []string{"寒霜雙子", "霜衛頭盔", "霜衛胸甲"} {
+		if !strings.Contains(blob, want) {
+			t.Fatalf("items must show window rare name %s, got %q", want, blob)
+		}
+	}
+	if !strings.Contains(blob, "衛士之盔") {
+		t.Fatalf("items must still include the official base zh-TW, got %q", blob)
+	}
+}
+
 func TestIdenticalNoopIsNotProgressInToolText(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)

@@ -258,8 +258,8 @@ func (s *MCPSession) toolAuditBuild() map[string]any {
 		"operation":  OpInspect,
 		"tool":       ToolAuditBuild,
 		"emptySlots": emptyCoreSlots(snap),
-		"calc":       liveCalcJSON(calc),
-		"resGaps":    resGaps(calc),
+		"calc":       liveWindowCalcJSON(snap, calc),
+		"resGaps":    windowResGaps(snap, calc),
 		"config":     configNames(snap),
 		"unverified": []string{},
 	}
@@ -610,6 +610,10 @@ func (s *MCPSession) appliedWindowJSON() map[string]any {
 		"quoteTheseNumbers": calc.Available,
 	}
 	s.attachStageDPSFacts(out)
+	out["resGaps"] = windowResGaps(snap, calc)
+	if endgameOutputLow(snap, calc) {
+		out["endgameOutputLow"] = true
+	}
 	if _, tw := resolveClassName(snap.ClassName); tw != "" {
 		out["classTw"] = tw
 	}
