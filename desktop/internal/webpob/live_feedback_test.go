@@ -831,6 +831,10 @@ func TestFourPrefixesRejected(t *testing.T) {
 	if !found && asString(out["reason"]) != "tooManyPrefixes" {
 		t.Fatalf("4 prefixes must reject with tooManyPrefixes: %#v", out)
 	}
+	detail := asString(out["detailTw"])
+	if !strings.Contains(detail, "前綴 4/3") {
+		t.Fatalf("tooManyPrefixes must label prefix vs suffix counts, got %s", detail)
+	}
 	lr := asString(out["legalRange"])
 	if lr != "" && !strings.Contains(lr, "3") {
 		t.Fatalf("legalRange must name the 3-prefix cap, got %q", lr)
@@ -3676,5 +3680,131 @@ func TestGiantsBloodTriplesMartialWeaponAttributeNeed(t *testing.T) {
 	warns := unmetAttributeWarnings(snap, LiveCalc{Available: true, Str: 100, Dex: 100, Int: 40})
 	if len(warns) == 0 {
 		t.Fatal("tripled martial-weapon requirements must surface unmet attributes")
+	}
+}
+
+func TestSixPrefixesListsPrefixVsSuffix(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	out, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot":   "Weapon 1",
+		"base":   "Siege Crossbow",
+		"name":   "六前綴弩",
+		"rarity": "Rare",
+		"lines": []any{
+			"Adds 12 to 20 Fire Damage",
+			"Adds 10 to 18 Cold Damage",
+			"Adds 2 to 35 Lightning Damage",
+			"110% increased Grenade Damage",
+			"Adds 8 to 12 Physical Damage",
+			"25% increased Physical Damage",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("6 prefixes must be refused, got %#v", out)
+	}
+	if asString(out["reason"]) != "tooManyPrefixes" {
+		t.Fatalf("reason=%q want tooManyPrefixes, got %#v", asString(out["reason"]), out)
+	}
+	detail := asString(out["detailTw"])
+	if !strings.Contains(detail, "前綴") || !strings.Contains(detail, "後綴") || !strings.Contains(detail, "/3") {
+		t.Fatalf("must label 前綴 n/3 vs 後綴 n/3, got %s", detail)
+	}
+	if prefixes := jsonStrings(out["prefixLines"]); len(prefixes) < 4 {
+		t.Fatalf("must list classified prefix lines, got %#v", out["prefixLines"])
+	}
+}
+
+func TestCalcListsUnsetAttributeChoiceNodes(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{Available: true, DPS: 1960, Life: 1800, Str: 66, Dex: 56, Int: 11})
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	snap.Nodes = append(snap.Nodes, 1207, 2847, 3446)
+	snap.AttrDex = []int{1207}
+	snap.Items = []Item{{
+		Slot:  "Weapon 1",
+		Lines: assembleItemLines("RARE", "Crafted Item", "Siege Crossbow", []string{"Adds 8 to 12 Physical Damage"}),
+	}}
+	sess.setSnap(snap)
+	out := sess.toolCalc()
+	unset := intList(out["unsetAttributeChoiceNodes"])
+	if hasInt(unset, 1207) {
+		t.Fatalf("already-set node 1207 must not be in unsetAttributeChoiceNodes, got %v", unset)
+	}
+	if !hasInt(unset, 2847) || !hasInt(unset, 3446) {
+		t.Fatalf("unset nodes 2847 and 3446 must be listed, got %v out=%v", unset, out)
+	}
+	blob := fmt.Sprintf("%v", out["calcWarnings"])
+	if !strings.Contains(blob, "2847") || !strings.Contains(blob, "webpob_edit_attribute") {
+		t.Fatalf("calc must tell the agent to batch-set unset ids, got %s", blob)
+	}
+}
+
+func TestCalcSeparatesUnspentAscendancyFromPassives(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	connected := walkNormalPassives(50986, 123)
+	paid := ascendancyNodeIDs("Witchhunter", true)
+	if len(connected) < 80 || len(paid) < 4 {
+		t.Fatalf("tree walk too small: passives=%d ascendancy=%d", len(connected), len(paid))
+	}
+	snap := mercenaryGrenadeSnap()
+	snap.Level = 99
+	snap.Nodes = append(append([]int(nil), connected...), paid[:4]...)
+	if displayedPassiveCount(snap) < displayedPassiveBudget(99)*3/4 {
+		t.Fatalf("fixture passives %d/%d too small", displayedPassiveCount(snap), displayedPassiveBudget(99))
+	}
+	if displayedAscendancyCount(snap) != 4 {
+		t.Fatalf("fixture ascendancy %d, want 4", displayedAscendancyCount(snap))
+	}
+	warns := calcWarnings(snap, LiveCalc{Available: true, DPS: 5000, Life: 4000, FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 75})
+	if calcWarningHas(warns, "unspentPassives") {
+		t.Fatalf("123-capable tree must not report unspent passives, got %#v", warns)
+	}
+	if !calcWarningHas(warns, "unspentAscendancy") {
+		t.Fatalf("4/8 ascendancy must report unspentAscendancy, got %#v", warns)
+	}
+	blob := fmt.Sprintf("%v", warns)
+	if !strings.Contains(blob, "昇華天賦還有 4 點未分配") {
+		t.Fatalf("must say 4 unspent ascendancy points, got %s", blob)
+	}
+}
+
+func TestCalcFlagsWitheringDisintegrationWithCombustion(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	snap := mercenaryGrenadeSnap()
+	snap.Nodes = append(append([]int(nil), snap.Nodes...), 59451)
+	snap.Skills = []SkillGroup{{Gems: []Gem{
+		{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade", Level: 20},
+		{SkillID: "SupportCombustionPlayer", NameSpec: "Combustion", Level: 20},
+	}}}
+	warns := calcWarnings(snap, LiveCalc{Available: true, DPS: 666, Life: 2000})
+	if !calcWarningHas(warns, "witheringDisintegrationDot") {
+		t.Fatalf("凋零崩解 with 燃燒 must be flagged, got %#v", warns)
+	}
+	blob := fmt.Sprintf("%v", warns)
+	if !strings.Contains(blob, "凋零崩解") || !strings.Contains(blob, "燃燒") {
+		t.Fatalf("must name 凋零崩解 and 燃燒, got %s", blob)
 	}
 }

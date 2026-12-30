@@ -1056,6 +1056,12 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 		if d := asString(pick["detailTw"]); d != "" {
 			out["detailTw"] = d
 		}
+		if lines := pick["prefixLines"]; lines != nil {
+			out["prefixLines"] = lines
+		}
+		if lines := pick["suffixLines"]; lines != nil {
+			out["suffixLines"] = lines
+		}
 		if tag := asString(pick["spawnTag"]); tag != "" {
 			out["spawnTag"] = tag
 			out["spawnWeight"] = pick["spawnWeight"]
@@ -1080,6 +1086,13 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 				hint += " 同一底材已拒絕 " + strconv.Itoa(n) + " 次，再送也不會寫入。"
 			}
 			hint += " 這次呼叫沒有被擋住。請用 suggestedBases 裡目前等級可穿的英文底材，不要再用這個不存在的名字或戰役 lv0–16 手套。"
+			out["hint"] = hint
+		} else if asString(out["reason"]) == "tooManyPrefixes" || asString(out["reason"]) == "tooManySuffixes" {
+			hint := asString(out["detailTw"])
+			if hint == "" {
+				hint = "前綴／後綴數量超過稀有上限，沒有寫入。"
+			}
+			hint += " 請照 前綴 n/3 與 後綴 n/3 的分類拿掉多餘的那一側，不要把同一組 6 前綴再送一次。"
 			out["hint"] = hint
 		} else if asString(out["reason"]) == "invalidAffixFormat" {
 			hint := asString(out["detailTw"])

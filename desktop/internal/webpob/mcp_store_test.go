@@ -487,6 +487,48 @@ func TestEditAttributeSameAttrIsNoop(t *testing.T) {
 	}
 }
 
+func TestEditAttributeBatchSetsUnsetNodes(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	snap := sparkLiveSnap()
+	snap.Nodes = append(append([]int(nil), snap.Nodes...), 1207, 2847, 3446)
+	snap.AttrDex = []int{1207}
+	sess.setSnap(snap)
+	out, err := sess.Call(ToolEditAttribute, map[string]any{
+		"nodeIds": []any{1207, 2847, 3446},
+		"attr":    "str",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("batch str on unset + one already-dex node must write, got %#v", out)
+	}
+	got := sess.live()
+	if nodeAttributeOverride(got, 2847) != "str" || nodeAttributeOverride(got, 3446) != "str" {
+		t.Fatalf("unset nodes must become str, 2847=%q 3446=%q", nodeAttributeOverride(got, 2847), nodeAttributeOverride(got, 3446))
+	}
+	if nodeAttributeOverride(got, 1207) != "str" {
+		t.Fatalf("already-dex node flipping to str in the same batch must write, got %q", nodeAttributeOverride(got, 1207))
+	}
+	alias, err := sess.Call(ToolEditAttribute, map[string]any{
+		"node_ids": []any{1207, 2847},
+		"attr":     "str",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(alias["ok"]) {
+		t.Fatalf("second batch onto already-str nodes must be noOp, got %#v", alias)
+	}
+	if asString(alias["reason"]) != "noOp" {
+		t.Fatalf("reason=%q want noOp, got %#v", asString(alias["reason"]), alias)
+	}
+}
+
 func TestSocketJewelRejectsAttributeNodeAndFakeBase(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)

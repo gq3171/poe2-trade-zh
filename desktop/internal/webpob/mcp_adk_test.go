@@ -2,6 +2,7 @@ package webpob
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -218,8 +219,8 @@ func TestPassiveOscillationLeavesBudgetForRoute(t *testing.T) {
 	if leftoverUnfinishedAgents < 1 || leftoverUnfinishedAgents > 8 {
 		t.Fatalf("leftover unfinished agents must stay leftover MaxIterations, got %d", leftoverUnfinishedAgents)
 	}
-	if repeatedDeadWriteRetries < 1 || repeatedDeadWriteRetries > 16 {
-		t.Fatalf("dead-write retries must stay leftover MaxIterations, got %d", repeatedDeadWriteRetries)
+	if repeatedDeadWriteRetries != 2 {
+		t.Fatalf("same-turn Generate retries must cap at 2, got %d", repeatedDeadWriteRetries)
 	}
 
 	h := NewHub()
@@ -2311,5 +2312,94 @@ func assertNoConsecutiveAssistants(t *testing.T, gen int, msgs []*schema.Message
 	}
 	if n := len(msgs); n > 0 && msgs[n-1] != nil && msgs[n-1].Role == schema.Assistant && len(msgs[n-1].ToolCalls) == 0 {
 		t.Fatalf("generate %d request ends with assistant", gen)
+	}
+}
+
+type countingDeadWriteModel struct {
+	n   int
+	msg *schema.Message
+}
+
+func (m *countingDeadWriteModel) Generate(_ context.Context, _ []*schema.Message, _ ...model.Option) (*schema.Message, error) {
+	m.n++
+	cp := *m.msg
+	return &cp, nil
+}
+
+func (m *countingDeadWriteModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	msg, err := m.Generate(ctx, input, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return schema.StreamReaderFromArray([]*schema.Message{msg}), nil
+}
+
+func (m *countingDeadWriteModel) WithTools(_ []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
+	return m, nil
+}
+
+func sixPrefixWeaponArgs() map[string]any {
+	return map[string]any{
+		"slot":   "Weapon 1",
+		"base":   "Siege Crossbow",
+		"name":   "六前綴弩",
+		"rarity": "Rare",
+		"lines": []any{
+			"Adds 12 to 20 Fire Damage",
+			"Adds 10 to 18 Cold Damage",
+			"Adds 2 to 35 Lightning Damage",
+			"110% increased Grenade Damage",
+			"Adds 8 to 12 Physical Damage",
+			"25% increased Physical Damage",
+		},
+	}
+}
+
+func TestSameTurnDeadWriteRetriesCapAtTwo(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	if repeatedDeadWriteRetries != 2 {
+		t.Fatalf("same-turn Generate retries must cap at 2, got %d", repeatedDeadWriteRetries)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	args := sixPrefixWeaponArgs()
+	first, err := sess.Call(ToolEditEquipment, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(first["ok"]) {
+		t.Fatalf("6 prefixes must refuse first write, got %#v", first)
+	}
+	raw, _ := json.Marshal(args)
+	dead := &schema.Message{
+		Role: schema.Assistant,
+		ToolCalls: []schema.ToolCall{{
+			ID: "call_dead_eq",
+			Function: schema.FunctionCall{
+				Name:      ToolEditEquipment,
+				Arguments: string(raw),
+			},
+		}},
+	}
+	inner := &countingDeadWriteModel{msg: dead}
+	wrap := wrapUnfinishedSpeech(inner, sess)
+	got, err := wrap.Generate(context.Background(), []*schema.Message{schema.UserMessage("x")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inner.n != 1+repeatedDeadWriteRetries {
+		t.Fatalf("same-turn Generate count=%d want 1 initial + %d retries, not an unbounded loop", inner.n, repeatedDeadWriteRetries)
+	}
+	if got == nil || len(got.ToolCalls) != 1 {
+		t.Fatalf("after 2 retries the original tool call must execute, got %#v", got)
+	}
+	if got.ToolCalls[0].Function.Name != ToolEditEquipment {
+		t.Fatalf("must return edit_equipment so ADK executes ok=false, got %#v", got.ToolCalls)
 	}
 }

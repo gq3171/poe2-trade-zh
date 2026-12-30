@@ -349,9 +349,12 @@ func MCPTools() []map[string]any {
 			"notes":               map[string]any{"type": "string"},
 		}),
 		obj(ToolResetPassives, OpLocal, "Local operation: reset the passive tree to class start (WebPoB resetPassiveTree). Skills, items, and class stay.", nil),
-		obj(ToolEditAttribute, OpLocal, "Local operation: set or clear a +5 to any Attribute override on an allocated Attribute Choice travel node (setAttributeOverride). You must pass nodeId and attr (str, dex, int, or null to clear). nodeId must be a genuine allocated Attribute Choice node (en Attribute / +5 to any Attribute / 屬性), not a class start, ascendancy start, Energy Shield small, notable, keystone, or invented id. Setting the same attribute the node already has returns ok=false noOp. Unknown, unallocated, or non-choice ids return ok=false with allocatedAttributeChoiceNodes listing the Attribute Choice nodes you can actually flip.", map[string]any{
-			"nodeId": map[string]any{"type": "integer", "description": "Allocated Attribute Choice node id from allocatedAttributeChoiceNodes / the current tree. Invented ids and non-choice smalls are refused."},
-			"attr":   map[string]any{"type": "string", "description": "str, dex, int, or empty/null to clear."},
+		obj(ToolEditAttribute, OpLocal, "Local operation: set or clear +5 to any Attribute overrides on allocated Attribute Choice travel nodes (setAttributeOverride). Pass nodeId+attr for one node, or nodeIds/node_ids (array) plus attr to set 10–20 unset travel nodes in one call, or assignments:[{nodeId,attr}]. nodeId must be a genuine allocated Attribute Choice node (en Attribute / +5 to any Attribute / 屬性). Setting the same attribute a node already has is skipped (all-noOp returns ok=false). Unknown, unallocated, or non-choice ids return ok=false with unsetAttributeChoiceNodes listing nodes that still have no override.", map[string]any{
+			"nodeId":      map[string]any{"type": "integer", "description": "One allocated Attribute Choice node id. Invented ids and non-choice smalls are refused."},
+			"nodeIds":     map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Batch of allocated Attribute Choice node ids to set to attr in one call."},
+			"node_ids":    map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Alias of nodeIds."},
+			"assignments": map[string]any{"type": "array", "items": map[string]any{"type": "object"}, "description": "Per-node {nodeId, attr} assignments in one call."},
+			"attr":        map[string]any{"type": "string", "description": "str, dex, int, or empty/null to clear. Required with nodeId/nodeIds."},
 		}),
 		obj(ToolEditMastery, OpLocal, "Local operation: set or clear a mastery effect (setMasteryEffect). You must pass nodeId. Pass effect to set, or clear=true to remove.", map[string]any{
 			"nodeId": map[string]any{"type": "integer"},
@@ -902,6 +905,15 @@ func (s *MCPSession) noteFailedToolCall(name string, args, out map[string]any) {
 		if nodes := out["allocatedTravelNodes"]; nodes != nil {
 			body["allocatedTravelNodes"] = nodes
 		}
+		if nodes := out["unsetAttributeChoiceNodes"]; nodes != nil {
+			body["unsetAttributeChoiceNodes"] = nodes
+		}
+		if lines := out["prefixLines"]; lines != nil {
+			body["prefixLines"] = lines
+		}
+		if lines := out["suffixLines"]; lines != nil {
+			body["suffixLines"] = lines
+		}
 	}
 	raw, _ := json.Marshal(body)
 	s.failedToolLast[fp] = string(raw)
@@ -934,6 +946,9 @@ func (s *MCPSession) noteFailedToolCall(name string, args, out map[string]any) {
 		}
 		if nodes := out["allocatedTravelNodes"]; nodes != nil {
 			consec["allocatedTravelNodes"] = nodes
+		}
+		if nodes := out["unsetAttributeChoiceNodes"]; nodes != nil {
+			consec["unsetAttributeChoiceNodes"] = nodes
 		}
 		if name != ToolEditSupport && name != ToolEditAttribute {
 			if h := asString(out["hint"]); h != "" {
@@ -1512,6 +1527,9 @@ func compactBuild(s Snapshot) map[string]any {
 	}
 	if unusedSpirit(s, LiveCalc{}) {
 		out["unusedSpirit"] = true
+	}
+	if unset := unsetAttributeChoiceNodeIDs(s); len(unset) > 0 {
+		out["unsetAttributeChoiceNodes"] = unset
 	}
 	return out
 }

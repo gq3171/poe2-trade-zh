@@ -133,62 +133,128 @@ func (s *MCPSession) toolResetPassives() map[string]any {
 	return s.localResult(next, "重置天賦", string(partTree))
 }
 
-func (s *MCPSession) toolEditAttribute(args map[string]any) map[string]any {
-	if _, ok := args["nodeId"]; !ok && args["node"] == nil {
-		return toolFail("webpob_edit_attribute requires nodeId you chose.")
+type attrJob struct {
+	nodeID int
+	want   string
+}
+
+func parseAttributeWant(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "str", "strength":
+		return "str", true
+	case "dex", "dexterity":
+		return "dex", true
+	case "int", "intelligence":
+		return "int", true
+	case "", "null", "none", "clear":
+		return "", true
+	default:
+		return "", false
 	}
-	if _, ok := args["attr"]; !ok {
-		return toolFail("webpob_edit_attribute requires attr you chose (str, dex, int, or empty to clear).")
+}
+
+func parseAttributeJobs(args map[string]any) ([]attrJob, string) {
+	defaultWant, hasDefault := "", false
+	if _, ok := args["attr"]; ok {
+		w, ok := parseAttributeWant(asString(args["attr"]))
+		if !ok {
+			return nil, "webpob_edit_attribute attr must be str, dex, int, or empty to clear."
+		}
+		defaultWant, hasDefault = w, true
 	}
-	nodeID := asInt(firstPresent(args, "nodeId", "node"))
-	if nodeID <= 0 {
-		return toolFail("webpob_edit_attribute requires a positive nodeId.")
+	var jobs []attrJob
+	seen := map[int]bool{}
+	add := func(id int, want string, hasWant bool) {
+		if id <= 0 || seen[id] || !hasWant {
+			return
+		}
+		seen[id] = true
+		jobs = append(jobs, attrJob{nodeID: id, want: want})
 	}
-	live := s.live()
-	allocated := allocatedAttributeChoiceNodeIDs(live)
+	if raw := firstPresent(args, "assignments", "overrides"); raw != nil {
+		switch t := raw.(type) {
+		case []any:
+			for _, x := range t {
+				m, _ := x.(map[string]any)
+				if m == nil {
+					continue
+				}
+				id := asInt(firstPresent(m, "nodeId", "node_id", "node", "id"))
+				rawAttr := asString(firstPresent(m, "attr", "attribute"))
+				w, ok := parseAttributeWant(rawAttr)
+				if rawAttr == "" && hasDefault {
+					w, ok = defaultWant, true
+				}
+				if ok {
+					add(id, w, true)
+				}
+			}
+		case []map[string]any:
+			for _, m := range t {
+				id := asInt(firstPresent(m, "nodeId", "node_id", "node", "id"))
+				rawAttr := asString(firstPresent(m, "attr", "attribute"))
+				w, ok := parseAttributeWant(rawAttr)
+				if rawAttr == "" && hasDefault {
+					w, ok = defaultWant, true
+				}
+				if ok {
+					add(id, w, true)
+				}
+			}
+		}
+	}
+	ids := asInts(firstPresent(args, "nodeIds", "node_ids", "ids"))
+	if id := asInt(firstPresent(args, "nodeId", "node")); id > 0 {
+		ids = append([]int{id}, ids...)
+	}
+	if len(ids) > 0 && !hasDefault {
+		if len(jobs) == 0 {
+			return nil, "webpob_edit_attribute requires attr you chose (str, dex, int, or empty to clear)."
+		}
+	} else {
+		for _, id := range ids {
+			add(id, defaultWant, hasDefault)
+		}
+	}
+	if len(jobs) == 0 {
+		if asInt(firstPresent(args, "nodeId", "node")) <= 0 && len(asInts(firstPresent(args, "nodeIds", "node_ids", "ids"))) == 0 && firstPresent(args, "assignments", "overrides") == nil {
+			return nil, "webpob_edit_attribute requires nodeId or nodeIds you chose."
+		}
+		if !hasDefault {
+			return nil, "webpob_edit_attribute requires attr you chose (str, dex, int, or empty to clear)."
+		}
+		return nil, "webpob_edit_attribute requires a positive nodeId."
+	}
+	return jobs, ""
+}
+
+func attributeWantLabel(want string) string {
+	switch want {
+	case "dex":
+		return "敏捷"
+	case "int":
+		return "智慧"
+	case "":
+		return "未覆蓋"
+	default:
+		return "力量"
+	}
+}
+
+func attributeNodeIssue(live Snapshot, nodeID int) (reason, detail string) {
 	if _, ok := treeNode(nodeID); !ok {
-		return attributeNodeRefuse("unknownNode", "nodeId "+strconv.Itoa(nodeID)+" 不是天賦樹上的節點，沒有寫入。請用 allocatedAttributeChoiceNodes 裡已配置的屬性旅行節點（Attribute Choice／屬性／+5 to any Attribute）改力量／敏捷／智慧。", allocated)
+		return "unknownNode", "nodeId " + strconv.Itoa(nodeID) + " 不是天賦樹上的節點，沒有寫入。請用 unsetAttributeChoiceNodes／allocatedAttributeChoiceNodes 裡已配置的屬性旅行節點（Attribute Choice／屬性／+5 to any Attribute）改力量／敏捷／智慧。"
 	}
 	if !hasNode(live, nodeID) {
-		return attributeNodeRefuse("unallocatedNode", "nodeId "+strconv.Itoa(nodeID)+" 還沒點在目前天賦樹上，沒有寫入。請用 allocatedAttributeChoiceNodes 裡已配置的屬性旅行節點改力量／敏捷／智慧。", allocated)
+		return "unallocatedNode", "nodeId " + strconv.Itoa(nodeID) + " 還沒點在目前天賦樹上，沒有寫入。請用 unsetAttributeChoiceNodes 裡尚未覆蓋的屬性旅行節點改力量／敏捷／智慧。"
 	}
 	if !nodeIsAttributeTravel(nodeID) {
-		return attributeNodeRefuse("notAttributeChoice", "nodeId "+strconv.Itoa(nodeID)+" 不是已配置的屬性旅行節點（Attribute Choice／屬性／+5 to any Attribute），沒有寫入。職業起點、昇華起點、能量護盾小點都不能改屬性。請用 allocatedAttributeChoiceNodes 裡的 id。", allocated)
+		return "notAttributeChoice", "nodeId " + strconv.Itoa(nodeID) + " 不是已配置的屬性旅行節點（Attribute Choice／屬性／+5 to any Attribute），沒有寫入。職業起點、昇華起點、能量護盾小點都不能改屬性。請用 unsetAttributeChoiceNodes 裡的 id。"
 	}
-	attr := strings.ToLower(strings.TrimSpace(asString(args["attr"])))
-	want := ""
-	switch attr {
-	case "str", "strength":
-		want = "str"
-	case "dex", "dexterity":
-		want = "dex"
-	case "int", "intelligence":
-		want = "int"
-	case "", "null", "none", "clear":
-		want = ""
-	default:
-		return toolFail("webpob_edit_attribute attr must be str, dex, int, or empty to clear.")
-	}
-	current := nodeAttributeOverride(live, nodeID)
-	if current == want {
-		label := "力量"
-		switch want {
-		case "dex":
-			label = "敏捷"
-		case "int":
-			label = "智慧"
-		case "":
-			label = "未覆蓋"
-		}
-		out := attributeNodeRefuse("noOp", "nodeId "+strconv.Itoa(nodeID)+" 已經是"+label+"，沒有寫入。請改其他 allocatedAttributeChoiceNodes，或去 webpob_calc／webpob_apply／戰役階段。", allocated)
-		out["noop"] = true
-		out["progress"] = false
-		out["nodeId"] = nodeID
-		out["attr"] = want
-		out["hint"] = out["detailTw"]
-		return out
-	}
-	next := cloneSnap(live)
+	return "", ""
+}
+
+func applyAttributeWant(next *Snapshot, nodeID int, want string) {
 	next.AttrStr = dropInt(next.AttrStr, nodeID)
 	next.AttrDex = dropInt(next.AttrDex, nodeID)
 	next.AttrInt = dropInt(next.AttrInt, nodeID)
@@ -200,8 +266,71 @@ func (s *MCPSession) toolEditAttribute(args map[string]any) map[string]any {
 	case "int":
 		next.AttrInt = append(next.AttrInt, nodeID)
 	}
+}
+
+func (s *MCPSession) toolEditAttribute(args map[string]any) map[string]any {
+	jobs, errMsg := parseAttributeJobs(args)
+	if errMsg != "" {
+		return toolFail(errMsg)
+	}
+	live := s.live()
+	allocated := allocatedAttributeChoiceNodeIDs(live)
+	unset := unsetAttributeChoiceNodeIDs(live)
+	next := cloneSnap(live)
+	var applied, skipped []int
+	var firstErr map[string]any
+	for _, job := range jobs {
+		if reason, detail := attributeNodeIssue(live, job.nodeID); reason != "" {
+			if firstErr == nil {
+				firstErr = attributeNodeRefuse(reason, detail, allocated)
+				firstErr["nodeId"] = job.nodeID
+				firstErr["unsetAttributeChoiceNodes"] = unset
+			}
+			continue
+		}
+		if nodeAttributeOverride(next, job.nodeID) == job.want {
+			skipped = append(skipped, job.nodeID)
+			continue
+		}
+		applyAttributeWant(&next, job.nodeID, job.want)
+		applied = append(applied, job.nodeID)
+	}
+	if len(applied) == 0 {
+		if firstErr != nil {
+			return firstErr
+		}
+		label := "該屬性"
+		if len(jobs) == 1 {
+			label = attributeWantLabel(jobs[0].want)
+		}
+		detail := "這些 nodeId 已經是" + label + "，沒有寫入。請改 unsetAttributeChoiceNodes 裡尚未覆蓋的節點（可一次傳 nodeIds 10–20 個），或去 webpob_calc／webpob_apply／戰役階段。"
+		if len(jobs) == 1 {
+			detail = "nodeId " + strconv.Itoa(jobs[0].nodeID) + " 已經是" + label + "，沒有寫入。請改 unsetAttributeChoiceNodes 裡尚未覆蓋的節點（可一次傳 nodeIds 10–20 個），或去 webpob_calc／webpob_apply／戰役階段。"
+		}
+		out := attributeNodeRefuse("noOp", detail, allocated)
+		out["noop"] = true
+		out["progress"] = false
+		if len(jobs) == 1 {
+			out["nodeId"] = jobs[0].nodeID
+			out["attr"] = jobs[0].want
+		}
+		out["skippedNoOpNodeIds"] = skipped
+		out["unsetAttributeChoiceNodes"] = unset
+		out["hint"] = out["detailTw"]
+		return out
+	}
 	syncActiveTreeSpec(&next)
-	return s.localResult(next, "屬性覆蓋", string(partTree))
+	out := s.localResult(next, "屬性覆蓋", string(partTree))
+	out["appliedNodeIds"] = applied
+	if len(skipped) > 0 {
+		out["skippedNoOpNodeIds"] = skipped
+	}
+	out["unsetAttributeChoiceNodes"] = unsetAttributeChoiceNodeIDs(next)
+	if firstErr != nil {
+		out["partial"] = true
+		out["hint"] = "已寫入 " + strconv.Itoa(len(applied)) + " 個屬性旅行節點；有些 id 無效，請只用 unsetAttributeChoiceNodes。"
+	}
+	return out
 }
 
 func attributeNodeRefuse(reason, detail string, allocated []int) map[string]any {

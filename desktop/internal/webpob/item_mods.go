@@ -440,6 +440,14 @@ func affixCountLimits(it Item, base *ItemBase) (prefixes, suffixes int) {
 	return prefixes, suffixes
 }
 
+func formatAffixBucketTW(n, max int, lines []string) string {
+	inner := "[]"
+	if len(lines) > 0 {
+		inner = "[" + strings.Join(lines, "、") + "]"
+	}
+	return strconv.Itoa(n) + "/" + strconv.Itoa(max) + "：" + inner
+}
+
 func affixKindOnBase(line string, tags []string) string {
 	mods := matchItemMods(line)
 	fallback := ""
@@ -1192,15 +1200,16 @@ func itemAffixWarningsForLevel(it Item, charLevel int) []map[string]any {
 		out = append(out, row)
 	}
 	maxP, maxS := affixCountLimits(it, base)
-	nP, nS := 0, 0
+	var prefixLines, suffixLines []string
 	for _, line := range explicits {
 		switch affixKindOnBase(line, tags) {
 		case "P":
-			nP++
+			prefixLines = append(prefixLines, line)
 		case "S":
-			nS++
+			suffixLines = append(suffixLines, line)
 		}
 	}
+	nP, nS := len(prefixLines), len(suffixLines)
 	legalCount := strconv.Itoa(maxP) + " prefixes, " + strconv.Itoa(maxS) + " suffixes"
 	rarityTW := "稀有"
 	switch itemRarityKind(it.Lines) {
@@ -1209,26 +1218,31 @@ func itemAffixWarningsForLevel(it Item, charLevel int) []map[string]any {
 	case "normal":
 		rarityTW = "普通"
 	}
+	splitTW := "前綴 " + formatAffixBucketTW(nP, maxP, prefixLines) + "，後綴 " + formatAffixBucketTW(nS, maxS, suffixLines)
 	if nP > maxP {
 		out = append(out, map[string]any{
-			"slot":       slot,
-			"base":       base.Name,
-			"reason":     "tooManyPrefixes",
-			"count":      nP,
-			"limit":      maxP,
-			"legalRange": legalCount,
-			"detailTw":   rarityTW + "裝備最多 " + strconv.Itoa(maxP) + " 個前綴與 " + strconv.Itoa(maxS) + " 個後綴（除非底材資料另有規定）。這件有 " + strconv.Itoa(nP) + " 個前綴，不能寫入。合法範圍：" + legalCount + "。",
+			"slot":        slot,
+			"base":        base.Name,
+			"reason":      "tooManyPrefixes",
+			"count":       nP,
+			"limit":       maxP,
+			"legalRange":  legalCount,
+			"prefixLines": append([]string(nil), prefixLines...),
+			"suffixLines": append([]string(nil), suffixLines...),
+			"detailTw":    rarityTW + "裝備最多 " + strconv.Itoa(maxP) + " 個前綴與 " + strconv.Itoa(maxS) + " 個後綴（除非底材資料另有規定）。" + splitTW + "。請拿掉多餘前綴，不要原封不動再送一次。合法範圍：" + legalCount + "。",
 		})
 	}
 	if nS > maxS {
 		out = append(out, map[string]any{
-			"slot":       slot,
-			"base":       base.Name,
-			"reason":     "tooManySuffixes",
-			"count":      nS,
-			"limit":      maxS,
-			"legalRange": legalCount,
-			"detailTw":   rarityTW + "裝備最多 " + strconv.Itoa(maxP) + " 個前綴與 " + strconv.Itoa(maxS) + " 個後綴（除非底材資料另有規定）。這件有 " + strconv.Itoa(nS) + " 個後綴，不能寫入。合法範圍：" + legalCount + "。",
+			"slot":        slot,
+			"base":        base.Name,
+			"reason":      "tooManySuffixes",
+			"count":       nS,
+			"limit":       maxS,
+			"legalRange":  legalCount,
+			"prefixLines": append([]string(nil), prefixLines...),
+			"suffixLines": append([]string(nil), suffixLines...),
+			"detailTw":    rarityTW + "裝備最多 " + strconv.Itoa(maxP) + " 個前綴與 " + strconv.Itoa(maxS) + " 個後綴（除非底材資料另有規定）。" + splitTW + "。請拿掉多餘後綴，不要原封不動再送一次。合法範圍：" + legalCount + "。",
 		})
 	}
 	seenGroup := map[string]string{}

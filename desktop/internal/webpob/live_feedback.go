@@ -1325,8 +1325,13 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 	for _, w := range mechanicConflictWarnings(snap, calc) {
 		out = append(out, w)
 	}
-	if snap.Level >= 20 && treeShortOfLevel("", snap) {
-		add("unspentPassives", fmt.Sprintf("已配置天賦 %d/%d，這階段還有大量未點天賦。請 webpob_edit_passives 把點花完，不要停。", displayedPassiveCount(snap), displayedPassiveBudget(snap.Level)))
+	if snap.Level >= 20 {
+		if n := unspentPassiveCount(snap); n > 0 && displayedPassiveCount(snap) < displayedPassiveBudget(snap.Level)*3/4 {
+			add("unspentPassives", fmt.Sprintf("已配置天賦 %d/%d，這階段還有大量未點天賦。請 webpob_edit_passives 把點花完，不要停。", displayedPassiveCount(snap), displayedPassiveBudget(snap.Level)))
+		}
+		if n := unspentAscendancyCount(snap); n > 0 {
+			add("unspentAscendancy", fmt.Sprintf("昇華天賦還有 %d 點未分配（目前 %d/%d）。請 webpob_edit_passives 把昇華點完，這不是未點的主天賦。", n, displayedAscendancyCount(snap), maxAscendancyForLevel(snap.Level)))
+		}
 	}
 	if under := underlinkedSkillGroups(snap); len(under) > 0 {
 		add("underlinkedSupports", "副技能輔助還沒掛滿："+strings.Join(under, "、")+"。請用 webpob_edit_support 把符合機制的輔助補到該組。")
@@ -1352,6 +1357,9 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 	}
 	for _, w := range unmetAttributeWarnings(snap, calc) {
 		out = append(out, w)
+	}
+	if unset := unsetAttributeChoiceNodeIDs(snap); len(unset) > 0 {
+		add("unsetAttributeChoice", "樹上有 "+strconv.Itoa(len(unset))+" 個屬性旅行節點尚未覆蓋："+joinInts(unset, "、")+"。請一次 webpob_edit_attribute 傳 nodeIds（可一次 10–20 個）設成 str 或 dex，不要對已覆蓋的節點再寫。")
 	}
 	return out
 }
@@ -2150,6 +2158,11 @@ func mechanicConflictWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 	if names := plannedFuseWithoutDetonator(snap); len(names) > 0 {
 		add("timedFuseNoDetonator", "輔助「計妥引線」掛在傷害擲彈 "+strings.Join(names, "、")+" 上，但配裝沒有其他引爆技能，擲彈不會爆炸。請拿掉計妥引線，或加一顆能引爆的擲彈／引爆技能。")
 	}
+	if id := allocatedKeystoneID(snap, "Withering Disintegration"); id != 0 {
+		if names := enabledDoTOrIgniteSupportNames(snap); len(names) > 0 {
+			add("witheringDisintegrationDot", "天賦「凋零崩解」會讓你造成的持續傷害為 0，但還掛了持續傷害／點燃輔助："+strings.Join(names, "、")+"。請立刻 webpob_edit_passives remove "+strconv.Itoa(id)+" 拿掉凋零崩解，或拿掉那些輔助。")
+		}
+	}
 	return out
 }
 
@@ -2362,6 +2375,67 @@ func gemIsPlannedFuse(g Gem, info *GemInfo) bool {
 		strings.Contains(blob, "計妥引線") || strings.Contains(blob, "预设引信") || strings.Contains(blob, "預設引信")
 }
 
+func enabledDoTOrIgniteSupportNames(snap Snapshot) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, grp := range snap.Skills {
+		if grp.Disabled {
+			continue
+		}
+		for _, g := range grp.Gems {
+			if g.Disabled {
+				continue
+			}
+			info := LookupGem(g.SkillID)
+			if info == nil {
+				info = LookupGem(g.NameSpec)
+			}
+			if !gemIsDoTOrIgniteSupport(g, info) {
+				continue
+			}
+			name := g.NameSpec
+			if info != nil {
+				if tw := displayNameTW(info); tw != "" {
+					name = tw
+				} else if info.En != "" {
+					name = info.En
+				}
+			}
+			if name == "" || seen[name] {
+				continue
+			}
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+func gemIsDoTOrIgniteSupport(g Gem, info *GemInfo) bool {
+	isSup := isSupportGem(g)
+	if info != nil && (strings.EqualFold(info.Cat, "support") || info.Kind == KindSupport) {
+		isSup = true
+	}
+	if !isSup {
+		return false
+	}
+	blob := strings.ToLower(g.SkillID + " " + g.NameSpec)
+	if info != nil {
+		blob += " " + strings.ToLower(info.ID+" "+info.En+" "+info.ZhTw+" "+info.Zh+" "+strings.Join(info.Tags, " ")+" "+info.Desc+" "+info.DescZhTw)
+	}
+	keys := []string{
+		"combustion", "ignite", "burning", "poison", "bleed", "wither", "decay",
+		"damage over time",
+		"燃燒", "燃烧", "點燃", "点燃", "中毒", "流血", "凋零", "持續傷害", "持续伤害",
+	}
+	for _, k := range keys {
+		if strings.Contains(blob, k) {
+			return true
+		}
+	}
+	return false
+}
+
 func skillIsGrenade(info *GemInfo) bool {
 	if info == nil {
 		return false
@@ -2445,8 +2519,13 @@ func unfinishedWindowWorkHint(snap Snapshot, calc LiveCalc) string {
 	if under := underlinkedSkillGroups(snap); len(under) > 0 {
 		parts = append(parts, "副技能輔助不足："+strings.Join(under, "、")+"。請把副技能輔助補齊。")
 	}
-	if snap.Level >= 20 && treeShortOfLevel("", snap) {
-		parts = append(parts, fmt.Sprintf("已配置天賦 %d/%d 遠少於這等級預算。請繼續 webpob_edit_passives 把這階段點完。", displayedPassiveCount(snap), displayedPassiveBudget(snap.Level)))
+	if snap.Level >= 20 {
+		if n := unspentPassiveCount(snap); n > 0 && displayedPassiveCount(snap) < displayedPassiveBudget(snap.Level)*3/4 {
+			parts = append(parts, fmt.Sprintf("已配置天賦 %d/%d 遠少於這等級預算。請繼續 webpob_edit_passives 把這階段點完。", displayedPassiveCount(snap), displayedPassiveBudget(snap.Level)))
+		}
+		if n := unspentAscendancyCount(snap); n > 0 {
+			parts = append(parts, fmt.Sprintf("昇華天賦還有 %d 點未分配。請 webpob_edit_passives 把昇華點完。", n))
+		}
 	}
 	if snap.Level >= 90 && calc.Available && (endgameDefenseThin(snap, calc) || calc.Life+calc.EnergyShield < 3000) {
 		parts = append(parts, "視窗橫幅是「配裝尚未完成」時不要對玩家說配裝已完成；先把生命／能量護盾／有效生命與防禦層拉起來。")

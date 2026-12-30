@@ -41,10 +41,13 @@ const closingNoToolsSpeak = "這一輪工具已關閉，不能再呼叫任何工
 // equipment no-op, A→B→A→B slot flip, any repeated identical failed tool
 // call (including edit_support ABAB), or a lookup tool (read_description /
 // search) failing 3+ times in a row with different arguments in the same
-// ReAct turn. Write tools are not intercepted for 3+ consecutive failures
-// with new arguments. It is not a raise of einoMaxIterations and does not
-// refuse the first write.
-const repeatedDeadWriteRetries = 8
+// ReAct turn. Cap is 2 so a stubborn identical write cannot loop inside one
+// Generate (those retries do not increment chatRound and are not compacted).
+// After 2 retries the original tool call is returned so ADK executes it
+// (real ok=false, chatRound++, next iteration compacted). Write tools are
+// not intercepted for 3+ consecutive failures with new arguments. It is not
+// a raise of einoMaxIterations and does not refuse the first write.
+const repeatedDeadWriteRetries = 2
 
 // speakOnceMaxAttempts is how many ChatTurns wrap-up will ask the model to
 // speak after the ReAct budget is gone. It is not a raise of

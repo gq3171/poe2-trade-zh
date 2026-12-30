@@ -184,6 +184,16 @@ func isMartialWeaponItem(it Item) bool {
 	return false
 }
 
+func unsetAttributeChoiceNodeIDs(snap Snapshot) []int {
+	var out []int
+	for _, id := range allocatedAttributeChoiceNodeIDs(snap) {
+		if nodeAttributeOverride(snap, id) == "" {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 func sampleAllocatedAttributeChoiceNodes(snap Snapshot, limit int) []int {
 	ids := allocatedAttributeChoiceNodeIDs(snap)
 	if limit <= 0 {
@@ -196,15 +206,15 @@ func sampleAllocatedAttributeChoiceNodes(snap Snapshot, limit int) []int {
 }
 
 func attributeChoiceFlipNote(snap Snapshot, which string) (string, []int) {
-	sample := sampleAllocatedAttributeChoiceNodes(snap, 8)
-	if len(sample) == 0 {
+	unset := unsetAttributeChoiceNodeIDs(snap)
+	if len(unset) == 0 {
 		return "", nil
 	}
 	target := strings.TrimSpace(which)
 	if target == "" {
 		target = "dex"
 	}
-	return "樹上已配置屬性旅行節點例如 " + joinInts(sample, "、") + "。請立刻 webpob_edit_attribute 把這些 nodeId 改成 " + target + "，不要拿掉抗性詞綴。", sample
+	return "尚未覆蓋的屬性旅行節點：" + joinInts(unset, "、") + "。請一次 webpob_edit_attribute 傳 nodeIds 把這些改成 " + target + "（可一次 10–20 個），不要對已覆蓋的節點再寫一次，也不要拿掉抗性詞綴。", unset
 }
 
 func unmetAttributeWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
@@ -220,7 +230,8 @@ func unmetAttributeWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 		}
 		if note, ids := attributeChoiceFlipNote(snap, which); note != "" {
 			w["detailTw"] = strings.TrimSpace(detail + " " + note)
-			w["allocatedAttributeChoiceNodes"] = ids
+			w["unsetAttributeChoiceNodes"] = ids
+			w["allocatedAttributeChoiceNodes"] = sampleAllocatedAttributeChoiceNodes(snap, 8)
 		}
 		out = append(out, w)
 	}
@@ -257,14 +268,17 @@ func attachAttributeChoiceFlip(out map[string]any, snap Snapshot, calc LiveCalc)
 			unmet = true
 		}
 	}
-	if !unmet {
+	unset := unsetAttributeChoiceNodeIDs(snap)
+	if !unmet && len(unset) == 0 {
 		return
+	}
+	if len(unset) > 0 {
+		out["unsetAttributeChoiceNodes"] = unset
 	}
 	sample := sampleAllocatedAttributeChoiceNodes(snap, 8)
-	if len(sample) == 0 {
-		return
+	if len(sample) > 0 {
+		out["allocatedAttributeChoiceNodes"] = sample
 	}
-	out["allocatedAttributeChoiceNodes"] = sample
 }
 
 func unmetAttributeStatusLine(snap Snapshot, calc LiveCalc) string {
