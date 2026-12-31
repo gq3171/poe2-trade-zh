@@ -2,7 +2,9 @@ package webpob
 
 import (
 	"sort"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 const maxPassiveMatches = 18
@@ -288,4 +290,247 @@ func nearestReachableJewelSockets(snap Snapshot, limit int) []map[string]any {
 		})
 	}
 	return out
+}
+
+const connectableCandidateLimit = 12
+
+func classifyRequestedPassiveIDs(snap Snapshot, ids []int) (unknown, disconnected []int) {
+	ensureTreeIndex()
+	allocated := map[int]bool{}
+	for _, id := range snap.Nodes {
+		allocated[id] = true
+	}
+	seen := map[int]bool{}
+	ok := regularTreeEdgeOK(snap.Ascendancy)
+	for _, id := range ids {
+		if id == 0 || seen[id] || allocated[id] {
+			continue
+		}
+		seen[id] = true
+		meta, exists := treeNode(id)
+		if !exists {
+			unknown = append(unknown, id)
+			continue
+		}
+		if nodeForeignAscendancy(id, snap.Ascendancy) {
+			continue
+		}
+		if meta.asc != "" {
+			path := shortestPathFromAllocated(snap, id, func(n treeNodeMeta) bool {
+				return strings.EqualFold(n.asc, meta.asc)
+			})
+			if len(path) == 0 {
+				disconnected = append(disconnected, id)
+			}
+			continue
+		}
+		path := shortestPathFromAllocated(snap, id, ok)
+		if len(path) == 0 {
+			disconnected = append(disconnected, id)
+		}
+	}
+	sort.Ints(unknown)
+	sort.Ints(disconnected)
+	return unknown, disconnected
+}
+
+func nodeIsConnectableHighlight(n treeNodeMeta) bool {
+	if n.asc != "" {
+		return false
+	}
+	if n.kind == "n" || n.kind == "K" || n.kind == "J" {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(n.en), "Jewel Socket")
+}
+
+func distancesFromAllocated(snap Snapshot, edgeOK func(treeNodeMeta) bool) map[int]int {
+	ensureTreeIndex()
+	treeIdxMu.Lock()
+	defer treeIdxMu.Unlock()
+	dist := map[int]int{}
+	if treeByID == nil {
+		return dist
+	}
+	q := make([]int, 0, 64)
+	for _, id := range snap.Nodes {
+		n, ok := treeByID[id]
+		if !ok || !edgeOK(n) {
+			continue
+		}
+		if _, seen := dist[id]; seen {
+			continue
+		}
+		dist[id] = 0
+		q = append(q, id)
+	}
+	if len(q) == 0 {
+		for _, id := range classStart(snap.ClassName) {
+			n, ok := treeByID[id]
+			if !ok || !edgeOK(n) {
+				continue
+			}
+			if _, seen := dist[id]; seen {
+				continue
+			}
+			dist[id] = 0
+			q = append(q, id)
+		}
+	}
+	for len(q) > 0 {
+		id := q[0]
+		q = q[1:]
+		n := treeByID[id]
+		d := dist[id]
+		for _, nb := range n.adj {
+			if _, seen := dist[nb]; seen {
+				continue
+			}
+			nn, ok := treeByID[nb]
+			if !ok || !edgeOK(nn) {
+				continue
+			}
+			dist[nb] = d + 1
+			q = append(q, nb)
+		}
+	}
+	return dist
+}
+
+type connectableHit struct {
+	id    int
+	steps int
+	kind  string
+	en    string
+	st    []string
+}
+
+func connectablePassiveCandidates(snap Snapshot, limit int) []map[string]any {
+	if limit <= 0 {
+		limit = connectableCandidateLimit
+	}
+	ensureTreeIndex()
+	allocated := map[int]bool{}
+	for _, id := range snap.Nodes {
+		allocated[id] = true
+	}
+	ok := regularTreeEdgeOK(snap.Ascendancy)
+	dist := distancesFromAllocated(snap, ok)
+	treeIdxMu.Lock()
+	var hits []connectableHit
+	if treeByID != nil {
+		for id, n := range treeByID {
+			if allocated[id] || !nodeIsConnectableHighlight(n) {
+				continue
+			}
+			d, reach := dist[id]
+			if !reach || d <= 0 {
+				continue
+			}
+			hits = append(hits, connectableHit{
+				id:    id,
+				steps: d,
+				kind:  n.kind,
+				en:    n.en,
+				st:    append([]string(nil), n.st...),
+			})
+		}
+	}
+	treeIdxMu.Unlock()
+	sort.SliceStable(hits, func(i, j int) bool {
+		if hits[i].steps != hits[j].steps {
+			return hits[i].steps < hits[j].steps
+		}
+		pi, pj := highlightPriority(hits[i].kind, hits[i].en), highlightPriority(hits[j].kind, hits[j].en)
+		if pi != pj {
+			return pi < pj
+		}
+		return hits[i].id < hits[j].id
+	})
+	if len(hits) > limit {
+		hits = hits[:limit]
+	}
+	out := make([]map[string]any, 0, len(hits))
+	for _, h := range hits {
+		row := map[string]any{
+			"nodeId": h.id,
+			"steps":  h.steps,
+			"cat":    highlightCat(h.kind, h.en),
+		}
+		zh, stats := highlightNameAndStats(h)
+		if zh != "" {
+			row["zhTw"] = zh
+		}
+		if h.en != "" {
+			row["en"] = h.en
+		}
+		if stats != "" {
+			row["stats"] = stats
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+func highlightPriority(kind, en string) int {
+	switch {
+	case kind == "K":
+		return 0
+	case kind == "n":
+		return 1
+	case kind == "J" || strings.EqualFold(strings.TrimSpace(en), "Jewel Socket"):
+		return 2
+	default:
+		return 3
+	}
+}
+
+func highlightCat(kind, en string) string {
+	switch {
+	case kind == "K":
+		return "keystone"
+	case kind == "n":
+		return "notable"
+	case kind == "J" || strings.EqualFold(strings.TrimSpace(en), "Jewel Socket"):
+		return "socket"
+	default:
+		return "passive"
+	}
+}
+
+func highlightNameAndStats(h connectableHit) (zhTw, stats string) {
+	if strings.EqualFold(strings.TrimSpace(h.en), "Jewel Socket") || h.kind == "J" {
+		return "珠寶孔", "珠寶孔"
+	}
+	if g := LookupDescribed(strconv.Itoa(h.id)); g != nil {
+		zhTw = strings.TrimSpace(g.ZhTw)
+		if zhTw == "" {
+			zhTw = strings.TrimSpace(g.En)
+		}
+		stats = strings.TrimSpace(g.DescZhTw)
+		if stats == "" {
+			stats = strings.TrimSpace(g.Desc)
+		}
+	}
+	if zhTw == "" {
+		zhTw = tradify(strings.TrimSpace(h.en))
+	}
+	if stats == "" && len(h.st) > 0 {
+		stats = tradify(strings.TrimSpace(h.st[0]))
+	}
+	if i := strings.IndexAny(stats, "\n"); i >= 0 {
+		stats = stats[:i]
+	}
+	return clipRunes(zhTw, 24), clipRunes(tradify(stats), 48)
+}
+
+func clipRunes(s string, n int) string {
+	s = strings.TrimSpace(s)
+	if n <= 0 || s == "" {
+		return s
+	}
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	return string([]rune(s)[:n])
 }

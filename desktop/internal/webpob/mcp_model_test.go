@@ -21,6 +21,8 @@ func TestAgentPreFinishSelfCheckPrompt(t *testing.T) {
 		"Lv.1–99 已就緒",
 		"webpob_edit_level 回到 Lv.99",
 		"沒有固定 DPS 數字",
+		"unspentPassives",
+		"spiritRemaining",
 		"這是你自己的檢查",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {

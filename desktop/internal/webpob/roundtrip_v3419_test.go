@@ -299,9 +299,11 @@ func TestEditPassivesUnknownNodesFromStartErrors(t *testing.T) {
 	if asBool(out["ok"]) {
 		t.Fatalf("unknown disconnected nodes must fail, got %v", out)
 	}
-	errText := asString(out["error"])
-	if !strings.Contains(errText, "did not connect") {
-		t.Fatalf("error=%q", errText)
+	if asString(out["reason"]) != "unknownNodeIds" {
+		t.Fatalf("reason=%q want unknownNodeIds, got %#v", asString(out["reason"]), out)
+	}
+	if !hasInt(asInts(out["unknownNodeIds"]), 999001) {
+		t.Fatalf("unknownNodeIds must list 999001, got %#v", out["unknownNodeIds"])
 	}
 	if !treeIsOnlyClassStart(sess.live()) {
 		t.Fatal("failed edit_passives must leave the class start tree")

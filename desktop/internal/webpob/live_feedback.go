@@ -1140,6 +1140,7 @@ func liveWindowCalcJSON(snap Snapshot, c LiveCalc) map[string]any {
 		"hitChance":        c.HitChance,
 		"spirit":           c.Spirit,
 		"spiritUnreserved": c.UnreservedSpirit,
+		"spiritRemaining":  c.UnreservedSpirit,
 		"str":              c.Str,
 		"dex":              c.Dex,
 		"int":              c.Int,

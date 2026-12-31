@@ -797,6 +797,7 @@ func (s *MCPSession) appliedWindowJSON() map[string]any {
 		"hitChance":         calc.HitChance,
 		"spirit":            calc.Spirit,
 		"spiritUnreserved":  calc.UnreservedSpirit,
+		"spiritRemaining":   calc.UnreservedSpirit,
 		"quoteTheseNumbers": calc.Available && !stale,
 	}
 	if stale {

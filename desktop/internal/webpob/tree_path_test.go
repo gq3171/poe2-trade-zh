@@ -87,6 +87,75 @@ func TestReadDescriptionAscendancyReturnsStormweaverNotables(t *testing.T) {
 	}
 }
 
+func TestEditPassivesUnknownIDsReturnConnectableCandidates(t *testing.T) {
+	if err := LoadDescribedCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(Snapshot{
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Level:      99,
+		Nodes:      append([]int(nil), classStart("Mercenary")...),
+		Skills:     []SkillGroup{{Gems: []Gem{{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade", Level: 20}}}},
+	})
+	out, err := sess.Call(ToolEditPassives, map[string]any{"add": []any{1000, 2000}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("made-up node ids must fail, got %#v", out)
+	}
+	if asString(out["reason"]) != "unknownNodeIds" {
+		t.Fatalf("reason=%q want unknownNodeIds, got %#v", asString(out["reason"]), out)
+	}
+	unknown := asInts(out["unknownNodeIds"])
+	if !hasInt(unknown, 1000) || !hasInt(unknown, 2000) {
+		t.Fatalf("unknownNodeIds must list 1000 and 2000, got %v", unknown)
+	}
+	cands, _ := out["connectableCandidates"].([]map[string]any)
+	if len(cands) == 0 {
+		if raw, ok := out["connectableCandidates"].([]any); ok {
+			cands = make([]map[string]any, 0, len(raw))
+			for _, row := range raw {
+				if m, ok := row.(map[string]any); ok {
+					cands = append(cands, m)
+				}
+			}
+		}
+	}
+	if len(cands) < 8 || len(cands) > 12 {
+		t.Fatalf("connectableCandidates want 8–12, got %d %#v", len(cands), out["connectableCandidates"])
+	}
+	seen := map[int]bool{}
+	for _, row := range cands {
+		id := asInt(row["nodeId"])
+		if id == 0 || id == 1000 || id == 2000 {
+			t.Fatalf("candidate must be a real tree nodeId, got %#v", row)
+		}
+		if seen[id] {
+			t.Fatalf("duplicate candidate nodeId %d", id)
+		}
+		seen[id] = true
+		if _, ok := treeNode(id); !ok {
+			t.Fatalf("candidate nodeId %d is not on the tree", id)
+		}
+		if asInt(row["steps"]) <= 0 {
+			t.Fatalf("candidate must include shortest-path steps, got %#v", row)
+		}
+		if strings.TrimSpace(asString(row["zhTw"])) == "" {
+			t.Fatalf("candidate must include zh-TW name, got %#v", row)
+		}
+		if strings.TrimSpace(asString(row["stats"])) == "" {
+			t.Fatalf("candidate must include a stat summary, got %#v", row)
+		}
+	}
+	if hit := rejectedWriteBoilerplate(out); len(hit) > 0 {
+		t.Fatalf("rejected passives must stay compact, hit %v, got %#v", hit, out)
+	}
+}
+
 func TestEditPassivesShortestPathFromSorceressStart(t *testing.T) {
 	live := Snapshot{
 		Name:       "流亡估價師配裝",

@@ -177,6 +177,29 @@ func toolFail(msg string) map[string]any {
 	return map[string]any{"ok": false, "error": msg}
 }
 
+func refusedUnknownPassives(live Snapshot, unknown, disconnected []int) map[string]any {
+	reason := "disconnectedNodeIds"
+	if len(unknown) > 0 {
+		reason = "unknownNodeIds"
+	}
+	out := toolFail("webpob_edit_passives refused: " + reason)
+	out["tool"] = ToolEditPassives
+	out["reason"] = reason
+	out["progress"] = false
+	if len(unknown) > 0 {
+		out["unknownNodeIds"] = append([]int(nil), unknown...)
+	}
+	if len(disconnected) > 0 {
+		out["disconnectedNodeIds"] = append([]int(nil), disconnected...)
+	}
+	if cands := connectablePassiveCandidates(live, connectableCandidateLimit); len(cands) > 0 {
+		out["connectableCandidates"] = cands
+	}
+	out["detailTw"] = "這些 nodeId 不存在或從目前天賦樹連不過去。請立刻用 connectableCandidates 裡的真實 nodeId 呼叫 webpob_edit_passives add，不要再猜 1000／2000。"
+	out["hint"] = asString(out["detailTw"])
+	return out
+}
+
 func gemUnlockRefuse(info *GemInfo, charLevel int) map[string]any {
 	if !skillGemUnlockTooHigh(info, charLevel) {
 		return nil
@@ -383,8 +406,14 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 		return over
 	}
 	changed := !sameNodeSet(live.Nodes, next.Nodes)
-	if !changed && (len(setNodes)+len(addNodes)) > 0 && treeIsOnlyClassStart(next) {
-		return toolFail("webpob_edit_passives: those node ids did not connect from the current tree. Use nodeIds from webpob_read_description matches (kind=passive or ascendancy) that path from the currently allocated nodes.")
+	if !changed && (len(setNodes)+len(addNodes)) > 0 {
+		unknown, disconnected := classifyRequestedPassiveIDs(live, append(append([]int(nil), setNodes...), addNodes...))
+		if len(unknown)+len(disconnected) > 0 {
+			return refusedUnknownPassives(live, unknown, disconnected)
+		}
+		if treeIsOnlyClassStart(next) {
+			return refusedUnknownPassives(live, unknown, disconnected)
+		}
 	}
 	passiveRepeat := func(hint string, oscillating bool) map[string]any {
 		out := map[string]any{

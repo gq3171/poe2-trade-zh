@@ -1004,7 +1004,7 @@ func (s *MCPSession) noteFailedToolCall(name string, args, out map[string]any) {
 		consec["hint"] = "同一個工具已連續失敗 3 次以上（輔助名稱即使不同也算）。請直接從 suggestedSupports／compatibleSupports 選真實輔助名稱，或改做 webpob_apply／webpob_calc／webpob_edit_passives／webpob_edit_equipment，不要再枚舉不存在的羅馬數字名稱。"
 	}
 	if name == ToolEditPassives {
-		consec["hint"] = "webpob_edit_passives 連續 noop（nodeId 即使不同也算，樹上沒變）。請立刻 webpob_apply／webpob_calc／webpob_edit_equipment／點昇華，不要再對已配置節點送 add。"
+		consec["hint"] = "webpob_edit_passives 連續失敗。若有 connectableCandidates，請用其中真實 nodeId add，不要再猜不存在的 id；樹上沒變時改做 webpob_apply／webpob_calc／webpob_edit_equipment／點昇華。"
 	}
 	if name == ToolEditAttribute {
 		consec["hint"] = "同一個工具已連續失敗 3 次以上（nodeId 即使不同也算）。請只用 allocatedAttributeChoiceNodes 裡已配置的屬性旅行節點（Attribute Choice／屬性），或改做 webpob_edit_passives／webpob_calc／webpob_edit_equipment，不要再猜不存在的敏捷節點 id。"
@@ -1030,6 +1030,15 @@ func (s *MCPSession) noteFailedToolCall(name string, args, out map[string]any) {
 		}
 		if nodes := out["unsetAttributeChoiceNodes"]; nodes != nil {
 			consec["unsetAttributeChoiceNodes"] = nodes
+		}
+		if cands := out["connectableCandidates"]; cands != nil {
+			consec["connectableCandidates"] = cands
+		}
+		if ids := out["unknownNodeIds"]; ids != nil {
+			consec["unknownNodeIds"] = ids
+		}
+		if ids := out["disconnectedNodeIds"]; ids != nil {
+			consec["disconnectedNodeIds"] = ids
 		}
 		if name != ToolEditSupport && name != ToolEditAttribute {
 			if h := asString(out["hint"]); h != "" {
