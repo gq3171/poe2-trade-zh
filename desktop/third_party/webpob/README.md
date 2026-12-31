@@ -18,8 +18,9 @@ Requires Node.js 22+ and pnpm 10.32.1.
 ```bash
 git clone https://github.com/zhnpeng/WebPoB.git
 cd WebPoB
-git checkout 6936e0a4ba5c44c6387a4b074752597247dc3e01
+git checkout 45297c737e818e2656eec591aef648788a1991ef
 # apply patches from this directory's patches/ onto apps/web
+# (host bridge, main.tsx, vite base, index.html branding, resistancePenalty)
 WEBPOB_BASE=/webpob/ pnpm install --frozen-lockfile
 WEBPOB_BASE=/webpob/ pnpm --filter @webpob/web build
 # copy apps/web/dist into ../../web/webpob/app (then prune PoE1/timeless/artwork)

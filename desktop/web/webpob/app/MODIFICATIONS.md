@@ -3,7 +3,8 @@
 This directory records how 流亡估價師 vendors [WebPoB](https://github.com/zhnpeng/WebPoB)
 (Apache-2.0). The desktop app is not WebPoB and must not be presented as WebPoB.
 
-Pinned upstream commit: `6936e0a4ba5c44c6387a4b074752597247dc3e01` (v0.9.90).
+Pinned upstream commit: `45297c737e818e2656eec591aef648788a1991ef` (v0.9.98,
+latest `main`; release tag commit `07eae256190eb4ed78eff67af629fb52195b8e55`).
 
 ## Source changes applied before the local build
 
@@ -33,6 +34,11 @@ These edits live in `patches/` and were applied on top of the pinned commit:
      minifier had emitted `async function CU()` / `async function kU()` which
      collided with existing `CU` (nav tabs) and `kU` (NotesTab import), so the
      module failed to parse and the boot splash never went away.
+   - `exileValuerExportStore` / `exileValuerReportApply` /
+     `exileValuerRefreshBanner` are also attached to `window.__exileValuerWebPoB`
+     so those names survive minification on v0.9.98's Vite/esbuild pass.
+   - Store snapshots are cast through `unknown` so TypeScript accepts v0.9.98's
+     stricter `Build` / `CalcDefenceOutput` types (no index signature).
    - Banner prefix is `示範：` for the scripted demo and `Agent：` for Agent
      steps. The demo is not presented as the Agent.
    - Draws a compact in-flow 流亡估價師 chrome banner (`flex: 0 0 auto`, not
@@ -57,16 +63,20 @@ These edits live in `patches/` and were applied on top of the pinned commit:
      so the embedded copy does not hijack the desktop overlay origin.
 3. `apps/web/vite.config.ts`
    - Sets `base` from `WEBPOB_BASE` (build uses `/webpob/`).
-4. `apps/web/index.html` (applied on the embedded copy)
+4. `apps/web/index.html`
    - Window title is `流亡估價師 — 本機配裝視窗`.
    - Splash and document language are 流亡估價師 / zh-TW, not WebPoB or 流放之路.
+5. `packages/calc/src/setupTreeCollection.ts`
+   - PoE2 campaign resistance no longer hardcodes the always-endgame
+     `endgameResistPenalty === -50` branch (−60 plus Campaign Quest +10).
+   - Reads Config `resistancePenalty` for PoE2 as well as PoE1. Missing values
+     fall back from character level (same table as Go `RenderXML`).
 
 ## PoE2 campaign resistance penalty (local)
 
-`calc.worker-DrTOB6AA.js` and `BuildCompare-D6PB6mcv.js` no longer hardcode the
-endgame Campaign Penalty (−60 Fire/Cold/Lightning plus Campaign Quest +10, net
-−50) on every stage. They read Config `resistancePenalty` for PoE2 as well as
-PoE1. When it is missing they fall back from character level:
+`calc.worker-BpdNiCSu.js` and `BuildCompare-DaFUOvWu.js` read Config
+`resistancePenalty` for PoE2 as well as PoE1. When it is missing they fall
+back from character level:
 
 - Act 1 (level &lt; 16): 0
 - Act 2 (16–30): −10
@@ -87,6 +97,7 @@ The built files in `desktop/web/webpob/app` omit:
 - PoE 1 static datasets (`data/poe1-*`)
 - Timeless jewel binary tables (`data/timeless/`)
 - Per-gem and per-item artwork (`data/gem-icons/`, `data/item-icons/`)
+- PoE 1 craft-icon sheets (`data/craft-icons/poe1*`)
 
 PoE 2 trees, gems, bases, uniques, sprites and zh-TW overlays are kept.
 Gem/item icons fall back to WebPoB's text placeholders. Game artwork remains

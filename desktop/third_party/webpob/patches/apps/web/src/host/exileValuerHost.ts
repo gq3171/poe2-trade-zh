@@ -345,7 +345,7 @@ type WindowStoreExport = {
 };
 
 const exileValuerExportStore = (): WindowStoreExport | null => {
-  const build = (useWebPobStore.getState() as { build?: Record<string, unknown> }).build;
+  const build = (useWebPobStore.getState() as unknown as { build?: Record<string, unknown> }).build;
   if (!build) return null;
   const tree = (build.tree || {}) as Record<string, unknown>;
   const skills = Array.isArray(build.skills) ? build.skills : [];
@@ -591,13 +591,13 @@ const emptyCalc = (): LiveCalcReport => ({
 const exileValuerWaitForCalc = async (): Promise<LiveCalcReport> => {
   const started = Date.now();
   while (Date.now() - started < 1200) {
-    const st = useWebPobStore.getState() as { calcReady?: boolean };
+    const st = useWebPobStore.getState() as unknown as { calcReady?: boolean };
     if (!st.calcReady) break;
     await new Promise((resolve) => window.setTimeout(resolve, 40));
   }
   const until = Date.now() + 6000;
   while (Date.now() < until) {
-    const st = useWebPobStore.getState() as {
+    const st = useWebPobStore.getState() as unknown as {
       calcReady?: boolean;
       dataLoading?: boolean;
       calc?: { offence?: { fullDps?: number; totalDps?: number; hitDps?: number }; defence?: Record<string, unknown> };
@@ -608,7 +608,7 @@ const exileValuerWaitForCalc = async (): Promise<LiveCalcReport> => {
     }
     await new Promise((resolve) => window.setTimeout(resolve, 80));
   }
-  const st = useWebPobStore.getState() as {
+  const st = useWebPobStore.getState() as unknown as {
     calcReady?: boolean;
     calc?: { offence?: { fullDps?: number; totalDps?: number; hitDps?: number }; defence?: Record<string, unknown> };
   };
@@ -716,7 +716,13 @@ const pollOnce = async (): Promise<void> => {
 export function installExileValuerHost(): void {
   if (!isLocalHostApp()) return;
   const w = window as unknown as {
-    __exileValuerWebPoB?: { poll: () => Promise<void>; ready: boolean };
+    __exileValuerWebPoB?: {
+      poll: () => Promise<void>;
+      ready: boolean;
+      exileValuerExportStore: typeof exileValuerExportStore;
+      exileValuerReportApply: typeof exileValuerReportApply;
+      exileValuerRefreshBanner: typeof exileValuerRefreshBanner;
+    };
   };
   if (w.__exileValuerWebPoB?.ready) return;
 
@@ -741,6 +747,9 @@ export function installExileValuerHost(): void {
   w.__exileValuerWebPoB = {
     ready: true,
     poll: pollOnce,
+    exileValuerExportStore,
+    exileValuerReportApply,
+    exileValuerRefreshBanner,
   };
 
   void pollOnce();
