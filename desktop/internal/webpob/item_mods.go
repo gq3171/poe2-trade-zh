@@ -2,6 +2,7 @@ package webpob
 
 import (
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"regexp"
 	"sort"
@@ -1054,6 +1055,209 @@ func itemHighestAffixItemLevel(it Item) int {
 	return best
 }
 
+func affixFamilyLevelsOnTags(group string, tags []string) []int {
+	group = strings.TrimSpace(group)
+	if group == "" {
+		return nil
+	}
+	ensureItemModCatalog()
+	itemModMu.Lock()
+	mods := itemModCatalog
+	itemModMu.Unlock()
+	seen := map[int]bool{}
+	var lvls []int
+	for _, m := range mods {
+		if m == nil || strings.TrimSpace(m.Group) != group {
+			continue
+		}
+		k := strings.ToUpper(strings.TrimSpace(m.Kind))
+		if k != "P" && k != "S" {
+			continue
+		}
+		if !modSpawnsOn(m, tags) {
+			continue
+		}
+		lv := m.Level
+		if lv < 1 {
+			lv = 1
+		}
+		if seen[lv] {
+			continue
+		}
+		seen[lv] = true
+		lvls = append(lvls, lv)
+	}
+	sort.Sort(sort.Reverse(sort.IntSlice(lvls)))
+	return lvls
+}
+
+func affixTierFromLevels(need int, levels []int) int {
+	if need < 1 {
+		need = 1
+	}
+	for i, lv := range levels {
+		if lv == need {
+			return i + 1
+		}
+	}
+	for i, lv := range levels {
+		if need >= lv {
+			return i + 1
+		}
+	}
+	if len(levels) == 0 {
+		return 0
+	}
+	return len(levels)
+}
+
+func bestLegalAffixTier(levels []int, cap int) int {
+	if cap < 1 {
+		return 0
+	}
+	for i, lv := range levels {
+		if lv <= cap {
+			return i + 1
+		}
+	}
+	return 0
+}
+
+func itemLevelCapForAffixes(it Item, charLevel int) int {
+	if charLevel < 1 {
+		charLevel = 1
+	}
+	if ilvl := itemDeclaredItemLevel(it); ilvl > 0 {
+		if ilvl < charLevel {
+			return ilvl
+		}
+		return ilvl
+	}
+	return charLevel
+}
+
+func itemGearTierReport(it Item, charLevel int) map[string]any {
+	if !itemSlotFilled(it) || skipAffixSlot(normalizeEquipmentSlot(it.Slot)) || itemRarityIsUnique(it.Lines) {
+		return nil
+	}
+	base := itemBaseOf(it)
+	if base == nil {
+		return nil
+	}
+	tags := itemSpawnTags(base)
+	declared := itemDeclaredItemLevel(it)
+	cap := itemLevelCapForAffixes(it, charLevel)
+	req := itemRequiredLevel(it)
+	if req == 0 {
+		req = base.Level
+	}
+	row := map[string]any{
+		"slot":           normalizeEquipmentSlot(it.Slot),
+		"base":           base.Name,
+		"baseLevel":      base.Level,
+		"requiredLevel":  req,
+		"itemLevel":      declared,
+		"itemLevelCap":   cap,
+		"characterLevel": charLevel,
+	}
+	if tw := strings.TrimSpace(base.ZhTw); tw != "" {
+		row["zhTw"] = tw
+	}
+	var affixes []map[string]any
+	low := false
+	var hints []string
+	for _, line := range itemExplicitModLines(it.Lines) {
+		if affixLineIsCatalogRange(line) {
+			continue
+		}
+		need := affixRequiredItemLevel(line, tags)
+		group := affixGroupOnBase(line, tags)
+		levels := affixFamilyLevelsOnTags(group, tags)
+		tier := affixTierFromLevels(need, levels)
+		best := bestLegalAffixTier(levels, cap)
+		hit := map[string]any{
+			"line":              line,
+			"kind":              affixKindOnBase(line, tags),
+			"group":             group,
+			"requiredItemLevel": need,
+			"tier":              tier,
+			"bestLegalTier":     best,
+			"familyTiers":       len(levels),
+		}
+		if tier > 0 {
+			hit["tierLabel"] = "T" + strconv.Itoa(tier)
+		}
+		if best > 0 {
+			hit["bestLegalTierLabel"] = "T" + strconv.Itoa(best)
+		}
+		if best > 0 && tier > best {
+			hit["lowTier"] = true
+			low = true
+			hints = append(hints, fmt.Sprintf("%s 是 T%d（需物等 %d），這件物品等級上限 %d 能骰到 T%d", line, tier, need, cap, best))
+		}
+		affixes = append(affixes, hit)
+	}
+	if len(affixes) > 0 {
+		row["affixes"] = affixes
+	}
+	if low {
+		row["lowAffixTier"] = true
+		row["hint"] = "高物品等級底材配低 T 詞綴不一定比較強。T1 是該家族最高階層。請用 gearTiers 的 itemLevel／baseLevel 與每條 tier／bestLegalTier 一起判斷，改成這件物品等級能骰的更高 T。"
+		if len(hints) > 0 {
+			row["lowTierLines"] = hints
+		}
+	}
+	return row
+}
+
+func snapshotGearTiers(snap Snapshot) []map[string]any {
+	var out []map[string]any
+	for _, it := range snap.Items {
+		if row := itemGearTierReport(it, snap.Level); row != nil {
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
+func attachGearTiers(out map[string]any, snap Snapshot) {
+	if out == nil {
+		return
+	}
+	rows := snapshotGearTiers(snap)
+	if len(rows) == 0 {
+		return
+	}
+	out["gearTiers"] = rows
+	var low []string
+	for _, row := range rows {
+		if !asBool(row["lowAffixTier"]) {
+			continue
+		}
+		slot := asString(row["slot"])
+		base := asString(row["base"])
+		if slot == "" {
+			continue
+		}
+		if base != "" {
+			low = append(low, slot+" "+base)
+		} else {
+			low = append(low, slot)
+		}
+	}
+	if len(low) == 0 {
+		return
+	}
+	out["lowAffixTier"] = true
+	extra := "裝備判斷請同時看物品等級與詞綴 T 階層（T1 最高）：" + strings.Join(low, "、") + " 目前 T 低於這件物品等級能骰的最高 T。高物等底材配低 T 不一定比較強；可穿底材裡較高等級通常更強，但仍要看每條 T。戰役 12／30／60 用該階段能穿的底材與能骰的 T，不要寫終局專屬高 T，也不要把 leftover 低等飾品當完成。"
+	prev := strings.TrimSpace(asString(out["hint"]))
+	if prev == "" {
+		out["hint"] = extra
+	} else if !strings.Contains(prev, "詞綴 T 階層") {
+		out["hint"] = prev + " " + extra
+	}
+}
+
 func itemStageLevelWarnings(it Item, charLevel int) []map[string]any {
 	if charLevel < 1 {
 		charLevel = 1
@@ -1082,12 +1286,40 @@ func itemStageLevelWarnings(it Item, charLevel int) []map[string]any {
 		return out
 	}
 	tags := itemSpawnTags(base)
+	declared := itemDeclaredItemLevel(it)
 	for _, line := range itemExplicitModLines(it.Lines) {
 		if affixLineIsCatalogRange(line) {
 			continue
 		}
 		need := affixRequiredItemLevel(line, tags)
+		group := affixGroupOnBase(line, tags)
+		levels := affixFamilyLevelsOnTags(group, tags)
+		tier := affixTierFromLevels(need, levels)
+		if declared > 0 && need > declared {
+			detail := "詞綴「" + line + "」需要物品等級 " + strconv.Itoa(need)
+			if tier > 0 {
+				detail += "（T" + strconv.Itoa(tier) + "）"
+			}
+			detail += "，這件物品等級只有 " + strconv.Itoa(declared) + "，不能寫入。請改用該物品等級能骰的 T 階層，或提高物品等級；不要把更高物等才能骰的階層寫進較低物等物品。"
+			out = append(out, map[string]any{
+				"slot":              slot,
+				"base":              base.Name,
+				"line":              line,
+				"reason":            "affixTooHighIlvl",
+				"requiredItemLevel": need,
+				"itemLevel":         declared,
+				"characterLevel":    charLevel,
+				"tier":              tier,
+				"detailTw":          detail,
+			})
+			continue
+		}
 		if need > charLevel {
+			detail := "詞綴「" + line + "」大約需要物品等級 " + strconv.Itoa(need)
+			if tier > 0 {
+				detail += "（T" + strconv.Itoa(tier) + "）"
+			}
+			detail += "，目前角色只有 " + strconv.Itoa(charLevel) + "。戰役階段請改用該等級能骰的較低 T 階層單一骰值。"
 			out = append(out, map[string]any{
 				"slot":              slot,
 				"base":              base.Name,
@@ -1095,7 +1327,8 @@ func itemStageLevelWarnings(it Item, charLevel int) []map[string]any {
 				"reason":            "affixTooHighIlvl",
 				"requiredItemLevel": need,
 				"characterLevel":    charLevel,
-				"detailTw":          "詞綴「" + line + "」大約需要物品等級 " + strconv.Itoa(need) + "，目前角色只有 " + strconv.Itoa(charLevel) + "。戰役階段請改用較低層級的單一骰值。",
+				"tier":              tier,
+				"detailTw":          detail,
 			})
 		}
 	}

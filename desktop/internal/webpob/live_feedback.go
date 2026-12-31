@@ -366,6 +366,14 @@ func stageSetupProblems(snap Snapshot) []string {
 			problems = append(problems, fmt.Sprintf("%s 仍是%s %s（需求 %d），角色等級 %d 應換成接近該等級的底材，只改天賦不算重建", slot, kind, name, base.Level, lv))
 		}
 	}
+	if lv >= 60 && lv < 90 {
+		if n := unspentPassiveCount(snap); n > 0 {
+			problems = append(problems, fmt.Sprintf("已配置天賦 %d/%d，還有 %d 點沒花，離開這階段前請 webpob_edit_passives 點完", displayedPassiveCount(snap), displayedPassiveBudget(lv), n))
+		}
+		if unset := unsetAttributeChoiceNodeIDs(snap); len(unset) > 0 {
+			problems = append(problems, "屬性旅行節點尚未覆蓋："+joinInts(unset, "、")+"。請一次 webpob_edit_attribute 傳 nodeIds 設成 str 或 dex")
+		}
+	}
 	for _, w := range unmetAttributeWarnings(snap, LiveCalc{}) {
 		switch asString(w["reason"]) {
 		case "unmetStrength", "unmetDexterity", "unmetIntelligence":
@@ -494,15 +502,19 @@ func slotCarriedFromEarlierStage(row map[string]any, snap Snapshot) bool {
 	if from <= 0 {
 		return false
 	}
+	slot := asString(row["slot"])
+	it := slotItem(snap, slot)
+	if snap.Level >= 90 {
+		ok, _ := campaignLeftoverItem(snap, it)
+		return ok
+	}
 	if from <= 20 {
 		return true
 	}
-	slot := asString(row["slot"])
 	jewellery := slot == "Amulet" || slot == "Belt" || slot == "Ring 1" || slot == "Ring 2"
 	if jewellery && snap.Level >= 45 && from < snap.Level {
 		return true
 	}
-	it := slotItem(snap, slot)
 	ok, _ := campaignLeftoverItem(snap, it)
 	return ok
 }
@@ -574,6 +586,67 @@ func (s *MCPSession) stageSetupProblemsHere(snap Snapshot) []string {
 		probs = append(probs, fmt.Sprintf("%s 仍是 %d 級的 %s，這個階段要把武器／腰帶／護符／戒指也換成該等級底材，不要只換護甲", slot, from, base))
 	}
 	return probs
+}
+
+func jewelleryLeftoverProblemLine(p string) bool {
+	for _, prefix := range []string{"Amulet ", "Belt ", "Ring 1 ", "Ring 2 "} {
+		if strings.HasPrefix(p, prefix) && (strings.Contains(p, "仍是") || strings.Contains(p, "戰役底材") || strings.Contains(p, "較低等級底材")) {
+			return true
+		}
+	}
+	return false
+}
+
+func campaignGearHintIsJewelleryOnly(snap Snapshot, p string) bool {
+	hint := campaignGearHint(snap)
+	if hint == "" || p != hint {
+		return false
+	}
+	left := campaignGearLeft(snap)
+	if len(left) == 0 {
+		return false
+	}
+	for _, row := range left {
+		switch asString(row["slot"]) {
+		case "Amulet", "Belt", "Ring 1", "Ring 2":
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func isJewelleryOnlyLeftoverProblem(p string, snap Snapshot) bool {
+	return jewelleryLeftoverProblemLine(p) || campaignGearHintIsJewelleryOnly(snap, p)
+}
+
+func (s *MCPSession) stageBlocksMeasurement(snap Snapshot) bool {
+	var probs []string
+	if s == nil {
+		probs = stageSetupProblems(snap)
+	} else {
+		probs = s.stageSetupProblemsHere(snap)
+	}
+	for _, p := range probs {
+		if isJewelleryOnlyLeftoverProblem(p, snap) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func jewelleryLeftoverMeasureHint(snap Snapshot, probs []string) string {
+	var named []string
+	for _, p := range probs {
+		if isJewelleryOnlyLeftoverProblem(p, snap) {
+			named = append(named, p)
+		}
+	}
+	if len(named) == 0 {
+		return ""
+	}
+	return "這次已量過這個階段。仍請換成接近該等級的護符／戒指／腰帶：" + strings.Join(named, "；") + "。不要把 leftover 護符當成沒抽查。"
 }
 
 func (s *MCPSession) stageFitsHere(snap Snapshot) bool {
@@ -900,6 +973,7 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 	} else {
 		delete(out, "itemWarnings")
 	}
+	attachGearTiers(out, snap)
 	calc := sessionCalc(s)
 	calcJSON := liveWindowCalcJSON(snap, calc)
 	if s != nil && s.calcNeedsRefresh() {
@@ -1430,6 +1504,31 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 			add("resistHeadroom", hint)
 		}
 	}
+	if rows := snapshotGearTiers(snap); len(rows) > 0 {
+		var low []string
+		for _, row := range rows {
+			if !asBool(row["lowAffixTier"]) {
+				continue
+			}
+			slot := asString(row["slot"])
+			base := asString(row["base"])
+			ilvl := asInt(row["itemLevelCap"])
+			if slot == "" {
+				continue
+			}
+			label := slot
+			if base != "" {
+				label += " " + base
+			}
+			if ilvl > 0 {
+				label += fmt.Sprintf("（物品等級上限 %d）", ilvl)
+			}
+			low = append(low, label)
+		}
+		if len(low) > 0 {
+			add("lowAffixTier", "裝備請同時看物品等級、底材可穿戴／需求等級與詞綴 T 階層（T1 最高）："+strings.Join(low, "、")+" 目前 T 低於這件物品等級能骰的最高 T。高物等底材配低 T 不一定比較強；可穿底材裡較高等級通常更強，但仍要對每條詞綴看 T。這是診斷，不是完成門檻，也不要用 75% 抗性當完成條件。")
+		}
+	}
 	if hitChanceLow(calc) {
 		add("hitChanceLow", fmt.Sprintf("命中率只有 %.0f%%。這套還沒完成，請用命中詞綴／天賦／輔助把命中率拉到 90%% 以上。", calc.HitChance))
 	}
@@ -1450,6 +1549,9 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 		out = append(out, row)
 	}
 	for _, w := range mechanicConflictWarnings(snap, calc) {
+		out = append(out, w)
+	}
+	for _, w := range skillGearSynergyWarnings(snap) {
 		out = append(out, w)
 	}
 	if snap.Level >= 20 {
@@ -1535,6 +1637,9 @@ func campaignStageGaps(snap Snapshot, calc LiveCalc) []string {
 	if snap.Level >= 20 && snap.Level < 90 {
 		if n := unspentPassiveCount(snap); n > 0 {
 			gaps = append(gaps, fmt.Sprintf("Lv.%d 已配置天賦 %d/%d，還有 %d 點沒花，離開這階段前請 webpob_edit_passives 點完", snap.Level, displayedPassiveCount(snap), displayedPassiveBudget(snap.Level), n))
+		}
+		if unset := unsetAttributeChoiceNodeIDs(snap); len(unset) > 0 {
+			gaps = append(gaps, "屬性旅行節點尚未覆蓋："+joinInts(unset, "、")+"。請一次 webpob_edit_attribute 傳 nodeIds 設成 str 或 dex")
 		}
 	}
 	return gaps
@@ -1902,6 +2007,23 @@ func warningMaps(v any) []map[string]any {
 	}
 }
 
+func jewelleryLegalAtEndgame(it Item, b *ItemBase) bool {
+	req := itemRequiredLevel(it)
+	affix := itemHighestAffixItemLevel(it)
+	baseLv := 0
+	if b != nil {
+		baseLv = b.Level
+	}
+	best := req
+	if affix > best {
+		best = affix
+	}
+	if baseLv > best {
+		best = baseLv
+	}
+	return best >= 40
+}
+
 func campaignLeftoverItem(snap Snapshot, it Item) (bool, *ItemBase) {
 	if !itemSlotFilled(it) || itemRarityIsUnique(it.Lines) {
 		return false, nil
@@ -1922,6 +2044,9 @@ func campaignLeftoverItem(snap Snapshot, it Item) (bool, *ItemBase) {
 	slot := normalizeEquipmentSlot(it.Slot)
 	jewellery := slot == "Amulet" || slot == "Belt" || slot == "Ring 1" || slot == "Ring 2"
 	if jewellery {
+		if snap.Level >= 90 && jewelleryLegalAtEndgame(it, b) {
+			return false, nil
+		}
 		if snap.Level >= 60 && baseLv <= 16 {
 			return true, b
 		}
@@ -2251,7 +2376,7 @@ func (s *MCPSession) countCalls(name string) int {
 
 func shouldAttachInspectWork(name string) bool {
 	switch name {
-	case ToolReadDesc, ToolStudyBuilds, ToolSetBlueprint, ToolCalc, ToolReadBuild, ToolAuditBuild:
+	case ToolReadDesc, ToolStudyBuilds, ToolResearch, ToolSetBlueprint, ToolCalc, ToolReadBuild, ToolAuditBuild:
 		return true
 	}
 	return false
@@ -3830,24 +3955,45 @@ func (s *MCPSession) flushStageBeingLeft(from int) map[string]any {
 	}
 	extra["leftStage"] = from
 	live := s.live()
-	dirty := s.calcNeedsRefresh()
+	dirty := s.calcNeedsRefresh() || s.liveDiffersFromLastApplied()
+	var snap Snapshot
+	var calc LiveCalc
+	savedOK := false
 	if !dirty {
-		if calc := sessionCalc(s); calcLooksLive(calc) {
+		if c := sessionCalc(s); calcLooksLive(c) {
+			snap = live
+			calc = c
+			savedOK = true
+		}
+	}
+	if !savedOK {
+		if prev, prevCalc, ok := s.lastCalculatedStageSnap(from); ok {
+			snap = prev
+			calc = prevCalc
+			savedOK = true
+			extra["savedLastCalculated"] = true
+		}
+	}
+	if !savedOK && s.hub != nil && s.hub.hasSimWindow() {
+		calc = s.applyRestoredSnapshot(live, sessionCalc(s))
+		if calcLooksLive(calc) {
+			snap = s.live()
+			savedOK = true
+			extra["savedAndCalculatedFrom"] = from
+		}
+	}
+	if savedOK {
+		s.saveStageSnap(from, snap)
+		if calcLooksLive(calc) {
 			s.saveStageCalc(from, calc)
-			if s.stageFitsHere(live) {
+			if !s.stageBlocksMeasurement(snap) {
 				s.noteMeasuredStage(from, calc.DPS)
 			}
 			extra["leftStageCalculated"] = true
 			return extra
 		}
-	}
-	if s.hub != nil && s.hub.hasSimWindow() {
-		calc := s.applyRestoredSnapshot(live, sessionCalc(s))
-		if calcLooksLive(calc) {
-			extra["savedAndCalculatedFrom"] = from
-			extra["leftStageCalculated"] = true
-			return extra
-		}
+	} else if _, _, ok := s.lastCalculatedStageSnap(from); !ok {
+		s.saveStageSnap(from, live)
 	}
 	extra["leftStageCalculated"] = false
 	extra["unmeasuredLeaving"] = from
@@ -4089,7 +4235,7 @@ func (s *MCPSession) applyRestoredSnapshot(snap Snapshot, saved LiveCalc) LiveCa
 	c.TitleTW = applyBannerTitle(s, snap, calc, reply)
 	c.DetailTW = applyBannerDetail(c.TitleTW, goal, snap, calc)
 	s.hub.updateCommandBanner(c.Seq, c.TitleTW, c.DetailTW)
-	if s.stageFitsHere(snap) {
+	if !s.stageBlocksMeasurement(snap) {
 		s.noteMeasuredStage(snap.Level, calc.DPS)
 	}
 	s.saveStageSnap(snap.Level, snap)
@@ -4158,13 +4304,13 @@ func (s *MCPSession) prepareEndgameWrapUp() bool {
 	if s == nil {
 		return false
 	}
-	dirty := s.calcNeedsRefresh() && s.live().Level >= 90
 	restored := s.ensureEndgameWrapUp()
+	live := s.live()
 	var calc LiveCalc
-	if restored {
-		calc = sessionCalc(s)
-	} else if dirty {
+	if live.Level >= 90 {
 		calc = s.refreshWrapUpCalc()
+	} else if restored {
+		calc = sessionCalc(s)
 	}
 	s.refreshWrapUpNotesWith(calc)
 	return restored || calcLooksLive(calc)

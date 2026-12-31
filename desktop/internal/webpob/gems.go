@@ -42,24 +42,41 @@ type gemFile struct {
 	Gems []gemJSON `json:"gems"`
 }
 
+type gemCmodJSON struct {
+	N string `json:"n"`
+}
+
+type gemLevelStatsJSON struct {
+	St    []string      `json:"st"`
+	Cmods []gemCmodJSON `json:"cmods"`
+}
+
+type gemPartJSON struct {
+	Cmods []gemCmodJSON                `json:"cmods"`
+	Ls    map[string]gemLevelStatsJSON `json:"ls"`
+}
+
 type gemJSON struct {
-	ID       string    `json:"id"`
-	En       string    `json:"en"`
-	Zh       string    `json:"zh"`
-	ZhTw     string    `json:"zhTw"`
-	Cat      string    `json:"cat"`
-	Tier     int       `json:"tier"`
-	Tags     []string  `json:"tags"`
-	Stypes   []string  `json:"stypes"`
-	ReqTypes []string  `json:"reqTypes"`
-	ExcTypes []string  `json:"excTypes"`
-	AltIDs   []string  `json:"altIds"`
-	Desc     string    `json:"desc"`
-	DescZhTw string    `json:"descZhTw"`
-	St       []string  `json:"st"`
-	Cls      []string  `json:"cls"`
-	Color    string    `json:"color"`
-	Attr     []float64 `json:"attr"`
+	ID       string                       `json:"id"`
+	En       string                       `json:"en"`
+	Zh       string                       `json:"zh"`
+	ZhTw     string                       `json:"zhTw"`
+	Cat      string                       `json:"cat"`
+	Tier     int                          `json:"tier"`
+	Tags     []string                     `json:"tags"`
+	Stypes   []string                     `json:"stypes"`
+	ReqTypes []string                     `json:"reqTypes"`
+	ExcTypes []string                     `json:"excTypes"`
+	AltIDs   []string                     `json:"altIds"`
+	Desc     string                       `json:"desc"`
+	DescZhTw string                       `json:"descZhTw"`
+	St       []string                     `json:"st"`
+	Cls      []string                     `json:"cls"`
+	Color    string                       `json:"color"`
+	Attr     []float64                    `json:"attr"`
+	Cmods    []gemCmodJSON                `json:"cmods"`
+	Parts    []gemPartJSON                `json:"parts"`
+	Ls       map[string]gemLevelStatsJSON `json:"ls"`
 }
 
 var (
@@ -137,7 +154,7 @@ func setGemCatalog(raw []byte) error {
 			AltIDs:    append([]string(nil), src.AltIDs...),
 			Desc:      strings.TrimSpace(src.Desc),
 			DescZhTw:  strings.TrimSpace(src.DescZhTw),
-			StatLines: append([]string(nil), src.St...),
+			StatLines: append(append([]string(nil), src.St...), harvestGemStatExtras(src)...),
 			Cls:       append([]string(nil), src.Cls...),
 			Color:     strings.ToLower(strings.TrimSpace(src.Color)),
 		}
@@ -170,6 +187,56 @@ func setGemCatalog(raw []byte) error {
 	gemCatalog = out
 	gemByKey = idx
 	return nil
+}
+
+func harvestGemStatExtras(src gemJSON) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if s == "" || seen[s] {
+			return
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	addCmod := func(n string) {
+		switch strings.ToLower(strings.TrimSpace(n)) {
+		case "cannotshock":
+			add("Cannot inflict Shock")
+		case "cannotignite":
+			add("Cannot ignite")
+		case "cannotfreeze":
+			add("Cannot inflict freeze")
+		case "cannotpoison":
+			add("Cannot poison")
+		}
+	}
+	for _, c := range src.Cmods {
+		addCmod(c.N)
+	}
+	for _, lv := range src.Ls {
+		for _, st := range lv.St {
+			add(st)
+		}
+		for _, c := range lv.Cmods {
+			addCmod(c.N)
+		}
+	}
+	for _, p := range src.Parts {
+		for _, c := range p.Cmods {
+			addCmod(c.N)
+		}
+		for _, lv := range p.Ls {
+			for _, st := range lv.St {
+				add(st)
+			}
+			for _, c := range lv.Cmods {
+				addCmod(c.N)
+			}
+		}
+	}
+	return out
 }
 
 func gemNameAliases(g *GemInfo) []string {

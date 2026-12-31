@@ -44,6 +44,8 @@ func (s *MCPSession) dispatchTool(name string, args map[string]any) (map[string]
 		return s.toolJudgePair(args), nil
 	case ToolStudyBuilds:
 		return s.toolStudyBuilds(args), nil
+	case ToolResearch:
+		return s.toolResearch(args), nil
 	case ToolSetBlueprint:
 		return s.toolSetBlueprint(args), nil
 	case ToolSetRoute:
@@ -1229,6 +1231,10 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 		if left := campaignGearLeft(live); len(left) > 0 {
 			out["campaignGear"] = left
 		}
+		if row := itemGearTierReport(it, live.Level); row != nil {
+			out["writtenGearTier"] = row
+		}
+		attachGearTiers(out, live)
 		if asString(out["reason"]) == "unknownBase" {
 			out["error"] = "webpob_edit_equipment refused: this base is not in the WebPoB catalog (unknownBase). Use a suggestedBases English name wearable at this character level."
 			hint := "底材不在資料庫，沒有寫入。"
@@ -1365,6 +1371,10 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 	out["kind"] = string(ChangeLocal)
 	out["part"] = string(partItem)
 	attachResolvedBases(out, resolved, itemWarns)
+	if row := itemGearTierReport(it, next.Level); row != nil {
+		out["writtenGearTier"] = row
+	}
+	attachGearTiers(out, next)
 	return out
 }
 
@@ -1421,6 +1431,9 @@ func attachCurrentSlotFacts(out map[string]any, live Snapshot, slot string) {
 	}
 	if name := itemRareName(current.Lines); name != "" {
 		out["currentName"] = name
+	}
+	if row := itemGearTierReport(current, live.Level); row != nil {
+		out["currentGearTier"] = row
 	}
 }
 
@@ -1652,9 +1665,8 @@ func (s *MCPSession) toolEditLevel(args map[string]any) map[string]any {
 	leftStage := map[string]any{}
 	if from != n {
 		leftStage = s.flushStageBeingLeft(from)
-	}
-	s.saveStageSnap(from, live)
-	if !s.calcNeedsRefresh() {
+	} else if !s.calcNeedsRefresh() {
+		s.saveStageSnap(from, live)
 		if calc := sessionCalc(s); calcLooksLive(calc) {
 			s.saveStageCalc(from, calc)
 		}
@@ -2135,7 +2147,8 @@ func (s *MCPSession) toolCalc() map[string]any {
 	}
 	fits := treeFitsLevel(live)
 	stageOK := s.stageFitsHere(live)
-	if s != nil && !stale && stageOK {
+	measureOK := s == nil || !s.stageBlocksMeasurement(live)
+	if s != nil && !stale && measureOK {
 		s.noteMeasuredStage(live.Level, calc.DPS)
 		if calcLooksLive(calc) {
 			s.saveStageCalc(live.Level, calc)
@@ -2160,8 +2173,10 @@ func (s *MCPSession) toolCalc() map[string]any {
 		out["stale"] = true
 		out["calcStale"] = true
 		out["hint"] = "這些數字是改裝備／天賦／等級之前視窗回報的，不是目前這一套。請先 webpob_apply 再 webpob_calc，不要把舊 DPS／生命當成已量完。"
-	} else if !stageOK {
+	} else if !measureOK {
 		out["hint"] = stageProblemsHintFor(s.stageSetupProblemsHere(live))
+	} else if !stageOK {
+		out["hint"] = jewelleryLeftoverMeasureHint(live, s.stageSetupProblemsHere(live))
 	} else {
 		out["hint"] = "自己看這次 calc 的輸出和防禦層。還沒拉起來就繼續改裝備／天賦再 apply+calc。視窗橫幅若是「配裝尚未完成」就還不能對玩家說這套已完成。筆記不是給玩家的回覆。終局與戰役最終 calc 後用白話更新筆記，不要寫內部欄位名。"
 		if extra := unfinishedWindowWorkHint(live, calc); extra != "" {
@@ -2184,6 +2199,7 @@ func (s *MCPSession) toolCalc() map[string]any {
 	attachAttributeChoiceFlip(out, live, calc)
 	attachSupportLimitFix(out, live, calc)
 	attachCampaignStageGaps(out, live, calc)
+	attachGearTiers(out, live)
 	return out
 }
 
@@ -2221,7 +2237,8 @@ func (s *MCPSession) toolApply() map[string]any {
 	back := ParseSnapshot(xml)
 	fits := treeFitsLevel(live)
 	stageOK := s.stageFitsHere(live)
-	if stageOK {
+	measureOK := !s.stageBlocksMeasurement(live)
+	if measureOK {
 		s.noteMeasuredStage(live.Level, calc.DPS)
 	}
 	s.saveStageSnap(live.Level, live)
@@ -2229,6 +2246,8 @@ func (s *MCPSession) toolApply() map[string]any {
 		s.saveStageCalc(live.Level, calc)
 	}
 	s.noteAppliedWindow(live, calc)
+	s.markCalcFresh()
+	s.markWrotePage()
 	out := map[string]any{
 		"ok":            true,
 		"operation":     OpLocal,
@@ -2247,8 +2266,13 @@ func (s *MCPSession) toolApply() map[string]any {
 	attachAttributeChoiceFlip(out, live, calc)
 	attachSupportLimitFix(out, live, calc)
 	attachCampaignStageGaps(out, live, calc)
-	if !stageOK {
+	if !measureOK {
 		out["hint"] = stageProblemsHintFor(s.stageSetupProblemsHere(live))
+	} else if !stageOK {
+		out["hint"] = jewelleryLeftoverMeasureHint(live, s.stageSetupProblemsHere(live))
+		if extra := unfinishedWindowWorkHint(live, calc); extra != "" {
+			out["hint"] = asString(out["hint"]) + " " + extra
+		}
 	} else {
 		out["hint"] = "這次 apply 已帶目前視窗 calc，這個等級算抽查過。自己看輸出和防禦層。還沒拉起來就繼續改再 apply。量完改回終局。筆記不是給玩家的回覆。"
 		if extra := unfinishedWindowWorkHint(live, calc); extra != "" {
@@ -2256,19 +2280,39 @@ func (s *MCPSession) toolApply() map[string]any {
 		}
 	}
 	if live.Level >= 90 && calcLooksLive(calc) {
-		if best := s.bestEndgameSnapshot(); endgameDPSDropped(calc, best) {
-			out["endgameDPSDropped"] = true
-			out["endgameRegressed"] = true
-			detail := fmt.Sprintf("這次改動讓終局變弱：DPS %.1f → %.1f。", best.DPS, calc.DPS)
+		best := s.bestEndgameSnapshot()
+		defBest := s.bestEndgameDefenseSnapshot()
+		dpsDrop := endgameDPSDropped(calc, best)
+		defDrop := endgameDefenseDropped(calc, defBest)
+		if dpsDrop || defDrop {
+			if dpsDrop {
+				out["endgameDPSDropped"] = true
+				out["endgameRegressed"] = true
+			}
+			if defDrop {
+				out["endgameDefenseDropped"] = true
+			}
+			detail := ""
+			if dpsDrop {
+				detail = fmt.Sprintf("這次改動讓終局變弱：DPS %.1f → %.1f。", best.DPS, calc.DPS)
+			}
+			if defDrop {
+				if detail != "" {
+					detail += " "
+				}
+				detail += fmt.Sprintf("防禦也下降：有效生命 %.0f → %.0f、生命 %.0f → %.0f。", defBest.EffectiveHP, calc.EffectiveHP, defBest.Life, calc.Life)
+			}
 			if change := endgameChangeSummary(s.bestEndgameGearSnap(), live); change != "" {
 				detail += "改動：" + change + "。"
 			}
-			if resistsDegraded(calc, best) {
+			if dpsDrop && resistsDegraded(calc, best) {
 				detail += fmt.Sprintf("抗性也下降（火/冰/電/混沌）%.0f/%.0f/%.0f/%.0f%% → %.0f/%.0f/%.0f/%.0f%%。",
 					best.FireRes, best.ColdRes, best.LightningRes, best.ChaosRes,
 					calc.FireRes, calc.ColdRes, calc.LightningRes, calc.ChaosRes)
-			} else {
+			} else if dpsDrop {
 				detail += "抗性沒有一起下降，仍請還原更高 DPS 的那一套。"
+			} else {
+				detail += "請還原有效生命更高的已量過 Lv.99，不要留下較弱的防禦。"
 			}
 			detail += "這是診斷，寫入已生效；請還原更強的已量過 Lv.99，不要留下較弱的配裝。"
 			out["detailTw"] = detail
@@ -2279,6 +2323,7 @@ func (s *MCPSession) toolApply() map[string]any {
 			}
 		}
 	}
+	attachGearTiers(out, live)
 	return out
 }
 

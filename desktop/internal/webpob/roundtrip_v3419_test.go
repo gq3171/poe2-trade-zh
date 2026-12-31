@@ -566,6 +566,8 @@ func TestModelSystemPromptCoversOffenseDefenseAndFinishTree(t *testing.T) {
 		"resolvedBases",
 		"dpsZero",
 		"webpob_study_builds",
+		"webpob_research",
+		"不要憑記憶猜",
 		"不要複製天梯成品",
 		"0.13",
 		"第一階段",

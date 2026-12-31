@@ -613,6 +613,44 @@ func (s *MCPSession) noteAppliedWindow(snap Snapshot, calc LiveCalc) {
 	s.hasAppliedWindow = true
 }
 
+func (s *MCPSession) liveDiffersFromLastApplied() bool {
+	if s == nil {
+		return false
+	}
+	live := s.live()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.hasAppliedWindow || s.appliedSnap.Level != live.Level {
+		return false
+	}
+	return RenderXML(live) != RenderXML(s.appliedSnap)
+}
+
+func (s *MCPSession) lastCalculatedStageSnap(lv int) (Snapshot, LiveCalc, bool) {
+	if s == nil || lv <= 0 {
+		return Snapshot{}, LiveCalc{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.hasAppliedWindow && s.appliedSnap.Level == lv {
+		calc := s.appliedCalc
+		if !calcLooksLive(calc) {
+			if c, ok := s.stageCalcs[lv]; ok {
+				calc = c
+			}
+		}
+		return cloneSnap(s.appliedSnap), calc, true
+	}
+	if saved, ok := s.stageSnaps[lv]; ok {
+		calc := LiveCalc{}
+		if c, okCalc := s.stageCalcs[lv]; okCalc {
+			calc = c
+		}
+		return cloneSnap(saved), calc, true
+	}
+	return Snapshot{}, LiveCalc{}, false
+}
+
 func (s *MCPSession) appliedWindowJSON() map[string]any {
 	if s == nil {
 		return nil

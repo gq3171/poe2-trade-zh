@@ -863,3 +863,315 @@ func TestLeftoverSpiritTenIsNotAllUsed(t *testing.T) {
 		t.Fatal("10 leftover Spirit at Lv.99 must count as leftover so wrap-up does not say 全部用掉")
 	}
 }
+
+func campaignFillNodes(n int) []int {
+	out := make([]int, n)
+	for i := 0; i < n; i++ {
+		out[i] = 11000 + i*3
+	}
+	return out
+}
+
+func TestLv30LeftoverAmuletStillCountsAsMeasured(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	calc := LiveCalc{Available: true, DPS: 120, Life: 500, FireRes: -20, ColdRes: -50, LightningRes: -50}
+	h.ReportLiveCalc(0, 1, calc)
+	sess := h.ensureMCP()
+	amber := Item{Slot: "Amulet", Lines: assembleItemLines("RARE", "琥珀護身符", "Amber Amulet", []string{"+10 to maximum Life"})}
+	lv12 := mercenaryGrenadeSnap()
+	lv12.Level = 12
+	lv12.Nodes = campaignFillNodes(12)
+	lv12.Items = []Item{
+		{Slot: "Weapon 1", Lines: assembleItemLines("RARE", "", "Sturdy Crossbow", []string{"Adds 2 to 4 Physical Damage"})},
+		amber,
+	}
+	sess.saveStageSnap(12, lv12)
+	lv30 := mercenaryGrenadeSnap()
+	lv30.Level = 30
+	lv30.Nodes = campaignFillNodes(33)
+	lv30.Skills = []SkillGroup{{Gems: []Gem{{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade"}}}}
+	lv30.Items = append(lv30.Items, amber)
+	sess.setSnap(lv30)
+	sess.markCalcFresh()
+	out, err := sess.Call(ToolCalc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probs := sess.stageSetupProblemsHere(lv30)
+	joined := strings.Join(probs, " ")
+	if !strings.Contains(joined, "Amulet") && !strings.Contains(joined, "Amber") && !strings.Contains(joined, "琥珀") {
+		t.Fatalf("lv30 leftover Amber Amulet must be named in stage diagnostics, got %v", probs)
+	}
+	if sess.stageBlocksMeasurement(lv30) {
+		t.Fatalf("leftover jewellery must not by itself drop a rebuilt lv30 from measurement, problems=%v", probs)
+	}
+	measured := sess.measuredLevelList()
+	found := false
+	for _, lv := range measured {
+		if lv == 30 {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("calculated lv30 must be in measuredLevels despite leftover amulet, measured=%v hint=%s", measured, asString(out["hint"]))
+	}
+	hint := asString(out["hint"])
+	if strings.Contains(hint, "這次不算 1–99 抽查") {
+		t.Fatalf("leftover jewellery must not claim the stage was not checked, got %q", hint)
+	}
+}
+
+func TestLv60UnspentAndUnsetAttributeAreStageProblems(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{Available: true, DPS: 400, Life: 900, FireRes: 20, ColdRes: 10, LightningRes: -35})
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	snap.Level = 60
+	snap.Nodes = append(campaignFillNodes(68), 1207)
+	snap.Skills = []SkillGroup{{Gems: []Gem{{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade", Level: 12}}}}
+	sess.setSnap(snap)
+	probs := sess.stageSetupProblemsHere(snap)
+	joined := strings.Join(probs, " ")
+	if !strings.Contains(joined, "69") || !strings.Contains(joined, "沒花") {
+		t.Fatalf("lv60 69/75 unspent passives must be a stage problem, got %v", probs)
+	}
+	if !strings.Contains(joined, "1207") {
+		t.Fatalf("unset attribute node 1207 must be named, got %v", probs)
+	}
+	out, err := sess.Call(ToolCalc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob := asString(out["hint"])
+	if raw, ok := out["stageGaps"].([]string); ok {
+		blob += strings.Join(raw, " ")
+	} else if raw, ok := out["stageGaps"].([]any); ok {
+		blob += strings.Join(jsonStrings(raw), " ")
+	}
+	if !strings.Contains(blob, "沒花") && !strings.Contains(joined, "沒花") {
+		t.Fatalf("calc must surface unspent passives, got %#v", out)
+	}
+}
+
+func TestApplyWarnsWhenEndgameDefenseDropsEvenIfDPSRises(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	best := LiveCalc{
+		Available: true, DPS: 5849, Life: 2895, EffectiveHP: 11259, Armour: 4621,
+		FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 75,
+	}
+	worseDef := LiveCalc{
+		Available: true, DPS: 7491.2, Life: 2465, EffectiveHP: 9973, Armour: 4000,
+		FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 51,
+	}
+	h.ReportLiveCalc(0, 1, best)
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	sess.setSnap(snap)
+	sess.saveStageCalc(99, best)
+	first, err := sess.Call(ToolApply, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(first["ok"]) {
+		t.Fatalf("first apply must succeed, got %#v", first)
+	}
+	if asBool(first["endgameDefenseDropped"]) {
+		t.Fatalf("first measured Lv.99 must not be a defense drop, got %#v", first)
+	}
+	next := sess.live()
+	next.Items = append([]Item{}, next.Items...)
+	if len(next.Items) > 0 {
+		next.Items[0] = Item{Slot: "Weapon 1", Lines: assembleItemLines("RARE", "攻城十字弓", "Siege Crossbow", []string{"Adds 8 to 12 Physical Damage", "+20% to Chaos Resistance"})}
+	}
+	sess.setSnap(next)
+	h.SetPushHandler(func() {
+		steps, _, _, gen, _, _, _ := h.snapshot()
+		seq := 1
+		if len(steps) > 0 {
+			seq = steps[0].Seq
+		}
+		h.ReportLiveCalc(gen, seq, worseDef)
+	})
+	h.ReportLiveCalc(0, 1, worseDef)
+	second, err := sess.Call(ToolApply, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(second["ok"]) {
+		t.Fatalf("defense-drop apply must still write, got %#v", second)
+	}
+	if !asBool(second["endgameDefenseDropped"]) {
+		t.Fatalf("clear eHP/life drop must warn even when DPS rose, got %#v", second)
+	}
+	blob := asString(second["detailTw"]) + asString(second["hint"])
+	if !strings.Contains(blob, "11259") || !strings.Contains(blob, "9973") {
+		t.Fatalf("must quote eHP 11259 → 9973, got %s", blob)
+	}
+	if strings.Contains(blob, "混沌 51") && strings.Contains(blob, "沒做完") && !strings.Contains(blob, "也不算沒做完") {
+		t.Fatalf("chaos 51 must not be treated as a 75%% completion failure, got %s", blob)
+	}
+}
+
+func TestLeaving99SavesLastCalculatedSnapshotNotDirtyAmulet(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	calc := LiveCalc{
+		Available: true, DPS: 9712, Life: 2800, EffectiveHP: 9712,
+		FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 26,
+	}
+	h.ReportLiveCalc(0, 1, calc)
+	h.SetPushHandler(func() {
+		steps, _, _, gen, _, _, _ := h.snapshot()
+		seq := 1
+		if len(steps) > 0 {
+			seq = steps[0].Seq
+		}
+		h.ReportLiveCalc(gen, seq, calc)
+	})
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	snap.Items = append(snap.Items, Item{Slot: "Amulet", Lines: assembleItemLines("RARE", "終局護符", "Gold Amulet", []string{"+40 to maximum Life"})})
+	sess.setSnap(snap)
+	if _, err := sess.Call(ToolApply, nil); err != nil {
+		t.Fatal(err)
+	}
+	dirty := sess.live()
+	dirty.Items[len(dirty.Items)-1] = Item{Slot: "Amulet", Lines: assembleItemLines("RARE", "未計算護符", "Jade Amulet", []string{"+10 to maximum Life"})}
+	sess.setSnap(dirty)
+	sess.markBuildDirty()
+	out, err := sess.Call(ToolEditLevel, map[string]any{"level": 12})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("edit_level must still switch, got %#v", out)
+	}
+	saved, ok := sess.loadStageSnap(99)
+	if !ok {
+		t.Fatal("lv99 snapshot must be saved when leaving")
+	}
+	am := slotItem(saved, "Amulet")
+	blob := strings.Join(am.Lines, "\n")
+	if strings.Contains(blob, "Jade Amulet") || strings.Contains(blob, "未計算護符") {
+		t.Fatalf("leaving 99 must not save the uncalculated amulet edit, got %s", blob)
+	}
+	if !strings.Contains(blob, "Gold Amulet") && !strings.Contains(blob, "終局護符") {
+		t.Fatalf("leaving 99 must keep the last calculated amulet, got %s", blob)
+	}
+}
+
+func TestLv99LegalJewelleryIsNotCampaignLeftover(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	lv60 := mercenaryGrenadeSnap()
+	lv60.Level = 60
+	lv60.Items = []Item{
+		{Slot: "Amulet", Lines: assembleItemLines("RARE", "濃郁赤紅護身符", "Crimson Amulet", []string{"Requires Level 52", "+40 to maximum Life"})},
+		{Slot: "Belt", Lines: assembleItemLines("RARE", "重革腰帶", "Heavy Belt", []string{"Requires Level 50", "+40 to maximum Life"})},
+	}
+	sess.saveStageSnap(60, lv60)
+	snap := mercenaryGrenadeSnap()
+	snap.Level = 99
+	snap.Items = append(snap.Items,
+		Item{Slot: "Amulet", Lines: assembleItemLines("RARE", "濃郁赤紅護身符", "Crimson Amulet", []string{"Requires Level 52", "+40 to maximum Life"})},
+		Item{Slot: "Belt", Lines: assembleItemLines("RARE", "重革腰帶", "Heavy Belt", []string{"Requires Level 50", "+40 to maximum Life"})},
+	)
+	sess.setSnap(snap)
+	if leftover, b := campaignLeftoverItem(snap, slotItem(snap, "Amulet")); leftover {
+		t.Fatalf("Crimson Amulet req 52 at lv99 must not be a campaign leftover, base=%v", b)
+	}
+	if leftover, b := campaignLeftoverItem(snap, slotItem(snap, "Belt")); leftover {
+		t.Fatalf("Heavy Belt req 50 at lv99 must not be a campaign leftover, base=%v", b)
+	}
+	if left := campaignGearLeft(snap); len(left) > 0 {
+		t.Fatalf("legal-at-99 jewellery must not be campaignGearLeft, got %#v", left)
+	}
+	probs := sess.stageSetupProblemsHere(snap)
+	joined := strings.Join(probs, " ")
+	if strings.Contains(joined, "60 級") || strings.Contains(joined, "戰役底材") || strings.Contains(joined, "較低等級底材") {
+		t.Fatalf("lv99 legal jewellery must not be marked as still lv60 bases, got %v", probs)
+	}
+}
+
+func TestWrapUpAppliesDirtyEndgameBeforeQuoting(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	calc := LiveCalc{Available: true, DPS: 7491, Life: 2465, EffectiveHP: 9973, FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 51}
+	h.ReportLiveCalc(0, 1, calc)
+	h.SetPushHandler(func() {
+		steps, _, _, gen, _, _, _ := h.snapshot()
+		seq := 1
+		if len(steps) > 0 {
+			seq = steps[0].Seq
+		}
+		h.ReportLiveCalc(gen, seq, calc)
+	})
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	sess.setSnap(snap)
+	if _, err := sess.Call(ToolApply, nil); err != nil {
+		t.Fatal(err)
+	}
+	next := sess.live()
+	next.Items = append(next.Items, Item{Slot: "Ring 2", Lines: assembleItemLines("RARE", "終局戒指", "Ruby Ring", []string{"+25% to Chaos Resistance"})})
+	sess.setSnap(next)
+	sess.markWrotePage()
+	sess.markBuildDirty()
+	if !sess.calcNeedsRefresh() {
+		t.Fatal("ring rewrite must mark calc stale")
+	}
+	sess.prepareEndgameWrapUp()
+	if sess.calcNeedsRefresh() {
+		t.Fatal("wrap-up must apply the dirty ring rewrite before quoting")
+	}
+	applied := slotItem(sess.live(), "Ring 2")
+	if !strings.Contains(strings.Join(applied.Lines, "\n"), "Ruby Ring") {
+		t.Fatalf("wrap-up apply must keep the last ring edit, got %v", applied.Lines)
+	}
+}
+
+func TestTradifyConvertsSimplifiedJewel(t *testing.T) {
+	if got := tradify("珠宝"); got != "珠寶" {
+		t.Fatalf("珠宝 must convert to 珠寶, got %q", got)
+	}
+	if strings.Contains(tradify("這套珠寶孔已鑲好"), "珠宝") {
+		t.Fatal("player-facing tradify must not leave Simplified 珠宝")
+	}
+}

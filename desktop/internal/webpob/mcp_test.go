@@ -22,7 +22,7 @@ func TestMCPToolsCoverLocalWebPoB(t *testing.T) {
 		ToolRefreshBuild, ToolReadBuild, ToolNewBuild, ToolEditPassives, ToolEditSkill,
 		ToolEditActive, ToolEditSupport, ToolEditEquipment, ToolEditGem, ToolEditLevel,
 		ToolReadNotes, ToolEditNotes, ToolImportBuild, ToolExportBuild,
-		ToolEditClass, ToolReadDesc, ToolJudgePair, ToolStudyBuilds, ToolSetBlueprint, ToolSetRoute, ToolAuditBuild, ToolCalc, ToolApply,
+		ToolEditClass, ToolReadDesc, ToolJudgePair, ToolStudyBuilds, ToolResearch, ToolSetBlueprint, ToolSetRoute, ToolAuditBuild, ToolCalc, ToolApply,
 		ToolUndo, ToolRedo, ToolEditMeta, ToolResetPassives, ToolEditAttribute,
 		ToolEditMastery, ToolEditNodeOverride, ToolSocketJewel, ToolEditTreeSpec,
 		ToolEditWeaponSetNodes, ToolSetMainSkillGroup, ToolToggleSkillGroup,

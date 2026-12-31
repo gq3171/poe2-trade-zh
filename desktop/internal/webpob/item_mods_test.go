@@ -635,3 +635,61 @@ func TestAmuletUnobtainableAffixReturnsLegalPrefixAndSuffixExamples(t *testing.T
 		}
 	}
 }
+
+func TestHighItemLevelLowLifeTierIsDiagnosticNotRefuse(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	it := Item{Slot: "Amulet", Lines: assembleItemLines("RARE", "鍛造護符", "Gold Amulet", []string{
+		"Item Level: 82",
+		"+15 to maximum Life",
+	})}
+	row := itemGearTierReport(it, 99)
+	if row == nil {
+		t.Fatal("gear tier report missing")
+	}
+	if !asBool(row["lowAffixTier"]) {
+		t.Fatalf("ilvl 82 +15 life must be low T vs best legal, got %#v", row)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	out, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot":   "Amulet",
+		"base":   "Gold Amulet",
+		"rarity": "Rare",
+		"lines":  []any{"Item Level: 82", "+15 to maximum Life", "+12% to Fire Resistance"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("low T on high ilvl is diagnostic, not a refuse, got %#v", out)
+	}
+}
+
+func TestAffixAboveDeclaredItemLevelRefused(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	out, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot":   "Amulet",
+		"base":   "Gold Amulet",
+		"rarity": "Rare",
+		"lines":  []any{"Item Level: 20", "+150 to maximum Life"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("T1 life needing ilvl 80 must not write on Item Level 20, got %#v", out)
+	}
+	if asString(out["reason"]) != "affixTooHighIlvl" {
+		t.Fatalf("reason=%q out=%#v", asString(out["reason"]), out)
+	}
+}

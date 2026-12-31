@@ -63,6 +63,7 @@ const (
 	ToolEditConfig         = "webpob_edit_config"
 	ToolEditPlanner        = "webpob_edit_planner"
 	ToolStudyBuilds        = "webpob_study_builds"
+	ToolResearch           = "webpob_research"
 	ToolSetBlueprint       = "webpob_set_blueprint"
 	ToolSetRoute           = "webpob_set_route"
 	ToolAuditBuild         = "webpob_audit_build"
@@ -141,6 +142,7 @@ type MCPSession struct {
 	bestEndgameCalc      LiveCalc
 	bestEndgameSnap      Snapshot
 	hasBestEndgameSnap   bool
+	bestEndgameDefense   LiveCalc
 }
 
 // passiveOp is one webpob_edit_passives attempt. Add 11366 then remove 14934
@@ -302,6 +304,13 @@ func MCPTools() []map[string]any {
 			"skill":      map[string]any{"type": "string", "description": "Core skill id or official name you are researching."},
 			"playstyle":  map[string]any{"type": "string", "description": "Playstyle or mechanic, e.g. clear, boss, grenade, projectile."},
 			"direction":  map[string]any{"type": "string", "description": "Free-text research direction if class/skill are not enough."},
+		}),
+		obj(ToolResearch, OpInspect, "Inspect: look up a rule you are unsure about. Searches embedded gem/unique/passive/ascendancy text first. If that does not settle the rule, fetches public reference pages (poe2db.tw, poe2wiki.net) and returns the source text plus the URL. Optional url must be one of those hosts. keep=true stores the verified finding WITH its source for later turns and later sessions; if a later lookup's text conflicts, the result sets conflict=true — look again, do not trust memory. Empty query lists stored findings. Does not edit the build and does not block writes. The Agent decides when it is unsure; this is not a keyword gate.", map[string]any{
+			"query":   map[string]any{"type": "string", "description": "The rule, skill, notable, unique, or mechanic you are unsure about."},
+			"fetch":   map[string]any{"type": "boolean", "description": "Force a public-page fetch even if embedded text looks enough."},
+			"url":     map[string]any{"type": "string", "description": "Optional https://poe2db.tw/… or https://www.poe2wiki.net/… page to fetch."},
+			"keep":    map[string]any{"type": "boolean", "description": "Store the verified finding with its source for later reuse."},
+			"finding": map[string]any{"type": "string", "description": "Your verified summary in Traditional Chinese when keep=true."},
 		}),
 		objFull(ToolSetBlueprint, OpInspect, "Inspect/local facts: write a falsifiable mechanism blueprint BEFORE assembling gear, skills, or passives. Pass the required strings at the TOP LEVEL of arguments (not nested, not empty {}). Required: explanation, unusedInteraction, chosenVsSamples, comparedDirections (array of at least two strings), and the six coverage strings damage_delivery, clear, boss, defense, sustain, spirit (top-level or inside coverage). Empty arguments fail and echo receivedKeys so you can see what arrived. Optional: rotation, components, unverified. Does not edit the PoB tree. Do not copy a sample package.", map[string]any{
 			"explanation":        map[string]any{"type": "string", "description": "Falsifiable mechanism: damage source and delivery, rotation, failure cases."},
@@ -1306,14 +1315,31 @@ func (s *MCPSession) considerBestEndgameCalc(calc LiveCalc, snap Snapshot) {
 	} else if calc.DPS+0.05 >= s.bestEndgameCalc.DPS && !resistsDegraded(calc, s.bestEndgameCalc) {
 		update = true
 	}
-	if !update {
-		return
+	if update {
+		s.bestEndgameCalc = calc
+		if snap.Level >= 90 && (len(snap.Items) > 0 || len(snap.Skills) > 0) {
+			s.bestEndgameSnap = cloneSnap(snap)
+			s.hasBestEndgameSnap = true
+		}
 	}
-	s.bestEndgameCalc = calc
-	if snap.Level >= 90 && (len(snap.Items) > 0 || len(snap.Skills) > 0) {
-		s.bestEndgameSnap = cloneSnap(snap)
-		s.hasBestEndgameSnap = true
+	if snap.Level >= 90 {
+		if !calcLooksLive(s.bestEndgameDefense) || calc.EffectiveHP > s.bestEndgameDefense.EffectiveHP+0.5 {
+			s.bestEndgameDefense = calc
+		}
 	}
+}
+
+func (s *MCPSession) bestEndgameDefenseSnapshot() LiveCalc {
+	if s == nil {
+		return LiveCalc{}
+	}
+	s.mu.Lock()
+	def := s.bestEndgameDefense
+	s.mu.Unlock()
+	if calcLooksLive(def) {
+		return def
+	}
+	return s.bestEndgameSnapshot()
 }
 
 func (s *MCPSession) bestEndgameGearSnap() Snapshot {
@@ -1340,6 +1366,19 @@ func endgameDPSDropped(now, best LiveCalc) bool {
 		return false
 	}
 	return now.DPS < best.DPS-1
+}
+
+func endgameDefenseDropped(now, best LiveCalc) bool {
+	if !calcLooksLive(now) || !calcLooksLive(best) {
+		return false
+	}
+	if best.EffectiveHP >= 500 && now.EffectiveHP < best.EffectiveHP-150 {
+		return true
+	}
+	if best.Life >= 200 && now.Life < best.Life-80 {
+		return true
+	}
+	return false
 }
 
 func endgameRegressed(now, best LiveCalc) bool {
@@ -1857,6 +1896,7 @@ func compactBuild(s Snapshot) map[string]any {
 	if unset := unsetAttributeChoiceNodeIDs(s); len(unset) > 0 {
 		out["unsetAttributeChoiceNodes"] = unset
 	}
+	attachGearTiers(out, s)
 	return out
 }
 

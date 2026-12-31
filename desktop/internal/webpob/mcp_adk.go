@@ -353,7 +353,7 @@ func (s *MCPSession) runMCPTool(name string, args map[string]any, userMessage st
 		}
 	}
 	switch name {
-	case ToolReadDesc, ToolStudyBuilds, ToolSetBlueprint, ToolCalc, ToolReadBuild, ToolAuditBuild:
+	case ToolReadDesc, ToolStudyBuilds, ToolResearch, ToolSetBlueprint, ToolCalc, ToolReadBuild, ToolAuditBuild:
 		if work := s.inspectWorkHint(); work != "" {
 			text = strings.TrimSpace(text + "\n" + work)
 		}
@@ -747,7 +747,7 @@ func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, setti
 		part:   part,
 		titles: s.Titles(),
 		calls:  s.Calls(),
-		reply:  stripInternalFlags(scrubForbidden(reply)),
+		reply:  tradify(stripInternalFlags(scrubForbidden(reply))),
 		model:  true,
 	}
 }
@@ -821,7 +821,7 @@ func (s *MCPSession) speakOnceAboutLiveWindow(ctx context.Context, model ai.Chat
 			continue
 		}
 		if spokenText(out) != "" {
-			return out
+			return tradify(out)
 		}
 	}
 	return ""

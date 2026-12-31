@@ -105,6 +105,9 @@ func extractFacts(g *GemInfo) *Facts {
 		return f
 	}
 	addTypes(f, g)
+	for _, st := range g.StatLines {
+		extractSentence(f, st, "")
+	}
 	enSent := sentences(g.Desc, false)
 	twSent := sentences(g.DescZhTw, true)
 	n := len(enSent)
@@ -256,6 +259,13 @@ func extractSentence(f *Facts, en, tw string) {
 		f.Require[tokIgnite] = q
 	}
 	if containsAny(el, "frozen enem", "against frozen", "to frozen") || strings.Contains(tl, "冰凍的敵人") {
+		f.Require[tokFreeze] = q
+	}
+	if containsAny(el, "poisoned enem", "killing a poisoned", "a poisoned enemy") ||
+		strings.Contains(tl, "中毒的敵人") {
+		f.Require[tokPoison] = q
+	}
+	if containsAny(el, "shatter") || strings.Contains(tl, "粉碎") {
 		f.Require[tokFreeze] = q
 	}
 
