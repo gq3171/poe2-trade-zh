@@ -572,7 +572,6 @@ func TestModelSystemPromptCoversOffenseDefenseAndFinishTree(t *testing.T) {
 		"0.13",
 		"第一階段",
 		"第二階段",
-		"12→30→60→99",
 		"5–6 詞綴",
 		"3 前綴+3 後綴",
 	} {

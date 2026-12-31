@@ -160,8 +160,8 @@ func (s *MCPSession) toolStudyBuilds(args map[string]any) map[string]any {
 			"playstyle":  playstyle,
 			"text":       direction,
 		},
-		"hint": "這不是可匯入的成品，也沒有 PoB 碼。樣本只是分析用參考，不要整組複製其中一個的技能套餐，也不要從天梯共識當起點。先比較兩個以上機制方向、選 unusedInteractions，呼叫 webpob_set_blueprint，再組 BD。一次改一件並用 webpob_calc 同時看輸出與防禦。1–99 用 webpob_set_route 從終局往回寫。不要呼叫 webpob_import_build 套樣本。",
-		"next": "Call webpob_set_blueprint with comparedDirections, unusedInteraction, chosenVsSamples, and coverage (damage_delivery, clear, boss, defense, sustain, spirit) before assembling skills, passives, or gear. Then change one thing at a time and webpob_calc both offense and defense. For 1–99, webpob_set_route from the endgame backward and spot-check a stage with webpob_edit_level.",
+		"hint": "這不是可匯入的成品，也沒有 PoB 碼。樣本只是分析用參考，不要整組複製其中一個的技能套餐，也不要從天梯共識當起點。先比較兩個以上機制方向、選 unusedInteractions，呼叫 webpob_set_blueprint，再組 BD。不要呼叫 webpob_import_build 套樣本。",
+		"next": "Call webpob_set_blueprint with comparedDirections, unusedInteraction, chosenVsSamples, and coverage (damage_delivery, clear, boss, defense, sustain, spirit) before assembling skills, passives, or gear.",
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), studyFetchTimeout+studyRenderTimeout+2*time.Second)

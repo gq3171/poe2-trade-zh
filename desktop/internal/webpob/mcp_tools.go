@@ -100,7 +100,11 @@ func (s *MCPSession) dispatchTool(name string, args map[string]any) (map[string]
 }
 
 func (s *MCPSession) setSnap(next Snapshot) {
-	next = sanitizeTwoHandedOffhand(next)
+	cleaned, dropped := sanitizeTwoHandedOffhand(next)
+	next = cleaned
+	if len(dropped) > 0 {
+		s.recordDroppedOffhand(dropped)
+	}
 	ensureItemIDs(&next)
 	s.mu.Lock()
 	prev := cloneSnap(s.snap)
@@ -406,7 +410,7 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 	oscillating := s.shrinkingPassiveOscillation(op, live, next)
 	s.recordPassiveOp(op)
 	if !changed {
-		return passiveRepeat("天賦沒有變（這些節點已經在樹上，或從目前樹連不過去）。再 add 其他已配置 notable 也不會寫入。請立刻 webpob_apply 再 webpob_calc、點昇華，或改裝備／set_route。", false)
+		return passiveRepeat("天賦沒有變（這些節點已經在樹上，或從目前樹連不過去）。再 add 其他已配置 notable 也不會寫入。", false)
 	}
 	nextKey := nodeSetKey(next.Nodes)
 	s.rememberTreeKey(nodeSetKey(live.Nodes))
@@ -723,7 +727,11 @@ func (s *MCPSession) toolEditActive(args map[string]any) map[string]any {
 	}
 	gem, info := chosenActiveGem(query, live.Level)
 	if info == nil || gem.SkillID == "" {
-		return toolFail("webpob_edit_active requires skill you chose (id or official name).")
+		out := toolFail("webpob_edit_active: 找不到技能「" + query + "」。這不是缺 skill 參數。")
+		out["reason"] = "unknownSkill"
+		out["query"] = query
+		out["candidates"] = suggestActiveSkillCandidates(query, 8)
+		return out
 	}
 	if refused := gemUnlockRefuse(info, live.Level); refused != nil {
 		return refused
@@ -891,7 +899,7 @@ func supportNoopResult(live Snapshot, idx int, query string, remove bool) map[st
 	out["reason"] = reason
 	out["support"] = query
 	out["detailTw"] = detail
-	out["hint"] = detail + " 請改掛其他 compatibleSupports、webpob_apply 再 webpob_calc、或開始戰役階段 webpob_edit_level，不要再送同一顆輔助。"
+	out["hint"] = detail + " 請改掛其他 compatibleSupports，不要再送同一顆輔助。"
 	attachCompatibleSupports(out, live, idx)
 	return out
 }
@@ -1751,33 +1759,11 @@ func (s *MCPSession) toolEditLevel(args map[string]any) map[string]any {
 			out["trimmedPassives"] = trimmed
 		}
 	}
-	if n < 90 {
-		campaign := "請立刻把這個階段的天賦與昇華點到接近預算、寶石改成該角色能裝備的等級、裝備換成可穿的真實底材與能骰詞綴，然後 webpob_calc 核對：沒有未滿足的屬性需求、沒有輔助屬性上限超出、DPS 與抗性是這個階段的真實數字。確認後才能 webpob_edit_level 去下一階段。不要因為終局還沒做完就中途放棄回 99。"
-		if asString(out["hint"]) != "" {
-			out["hint"] = asString(out["hint"]) + " " + campaign
-		} else {
-			out["hint"] = campaign
-		}
-	}
 	if campaignEarlyNote != "" {
 		if asString(out["hint"]) != "" {
 			out["hint"] = asString(out["hint"]) + " " + campaignEarlyNote
 		} else {
 			out["hint"] = campaignEarlyNote
-		}
-	}
-	if from >= 90 && n < 90 {
-		leftHave := displayedPassiveCount(live)
-		if leftHave < 100 {
-			out["endgamePassivesIncomplete"] = true
-			out["endgamePassives"] = leftHave
-			out["endgamePassiveBudget"] = displayedPassiveBudget(from)
-			phase := fmt.Sprintf("第一階段離開時天賦只有 %d/%d。這套已存成 Lv.%d 快照。先把目前這個戰役階段配成這個等級能用能穿，不要因為終局還沒做完就 webpob_edit_level 回 99 放棄這一階段。", leftHave, displayedPassiveBudget(from), from)
-			if prev := asString(out["hint"]); prev == "" {
-				out["hint"] = phase
-			} else if !strings.Contains(prev, "第一階段離開時") {
-				out["hint"] = prev + " " + phase
-			}
 		}
 	}
 	if probs := s.stageSetupProblemsHere(next); len(probs) > 0 {
@@ -1846,7 +1832,7 @@ func (s *MCPSession) toolEditNotes(args map[string]any) map[string]any {
 	out["operation"] = OpLocal
 	out["kind"] = string(ChangeLocal)
 	out["notes"] = next.Notes
-	out["hint"] = "筆記已寫入，這不是給玩家的聊天回覆。請用白話記錄目前 DPS／防禦與已抽查階段，並在終局與每個戰役階段最終 calc 後更新筆記。不要把內部欄位名寫進筆記。請用官方繁中直接對玩家說明機制、玩法、輔助、防禦與你實際抽查過的 1–99。不要反覆 webpob_edit_notes；去 webpob_calc／webpob_apply，並對戰役階段 12／30／60 重建後 calc。"
+	out["hint"] = "筆記已寫入，這不是給玩家的聊天回覆。請用白話記錄目前 DPS／防禦與已抽查階段。不要把內部欄位名寫進筆記。請用官方繁中直接對玩家說明機制、玩法、輔助、防禦與你實際抽查過的 1–99。"
 	if clean != notes {
 		out["hint"] = asString(out["hint"]) + " 已去掉內部診斷欄位名。筆記只用白話繁中。"
 	}
@@ -2046,7 +2032,7 @@ func (s *MCPSession) toolReadDescription(args map[string]any) map[string]any {
 		}
 		if s != nil && s.windowHoldsDraft() {
 			out["windowExists"] = true
-			extra := "本機視窗已有配裝。再讀敘述不會寫入 1–99。請 webpob_set_route、webpob_edit_level 重建階段再 calc，或用 skillGroups／items 視窗標籤（含稀有名）對玩家說明。"
+			extra := "本機視窗已有配裝。再讀敘述不會寫入 1–99。用 skillGroups／items 視窗標籤（含稀有名）對玩家說明。"
 			if note := asString(out["note"]); note == "" {
 				out["note"] = extra
 			} else if !strings.Contains(note, extra) {
@@ -2118,7 +2104,7 @@ func (s *MCPSession) toolReadDescription(args map[string]any) map[string]any {
 	}
 	if s != nil && s.windowHoldsDraft() {
 		out["windowExists"] = true
-		extra := "本機視窗已有配裝。再讀敘述不會寫入 1–99，也不會重做技能。請 webpob_set_route、webpob_edit_level 重建階段再 calc，或用 skillGroups／items 視窗標籤（含稀有名）對玩家說明。"
+		extra := "本機視窗已有配裝。再讀敘述不會寫入 1–99，也不會重做技能。用 skillGroups／items 視窗標籤（含稀有名）對玩家說明。"
 		if note := asString(out["note"]); note == "" {
 			out["note"] = extra
 		} else if !strings.Contains(note, extra) {
@@ -2199,14 +2185,14 @@ func (s *MCPSession) toolCalc() map[string]any {
 	} else if !stageOK {
 		out["hint"] = jewelleryLeftoverMeasureHint(live, s.stageSetupProblemsWithCalc(live, calc))
 	} else {
-		out["hint"] = "自己看這次 calc 的輸出和防禦層。還沒拉起來就繼續改裝備／天賦再 apply+calc。視窗橫幅若是「配裝尚未完成」就還不能對玩家說這套已完成。筆記不是給玩家的回覆。終局與戰役最終 calc 後用白話更新筆記，不要寫內部欄位名。"
+		out["hint"] = "這是可選的唯讀檢視，回傳與 webpob_apply 同一批 live 事實。自己看這次 calc 的輸出和防禦層。筆記不是給玩家的回覆。"
 		if extra := unfinishedWindowWorkHint(live, calc); extra != "" {
 			out["hint"] = asString(out["hint"]) + " " + extra
 		}
 	}
-	if s != nil && s.needsLevelingRoute() && s.wroteNewPage() && !s.hasLevelingRoute() {
+	if s != nil && s.wroteNewPage() && !s.hasLevelingRoute() {
 		out["hasLevelingRoute"] = false
-		extra := "玩家要 1–99，但還沒 webpob_set_route。這次 calc 只是目前等級。請 set_route，再對戰役階段 webpob_edit_level 重建後 calc。"
+		extra := "1–99 路線尚未寫入。這次 calc 只是目前等級。已量測等級：" + joinInts(s.measuredLevelList(), "／") + "。"
 		prev := strings.TrimSpace(asString(out["hint"]))
 		if prev == "" {
 			out["hint"] = extra
@@ -2239,7 +2225,9 @@ func (s *MCPSession) applyLiveWindow(waitCalc bool) map[string]any {
 	}
 	xml := RenderXML(live)
 	if lost := xmlReadBackLost(live, xml); len(lost) > 0 {
-		return toolFail("webpob_apply refused: window XML would drop " + strings.Join(lost, ", ") + ". Not written.")
+		out := toolFail("webpob_apply refused: window XML would drop " + strings.Join(lost, ", ") + ". Not written.")
+		out["xmlReadBackLost"] = lost
+		return out
 	}
 	goal = fillDisplayNames(goal, live)
 	reply := ChatReply(goal, live, s.Titles(), false, ChangeNewAttempt, partNone, "", s.Calls())
@@ -2313,7 +2301,7 @@ func (s *MCPSession) applyLiveWindow(waitCalc bool) map[string]any {
 			out["hint"] = asString(out["hint"]) + " " + extra
 		}
 	} else {
-		out["hint"] = "這次 apply 已帶目前視窗 calc，這個等級算抽查過。自己看輸出和防禦層。還沒拉起來就繼續改再 apply。量完改回終局。筆記不是給玩家的回覆。"
+		out["hint"] = "這次 apply 已帶目前視窗 calc，這個等級在合格時已列入 measuredLevels。自己看輸出和防禦層。筆記不是給玩家的回覆。"
 		if extra := unfinishedWindowWorkHint(live, calc); extra != "" {
 			out["hint"] = asString(out["hint"]) + " " + extra
 		}

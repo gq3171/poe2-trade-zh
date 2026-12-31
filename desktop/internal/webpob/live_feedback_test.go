@@ -1202,9 +1202,6 @@ func TestModelSystemPromptCoversSlotsCalcAndSkillTags(t *testing.T) {
 		"滿詞綴",
 		"圍城十字弓",
 		"稀有裝不要叫傳奇",
-		"Ultimate Life Flask",
-		"Flask 1",
-		"19%",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("system prompt missing %q", want)
@@ -1474,8 +1471,8 @@ func TestUnmeasuredRouteAndStaleCalcKeepLoop(t *testing.T) {
 	if !liveBuildIncomplete(sess) {
 		t.Fatal("unmeasured 1–99 stages must keep the loop going")
 	}
-	if title := h.finishedBannerTitle(sess.live(), "視窗已套用傭兵、女巫獵人，角色等級99，主技能爆炸擲彈。"); title != "配裝尚未完成" {
-		t.Fatalf("banner must stay unfinished while route is unmeasured, got %s", title)
+	if title := h.finishedBannerTitle(sess.live(), "視窗已套用傭兵、女巫獵人，角色等級99，主技能爆炸擲彈。"); strings.Contains(title, "配裝尚未完成") || strings.Contains(title, "配裝已完成") {
+		t.Fatalf("banner must not be a completion gate, got %s", title)
 	}
 	if sess.routeStagesMeasured() {
 		t.Fatal("calc at 99 must not count as measuring a campaign/mid stage")
@@ -1745,10 +1742,10 @@ func TestBannerUnfinishedOnNoJudgmentFallback(t *testing.T) {
 	sess := h.ensureMCP()
 	sess.setSnap(filledMercenarySnap())
 	sess.markWrotePage()
-	if title := h.finishedBannerTitle(sess.live(), speakWithoutCanned); title != "配裝尚未完成" {
+	if title := h.finishedBannerTitle(sess.live(), speakWithoutCanned); strings.Contains(title, "配裝尚未完成") || strings.Contains(title, "配裝已完成") {
 		t.Fatalf("fallback reply must not announce 配裝已完成, got %s", title)
 	}
-	if title := h.finishedBannerTitle(sess.live(), "視窗已套用傭兵、女巫獵人，角色等級99，主技能爆炸擲彈。"); title != "配裝尚未完成" {
+	if title := h.finishedBannerTitle(sess.live(), "視窗已套用傭兵、女巫獵人，角色等級99，主技能爆炸擲彈。"); strings.Contains(title, "配裝尚未完成") || strings.Contains(title, "配裝已完成") {
 		t.Fatalf("canned snapshot must not announce 配裝已完成, got %s", title)
 	}
 }
@@ -2540,7 +2537,7 @@ func TestMeasuredStageDPSAttachedOnApply(t *testing.T) {
 	if !liveBuildIncomplete(sess) {
 		t.Fatal("99 weaker than a measured campaign stage must keep the loop unfinished")
 	}
-	if title := h.finishedBannerTitle(sess.live(), "這套主技能是集束擲彈，DPS 1476 因為擲彈頻率低所以視窗數字偏低。"); title != "配裝尚未完成" {
+	if title := h.finishedBannerTitle(sess.live(), "這套主技能是集束擲彈，DPS 1476 因為擲彈頻率低所以視窗數字偏低。"); strings.Contains(title, "配裝尚未完成") || strings.Contains(title, "配裝已完成") {
 		t.Fatalf("banner must not say 配裝已完成 for a weak 99, got %s", title)
 	}
 	hint := asString(apply["hint"])
@@ -2587,7 +2584,7 @@ func TestEndgameWeakerThanCampaignKeepsModelReply(t *testing.T) {
 	if play.reply != explained {
 		t.Fatalf("must keep the model's own reply, got %s", play.reply)
 	}
-	if title := h.finishedBannerTitle(sess.live(), play.reply); title != "配裝尚未完成" {
+	if title := h.finishedBannerTitle(sess.live(), play.reply); strings.Contains(title, "配裝尚未完成") || strings.Contains(title, "配裝已完成") {
 		t.Fatalf("banner must stay unfinished when 99 is weaker than 75, got %s", title)
 	}
 }
@@ -2624,8 +2621,8 @@ func TestEndgameStrongerThanCampaignCanFinish(t *testing.T) {
 		t.Fatalf("99 stronger than 75 must be able to finish, empty=%v warns=%v affix=%v treeShort=%v leftover=%v calc=%v weaker=%v",
 			emptyCoreSlots(snap), sessionSkillWarnings(sess, snap), itemAffixWarnings(snap), treeShortOfLevel("", snap), campaignGearLeft(snap), sessionCalc(sess), sess.endgameWeakerThanMeasuredStage())
 	}
-	if title := h.finishedBannerTitle(sess.live(), "這套主技能是集束擲彈，終局 DPS 92000，生命與抗性見計算。"); title != "配裝已完成" {
-		t.Fatalf("stronger 99 must allow 配裝已完成, got %s", title)
+	if title := h.finishedBannerTitle(sess.live(), "這套主技能是集束擲彈，終局 DPS 92000，生命與抗性見計算。"); strings.Contains(title, "配裝已完成") || strings.Contains(title, "配裝尚未完成") {
+		t.Fatalf("banner must stay objective window facts, got %s", title)
 	}
 }
 
@@ -3416,11 +3413,14 @@ func TestSevenStageRouteWarnsButDoesNotRefuse(t *testing.T) {
 	if !asBool(out["ok"]) {
 		t.Fatalf("7 stages must still be accepted, got %#v", out)
 	}
-	if !asBool(out["tooManyStages"]) {
-		t.Fatalf("7 stages must warn tooManyStages, got %#v", out)
+	if asBool(out["tooManyStages"]) {
+		t.Fatalf("7 stages must not force tooManyStages, got %#v", out)
 	}
-	if !strings.Contains(asString(out["hint"]), "4 個關鍵里程碑") {
-		t.Fatalf("hint must guide 4 milestones, got %s", out["hint"])
+	if _, ok := out["preferStages"]; ok {
+		t.Fatalf("must not require preferStages, got %#v", out)
+	}
+	if strings.Contains(asString(out["hint"]), "4 個關鍵里程碑") {
+		t.Fatalf("hint must not force 4 milestones, got %s", out["hint"])
 	}
 	three := sess.toolSetRoute(validRouteArgs())
 	if !asBool(three["ok"]) {
@@ -3693,7 +3693,7 @@ func TestSetRouteNotesUnmeasuredEndgame(t *testing.T) {
 		t.Fatalf("set_route must not refuse, got %#v", out)
 	}
 	hint := asString(out["hint"])
-	if !strings.Contains(hint, "Lv.99 還沒有") {
+	if !strings.Contains(hint, "尚未列入 measuredLevels") {
 		t.Fatalf("set_route must note unmeasured lv99, got %s", hint)
 	}
 	if !strings.Contains(hint, "0/8") {
@@ -3714,11 +3714,11 @@ func TestSetRouteKeepsMeasuredEndgame(t *testing.T) {
 	if !strings.Contains(joinInts(sess.measuredLevelList(), "/"), "99") {
 		t.Fatalf("writing the route must keep already-measured lv99, got %v", sess.measuredLevelList())
 	}
-	if strings.Contains(asString(out["hint"]), "Lv.99 還沒有") {
+	if strings.Contains(asString(out["hint"]), "尚未列入 measuredLevels") {
 		t.Fatalf("measured lv99 must not be described as unapplied, got %s", asString(out["hint"]))
 	}
 	lv12 := sess.toolEditLevel(map[string]any{"level": 12})
-	if strings.Contains(asString(lv12["hint"]), "Lv.99 還沒有") {
+	if strings.Contains(asString(lv12["hint"]), "尚未列入 measuredLevels") {
 		t.Fatalf("lv12 hint must not claim lv99 was never calculated when measuredLevels has 99, got %s", asString(lv12["hint"]))
 	}
 }
@@ -3732,7 +3732,7 @@ func TestEditLevelNotesUnmeasuredEndgame(t *testing.T) {
 		t.Fatalf("edit_level must not refuse, got %#v", out)
 	}
 	hint := asString(out["hint"])
-	if !strings.Contains(hint, "Lv.99 還沒有") {
+	if !strings.Contains(hint, "尚未列入 measuredLevels") {
 		t.Fatalf("edit_level must note unmeasured lv99, got %s", hint)
 	}
 	if !strings.Contains(hint, "0/8") {

@@ -1153,19 +1153,19 @@ func TestInspectWorkHintAfterLiveWindow(t *testing.T) {
 	sess.calls = []string{ToolCalc, ToolStudyBuilds}
 	sess.mu.Unlock()
 	hint := sess.inspectWorkHint()
-	if !strings.Contains(hint, "webpob_set_route") && !strings.Contains(hint, "不是重做") {
-		t.Fatalf("after a live calc, inspect tools must surface set_route / not-restart, got %s", hint)
+	if !strings.Contains(hint, "1–99 路線尚未寫入") {
+		t.Fatalf("after a live calc, inspect tools must state that the 1–99 route is unset, got %s", hint)
 	}
 	out := map[string]any{"ok": true, "hint": "樣本只是分析用參考"}
 	sess.attachInspectWork(out)
 	if !asBool(out["windowExists"]) {
 		t.Fatalf("study after a live window must say the window exists, got %#v", out)
 	}
-	if !strings.Contains(asString(out["hint"]), "webpob_set_route") && !strings.Contains(asString(out["hint"]), "不是重做") {
+	if !strings.Contains(asString(out["hint"]), "1–99 路線尚未寫入") {
 		t.Fatalf("attached hint must keep the inspect work note, got %#v", out)
 	}
 	text := sess.runMCPTool(ToolReadDesc, map[string]any{"query": "Explosive Grenade"}, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
-	if !strings.Contains(text, "不會抽查") && !strings.Contains(text, "webpob_set_route") && !strings.Contains(text, "不會寫入") {
+	if !strings.Contains(text, "不會寫入") && !strings.Contains(text, "1–99 路線尚未寫入") {
 		t.Fatalf("read_description after a live window must not look like starting over, got %s", text)
 	}
 }
@@ -1910,15 +1910,15 @@ func TestMissingRouteFactsLeadEquipmentAndAfterCap(t *testing.T) {
 	if strings.Contains(routeNote, "hasLevelingRoute") {
 		t.Fatalf("missing route note must not leak hasLevelingRoute, got %s", routeNote)
 	}
-	if !strings.Contains(routeNote, "1–99 路線還沒寫入") || !strings.Contains(routeNote, "webpob_set_route") {
-		t.Fatalf("missing route note must ask for set_route now, got %s", routeNote)
+	if !strings.Contains(routeNote, "1–99 路線尚未寫入") {
+		t.Fatalf("missing route note must state the route is unset, got %s", routeNote)
 	}
-	if !strings.Contains(routeNote, "16") {
-		t.Fatalf("missing route note must count equipment writes, got %s", routeNote)
+	if strings.Contains(routeNote, "請立刻 webpob_set_route") {
+		t.Fatalf("missing route note must not command set_route, got %s", routeNote)
 	}
 	hint := sess.inspectWorkHint()
-	if !strings.Contains(hint, "webpob_set_route") {
-		t.Fatalf("inspect facts must ask for set_route, got %s", hint)
+	if !strings.Contains(hint, "1–99 路線尚未寫入") {
+		t.Fatalf("inspect facts must state the route is unset, got %s", hint)
 	}
 	if strings.Contains(hint, "或對玩家") {
 		t.Fatalf("inspect facts must not offer explaining instead of set_route, got %s", hint)
@@ -1927,8 +1927,11 @@ func TestMissingRouteFactsLeadEquipmentAndAfterCap(t *testing.T) {
 	if strings.Contains(note, "hasLevelingRoute") {
 		t.Fatalf("after-cap must not leak hasLevelingRoute, got %s", note)
 	}
-	if !strings.Contains(note, "1–99 路線還沒寫入") || !strings.Contains(note, "webpob_set_route") {
-		t.Fatalf("after-cap must lead with set_route while still in tools, got %s", note)
+	if !strings.Contains(note, "1–99 路線尚未寫入") {
+		t.Fatalf("after-cap must state the route is unset, got %s", note)
+	}
+	if strings.Contains(note, "請 webpob_set_route") {
+		t.Fatalf("after-cap must not command set_route, got %s", note)
 	}
 	if !strings.Contains(note, "工具仍然可用") {
 		t.Fatalf("after-cap must keep tools available, got %s", note)
@@ -1937,8 +1940,11 @@ func TestMissingRouteFactsLeadEquipmentAndAfterCap(t *testing.T) {
 	if strings.Contains(text, "hasLevelingRoute=false") || strings.Contains(text, "hasLevelingRoute=true") {
 		t.Fatalf("equipment notes must not leak hasLevelingRoute=false, got %s", text)
 	}
-	if !strings.Contains(text, "1–99 路線還沒寫入") || !strings.Contains(text, "webpob_set_route") {
-		t.Fatalf("equipment result must lead with missing route, got %s", text)
+	if !strings.Contains(text, "1–99 路線尚未寫入") {
+		t.Fatalf("equipment result must state the route is unset, got %s", text)
+	}
+	if strings.Contains(text, "請立刻 webpob_set_route") {
+		t.Fatalf("equipment result must not command set_route, got %s", text)
 	}
 	if strings.Contains(text, "abortStuck") || strings.Contains(text, "blockedWrites") {
 		t.Fatalf("must not reintroduce host gates, got %s", text)
@@ -2075,14 +2081,14 @@ func TestCompliantUnappliedCampaignStageTellsAgentToApply(t *testing.T) {
 	sess.markWrotePage()
 	sess.markBuildDirty()
 	text := sess.runMCPTool(ToolReadBuild, nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
-	if !strings.Contains(text, "還沒 webpob_apply") || !strings.Contains(text, "不算 1–99 抽查") {
-		t.Fatalf("compliant unapplied lv12 must tell the Agent to apply+calc before leaving, got %s", text)
+	if !strings.Contains(text, "尚未套用到本機視窗") && !strings.Contains(text, "不在 measuredLevels") {
+		t.Fatalf("compliant unapplied lv12 must report that this level is not in measuredLevels, got %s", text)
 	}
 	if strings.Contains(text, "請立刻 webpob_edit_level") {
 		t.Fatalf("must not yank the Agent to another level, got %s", text)
 	}
 	leave := sess.runMCPTool(ToolEditLevel, map[string]any{"level": 30}, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
-	if !strings.Contains(leave, "離開 Lv.12 時還沒") {
+	if !strings.Contains(leave, "離開 Lv.12 時這個等級不在 measuredLevels") {
 		t.Fatalf("leaving unapplied lv12 must say it was not measured, got %s", leave)
 	}
 	if !strings.Contains(leave, "這次等級切換沒有被擋住") {

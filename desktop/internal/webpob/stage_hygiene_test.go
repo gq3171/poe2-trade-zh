@@ -659,18 +659,12 @@ func TestEditLevelWarnsWhenEndgamePassivesBelow100(t *testing.T) {
 	if !asBool(out["ok"]) {
 		t.Fatalf("edit_level must not refuse, got %#v", out)
 	}
-	if !asBool(out["endgamePassivesIncomplete"]) {
-		t.Fatalf("leaving Lv.99 with 0 passives must set endgamePassivesIncomplete, got %#v", out)
-	}
-	if asInt(out["endgamePassives"]) >= 100 {
-		t.Fatalf("endgamePassives must be the unfinished count, got %#v", out)
+	if asBool(out["endgamePassivesIncomplete"]) {
+		t.Fatalf("must not host-gate leaving Lv.99 on a <100 passives threshold, got %#v", out)
 	}
 	hint := asString(out["hint"])
-	if !strings.Contains(hint, "第一階段") || !strings.Contains(hint, "123") {
-		t.Fatalf("must name the unfinished Phase 1 snapshot in Traditional Chinese, got %q", hint)
-	}
-	if strings.Contains(hint, "不要開始戰役") || strings.Contains(hint, "戰役抽查後必須") {
-		t.Fatalf("campaign-stage hint must not yank the Agent back to 99 before it fixes this stage, got %q", hint)
+	if strings.Contains(hint, "不要因為終局還沒做完就 webpob_edit_level 回 99") {
+		t.Fatalf("must not command the Agent back to 99, got %q", hint)
 	}
 }
 

@@ -2,6 +2,7 @@ package webpob
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -322,20 +323,14 @@ func chatFinishedCommand(snap Snapshot, goal Goal, reply string) Command {
 func unfinishedBannerDetail(goal Goal) string {
 	who := strings.TrimSpace(goal.ClassTW + "／" + goal.AscendTW + "／" + goal.SkillTW)
 	who = strings.Trim(who, "／")
-	detail := "配裝尚未完成。"
 	if who != "" {
-		detail = "配裝尚未完成：" + who + "。"
+		return "本機視窗已寫入目前這一套：" + who + "。"
 	}
-	return detail + "本機視窗已寫入目前這一套，請繼續改到完成。"
+	return "本機視窗已寫入目前這一套。"
 }
 
 func applyBannerDetail(title string, goal Goal, snap Snapshot, calc LiveCalc) string {
-	var line string
-	if title == "配裝尚未完成" {
-		line = unfinishedBannerDetail(goal)
-	} else {
-		line = chatDetailTW(goal)
-	}
+	line := unfinishedBannerDetail(goal)
 	if warn := unmetAttributeStatusLine(snap, calc); warn != "" {
 		line = strings.TrimSpace(line)
 		if line != "" && !strings.HasSuffix(line, "。") {
@@ -360,42 +355,37 @@ func oneLineBanner(s string) string {
 	return strings.TrimSpace(s)
 }
 
-func chatBannerTitle(snap Snapshot, reply string) string {
-	if replyIsNotPlayerExplanation(reply) || buildNotReadyToAnnounceDone(snap, reply) {
-		return "配裝尚未完成"
+func windowFactBannerTitle(snap Snapshot) string {
+	lv := snap.Level
+	classTw := strings.TrimSpace(snap.ClassName)
+	if _, tw := resolveClassName(snap.ClassName); tw != "" {
+		classTw = tw
 	}
-	return "配裝已完成"
+	ascTw := strings.TrimSpace(snap.Ascendancy)
+	if _, tw := resolveAscendancy(snap.Ascendancy); tw != "" {
+		ascTw = tw
+	}
+	who := classTw
+	if ascTw != "" && ascTw != classTw {
+		who = strings.TrimSpace(classTw + "／" + ascTw)
+	}
+	who = strings.Trim(who, "／")
+	if who == "" {
+		return fmt.Sprintf("本機配裝視窗 · Lv.%d", lv)
+	}
+	return fmt.Sprintf("本機配裝視窗 · Lv.%d %s", lv, who)
+}
+
+func chatBannerTitle(snap Snapshot, reply string) string {
+	return windowFactBannerTitle(snap)
 }
 
 func applyBannerTitle(s *MCPSession, snap Snapshot, calc LiveCalc, reply string) string {
-	if calc.Available && calc.DPS <= 0 {
-		return "配裝尚未完成"
-	}
-	if liveBuildIncomplete(s) {
-		return "配裝尚未完成"
-	}
-	return chatBannerTitle(snap, reply)
+	return windowFactBannerTitle(snap)
 }
 
 func (h *Hub) finishedBannerTitle(snap Snapshot, reply string) string {
-	if replyIsNotPlayerExplanation(reply) {
-		return "配裝尚未完成"
-	}
-	if buildNotReadyToAnnounceDone(snap, reply) {
-		return "配裝尚未完成"
-	}
-	if h != nil {
-		if calc := h.liveCalc(); calc.Available && calc.DPS <= 0 {
-			return "配裝尚未完成"
-		}
-		h.mu.Lock()
-		mcp := h.mcp
-		h.mu.Unlock()
-		if liveBuildIncomplete(mcp) {
-			return "配裝尚未完成"
-		}
-	}
-	return "配裝已完成"
+	return windowFactBannerTitle(snap)
 }
 
 func replyIsNotPlayerExplanation(reply string) bool {
@@ -437,22 +427,10 @@ func (h *Hub) playerSpeech() string {
 }
 
 func buildNotReadyToAnnounceDone(snap Snapshot, reply string) bool {
-	if snap.Level >= 20 && displayedAscendancyCount(snap) == 0 {
-		return true
-	}
-	if replyLooksUnfinished(reply) {
-		return true
-	}
 	return false
 }
 
 func replyLooksUnfinished(reply string) bool {
-	s := tradify(reply)
-	for _, p := range []string{"還沒完成", "尚未完成", "沒做完", "未完成", "還沒點完", "配裝還沒", "這套還沒", "還沒完成這套"} {
-		if strings.Contains(s, p) {
-			return true
-		}
-	}
 	return false
 }
 

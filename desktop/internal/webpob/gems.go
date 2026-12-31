@@ -356,6 +356,32 @@ func displayNameTW(g *GemInfo) string {
 	return g.En
 }
 
+func suggestActiveSkillCandidates(query string, limit int) []map[string]any {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" || limit <= 0 {
+		return nil
+	}
+	var out []map[string]any
+	for _, g := range allGems() {
+		if g == nil || strings.EqualFold(g.Cat, "support") || g.Kind == KindSupport {
+			continue
+		}
+		blob := strings.ToLower(strings.Join([]string{g.ID, g.En, g.Zh, g.ZhTw, strings.Join(g.AltIDs, " ")}, " "))
+		if !strings.Contains(blob, q) {
+			continue
+		}
+		out = append(out, map[string]any{
+			"id":   g.ID,
+			"en":   g.En,
+			"zhTw": displayNameTW(g),
+		})
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out
+}
+
 func gemHasType(g *GemInfo, want string) bool {
 	if g == nil || want == "" {
 		return false

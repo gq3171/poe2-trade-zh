@@ -257,6 +257,12 @@ func TestWebPoBAgentChoosesFromGoal(t *testing.T) {
 	if !strings.Contains(string(body), `"agent":true`) || strings.Contains(string(body), `"demo":true`) {
 		t.Fatalf("agent response must not be labeled as the demo: %s", body)
 	}
+	if !strings.Contains(string(body), `"legacyRecipe":true`) {
+		t.Fatalf("legacy /agent must be tagged legacyRecipe: %s", body)
+	}
+	if !strings.Contains(string(body), "固定舊版") && !strings.Contains(string(body), "不是聊天配裝") {
+		t.Fatalf("legacy /agent must say it is not the chat agent: %s", body)
+	}
 
 	deadline := time.Now().Add(2 * time.Second)
 	var pending struct {

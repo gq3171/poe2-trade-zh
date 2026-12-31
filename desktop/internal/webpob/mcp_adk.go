@@ -192,23 +192,30 @@ func summarizeToolResult(name, content string) string {
 	if raw == "" {
 		return name + " （較早一次結果已精簡）"
 	}
-	var obj map[string]any
-	if err := json.Unmarshal([]byte(raw), &obj); err != nil {
-		obj = nil
-		if i := strings.Index(raw, "{"); i >= 0 {
-			_ = json.Unmarshal([]byte(raw[i:]), &obj)
-		}
-		if len(obj) == 0 {
-			line := strings.ReplaceAll(raw, "\n", " ")
-			if len([]rune(line)) > 80 {
-				line = string([]rune(line)[:80]) + "…"
-			}
-			return name + " " + line + " （較早一次結果已精簡）"
+	obj := map[string]any{}
+	parsed := false
+	if i := strings.Index(raw, "{"); i >= 0 {
+		dec := json.NewDecoder(strings.NewReader(raw[i:]))
+		if err := dec.Decode(&obj); err == nil && obj != nil {
+			parsed = true
 		}
 	}
+	if !parsed {
+		line := strings.ReplaceAll(raw, "\n", " ")
+		if len([]rune(line)) > 80 {
+			line = string([]rune(line)[:80]) + "…"
+		}
+		return name + " " + line + " （較早一次結果已精簡）"
+	}
 	parts := []string{name}
-	if _, ok := obj["ok"]; ok {
-		parts = append(parts, "ok="+strconv.FormatBool(asBool(obj["ok"])))
+	if v, ok := obj["ok"]; ok {
+		okv := asBool(v)
+		parts = append(parts, "ok="+strconv.FormatBool(okv))
+		if okv && !asBool(obj["noop"]) {
+			parts = append(parts, "applied")
+		} else if !okv {
+			parts = append(parts, "rejected")
+		}
 	}
 	if _, ok := obj["compliant"]; ok {
 		parts = append(parts, "compliant="+strconv.FormatBool(asBool(obj["compliant"])))
@@ -222,10 +229,25 @@ func summarizeToolResult(name, content string) string {
 	if from := asInt(obj["unmeasuredLeaving"]); from > 0 {
 		parts = append(parts, "unmeasuredLeaving="+strconv.Itoa(from))
 	}
-	if lv := asInt(obj["level"]); lv > 0 {
-		parts = append(parts, "level="+strconv.Itoa(lv))
-	} else if lv := asInt(obj["liveLevel"]); lv > 0 {
-		parts = append(parts, "level="+strconv.Itoa(lv))
+	if _, ok := obj["level"]; ok {
+		parts = append(parts, "level="+strconv.Itoa(asInt(obj["level"])))
+	} else if _, ok := obj["liveLevel"]; ok {
+		parts = append(parts, "level="+strconv.Itoa(asInt(obj["liveLevel"])))
+	}
+	if _, ok := obj["allocatedPassives"]; ok {
+		parts = append(parts, "allocatedPassives="+strconv.Itoa(asInt(obj["allocatedPassives"])))
+	}
+	if _, ok := obj["passiveBudget"]; ok {
+		parts = append(parts, "passiveBudget="+strconv.Itoa(asInt(obj["passiveBudget"])))
+	}
+	if _, ok := obj["ascendancyUsed"]; ok {
+		parts = append(parts, "ascendancyUsed="+strconv.Itoa(asInt(obj["ascendancyUsed"])))
+	}
+	if _, ok := obj["ascendancyBudget"]; ok {
+		parts = append(parts, "ascendancyBudget="+strconv.Itoa(asInt(obj["ascendancyBudget"])))
+	}
+	if v, ok := obj["measuredLevels"]; ok {
+		parts = append(parts, "measuredLevels="+fmt.Sprint(v))
 	}
 	if r := asString(obj["reason"]); r != "" {
 		parts = append(parts, r)
@@ -323,7 +345,7 @@ func (s *MCPSession) runMCPTool(name string, args map[string]any, userMessage st
 			text = head + "\n" + text
 		}
 		if from := asInt(out["unmeasuredLeaving"]); from > 0 {
-			head := fmt.Sprintf("離開 Lv.%d 時還沒 webpob_apply＋webpob_calc，measuredLevels 不含 %d。這次等級切換沒有被擋住，但 %d 不算抽查。", from, from, from)
+			head := fmt.Sprintf("離開 Lv.%d 時這個等級不在 measuredLevels。這次等級切換沒有被擋住，但 %d 不算抽查。", from, from)
 			text = head + "\n" + text
 		} else if extra := s.unmeasuredCurrentStageNote(); extra != "" {
 			text = extra + "\n" + text
@@ -348,9 +370,9 @@ func (s *MCPSession) runMCPTool(name string, args map[string]any, userMessage st
 		if extra := s.parkedOffEndgameNote(); extra != "" {
 			head += " " + extra
 		} else if s.hasLevelingRoute() {
-			head += " 1–99 路線已寫入，不要對玩家說還沒寫；對未抽查階段 webpob_edit_level 並換成該等級裝備（含武器／腰帶／護符／戒指）。"
+			head += " 1–99 路線已寫入（階段 " + joinInts(s.routeLevelList(), "／") + "）。已量測等級：" + joinInts(s.measuredLevelList(), "／") + "。"
 		} else {
-			head += " 需要 1–99 就 webpob_set_route 再 webpob_edit_level。"
+			head += " 1–99 路線尚未寫入。"
 		}
 		text = head + "\n" + text
 		if h := asString(out["hint"]); h != "" {
@@ -702,11 +724,11 @@ func (s *MCPSession) speakOnceAboutLiveWindow(ctx context.Context, model ai.Chat
 	if strings.TrimSpace(message) != "" {
 		msgs = append(msgs, ai.TurnMessage{Role: "user", Content: message})
 	}
-	speak := closingNoToolsSpeak + " " + wrapUpSpeakGuard + " 這是給玩家的完整配裝說明，不是「抽查完成／回終局還原」這種進度句。請用官方繁中寫機制、主技能與輔助、裝備（含藥劑／符咒的官方繁中底材名）、天賦／昇華數字，以及目前視窗最終數字與已抽查的 12／30／60／99。視窗數字與警告是事實，由你判斷這套是否已到天花板。不要套固定模板。不要唸內部英文欄位名。"
+	speak := closingNoToolsSpeak + " " + wrapUpSpeakGuard + " 這是給玩家的完整配裝說明，不是「抽查完成／回終局還原」這種進度句。請用官方繁中寫機制、主技能與輔助、裝備（含藥劑／符咒的官方繁中底材名）、天賦／昇華數字，以及目前視窗最終數字與已抽查的等級。視窗數字與警告是事實，由你判斷這套是否已到天花板。不要套固定模板。不要唸內部英文欄位名。"
 	if s.hasLevelingRoute() {
 		speak += " 並講實際抽查過的 1–99。"
-	} else if s.needsLevelingRoute() {
-		speak += " 1–99 路線還沒寫入。對玩家說明用目前視窗這一套，不要唸內部欄位名。"
+	} else {
+		speak += " 1–99 路線尚未寫入。對玩家說明用目前視窗這一套，不要唸內部欄位名。"
 	}
 	parked, _, _ := s.parkedOffEndgame()
 	if extra := s.parkedOffEndgameNote(); extra != "" {

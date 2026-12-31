@@ -166,20 +166,24 @@ func (s *Server) handleWebPoBAPI(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		// Legacy POST /api/webpob/agent runs StartAgent's fixed recipe. It is
+		// not the autonomous chat loop (POST /api/webpob/chat / StartChat).
 		goal := webpob.ParseGoal(payload.GoalTw)
 		s.WebPoB.StartAgent(goal, payload.XML, delay)
 		s.fireWindow("open-webpob", "")
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":      true,
-			"action":  "open-webpob",
-			"demo":    false,
-			"agent":   true,
-			"delayMs": int(delay / time.Millisecond),
-			"goalTw":  payload.GoalTw,
-			"class":   goal.ClassName,
-			"ascend":  goal.Ascendancy,
-			"skill":   goal.SkillID,
-			"noteTw":  webpob.AgentNoteTW,
+			"ok":            true,
+			"action":        "open-webpob",
+			"demo":          false,
+			"agent":         true,
+			"legacyRecipe":  true,
+			"legacyEndpoint": true,
+			"delayMs":       int(delay / time.Millisecond),
+			"goalTw":        payload.GoalTw,
+			"class":         goal.ClassName,
+			"ascend":        goal.Ascendancy,
+			"skill":         goal.SkillID,
+			"noteTw":        "這是固定舊版 /agent 食譜腳本（legacyRecipe），不是聊天配裝 Agent。聊天配裝走 POST /api/webpob/chat。",
 		})
 	case rest == "mcp":
 		if r.Method == http.MethodGet {

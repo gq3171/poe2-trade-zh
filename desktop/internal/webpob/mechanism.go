@@ -60,10 +60,7 @@ func (s *MCPSession) needsLevelingRoute() bool {
 	s.mu.Lock()
 	want := s.wantRoute
 	s.mu.Unlock()
-	if want {
-		return true
-	}
-	return askedLevelingFrom("", s)
+	return want
 }
 
 func (s *MCPSession) wroteNewPage() bool {
@@ -260,15 +257,25 @@ func (s *MCPSession) toolSetRoute(args map[string]any) map[string]any {
 		}
 	}
 	s.mu.Unlock()
+	var cleared []int
+	for _, lv := range prevMeasured {
+		if lv < 90 {
+			cleared = append(cleared, lv)
+		}
+	}
 	levels := make([]string, 0)
 	for _, st := range routeStages(route) {
 		if lv := asInt(st["level"]); lv > 0 {
 			levels = append(levels, strconv.Itoa(lv))
 		}
 	}
-	hint := "1–99 路線已記錄。請對每個階段（" + strings.Join(levels, "／") + "）先 webpob_edit_level，再把天賦、昇華、寶石等級與裝備都改成那等級能用的（stageFitsLevel 必須 true），webpob_apply。終局裝、20 等寶石、滿昇華留在 lv12 不算抽查。量完把等級改回終局。對玩家說明這條路線時根據你實際抽查過的計算寫。筆記不是給玩家的回覆。"
-	if len(levels) > 4 {
-		hint += " 階段太多（" + strconv.Itoa(len(levels)) + " 個）。請改成 4 個關鍵里程碑例如 12／30／60／99，每個階段把天賦、詞綴、寶石做完，不要拆成 7 級。"
+	hint := "1–99 路線已記錄（階段 " + strings.Join(levels, "／") + "）。"
+	if len(cleared) > 0 {
+		clearedTxt := make([]string, 0, len(cleared))
+		for _, lv := range cleared {
+			clearedTxt = append(clearedTxt, strconv.Itoa(lv))
+		}
+		hint += " 已從 measuredLevels 清掉未滿 90 的等級：" + strings.Join(clearedTxt, "／") + "。"
 	}
 	if campaignNote != "" {
 		hint += " " + campaignNote
@@ -281,9 +288,8 @@ func (s *MCPSession) toolSetRoute(args map[string]any) map[string]any {
 		"receivedKeys": rec["keys"],
 		"hint":         hint,
 	}
-	if len(levels) > 4 {
-		out["tooManyStages"] = true
-		out["preferStages"] = []int{12, 30, 60, 99}
+	if len(cleared) > 0 {
+		out["clearedMeasuredLevels"] = cleared
 	}
 	return out
 }
@@ -746,7 +752,7 @@ func (s *MCPSession) appliedWindowJSON() map[string]any {
 		"unspentPassives":   unspentPassiveCount(snap),
 		"unspentAscendancy": unspentAscendancyCount(snap),
 		"ascendancyUsed":    displayedAscendancyCount(snap),
-		"ascendancyBudget":  8,
+		"ascendancyBudget":  maxAscendancyForLevel(snap.Level),
 		"items":             items,
 		"emptySlots":        emptyCoreSlots(snap),
 		"dps":               calc.DPS,
