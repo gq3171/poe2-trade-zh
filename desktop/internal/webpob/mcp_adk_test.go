@@ -2033,6 +2033,74 @@ func TestCompactAgentMessagesSummarizesOldToolResults(t *testing.T) {
 	}
 }
 
+func TestCompactAgentMessagesPreservesRecentAssistantReasoning(t *testing.T) {
+	const recentReasoning = "keep this chain of thought for thinking mode"
+	msgs := []*schema.Message{schema.SystemMessage("sys")}
+	for i := 0; i < 12; i++ {
+		reason := fmt.Sprintf("old reasoning %d", i+1)
+		if i >= 12-recentReasoningKeep {
+			reason = recentReasoning
+		}
+		msgs = append(msgs, &schema.Message{
+			Role:             schema.Assistant,
+			Content:          fmt.Sprintf("<think>hidden %d</think>改裝備。", i+1),
+			ReasoningContent: reason,
+		})
+		msgs = append(msgs, &schema.Message{
+			Role:             schema.Tool,
+			ToolName:         "webpob_read_build",
+			Content:          fmt.Sprintf(`{"ok":true,"level":%d}`, i+1),
+			ReasoningContent: "tool-side reasoning must never be sent",
+		})
+	}
+	huge := strings.Repeat("長", maxReasoningChars+200)
+	msgs = append(msgs, &schema.Message{
+		Role:             schema.Assistant,
+		Content:          "最後一步。",
+		ReasoningContent: huge,
+	})
+	got := compactAgentMessages(msgs)
+	asst := []*schema.Message{}
+	for _, m := range got {
+		if m.Role == schema.Tool && m.ReasoningContent != "" {
+			t.Fatal("tool ReasoningContent must stay stripped")
+		}
+		if m.Role == schema.Assistant {
+			asst = append(asst, m)
+			if strings.Contains(m.Content, "<think>") {
+				t.Fatalf("assistant Content must still strip <think>, got %q", m.Content)
+			}
+		}
+	}
+	if len(asst) != 13 {
+		t.Fatalf("assistant count=%d want 13", len(asst))
+	}
+	keepFrom := len(asst) - recentReasoningKeep
+	if keepFrom < 0 {
+		keepFrom = 0
+	}
+	for i, m := range asst {
+		if i < keepFrom {
+			if m.ReasoningContent != "" {
+				t.Fatalf("older assistant %d must clear ReasoningContent, got %q", i, m.ReasoningContent)
+			}
+			continue
+		}
+		if m.ReasoningContent == "" {
+			t.Fatalf("recent assistant %d must keep ReasoningContent", i)
+		}
+		if i == len(asst)-1 {
+			if len([]rune(m.ReasoningContent)) != maxReasoningChars {
+				t.Fatalf("extreme reasoning must cap at %d runes, got %d", maxReasoningChars, len([]rune(m.ReasoningContent)))
+			}
+			continue
+		}
+		if m.ReasoningContent != recentReasoning {
+			t.Fatalf("recent assistant %d reasoning=%q want %q", i, m.ReasoningContent, recentReasoning)
+		}
+	}
+}
+
 func TestCompactAgentMessagesCollapsesIdenticalFailingCalls(t *testing.T) {
 	payload := `{"ok":false,"tool":"webpob_edit_equipment","slot":"Amulet","reason":"tooManySuffixes","prefixLines":[],"suffixLines":["+12% to Fire Resistance","+12% to Cold Resistance","+12% to Lightning Resistance","+12% to Chaos Resistance"],"legalSuffixes":["+15% to Fire Resistance"],"hint":"前綴／後綴數量超過稀有上限"}`
 	args := `{"slot":"Amulet","base":"Gold Amulet","rarity":"Rare","lines":["+12% to Fire Resistance","+12% to Cold Resistance","+12% to Lightning Resistance","+12% to Chaos Resistance"]}`
@@ -2237,12 +2305,16 @@ func TestCompactPromptRunsOnEveryGenerate(t *testing.T) {
 	}
 	summarized := 0
 	full := 0
+	recentAsst := 0
 	for _, m := range inner.got {
-		if m.ReasoningContent != "" {
-			t.Fatal("prior ReasoningContent must be stripped on the outgoing Generate request")
+		if m.Role == schema.Tool && m.ReasoningContent != "" {
+			t.Fatal("tool ReasoningContent must stay stripped on the outgoing Generate request")
 		}
 		if m.Role == schema.Assistant && (strings.Contains(m.Content, "<think>") || strings.Contains(m.Content, "secret chain")) {
-			t.Fatalf("prior assistant CoT must be stripped, got %q", m.Content)
+			t.Fatalf("prior assistant <think> Content must be stripped, got %q", m.Content)
+		}
+		if m.Role == schema.Assistant && m.ReasoningContent != "" {
+			recentAsst++
 		}
 		if m.Role != schema.Tool {
 			continue
@@ -2261,6 +2333,9 @@ func TestCompactPromptRunsOnEveryGenerate(t *testing.T) {
 	}
 	if full != recentToolResultsKeep {
 		t.Fatalf("full recent tool results=%d want %d", full, recentToolResultsKeep)
+	}
+	if recentAsst != recentReasoningKeep {
+		t.Fatalf("recent assistant ReasoningContent kept=%d want %d", recentAsst, recentReasoningKeep)
 	}
 }
 

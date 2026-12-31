@@ -89,6 +89,15 @@ func webpobGenModelInput(_ context.Context, instruction string, input *adk.Agent
 
 const recentToolResultsKeep = 8
 
+// recentReasoningKeep is how many latest assistant turns keep their
+// reasoning_content so thinking models (qwen4-35b-a3b-iq4r) stay in
+// thinking mode. Older turns are cleared so prompts stay lean.
+const recentReasoningKeep = recentToolResultsKeep
+
+// maxReasoningChars caps one preserved reasoning_content blob. Extreme
+// dumps are truncated; typical CoT is well under this.
+const maxReasoningChars = 8000
+
 var (
 	reThinkBlock = regexp.MustCompile(`(?is)<think>.*?</think>`)
 	reThinkOpen  = regexp.MustCompile(`(?is)<think>.*`)
@@ -156,14 +165,25 @@ func compactAgentMessages(msgs []*schema.Message) []*schema.Message {
 		return msgs
 	}
 	toolIdx := make([]int, 0, len(msgs))
+	assistantIdx := make([]int, 0, len(msgs))
 	for i, m := range msgs {
-		if m != nil && m.Role == schema.Tool {
+		if m == nil {
+			continue
+		}
+		if m.Role == schema.Tool {
 			toolIdx = append(toolIdx, i)
+		}
+		if m.Role == schema.Assistant {
+			assistantIdx = append(assistantIdx, i)
 		}
 	}
 	keepFrom := 0
 	if n := len(toolIdx); n > recentToolResultsKeep {
 		keepFrom = toolIdx[n-recentToolResultsKeep]
+	}
+	keepReasoningFrom := 0
+	if n := len(assistantIdx); n > recentReasoningKeep {
+		keepReasoningFrom = assistantIdx[n-recentReasoningKeep]
 	}
 	out := make([]*schema.Message, 0, len(msgs))
 	for i, m := range msgs {
@@ -171,9 +191,15 @@ func compactAgentMessages(msgs []*schema.Message) []*schema.Message {
 			continue
 		}
 		cp := *m
-		cp.ReasoningContent = ""
 		if cp.Role == schema.Assistant {
 			cp.Content = stripThinkContent(m.Content)
+			if i < keepReasoningFrom {
+				cp.ReasoningContent = ""
+			} else {
+				cp.ReasoningContent = capReasoningContent(m.ReasoningContent)
+			}
+		} else {
+			cp.ReasoningContent = ""
 		}
 		if cp.Role == schema.Tool && i < keepFrom {
 			cp.Content = summarizeToolResult(cp.ToolName, m.Content)
@@ -182,6 +208,18 @@ func compactAgentMessages(msgs []*schema.Message) []*schema.Message {
 	}
 	out = collapseIdenticalFailingToolCalls(out)
 	return ai.SeparateConsecutiveAssistantMessages(out)
+}
+
+func capReasoningContent(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	r := []rune(s)
+	if len(r) > maxReasoningChars {
+		return string(r[:maxReasoningChars])
+	}
+	return s
 }
 
 func parseJSONObject(content string) map[string]any {

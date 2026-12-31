@@ -174,6 +174,9 @@ func setGemCatalog(raw []byte) error {
 		put(g.Zh, g)
 		put(tradify(g.Zh), g)
 		put(g.ZhTw, g)
+		if official := officialGemNameTW(g); official != "" && official != g.ZhTw {
+			put(official, g)
+		}
 		for _, alt := range g.AltIDs {
 			put(alt, g)
 		}
@@ -350,10 +353,40 @@ func displayNameTW(g *GemInfo) string {
 	if g == nil {
 		return ""
 	}
-	if strings.TrimSpace(g.ZhTw) != "" {
-		return g.ZhTw
+	if tw := officialGemNameTW(g); tw != "" {
+		return tw
 	}
 	return g.En
+}
+
+// officialGemNameTW is the Traditional Chinese gem name shown to the Agent.
+// GGG's zh-TW dump sometimes localizes English idioms (Short Fuse → 易怒)
+// instead of the fuse gem name (短暂引信). Prefer the Traditional form of
+// the official zh name in that case.
+func officialGemNameTW(g *GemInfo) string {
+	if g == nil {
+		return ""
+	}
+	tw := strings.TrimSpace(g.ZhTw)
+	zh := strings.TrimSpace(g.Zh)
+	if zh != "" {
+		trad := strings.TrimSpace(tradify(zh))
+		if shortFuseIdiomTW(tw) && fuseGemNameTW(trad) {
+			return trad
+		}
+		if tw == "" {
+			return trad
+		}
+	}
+	return tw
+}
+
+func shortFuseIdiomTW(tw string) bool {
+	return strings.Contains(tw, "易怒")
+}
+
+func fuseGemNameTW(name string) bool {
+	return strings.Contains(name, "引信") || strings.Contains(name, "引線")
 }
 
 func suggestActiveSkillCandidates(query string, limit int) []map[string]any {

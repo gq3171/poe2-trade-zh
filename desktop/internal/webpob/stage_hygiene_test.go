@@ -1136,8 +1136,8 @@ func TestLv60UnspentAndUnsetAttributeAreStageProblems(t *testing.T) {
 	sess.setSnap(snap)
 	probs := sess.stageSetupProblemsHere(snap)
 	joined := strings.Join(probs, " ")
-	if !strings.Contains(joined, "69") || !strings.Contains(joined, "沒花") {
-		t.Fatalf("lv60 69/75 unspent passives must be a stage problem, got %v", probs)
+	if strings.Contains(joined, "沒花") {
+		t.Fatalf("unspent passives must not be a compliance blocker, got %v", probs)
 	}
 	if !strings.Contains(joined, "1207") {
 		t.Fatalf("unset attribute node 1207 must be named, got %v", probs)
@@ -1147,13 +1147,21 @@ func TestLv60UnspentAndUnsetAttributeAreStageProblems(t *testing.T) {
 		t.Fatal(err)
 	}
 	blob := asString(out["hint"])
+	for _, w := range warningMaps(out["calcWarnings"]) {
+		blob += asString(w["detailTw"])
+	}
 	if raw, ok := out["stageGaps"].([]string); ok {
 		blob += strings.Join(raw, " ")
 	} else if raw, ok := out["stageGaps"].([]any); ok {
 		blob += strings.Join(jsonStrings(raw), " ")
 	}
-	if !strings.Contains(blob, "沒花") && !strings.Contains(joined, "沒花") {
-		t.Fatalf("calc must surface unspent passives, got %#v", out)
+	if !strings.Contains(blob, "未花") && !strings.Contains(blob, "沒花") {
+		t.Fatalf("calc must still report unspent passives as a fact, got %#v", out)
+	}
+	for _, p := range asStrings(out["complianceProblems"]) {
+		if strings.Contains(p, "沒花") {
+			t.Fatalf("complianceProblems must not fail the stage for unspent passives, got %v", out["complianceProblems"])
+		}
 	}
 }
 

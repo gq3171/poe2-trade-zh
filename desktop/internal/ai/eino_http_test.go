@@ -1,7 +1,11 @@
 package ai
 
 import (
+	"context"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -82,5 +86,62 @@ func TestSeparateConsecutiveAssistantMessages(t *testing.T) {
 		if got[i-1].Role == schema.Assistant && got[i].Role == schema.Assistant {
 			t.Fatalf("consecutive assistants at %d", i)
 		}
+	}
+}
+
+func TestEinoOpenAIChatModelSendsReasoningContent(t *testing.T) {
+	var gotBody []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotBody, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":    "chatcmpl-test",
+			"model": "qwen4-35b-a3b-iq4r",
+			"choices": []map[string]any{{
+				"message": map[string]any{
+					"role":    "assistant",
+					"content": "ok",
+				},
+			}},
+		})
+	}))
+	defer srv.Close()
+
+	c := NewClient()
+	cm, err := c.NewChatModel(context.Background(), Settings{
+		Provider: "openai",
+		BaseURL:  srv.URL + "/v1",
+		APIKey:   "k",
+		Model:    "qwen4-35b-a3b-iq4r",
+	}, modelCallOpts{maxTokens: 64, temperature: 0.3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = cm.Generate(context.Background(), []*schema.Message{
+		schema.UserMessage("幫我配裝"),
+		{
+			Role:             schema.Assistant,
+			Content:          "先看武器。",
+			ReasoningContent: "keep this chain of thought for thinking mode",
+		},
+		schema.UserMessage("繼續"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var req map[string]any
+	if err := json.Unmarshal(gotBody, &req); err != nil {
+		t.Fatalf("request json: %v body=%s", err, gotBody)
+	}
+	msgs, _ := req["messages"].([]any)
+	found := false
+	for _, item := range msgs {
+		m, _ := item.(map[string]any)
+		if m["role"] == "assistant" && m["reasoning_content"] == "keep this chain of thought for thinking mode" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("Eino OpenAI ChatModel must send reasoning_content on preserved assistant turns, got %s", gotBody)
 	}
 }

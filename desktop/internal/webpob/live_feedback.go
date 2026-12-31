@@ -376,9 +376,6 @@ func stageSetupProblems(snap Snapshot) []string {
 		}
 	}
 	if lv >= 60 && lv < 90 {
-		if n := unspentPassiveCount(snap); n > 0 {
-			problems = append(problems, fmt.Sprintf("已配置天賦 %d/%d，還有 %d 點沒花，離開這階段前請 webpob_edit_passives 點完", displayedPassiveCount(snap), displayedPassiveBudget(lv), n))
-		}
 		if unset := unsetAttributeChoiceNodeIDs(snap); len(unset) > 0 {
 			problems = append(problems, "屬性旅行節點尚未覆蓋："+joinInts(unset, "、")+"。請一次 webpob_edit_attribute 傳 nodeIds 設成 str 或 dex")
 		}
@@ -1912,9 +1909,6 @@ func campaignCombatGaps(snap Snapshot, calc LiveCalc) []string {
 func campaignStageGaps(snap Snapshot, calc LiveCalc) []string {
 	gaps := campaignCombatGaps(snap, calc)
 	if snap.Level >= 20 && snap.Level < 90 {
-		if n := unspentPassiveCount(snap); n > 0 {
-			gaps = append(gaps, fmt.Sprintf("Lv.%d 已配置天賦 %d/%d，還有 %d 點沒花，離開這階段前請 webpob_edit_passives 點完", snap.Level, displayedPassiveCount(snap), displayedPassiveBudget(snap.Level), n))
-		}
 		if unset := unsetAttributeChoiceNodeIDs(snap); len(unset) > 0 {
 			gaps = append(gaps, "屬性旅行節點尚未覆蓋："+joinInts(unset, "、")+"。請一次 webpob_edit_attribute 傳 nodeIds 設成 str 或 dex")
 		}

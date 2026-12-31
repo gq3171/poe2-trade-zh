@@ -1531,6 +1531,32 @@ func TestNewBuildLevel99ContinuesUntilTreeFitsLevel(t *testing.T) {
 	assertBannerStatusNotReply(t, pending[0].DetailTW, res.Reply)
 }
 
+func TestShortFuseOfficialTWName(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	one := resolveGem("Short Fuse I")
+	if one == nil {
+		t.Fatal("Short Fuse I must resolve")
+	}
+	if displayNameTW(one) != "短暫引信 I" {
+		t.Fatalf("Short Fuse I displayed as %q, want 短暫引信 I (not 易怒 I)", displayNameTW(one))
+	}
+	two := resolveGem("Short Fuse II")
+	if two == nil {
+		t.Fatal("Short Fuse II must resolve")
+	}
+	if displayNameTW(two) != "短暫引信 II" {
+		t.Fatalf("Short Fuse II displayed as %q, want 短暫引信 II (not 易怒 II)", displayNameTW(two))
+	}
+	if resolveGem("短暫引信 I") == nil {
+		t.Fatal("短暫引信 I must be a lookup alias")
+	}
+	if resolveGem("易怒 I") == nil {
+		t.Fatal("易怒 I must remain a lookup alias of the same gem")
+	}
+}
+
 func TestLightningInfusionAppliesAsOfficialTW(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)

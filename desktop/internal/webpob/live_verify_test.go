@@ -459,3 +459,53 @@ func TestHintDoesNotDuplicateComplianceLines(t *testing.T) {
 		}
 	}
 }
+
+func TestLv60OneUnspentPassiveIsNotComplianceFail(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	snap := mercenaryGrenadeSnap()
+	snap.Level = 60
+	budget := displayedPassiveBudget(60)
+	if budget != 75 {
+		t.Fatalf("lv60 budget=%d want 75", budget)
+	}
+	snap.Nodes = campaignFillNodes(74)
+	if displayedPassiveCount(snap) != 74 {
+		t.Fatalf("passives=%d want 74/75", displayedPassiveCount(snap))
+	}
+	if unspentPassiveCount(snap) != 1 {
+		t.Fatalf("unspent=%d want 1", unspentPassiveCount(snap))
+	}
+	for _, p := range stageSetupProblems(snap) {
+		if strings.Contains(p, "沒花") {
+			t.Fatalf("lv60 74/75 must not fail compliance for 1 unspent passive, got %v", stageSetupProblems(snap))
+		}
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{
+		Available: true, DPS: 800, Life: 1800,
+		FireRes: 20, ColdRes: 10, LightningRes: -35,
+		Str: 80, Dex: 80, Int: 40,
+	})
+	sess := h.ensureMCP()
+	sess.setSnap(snap)
+	sess.markCalcFresh()
+	out, err := sess.Call(ToolCalc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range asStrings(out["complianceProblems"]) {
+		if strings.Contains(p, "沒花") {
+			t.Fatalf("complianceProblems must not list 1 unspent passive, got %v", out["complianceProblems"])
+		}
+	}
+	blob := asString(out["hint"])
+	for _, w := range warningMaps(out["calcWarnings"]) {
+		blob += asString(w["detailTw"])
+	}
+	if !strings.Contains(blob, "未花") && !strings.Contains(blob, "74/75") && !calcWarningHas(warningMaps(out["calcWarnings"]), "stageUnspentPassives") {
+		t.Fatalf("1 unspent passive must still be reported as a fact, got %#v", out)
+	}
+}
