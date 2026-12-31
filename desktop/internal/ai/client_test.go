@@ -257,11 +257,11 @@ func TestAgentNoCompsHardOverride(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !adv.NoComps || adv.QuickSell != "無可比樣本" || adv.Recommended != "無法直接報價" || adv.HighBall != "建議試探掛價" || adv.Confidence != "無參考" {
-		t.Fatalf("expected hard no-comps override, got %+v", adv)
+	if !adv.NoComps {
+		t.Fatalf("expected NoComps when the market returned nothing, got %+v", adv)
 	}
-	if strings.Contains(adv.Summary, "15 崇高石") || strings.Contains(adv.Recommended, "15") {
-		t.Fatalf("fabricated price leaked: %+v", adv)
+	if adv.QuickSell != "8 崇高石" || adv.Recommended != "15 崇高石" || adv.HighBall != "25 崇高石" {
+		t.Fatalf("must keep the model's own quotes when there are no comparables, got %+v", adv)
 	}
 }
 

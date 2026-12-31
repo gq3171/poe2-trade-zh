@@ -523,7 +523,7 @@ func scaleSnapshotGemsToWearable(snap Snapshot) Snapshot {
 	scale := func(groups []SkillGroup) {
 		for i := range groups {
 			for j := range groups[i].Gems {
-				if groups[i].Gems[j].Level != wear {
+				if groups[i].Gems[j].Level > wear {
 					groups[i].Gems[j].Level = wear
 				}
 			}

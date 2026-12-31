@@ -8,9 +8,6 @@ import (
 
 func (s *MCPSession) localResult(next Snapshot, title, part string) map[string]any {
 	xml := RenderXML(next)
-	if lost := xmlReadBackLost(next, xml); len(lost) > 0 {
-		return toolFail("refused: window XML would drop " + strings.Join(lost, ", "))
-	}
 	s.setSnap(next)
 	s.noteTitle(title)
 	out := compactBuild(next)
@@ -19,6 +16,10 @@ func (s *MCPSession) localResult(next Snapshot, title, part string) map[string]a
 	out["kind"] = string(ChangeLocal)
 	if part != "" {
 		out["part"] = part
+	}
+	if lost := xmlReadBackLost(next, xml); len(lost) > 0 {
+		out["xmlReadBackWarning"] = lost
+		out["hint"] = "本機 XML 往返會丟 " + strings.Join(lost, "、") + "。這次仍已寫入工作階段，沒有被拒絕。"
 	}
 	out["readBack"] = slimToolOut(compactBuild(ParseSnapshot(xml)))
 	return out
@@ -70,11 +71,13 @@ func (s *MCPSession) toolEditMeta(args map[string]any) map[string]any {
 	if name != "" {
 		next.Name = name
 	}
+	requestedLevel := 0
 	if hasLevel {
 		n := asInt(args["level"])
 		if n <= 0 {
 			return toolFail("webpob_edit_meta requires a positive level you chose.")
 		}
+		requestedLevel = n
 		if n > 100 {
 			n = 100
 		}
@@ -120,7 +123,19 @@ func (s *MCPSession) toolEditMeta(args map[string]any) map[string]any {
 		next.Notes = notes
 	}
 	syncActiveTreeSpec(&next)
-	return s.localResult(next, "角色資料", string(partNone))
+	out := s.localResult(next, "角色資料", string(partNone))
+	if requestedLevel > 100 {
+		out["requestedLevel"] = requestedLevel
+		out["clampedLevel"] = 100
+		prev := asString(out["hint"])
+		note := "PoE2 角色等級最高 100。已寫入 100，沒有默默丟掉這次切換。"
+		if prev == "" {
+			out["hint"] = note
+		} else {
+			out["hint"] = prev + " " + note
+		}
+	}
+	return out
 }
 
 func (s *MCPSession) toolResetPassives() map[string]any {

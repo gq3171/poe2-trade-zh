@@ -218,11 +218,12 @@ func TestWrapUpReadsFreshWindowCalcNotSeededSaved(t *testing.T) {
 	)
 	sess.saveStageSnap(99, snap)
 	sess.saveStageCalc(99, saved)
-	lv12 := snap
-	lv12.Level = 12
-	sess.setSnap(lv12)
+	sess.setSnap(snap)
 	sess.markCalcFresh()
 	sess.prepareEndgameWrapUp()
+	if sess.live().Level != 99 {
+		t.Fatalf("endgame wrap-up must stay on the live 99 window, got level %d", sess.live().Level)
+	}
 	notes := sess.live().Notes
 	head, _ := splitAutoWindowNotes(notes)
 	if strings.Contains(head, "420") {
@@ -384,8 +385,11 @@ func TestSupportIntLimitHintIsOneCallAttributeFix(t *testing.T) {
 }
 
 func TestTwoPhasePromptPacesLevels(t *testing.T) {
-	if !strings.Contains(modelSystemPrompt, "65 輪") {
-		t.Fatalf("phase 1 must pace ~65 rounds, got snippet missing")
+	if strings.Contains(modelSystemPrompt, "65 輪") || strings.Contains(modelSystemPrompt, "大約 12 輪") {
+		t.Fatalf("prompt must not assign a fixed round quota, got 65/12 pacing")
+	}
+	if strings.Contains(modelSystemPrompt, "沒有工具呼叫就不能結束這一輪") {
+		t.Fatalf("prompt must let the Agent stop without a tool call")
 	}
 	if !strings.Contains(modelSystemPrompt, "抗性按這套能做到的最高來配") {
 		t.Fatalf("phase 1 must configure resists as high as the build can reach, not a fixed 75%%")
@@ -399,8 +403,8 @@ func TestTwoPhasePromptPacesLevels(t *testing.T) {
 	if !strings.Contains(modelSystemPrompt, "單顆彈丸") {
 		t.Fatalf("phase 1 must warn against settling on unfinished single-pellet output")
 	}
-	if !strings.Contains(modelSystemPrompt, "Lv.30 大約 12 輪") || !strings.Contains(modelSystemPrompt, "Lv.60 大約 12 輪") {
-		t.Fatalf("phase 2 must spend ~12 rounds each on 30 and 60")
+	if !strings.Contains(modelSystemPrompt, "沒有固定輪次配額") {
+		t.Fatalf("phase 2 must say campaign stages have no fixed round quota")
 	}
 	if !strings.Contains(modelSystemPrompt, "必須 apply") {
 		t.Fatalf("phase 2 must require apply on campaign stages")
@@ -617,18 +621,25 @@ func TestEditLevelScalesSupportGemsToWearable(t *testing.T) {
 		t.Fatalf("level=%d", got.Level)
 	}
 	foundSupport := false
+	foundMain := false
 	for _, grp := range got.Skills {
 		for _, g := range grp.Gems {
-			if g.Level != wear {
-				t.Fatalf("gem %s must scale to wearable %d, got %d", g.SkillID, wear, g.Level)
+			if g.SkillID == "ExplosiveGrenadePlayer" || strings.EqualFold(g.NameSpec, "Explosive Grenade") {
+				foundMain = true
+				if g.Level != wear {
+					t.Fatalf("gem %s above wearable max must cap to %d, got %d", g.SkillID, wear, g.Level)
+				}
 			}
 			if g.SkillID == "SupportPayloadPlayer" || strings.EqualFold(g.NameSpec, "Payload") {
 				foundSupport = true
-				if g.Level == 3 {
-					t.Fatal("support gems must not stay at Lv.3 after edit_level 30")
+				if g.Level != 3 {
+					t.Fatalf("gem already at or below wearable max must not be raised, got %d want 3", g.Level)
 				}
 			}
 		}
+	}
+	if !foundMain {
+		t.Fatal("Explosive Grenade must still be on the group after edit_level")
 	}
 	if !foundSupport {
 		t.Fatal("Payload support must still be on the group after edit_level")
@@ -1026,8 +1037,8 @@ func TestLv30LeftoverAmuletStillCountsAsMeasured(t *testing.T) {
 	}
 	probs := sess.stageSetupProblemsHere(lv30)
 	joined := strings.Join(probs, " ")
-	if !strings.Contains(joined, "Amulet") && !strings.Contains(joined, "Amber") && !strings.Contains(joined, "琥珀") {
-		t.Fatalf("lv30 leftover Amber Amulet must be named in stage diagnostics, got %v", probs)
+	if strings.Contains(joined, "仍是 12 級的") {
+		t.Fatalf("lv30 Amber Amulet must not be leftover by a from<=20 host rule, got %v", probs)
 	}
 	if sess.stageBlocksMeasurement(lv30) {
 		t.Fatalf("leftover jewellery must not by itself drop a rebuilt lv30 from measurement, problems=%v", probs)
@@ -1374,5 +1385,39 @@ func TestTradifyConvertsSimplifiedJewel(t *testing.T) {
 	}
 	if strings.Contains(tradify("這套珠寶孔已鑲好"), "珠宝") {
 		t.Fatal("player-facing tradify must not leave Simplified 珠宝")
+	}
+}
+
+func TestEditLevelClampsAbove100WithNotice(t *testing.T) {
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	out, err := sess.Call(ToolEditLevel, map[string]any{"level": 110})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("level 110 must still write, got %#v", out)
+	}
+	if sess.live().Level != 100 {
+		t.Fatalf("PoE2 max is 100, got %d", sess.live().Level)
+	}
+	if asInt(out["requestedLevel"]) != 110 || asInt(out["clampedLevel"]) != 100 {
+		t.Fatalf("must tell the Agent the clamp, got %#v", out)
+	}
+	if !strings.Contains(asString(out["hint"]), "100") {
+		t.Fatalf("must not silently clamp, got %#v", out)
+	}
+}
+
+func TestUnusedSpiritNeedsLiveCalc(t *testing.T) {
+	snap := mercenaryGrenadeSnap()
+	snap.Level = 99
+	if unusedSpirit(snap, LiveCalc{}) {
+		t.Fatal("unusedSpirit must not fire when calc is unavailable")
+	}
+	calc := LiveCalc{Available: true, Spirit: 100, UnreservedSpirit: 100}
+	if !unusedSpirit(snap, calc) {
+		t.Fatal("100/100 unreserved with no spirit skill must count as unused")
 	}
 }

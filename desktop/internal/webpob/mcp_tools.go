@@ -239,10 +239,14 @@ func (s *MCPSession) toolNewBuild(args map[string]any) map[string]any {
 	if nodes := asInts(firstPresent(args, "nodes", "passives")); len(nodes) > 0 {
 		next = connectPassiveTargets(next, nodes)
 	}
+	wear := maxWearableGemLevel(next.Level)
+	if wear < 1 {
+		wear = 1
+	}
 	next = replaceMainSkill(next, Gem{
 		NameSpec: skillName,
 		SkillID:  skillID,
-		Level:    20,
+		Level:    wear,
 		Quality:  20,
 	})
 	for _, q := range asStrings(firstPresent(args, "supports", "support")) {
@@ -404,14 +408,8 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 	if !changed {
 		return passiveRepeat("天賦沒有變（這些節點已經在樹上，或從目前樹連不過去）。再 add 其他已配置 notable 也不會寫入。請立刻 webpob_apply 再 webpob_calc、點昇華，或改裝備／set_route。", false)
 	}
-	if oscillating {
-		return passiveRepeat("這次 add/remove 會和剛才同一個 nodeId 來回並把已配置天賦拆掉。沒有寫入。請改點其他 notable、昇華、webpob_apply 再 calc、webpob_set_route／edit_level。", true)
-	}
 	nextKey := nodeSetKey(next.Nodes)
 	s.rememberTreeKey(nodeSetKey(live.Nodes))
-	if s.treeKeySeen(nextKey) {
-		return passiveRepeat("這次 add/remove 會回到剛才已經走過的天賦。不要在兩個 nodeId 之間來回。請改點其他 notable、昇華、webpob_apply 再 calc、webpob_set_route／edit_level。", true)
-	}
 	s.rememberTreeKey(nextKey)
 	s.setSnap(next)
 	s.noteTitle("再點天賦")
@@ -424,6 +422,16 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 	out["allocatedPassives"] = displayedPassiveCount(next)
 	out["passiveBudget"] = displayedPassiveBudget(next.Level)
 	out["ascendancyUsed"] = displayedAscendancyCount(next)
+	if oscillating {
+		out["oscillating"] = true
+		prev := asString(out["hint"])
+		note := "這次 add/remove 和剛才同一個 nodeId 來回。已經寫入你選的樹，沒有被丟掉。"
+		if prev == "" {
+			out["hint"] = note
+		} else {
+			out["hint"] = prev + " " + note
+		}
+	}
 	if mergedMain && len(setNodes) > 0 {
 		out["mergedMainTree"] = true
 		out["hint"] = "nodes 只含昇華或少數點時不會重寫已點的主天賦（不會把 123/123 清掉）。加昇華請用 add／add_nodes。"
@@ -1665,6 +1673,7 @@ func (s *MCPSession) toolEditLevel(args map[string]any) map[string]any {
 	if n <= 0 {
 		return toolFail("webpob_edit_level requires a positive level you chose.")
 	}
+	requested := n
 	if n > 100 {
 		n = 100
 	}
@@ -1708,6 +1717,11 @@ func (s *MCPSession) toolEditLevel(args map[string]any) map[string]any {
 	out["operation"] = OpLocal
 	out["kind"] = string(ChangeLocal)
 	out["fromLevel"] = from
+	if requested != n {
+		out["requestedLevel"] = requested
+		out["clampedLevel"] = n
+		out["hint"] = "PoE2 角色等級最高 100。已寫入 100，沒有默默丟掉這次切換。"
+	}
 	if restored {
 		out["restoredStage"] = true
 	} else if from != n {
@@ -1732,7 +1746,10 @@ func (s *MCPSession) toolEditLevel(args map[string]any) map[string]any {
 			out["hint"] = "已還原等級 " + strconv.Itoa(n) + " 上次存的整套天賦／昇華／寶石／裝備。請立刻 webpob_apply 再 webpob_calc，不要把上一階段的 DPS／生命當成這一級，也不要重寫天賦。這次呼叫沒有被擋住。"
 		}
 	} else if from != n {
-		out["hint"] = "這個等級還沒存檔。已把天賦／昇華／寶石收到等級 " + strconv.Itoa(n) + " 的上限。請換成該等級底材再 apply。只改天賦不算這個階段重建。回到終局會還原剛才存的 99 套。"
+		out["hint"] = "這個等級還沒存檔。已把超過這等級預算的天賦與超過能裝備上限的寶石收到等級 " + strconv.Itoa(n) + " 的上限（低於上限的寶石沒有被拉高）。請換成該等級底材再 apply。只改天賦不算這個階段重建。回到終局會還原剛才存的 99 套。"
+		if trimmed := displayedPassiveCount(live) - displayedPassiveCount(next); trimmed > 0 {
+			out["trimmedPassives"] = trimmed
+		}
 	}
 	if n < 90 {
 		campaign := "請立刻把這個階段的天賦與昇華點到接近預算、寶石改成該角色能裝備的等級、裝備換成可穿的真實底材與能骰詞綴，然後 webpob_calc 核對：沒有未滿足的屬性需求、沒有輔助屬性上限超出、DPS 與抗性是這個階段的真實數字。確認後才能 webpob_edit_level 去下一階段。不要因為終局還沒做完就中途放棄回 99。"

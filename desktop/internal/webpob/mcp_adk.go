@@ -44,7 +44,7 @@ const wrapUpSpeakGuard = "結尾禁止問「要我繼續」或請玩家再說一
 // einoMaxIterations. Tools stay off so this turn cannot eat the explanation.
 const speakOnceMaxAttempts = 3
 
-const afterCapUnfinishedNudge = "工具輪次已到上限，但本機配裝尚未完成。工具仍然可用。請立刻 webpob_apply 再 webpob_calc，用 webpob_set_route 寫 1–99 並對每個戰役階段 webpob_edit_level 把天賦／昇華點完、寶石改成該角色能裝備的等級、裝備換成該等級真實底材再 calc，同時改詞綴把抗性、命中、生命／能量護盾與精魂技能拉上去。不要再寫同一件已裝備物品（progress=false／noop 不是進度；看 currentItem）。視窗橫幅若是「配裝尚未完成」就還不能對玩家說這套已完成。對玩家說明時用目前視窗 items 標籤（含稀有名）與 ascendancyTw，不要引用對話裡更早一次終局 apply 的數字，不要只唸底材官方譯名。"
+const afterCapUnfinishedNudge = "工具仍然可用。由你自己判斷這套是否已經做到這次請求的天花板；沒有固定輪次上限要你停。不要再寫同一件已裝備物品（progress=false／noop 不是進度；看 currentItem）。對玩家說明時用目前視窗 items 標籤（含稀有名）與 ascendancyTw，不要引用對話裡更早一次終局 apply 的數字，不要只唸底材官方譯名。"
 
 func isTimeoutErr(err error) bool {
 	if err == nil {
@@ -702,7 +702,7 @@ func (s *MCPSession) speakOnceAboutLiveWindow(ctx context.Context, model ai.Chat
 	if strings.TrimSpace(message) != "" {
 		msgs = append(msgs, ai.TurnMessage{Role: "user", Content: message})
 	}
-	speak := closingNoToolsSpeak + " " + wrapUpSpeakGuard + " 這是給玩家的完整配裝說明，不是「抽查完成／回終局還原」這種進度句。請用官方繁中寫機制、主技能與輔助、裝備（含藥劑／符咒的官方繁中底材名）、天賦／昇華數字，以及目前視窗最終數字與已抽查的 12／30／60／99。視窗橫幅若是「配裝尚未完成」，不要說這套已完成，要把還沒解決的警告講出來。不要套固定模板。不要唸內部英文欄位名。"
+	speak := closingNoToolsSpeak + " " + wrapUpSpeakGuard + " 這是給玩家的完整配裝說明，不是「抽查完成／回終局還原」這種進度句。請用官方繁中寫機制、主技能與輔助、裝備（含藥劑／符咒的官方繁中底材名）、天賦／昇華數字，以及目前視窗最終數字與已抽查的 12／30／60／99。視窗數字與警告是事實，由你判斷這套是否已到天花板。不要套固定模板。不要唸內部英文欄位名。"
 	if s.hasLevelingRoute() {
 		speak += " 並講實際抽查過的 1–99。"
 	} else if s.needsLevelingRoute() {

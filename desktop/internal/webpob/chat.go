@@ -621,11 +621,12 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 			if isPlaceholderStart(windowSnap) {
 				applied = false
 			} else {
+				spoken := spokenText(reply)
 				for cycle := 0; cycle < 2 && treeMostlyDropped(written, windowSnap); cycle++ {
 					sess.setSnap(windowSnap)
 					extra := sess.continueDroppedTree(postCtx, model, settings, prev, message)
 					play.calls = extra.calls
-					if strings.TrimSpace(extra.reply) != "" {
+					if spoken == "" && strings.TrimSpace(extra.reply) != "" {
 						reply = extra.reply
 					}
 					if extra.kind != "" {

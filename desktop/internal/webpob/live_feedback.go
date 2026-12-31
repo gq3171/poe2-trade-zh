@@ -324,14 +324,8 @@ func stageSetupProblems(snap Snapshot) []string {
 	}
 	havePassives := displayedPassiveCount(snap)
 	budget := displayedPassiveBudget(lv)
-	if lv >= 20 {
-		minPassives := budget * 3 / 4
-		if minPassives < 16 {
-			minPassives = 16
-		}
-		if havePassives < minPassives {
-			problems = append(problems, fmt.Sprintf("已配置天賦 %d/%d 遠少於這等級預算，請 webpob_edit_passives 把這階段的點點完", havePassives, budget))
-		}
+	if havePassives > budget {
+		problems = append(problems, fmt.Sprintf("已配置天賦 %d/%d，超過這等級能點的點數", havePassives, budget))
 	}
 	if lv >= 60 {
 		ascHave := displayedAscendancyCount(snap)
@@ -680,13 +674,6 @@ func slotCarriedFromEarlierStage(row map[string]any, snap Snapshot) bool {
 	if snap.Level >= 90 {
 		ok, _ := campaignLeftoverItem(snap, it)
 		return ok
-	}
-	if from <= 20 {
-		return true
-	}
-	jewellery := slot == "Amulet" || slot == "Belt" || slot == "Ring 1" || slot == "Ring 2"
-	if jewellery && snap.Level >= 45 && from < snap.Level {
-		return true
 	}
 	ok, _ := campaignLeftoverItem(snap, it)
 	return ok
@@ -1691,7 +1678,7 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 		add("cooldownSupport", "主技能掛了會加上冷卻的輔助："+strings.Join(cds, "、")+"。這會把攻速／施速壓垮（常見到約 0.13/s）。立刻換掉，不要把兩位數 DPS 當成完成。")
 	}
 	if calc.Available && calc.DPS > 0 && calc.DPS < 100 && snap.Level >= 90 {
-		add("dpsTooLow", fmt.Sprintf("角色已是 %d 級但主技能 DPS 只有 %.0f（兩位數）。這套還沒完成，不要停。", snap.Level, calc.DPS))
+		add("dpsTooLow", fmt.Sprintf("角色已是 %d 級但主技能 DPS 只有 %.0f（兩位數）。這是視窗現在的輸出事實，不是完成定義。", snap.Level, calc.DPS))
 	}
 	if snap.Level >= 90 && calc.Available {
 		if hint := resistHeadroomLine(snap, calc); hint != "" {
@@ -1724,14 +1711,10 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 		}
 	}
 	if hitChanceLow(calc) {
-		add("hitChanceLow", fmt.Sprintf("命中率只有 %.0f%%。這套還沒完成，請用命中詞綴／天賦／輔助把命中率拉到 90%% 以上。", calc.HitChance))
+		add("hitChanceLow", fmt.Sprintf("命中率 %.0f%%。這是視窗現在的命中事實，90%% 不是完成門檻。", calc.HitChance))
 	}
 	if unusedSpirit(snap, calc) {
-		if calc.Available && calc.Spirit > 0 {
-			add("unusedSpirit", fmt.Sprintf("精魂剩餘 %.0f/%.0f，完全沒花（沒有之捷／光環／持續精魂技能）。請用 webpob_edit_active 掛 Herald／精魂技能，不要留精魂空著。", calc.UnreservedSpirit, calc.Spirit))
-		} else {
-			add("unusedSpirit", "精魂完全沒花（沒有之捷／光環／持續精魂技能）。請用 webpob_edit_active 掛 Herald／精魂技能，不要留 100 精魂空著。")
-		}
+		add("unusedSpirit", fmt.Sprintf("精魂剩餘 %.0f/%.0f，計算上還沒花掉。這是視窗現在的精魂事實，不是完成門檻。", calc.UnreservedSpirit, calc.Spirit))
 	} else if leftoverSpirit(snap, calc) {
 		add("leftoverSpirit", fmt.Sprintf("精魂剩餘 %.0f/%.0f。請 webpob_edit_active 再掛冰霜之捷／閃電之捷／風魔舞者（先 read_description 看精魂消耗）再 calc。", calc.UnreservedSpirit, calc.Spirit))
 	}
@@ -1751,9 +1734,9 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 	if snap.Level >= 20 {
 		if n := unspentPassiveCount(snap); n > 0 {
 			if snap.Level >= 90 {
-				add("unspentPassives", fmt.Sprintf("已配置天賦 %d/%d，還有 %d 點沒花。請 webpob_edit_passives 把點花完，終局要 123/123，不要停。", displayedPassiveCount(snap), displayedPassiveBudget(snap.Level), n))
+				add("unspentPassives", fmt.Sprintf("已配置天賦 %d/%d，未花 %d 點。這是視窗現在的天賦事實，不是完成門檻。", displayedPassiveCount(snap), displayedPassiveBudget(snap.Level), n))
 			} else {
-				add("stageUnspentPassives", fmt.Sprintf("Lv.%d 已配置天賦 %d/%d，還有 %d 點沒花。離開這階段前請 webpob_edit_passives 點完。", snap.Level, displayedPassiveCount(snap), displayedPassiveBudget(snap.Level), n))
+				add("stageUnspentPassives", fmt.Sprintf("Lv.%d 已配置天賦 %d/%d，未花 %d 點。這是視窗現在的天賦事實，不是完成門檻。", snap.Level, displayedPassiveCount(snap), displayedPassiveBudget(snap.Level), n))
 			}
 		}
 		if n := unspentAscendancyCount(snap); n > 0 {
@@ -2365,14 +2348,9 @@ func (s *MCPSession) campaignBeforeEndgameNote() string {
 		}
 	}
 	asc := displayedAscendancyCount(snap)
-	have := displayedPassiveCount(snap)
-	budget := displayedPassiveBudget(99)
 	var parts []string
 	if !measured99 {
 		parts = append(parts, "Lv.99 還沒有 webpob_apply／webpob_calc 量過。這套終局已存成快照。")
-	}
-	if have < 100 {
-		parts = append(parts, fmt.Sprintf("終局天賦只有 %d/%d。", have, budget))
 	}
 	if asc == 0 {
 		parts = append(parts, "終局昇華仍是 0/8。")
@@ -2404,9 +2382,6 @@ func liveBuildIncomplete(s *MCPSession) bool {
 		return true
 	}
 	if len(itemAffixWarnings(snap)) > 0 {
-		return true
-	}
-	if treeShortOfLevel("", snap) && snap.Level >= 20 {
 		return true
 	}
 	if snap.Level >= 60 && displayedAscendancyCount(snap) == 0 {
@@ -2443,13 +2418,7 @@ func liveBuildIncomplete(s *MCPSession) bool {
 	if s.endgameWeakerThanMeasuredStage() {
 		return true
 	}
-	if unusedSpirit(snap, calc) {
-		return true
-	}
 	if spiritOverReserved(snap, calc) {
-		return true
-	}
-	if hitChanceLow(calc) {
 		return true
 	}
 	if len(underlinkedSkillGroups(snap)) > 0 {
@@ -2562,13 +2531,10 @@ func incompleteBuildNudge(s *MCPSession) string {
 		parts = append(parts, extra)
 	}
 	if snap.Level >= 60 && displayedAscendancyCount(snap) == 0 {
-		parts = append(parts, "昇華還是 0/8，這套還沒完成。請用 webpob_edit_passives 把目前昇華的 notable 點上去，不要停。")
+		parts = append(parts, "昇華還是 0/8。這是視窗現在的昇華事實，不是完成門檻。")
 	}
 	if treeIsOnlyClassStart(snap) {
-		parts = append(parts, allocateTreeNudge)
-	} else if treeShortOfLevel("", snap) {
-		parts = append(parts, allocateTreeNudgeFor(snap, ""))
-		parts = append(parts, "點 notable 前記 webpob_read_description；若該點 stats 減少主技能傷害就不要點或立刻 remove。")
+		parts = append(parts, "目前只有職業起點，還沒點其他天賦。這是視窗現在的天賦事實，不是完成門檻。")
 	}
 	if s.wroteNewPage() && !s.hasMechanismPlan() && s.hub != nil && len(s.hub.studySamples()) > 0 {
 		parts = append(parts, "還沒寫機制藍圖。請先 webpob_set_blueprint：比較兩個以上方向、說明與樣本的差異、填 coverage（damage_delivery／clear／boss／defense／sustain／spirit），再組裝備與技能。")
@@ -3089,10 +3055,10 @@ func unusedSpirit(snap Snapshot, calc LiveCalc) bool {
 	if spiritSkillEquipped(snap) {
 		return false
 	}
-	if calc.Available && calc.Spirit > 0 && calc.UnreservedSpirit >= calc.Spirit {
-		return true
+	if !calc.Available || calc.Spirit <= 0 {
+		return false
 	}
-	return true
+	return calc.UnreservedSpirit >= calc.Spirit
 }
 
 func leftoverSpirit(snap Snapshot, calc LiveCalc) bool {
@@ -3503,12 +3469,7 @@ func endgameHeadroomLines(snap Snapshot, calc LiveCalc) []map[string]any {
 	}
 	if len(affixParts) > 0 {
 		detail := strings.Join(affixParts, "，") + "。終局稀有請一次寫滿 5–6 詞綴（武器 3 前綴+3 後綴），不要停在骨架。"
-		if calc.Available && calc.Armour+calc.Evasion < 2000 && len(thinArmorSlots) > 0 {
-			detail += "胸甲/頭盔/手套/鞋子防禦前綴不足。"
-		}
 		add("openAffixSlots", detail)
-	} else if calc.Available && calc.Armour+calc.Evasion < 2000 && len(thinArmorSlots) > 0 {
-		add("openAffixSlots", "胸甲/頭盔/手套/鞋子防禦前綴不足。請補本地護甲／閃避前綴與生命，再 calc。")
 	}
 	emptyJewels := emptyJewelSocketCount(snap)
 	if emptyJewels > 0 {
@@ -3705,9 +3666,9 @@ func spiritSkillEquipped(snap Snapshot) bool {
 func unfinishedWindowWorkHint(snap Snapshot, calc LiveCalc) string {
 	var parts []string
 	if unusedSpirit(snap, calc) {
-		parts = append(parts, "精魂完全沒花。請 webpob_edit_active 掛之捷／光環／持續精魂技能，不要留 100 精魂空著。視窗橫幅若是「配裝尚未完成」就還不能對玩家說這套已完成。")
+		parts = append(parts, fmt.Sprintf("精魂剩餘 %.0f/%.0f，計算上還沒花掉。這是視窗現在的精魂事實，不是完成門檻。", calc.UnreservedSpirit, calc.Spirit))
 	} else if leftoverSpirit(snap, calc) {
-		parts = append(parts, fmt.Sprintf("精魂剩餘 %.0f/%.0f。請 webpob_edit_active 再掛冰霜之捷／閃電之捷／風魔舞者（先 read_description 看精魂消耗）再 calc。不要說精魂全部用掉。", calc.UnreservedSpirit, calc.Spirit))
+		parts = append(parts, fmt.Sprintf("精魂剩餘 %.0f/%.0f。這是視窗現在的精魂事實，不是完成門檻。", calc.UnreservedSpirit, calc.Spirit))
 	}
 	for _, w := range supportAttributeLimitWarnings(snap, calc) {
 		if d := strings.TrimSpace(asString(w["detailTw"])); d != "" {
@@ -3715,14 +3676,14 @@ func unfinishedWindowWorkHint(snap Snapshot, calc LiveCalc) string {
 		}
 	}
 	if hitChanceLow(calc) {
-		parts = append(parts, fmt.Sprintf("命中率 %.0f%% 偏低。請用命中詞綴／天賦／輔助拉到 90%% 以上。", calc.HitChance))
+		parts = append(parts, fmt.Sprintf("命中率 %.0f%%。這是視窗現在的命中事實，90%% 不是完成門檻。", calc.HitChance))
 	}
 	if under := underlinkedSkillGroups(snap); len(under) > 0 {
 		parts = append(parts, "副技能輔助不足："+strings.Join(under, "、")+"。請把副技能輔助補齊。")
 	}
 	if snap.Level >= 20 {
-		if n := unspentPassiveCount(snap); n > 0 && (snap.Level >= 90 || displayedPassiveCount(snap) < displayedPassiveBudget(snap.Level)*3/4) {
-			parts = append(parts, fmt.Sprintf("已配置天賦 %d/%d，還有 %d 點沒花。請繼續 webpob_edit_passives 把這階段點完。", displayedPassiveCount(snap), displayedPassiveBudget(snap.Level), n))
+		if n := unspentPassiveCount(snap); n > 0 {
+			parts = append(parts, fmt.Sprintf("已配置天賦 %d/%d，未花 %d 點。這是視窗現在的天賦事實，不是完成門檻。", displayedPassiveCount(snap), displayedPassiveBudget(snap.Level), n))
 		}
 		if n := unspentAscendancyCount(snap); n > 0 {
 			parts = append(parts, fmt.Sprintf("昇華天賦還有 %d 點未分配。請 webpob_edit_passives 把昇華點完。", n))
@@ -4479,9 +4440,6 @@ func (s *MCPSession) ensureEndgameWrapUp() bool {
 		return false
 	}
 	restored := false
-	if parked, _, _ := s.parkedOffEndgame(); parked {
-		restored = s.restoreParkedEndgame()
-	}
 	live := s.live()
 	if live.Level < 90 {
 		return restored
@@ -4615,7 +4573,7 @@ func (s *MCPSession) afterCapWorkNote() string {
 		return afterCapUnfinishedNudge
 	}
 	live := s.live()
-	parts := []string{"工具輪次已到上限，工具仍然可用。"}
+	parts := []string{"工具仍然可用。由你自己判斷這套是否已經做到這次請求的天花板。"}
 	if extra := s.missingRouteWorkNote(); extra != "" {
 		parts = append(parts, extra)
 	}
@@ -4645,11 +4603,8 @@ func (s *MCPSession) afterCapWorkNote() string {
 	if empty := emptyCoreSlots(live); len(empty) > 0 {
 		parts = append(parts, "emptySlots 仍空："+strings.Join(empty, "、")+"。請 webpob_edit_equipment 填滿。")
 	}
-	if treeShortOfLevel("", live) && live.Level >= 20 {
-		parts = append(parts, "已配置天賦遠少於該等級預算。請 webpob_edit_passives 點完。")
-	}
 	if live.Level >= 60 && displayedAscendancyCount(live) == 0 {
-		parts = append(parts, "昇華還是 0/8。請 webpob_edit_passives 把昇華 notable 點上去。")
+		parts = append(parts, "昇華還是 0/8。這是視窗現在的昇華事實，不是完成門檻。")
 	}
 	if s.hasLevelingRoute() {
 		parts = append(parts, "1–99 路線已寫入（階段 "+joinInts(s.routeLevelList(), "／")+"）。不要對玩家說路線還沒寫入。")

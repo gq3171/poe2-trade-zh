@@ -2912,3 +2912,48 @@ func TestDegenerateLengthReplyIsNotDeliveredToPlayer(t *testing.T) {
 		t.Fatalf("must recover to a tools-off live summary, got %s", res.Reply)
 	}
 }
+
+func TestWrapUpWithoutSpeechKeepsParkedCampaignWindow(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	prev := einoMaxIterations
+	prevExtra := afterCapMaxIterations
+	einoMaxIterations = 2
+	afterCapMaxIterations = 2
+	defer func() {
+		einoMaxIterations = prev
+		afterCapMaxIterations = prevExtra
+	}()
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{Available: true, DPS: 2547.29, Life: 2476, FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 75})
+	sess := h.ensureMCP()
+	end := filledMercenarySnap()
+	end.Level = 99
+	sess.setSnap(end)
+	sess.saveStageSnap(99, end)
+	sess.saveStageCalc(99, LiveCalc{Available: true, DPS: 2547.29, Life: 2476, FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 75})
+	camp := mercenaryGrenadeSnap()
+	camp.Level = 12
+	sess.setSnap(camp)
+	sess.markWrotePage()
+	wrap := "視窗還在 12 級。這是 wrap-up 說明。"
+	model := &scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if len(tools) == 0 {
+			return ai.TurnResult{Content: wrap}, nil
+		}
+		if !alreadyCalled(messages, ToolReadBuild) {
+			return callTool(ToolReadBuild, nil), nil
+		}
+		return callTool(ToolCalc, nil), nil
+	}}
+	play := sess.PlayWithModel(context.Background(), model, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if sess.live().Level != 12 {
+		t.Fatalf("wrap-up without Agent speech must not restore parked 99, got level %d", sess.live().Level)
+	}
+	_ = play
+}
