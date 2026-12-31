@@ -22,6 +22,47 @@ func TestDegenerateLengthReplyDetected(t *testing.T) {
 	if isDegenerateLengthReply(ok, "length") {
 		t.Fatal("short non-repetitive truncated wrap-up must still be shown")
 	}
+	if !isDegenerateLengthReply("", "length") {
+		t.Fatal("empty finish_reason=length must be truncated, not a voluntary stop")
+	}
+	if !isDegenerateLengthReply("   ", "length") {
+		t.Fatal("whitespace-only finish_reason=length must be truncated")
+	}
+	if isDegenerateLengthReply("", "stop") {
+		t.Fatal("empty stop must not be treated as a length truncation")
+	}
+	emptyLen := &schema.Message{
+		Role:             schema.Assistant,
+		Content:          "",
+		ReasoningContent: "planned four equipment writes but used the whole budget",
+		ResponseMeta:     &schema.ResponseMeta{FinishReason: "length"},
+	}
+	if !isTruncatedEmptyLengthReply(emptyLen) {
+		t.Fatal("empty length with reasoning and no tool_calls must be truncated")
+	}
+	if isTruncatedEmptyLengthReply(&schema.Message{
+		Role:         schema.Assistant,
+		Content:      "",
+		ResponseMeta: &schema.ResponseMeta{FinishReason: "stop"},
+	}) {
+		t.Fatal("empty stop must not look like a length truncation")
+	}
+	if isTruncatedEmptyLengthReply(&schema.Message{
+		Role:         schema.Assistant,
+		Content:      "這套傭兵生命 2995。",
+		ResponseMeta: &schema.ResponseMeta{FinishReason: "length"},
+	}) {
+		t.Fatal("non-empty length wrap-up is not an empty truncation")
+	}
+	if isTruncatedEmptyLengthReply(&schema.Message{
+		Role: schema.Assistant,
+		ToolCalls: []schema.ToolCall{{
+			Function: schema.FunctionCall{Name: ToolReadBuild},
+		}},
+		ResponseMeta: &schema.ResponseMeta{FinishReason: "length"},
+	}) {
+		t.Fatal("tool-call turns must not be retried as empty length")
+	}
 	msg := &schema.Message{
 		Role:    schema.Assistant,
 		Content: loop,

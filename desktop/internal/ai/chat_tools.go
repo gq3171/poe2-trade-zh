@@ -68,6 +68,18 @@ var _ ChatModel = (*Client)(nil)
 // tool calls.
 const ChatTurnMaxTokens = 16384
 
+// ChatTurnMaxTokensXHigh is the ReAct completion budget when ReasoningEffort
+// is "xhigh", so deep thinking can finish and still emit tool calls.
+const ChatTurnMaxTokensXHigh = 32768
+
+// ChatTurnTokenBudget is the per-turn max_tokens for tool-calling Generate.
+func ChatTurnTokenBudget(s Settings) int {
+	if strings.EqualFold(strings.TrimSpace(s.ReasoningEffort), "xhigh") {
+		return ChatTurnMaxTokensXHigh
+	}
+	return ChatTurnMaxTokens
+}
+
 // SpeakMaxTokens is the completion budget for wrap-up turns with tools off.
 const SpeakMaxTokens = 8192
 
@@ -79,7 +91,7 @@ func (c *Client) ChatTurn(ctx context.Context, s Settings, messages []TurnMessag
 	}
 	maxTok := SpeakMaxTokens
 	if len(tools) > 0 {
-		maxTok = ChatTurnMaxTokens
+		maxTok = ChatTurnTokenBudget(s)
 	}
 	return c.generateTurn(ctx, s, messages, tools, modelCallOpts{
 		maxTokens:   maxTok,

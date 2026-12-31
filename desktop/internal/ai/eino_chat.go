@@ -49,7 +49,11 @@ func (c *Client) generateTurn(ctx context.Context, s Settings, messages []TurnMe
 	}
 	res := schemaToTurnResult(out, s.Model, c.extra)
 	if strings.TrimSpace(res.Content) == "" && len(res.ToolCalls) == 0 {
-		return TurnResult{}, ErrEmptyTurn
+		// finish_reason=length with empty speech is a truncated completion,
+		// not a blank stop. Callers must see FinishReason so they can retry.
+		if !strings.EqualFold(strings.TrimSpace(res.FinishReason), "length") {
+			return TurnResult{}, ErrEmptyTurn
+		}
 	}
 	return res, nil
 }

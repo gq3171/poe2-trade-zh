@@ -2915,6 +2915,133 @@ func TestUnfinishedSpeechDoesNotRetryGenerate(t *testing.T) {
 	}
 }
 
+func TestEmptyLengthTruncationRetriesToolCalls(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	sess.markWrotePage()
+	inner := &emptyLengthThenToolModel{}
+	cm := wrapUnfinishedSpeech(inner, sess)
+	got, err := cm.Generate(context.Background(), []*schema.Message{
+		schema.SystemMessage("sys"),
+		schema.UserMessage("帮我做一个从lv1到99都强势的范围攻击佣兵的BD"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inner.n != 2 {
+		t.Fatalf("empty finish_reason=length must retry Generate once, got %d", inner.n)
+	}
+	if len(inner.inputs) < 2 {
+		t.Fatal("retry must send a continuation Generate")
+	}
+	blob := ""
+	for _, m := range inner.inputs[1] {
+		if m != nil {
+			blob += m.Content
+		}
+	}
+	if !strings.Contains(blob, emptyLengthContinueNote) {
+		t.Fatalf("retry must include empty-length continuation, got %q", blob)
+	}
+	if got == nil || len(got.ToolCalls) != 1 || got.ToolCalls[0].Function.Name != ToolEditEquipment {
+		t.Fatalf("retry must emit the planned tool calls, got %#v", got)
+	}
+}
+
+func TestEmptyLengthTruncationRetryIsBounded(t *testing.T) {
+	inner := &alwaysEmptyLengthModel{}
+	cm := wrapUnfinishedSpeech(inner, nil)
+	got, err := cm.Generate(context.Background(), []*schema.Message{
+		schema.UserMessage("帮我做一个从lv1到99都强势的范围攻击佣兵的BD"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := 1 + emptyLengthRetryMax
+	if inner.n != want {
+		t.Fatalf("empty length retries=%d want %d", inner.n, want)
+	}
+	if got == nil || len(got.ToolCalls) != 0 {
+		t.Fatalf("exhausted empty length must not invent tool calls, got %#v", got)
+	}
+	if spokenText(schemaAssistantText(got)) != "" {
+		t.Fatalf("exhausted empty length must stay empty speech, got %q", schemaAssistantText(got))
+	}
+}
+
+type emptyLengthThenToolModel struct {
+	n      int
+	inputs [][]*schema.Message
+}
+
+func (m *emptyLengthThenToolModel) Generate(_ context.Context, input []*schema.Message, _ ...model.Option) (*schema.Message, error) {
+	cp := make([]*schema.Message, len(input))
+	copy(cp, input)
+	m.inputs = append(m.inputs, cp)
+	m.n++
+	if m.n == 1 {
+		return &schema.Message{
+			Role:             schema.Assistant,
+			Content:          "",
+			ReasoningContent: "plan four equipment writes then speak",
+			ResponseMeta:     &schema.ResponseMeta{FinishReason: "length"},
+		}, nil
+	}
+	return &schema.Message{
+		Role: schema.Assistant,
+		ToolCalls: []schema.ToolCall{{
+			ID: "c_equip",
+			Function: schema.FunctionCall{
+				Name:      ToolEditEquipment,
+				Arguments: `{"slot":"Body Armour","base":"Vile Robe"}`,
+			},
+		}},
+	}, nil
+}
+
+func (m *emptyLengthThenToolModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	msg, err := m.Generate(ctx, input, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return schema.StreamReaderFromArray([]*schema.Message{msg}), nil
+}
+
+func (m *emptyLengthThenToolModel) WithTools(_ []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
+	return m, nil
+}
+
+type alwaysEmptyLengthModel struct {
+	n int
+}
+
+func (m *alwaysEmptyLengthModel) Generate(_ context.Context, _ []*schema.Message, _ ...model.Option) (*schema.Message, error) {
+	m.n++
+	return &schema.Message{
+		Role:             schema.Assistant,
+		Content:          "",
+		ReasoningContent: "still thinking",
+		ResponseMeta:     &schema.ResponseMeta{FinishReason: "length"},
+	}, nil
+}
+
+func (m *alwaysEmptyLengthModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	msg, err := m.Generate(ctx, input, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return schema.StreamReaderFromArray([]*schema.Message{msg}), nil
+}
+
+func (m *alwaysEmptyLengthModel) WithTools(_ []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
+	return m, nil
+}
+
 type recordAllChatModel struct {
 	inputs [][]*schema.Message
 }
@@ -3038,6 +3165,63 @@ func TestGenerateDoesNotSkipDeadWriteToolCall(t *testing.T) {
 	}
 	if got.ToolCalls[0].Function.Name != ToolEditEquipment {
 		t.Fatalf("must return edit_equipment so ADK executes the real result, got %#v", got.ToolCalls)
+	}
+}
+
+func TestEmptyLengthTruncationDoesNotEndAgentLoop(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	sess.markWrotePage()
+	sawContinue := false
+	model := &scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if len(tools) == 0 {
+			t.Fatal("empty finish_reason=length must not exit the Agent loop into speakOnce")
+		}
+		blob := messageBlob(messages)
+		if strings.Contains(blob, emptyLengthContinueNote) {
+			sawContinue = true
+		}
+		if strings.Contains(blob, "目前這套還沒做完。請繼續呼叫工具") {
+			t.Fatal("must not inject unfinishedContinueNudge")
+		}
+		if !alreadyCalled(messages, ToolReadBuild) {
+			if sawContinue {
+				return callTool(ToolReadBuild, nil), nil
+			}
+			return ai.TurnResult{
+				Content:          "",
+				ReasoningContent: "I will call webpob_read_build then write four equipment slots.",
+				FinishReason:     "length",
+			}, nil
+		}
+		return ai.TurnResult{Content: "已讀目前視窗，主手是圍城十字弓。接下來會補防具與天賦。"}, nil
+	}}
+	play := sess.PlayWithModel(context.Background(), model, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if !sawContinue {
+		t.Fatal("empty finish_reason=length must retry with a continuation note")
+	}
+	gotRead := false
+	for _, c := range play.calls {
+		if c == "abortStuck" || c == "blockedWrites" || c == "unfinishedContinueNudge" || c == "stageNotRebuilt" {
+			t.Fatalf("must not reintroduce host gates, calls=%v", play.calls)
+		}
+		if c == ToolReadBuild {
+			gotRead = true
+		}
+	}
+	if !gotRead {
+		t.Fatalf("truncated empty length must recover into tool calls, calls=%v reply=%s", play.calls, play.reply)
+	}
+	if !strings.Contains(play.reply, "圍城十字弓") {
+		t.Fatalf("Agent must keep speaking after recovery, got %s", play.reply)
 	}
 }
 

@@ -505,6 +505,21 @@ func TestChatTurnDecodesArrayAndNullContent(t *testing.T) {
 	}
 }
 
+func TestChatTurnTokenBudgetXHigh(t *testing.T) {
+	if got := ChatTurnTokenBudget(Settings{}); got != ChatTurnMaxTokens {
+		t.Fatalf("default ChatTurnTokenBudget=%d want %d", got, ChatTurnMaxTokens)
+	}
+	if got := ChatTurnTokenBudget(Settings{ReasoningEffort: "high"}); got != ChatTurnMaxTokens {
+		t.Fatalf("high ChatTurnTokenBudget=%d want %d", got, ChatTurnMaxTokens)
+	}
+	if got := ChatTurnTokenBudget(Settings{ReasoningEffort: "xhigh"}); got != ChatTurnMaxTokensXHigh {
+		t.Fatalf("xhigh ChatTurnTokenBudget=%d want %d", got, ChatTurnMaxTokensXHigh)
+	}
+	if got := ChatTurnTokenBudget(Settings{ReasoningEffort: " XHIGH "}); got != ChatTurnMaxTokensXHigh {
+		t.Fatalf("XHIGH ChatTurnTokenBudget=%d want %d", got, ChatTurnMaxTokensXHigh)
+	}
+}
+
 func TestChatTurnUsesHigherMaxTokensWithTools(t *testing.T) {
 	withTools := captureChatTurnBody(t, Settings{Provider: "custom", Model: "m"}, []TurnMessage{
 		{Role: "user", Content: "bd"},
@@ -517,7 +532,18 @@ func TestChatTurnUsesHigherMaxTokensWithTools(t *testing.T) {
 	if int(n) != ChatTurnMaxTokens {
 		t.Fatalf("tool turns must leave room for reasoning plus tool calls, max_tokens=%v want %d", withTools["max_tokens"], ChatTurnMaxTokens)
 	}
-	without := captureChatTurnBody(t, Settings{Provider: "custom", Model: "m"}, []TurnMessage{
+	xhigh := captureChatTurnBody(t, Settings{Provider: "custom", Model: "m", ReasoningEffort: "xhigh"}, []TurnMessage{
+		{Role: "user", Content: "bd"},
+	}, []ToolDef{{
+		Name:        "webpob_set_blueprint",
+		Description: "blueprint",
+		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
+	}})
+	xn, _ := xhigh["max_tokens"].(float64)
+	if int(xn) != ChatTurnMaxTokensXHigh {
+		t.Fatalf("xhigh tool turns must raise max_tokens=%v want %d", xhigh["max_tokens"], ChatTurnMaxTokensXHigh)
+	}
+	without := captureChatTurnBody(t, Settings{Provider: "custom", Model: "m", ReasoningEffort: "xhigh"}, []TurnMessage{
 		{Role: "user", Content: "bd"},
 	}, nil)
 	speak, _ := without["max_tokens"].(float64)
@@ -552,5 +578,23 @@ func TestToolCallingModelUsesReasoningMaxTokens(t *testing.T) {
 	n, _ := req["max_tokens"].(float64)
 	if int(n) != ChatTurnMaxTokens {
 		t.Fatalf("ReAct turns must leave room for reasoning plus tool calls, max_tokens=%v want %d", req["max_tokens"], ChatTurnMaxTokens)
+	}
+
+	got = nil
+	cm, err = ToolCallingModel(context.Background(), NewClient(), Settings{
+		Provider: "custom", BaseURL: srv.URL + "/v1", APIKey: "k", Model: "m", ReasoningEffort: "xhigh",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cm.Generate(context.Background(), []*schema.Message{schema.UserMessage("bd")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(got, &req); err != nil {
+		t.Fatal(err)
+	}
+	n, _ = req["max_tokens"].(float64)
+	if int(n) != ChatTurnMaxTokensXHigh {
+		t.Fatalf("xhigh ReAct turns must raise max_tokens=%v want %d", req["max_tokens"], ChatTurnMaxTokensXHigh)
 	}
 }

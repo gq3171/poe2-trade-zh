@@ -205,7 +205,7 @@ func (c *Client) NewChatModel(ctx context.Context, s Settings, call modelCallOpt
 // implementations (scripted tests) are wrapped so Eino still owns ReAct.
 func ToolCallingModel(ctx context.Context, inner ChatModel, s Settings) (model.ToolCallingChatModel, error) {
 	if c, ok := inner.(*Client); ok && c != nil {
-		return c.NewChatModel(ctx, s, modelCallOpts{maxTokens: ChatTurnMaxTokens, temperature: 0.3})
+		return c.NewChatModel(ctx, s, modelCallOpts{maxTokens: ChatTurnTokenBudget(s), temperature: 0.3})
 	}
 	if inner == nil {
 		return nil, fmt.Errorf("no AI client")

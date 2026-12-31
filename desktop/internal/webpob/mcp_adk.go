@@ -35,6 +35,15 @@ var afterCapMaxBatches = productionAfterCapMaxBatches
 
 const leftoverMarkupSpeechNote = "上一則助手訊息只有 <invoke> / <tool_call> 標記，沒有真正的 function call。若還要改配裝請用 function call；若這輪要對玩家說明，請寫官方繁中，不要再輸出 <invoke>、<tool_call> 或 webpob_ 標記。"
 
+// emptyLengthContinueNote is sent after a finish_reason=length turn that
+// emitted neither tool calls nor speech (reasoning used the whole max_tokens
+// budget). It is not a whole-run end and not a host completeness gate.
+const emptyLengthContinueNote = "上一則輸出在推理時用盡了 max_tokens（finish_reason=length），還沒發出 function call。請把推理寫短，立刻用 function call 發出原本要做的工具呼叫。"
+
+// emptyLengthRetryMax is how many times one stuck Generate may retry after an
+// empty finish_reason=length truncation. It is not a whole-run turn cap.
+const emptyLengthRetryMax = 3
+
 const closingNoToolsSpeak = "這一輪工具已關閉，不能再呼叫任何工具。禁止輸出 <invoke>、<tool_call>、<function_call> 或 webpob_ 標記。必須用官方繁中寫一段根據目前視窗實際狀態的說明（裝備用 items 標籤含稀有名、天賦／昇華用已配置數字、數字用 calc／appliedWindow），不要套固定模板。"
 
 const wrapUpSpeakGuard = "結尾禁止問「要我繼續」或請玩家再說一次。禁止簡體字（寶石不要寫成宝石、珠寶不要寫成珠宝、藥劑不要寫成药剂、等於不要寫成等于）。數值比較請用「等於」。禁止夾雜英文詞如 hammer。裝備名稱必須逐字抄自視窗標籤（例如 烏鋼鎧靴、重革腰帶），不要自己翻譯。"
@@ -809,9 +818,10 @@ func (s *MCPSession) playWithEinoADK(ctx context.Context, model ai.ChatModel, se
 	return s.runEinoAgent(ctx, model, settings, history, message, einoMaxIterations, false)
 }
 
-// unfinishedSpeechModel strips leaked <invoke> markup from speech-without-tools.
-// It does not retry Generate, insert leftover user notes, or skip the Agent's
-// next tool call.
+// unfinishedSpeechModel strips leaked <invoke> markup from speech-without-tools
+// and retries a single Generate that truncated at max_tokens with empty
+// content and no tool calls. It does not insert leftover user notes or skip
+// the Agent's next real tool call.
 type unfinishedSpeechModel struct {
 	inner model.ToolCallingChatModel
 	sess  *MCPSession
@@ -825,15 +835,40 @@ func wrapUnfinishedSpeech(inner model.ToolCallingChatModel, sess *MCPSession) mo
 }
 
 func (m *unfinishedSpeechModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
-	msg, err := m.inner.Generate(ctx, input, opts...)
-	if err != nil || msg == nil {
-		return msg, err
+	if m == nil || m.inner == nil {
+		return nil, errors.New("no AI client")
 	}
-	msg = stripDegenerateSpeech(msg)
-	if len(msg.ToolCalls) > 0 {
-		return msg, err
+	cur := input
+	var last *schema.Message
+	for attempt := 0; attempt <= emptyLengthRetryMax; attempt++ {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		msg, err := m.inner.Generate(ctx, cur, opts...)
+		if err != nil || msg == nil {
+			return msg, err
+		}
+		last = msg
+		if len(msg.ToolCalls) > 0 {
+			return msg, nil
+		}
+		if !isTruncatedEmptyLengthReply(msg) {
+			msg = stripDegenerateSpeech(msg)
+			if len(msg.ToolCalls) > 0 {
+				return msg, nil
+			}
+			return m.stripInvokeContent(msg), nil
+		}
+		if attempt == emptyLengthRetryMax {
+			break
+		}
+		next := make([]*schema.Message, 0, len(cur)+2)
+		next = append(next, cur...)
+		next = append(next, msg, schema.UserMessage(emptyLengthContinueNote))
+		cur = next
 	}
-	return m.stripInvokeContent(msg), err
+	last = stripDegenerateSpeech(last)
+	return m.stripInvokeContent(last), nil
 }
 
 func (m *unfinishedSpeechModel) stripInvokeContent(msg *schema.Message) *schema.Message {
