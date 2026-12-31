@@ -775,8 +775,47 @@ func ensureItemIDs(s *Snapshot) {
 	}
 }
 
+// campaignElementalResistPenalty is the Fire/Cold/Lightning area penalty for
+// a PoE2 chapter, keyed by character/area level. Act 1 none, Act 2 −10, Act 3
+// −20, Act 4 −30, Act 5 areas 54–59 −40, end of Act 5 / Act 6 (60–64) −50,
+// maps/endgame (65+) −60. Chaos has no campaign penalty.
+func campaignElementalResistPenalty(level int) int {
+	switch {
+	case level < 16:
+		return 0
+	case level < 31:
+		return -10
+	case level < 45:
+		return -20
+	case level < 54:
+		return -30
+	case level < 60:
+		return -40
+	case level < 65:
+		return -50
+	default:
+		return -60
+	}
+}
+
+func ensureResistPenaltyConfig(s *Snapshot) {
+	if s == nil {
+		return
+	}
+	want := float64(campaignElementalResistPenalty(s.Level))
+	for i, in := range s.Config {
+		if strings.EqualFold(in.Name, "resistancePenalty") {
+			s.Config[i].Kind = "number"
+			s.Config[i].Number = want
+			return
+		}
+	}
+	s.Config = append(s.Config, ConfigInput{Name: "resistancePenalty", Kind: "number", Number: want})
+}
+
 // RenderXML builds a PathOfBuilding2 document that WebPoB's codec treats as PoE 2.
 func RenderXML(s Snapshot) string {
+	ensureResistPenaltyConfig(&s)
 	ensureItemIDs(&s)
 	level := s.Level
 	if level <= 0 {

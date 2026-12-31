@@ -139,6 +139,8 @@ type MCPSession struct {
 	activeToggleLast     map[string]string
 	activeToggleCycles   map[string]int
 	bestEndgameCalc      LiveCalc
+	bestEndgameSnap      Snapshot
+	hasBestEndgameSnap   bool
 }
 
 // passiveOp is one webpob_edit_passives attempt. Add 11366 then remove 14934
@@ -237,7 +239,7 @@ func MCPTools() []map[string]any {
 			"remove":  map[string]any{"type": "boolean", "description": "Remove this extra skill group."},
 			"replace": map[string]any{"type": "string", "description": "Existing extra skill to replace with skill."},
 		}),
-		obj(ToolEditSupport, OpLocal, "Local operation: add, replace, or remove a support on the skill group you name. You must pass support and skill (the group). Omitting either returns an error. Supports attach to that group, not Skills[0] by default. If the same support gem is already socketed in another skill group and PoE2 does not allow duplicates, the write is refused with reason duplicateSupport. If a support's requireSkillTypes or excludeSkillTypes do not match the active skill, the write is refused (ok=false, reason incompatibleSupport) BEFORE it is socketed, with suggestedSupports of 5–8 compatible gems for that exact skill — never written as ok=true with skillWarnings. If the same (skill, support) pair has already been added and removed twice this session, a third add is refused (repeatedSupportToggle) with suggestedSupports. Already-socketed mismatches still appear as skillWarnings on read_build so you can replace them. If Str/Dex/Int support limits overflow (e.g. 智慧輔助 6/1 at Int 7), the result includes supportIntLimit with the exact 1-call fix: webpob_edit_attribute nodeIds attr=int to convert N Attribute Choice nodes, or swap those supports to Str/Dex — do not strip every support one by one.", map[string]any{
+		obj(ToolEditSupport, OpLocal, "Local operation: add, replace, or remove a support on the skill group you name. You must pass support and skill (the group). Omitting either returns an error. Supports attach to that group, not Skills[0] by default. If the same support gem is already socketed in another skill group and PoE2 does not allow duplicates, the write is refused with reason duplicateSupport. If a support's requireSkillTypes or excludeSkillTypes do not match the active skill, the write is refused (ok=false, reason incompatibleSupport) BEFORE it is socketed, with suggestedSupports of 5–8 compatible gems for that exact skill — never written as ok=true with skillWarnings. If the same (skill, support) pair has already been added and removed twice this session, a third add is refused (repeatedSupportToggle) with suggestedSupports. Already-socketed mismatches still appear as skillWarnings on read_build so you can replace them. If Str/Dex/Int support limits overflow (e.g. 智慧輔助 3/2 at Int 12), apply/calc name the exact overflowing supports and the exact N Attribute Choice nodes to convert (supportIntLimit / overflowingSupports / nodeIds attr=int); wrap-up re-checks the restored Lv.99. Convert those nodes or swap those named supports to Str/Dex — do not strip every support one by one.", map[string]any{
 			"support": map[string]any{"type": "string", "description": "Support gem id or official name you chose."},
 			"skill":   map[string]any{"type": "string", "description": "Active skill of the group this support attaches to, or main."},
 			"remove":  map[string]any{"type": "boolean"},
@@ -266,7 +268,7 @@ func MCPTools() []map[string]any {
 			"minionItemSet": map[string]any{"type": "string"},
 			"nameSpec":      map[string]any{"type": "string"},
 		}),
-		obj(ToolEditLevel, OpLocal, "Local operation: set character level. You must pass level. Switching away saves this stage's tree/gems/gear/flasks and last calc; if that stage was edited after its last calc, it is automatically applied+calculated when the window can, otherwise unmeasuredLeaving warns so 12/30/60/99 are all measured. Returning to a saved stage (especially 99) restores that full snapshot and immediately applies + calculates so diagnostics never keep the previous stage's DPS/life as the current level — do not rewrite the restored tree with consecutive dummy node ids 2..123. First visit to a campaign level is NOT rebuilt for you (fittedToLevel only caps the tree/gems). Changing only passives is not a rebuilt stage. stageFitsLevel=false if the tree is over budget, gems are above or far below character level, a skill gem's unlock tier exceeds this character, equipped rares have 0 explicit affixes, equipped bases require a higher level (endgame Siege Crossbow at lv12), campaignGear still lists earlier-level armour/weapons/jewellery, slotsUnchangedFromStage still has the previous stage's weapon/belt/amulet/rings, or gearUnchangedFromStage matches a previous saved stage. Rebuild armour AND weapon/belt/amulet/rings with rolled affixes at that level, allocate that stage's passives + ascendancy + wearable gem levels, then webpob_calc on that stage to verify zero unmet attribute requirements, zero over-limit supports, and real DPS/resists before moving to the next stage. Do not start webpob_edit_level campaign stages while lv99 still has uncapped elemental resists, low DPS, or fewer than 100 allocated passives (endgamePassivesIncomplete warns in Traditional Chinese that Phase 1 must finish the Lv.99 ceiling FIRST — do not save a 0-passive skeleton as the endgame snapshot). Finish lv99 (Chaos res 75%, 123/123, Charm, Uniques, real high-DPS AoE — do not settle on ~500 single-pellet DPS) within about 65 rounds before switching to campaign; spend about 12 rounds EACH on Lv.12, Lv.30 (2/2 ascendancy, wearable gear, apply!), and Lv.60 (75/75 passives, 6/6 ascendancy, upgraded accessories, apply!), then restore 99. After every listed campaign stage, webpob_edit_level back to the endgame (99) to restore that set (auto apply+calc) before explaining. Do not explain while parked at lv12/30. Does not refuse the level change.", map[string]any{
+		obj(ToolEditLevel, OpLocal, "Local operation: set character level. You must pass level. Switching away saves this stage's tree/gems/gear/flasks and last calc; if that stage was edited after its last calc, it is automatically applied+calculated when the window can, otherwise unmeasuredLeaving warns so 12/30/60/99 are all measured. Returning to a saved stage (especially 99) restores that full snapshot and immediately applies + calculates so diagnostics never keep the previous stage's DPS/life as the current level — do not rewrite the restored tree with consecutive dummy node ids 2..123. First visit to a campaign level is NOT rebuilt for you (fittedToLevel only caps the tree/gems). Changing only passives is not a rebuilt stage. stageFitsLevel=false if the tree is over budget, gems are above or far below character level, a skill gem's unlock tier exceeds this character, equipped rares have 0 explicit affixes, equipped bases require a higher level (endgame Siege Crossbow at lv12), campaignGear still lists earlier-level armour/weapons/jewellery, slotsUnchangedFromStage still has the previous stage's weapon/belt/amulet/rings, or gearUnchangedFromStage matches a previous saved stage. Rebuild armour AND weapon/belt/amulet/rings with rolled affixes at that level, allocate that stage's passives + ascendancy + wearable gem levels, then webpob_calc on that stage to verify zero unmet attribute requirements, zero over-limit supports, and real DPS/resists before moving to the next stage. Do not start webpob_edit_level campaign stages while lv99 still has low DPS or fewer than 100 allocated passives (endgamePassivesIncomplete warns in Traditional Chinese that Phase 1 must finish the Lv.99 ceiling FIRST — do not save a 0-passive skeleton as the endgame snapshot). Finish lv99 (resistances as high as this build can reach — 75% is headroom not a completion gate, 123/123, Charm, Uniques, real high-DPS AoE — do not settle on ~500 single-pellet DPS) within about 65 rounds before switching to campaign; spend about 12 rounds EACH on Lv.12, Lv.30 (2/2 ascendancy, wearable gear, apply!), and Lv.60 (75/75 passives, 6/6 ascendancy, upgraded accessories, apply!), then restore 99. After every listed campaign stage, webpob_edit_level back to the endgame (99) to restore that set (auto apply+calc) before explaining. Do not explain while parked at lv12/30. Does not refuse the level change.", map[string]any{
 			"level": map[string]any{"type": "integer"},
 		}),
 		obj(ToolReadNotes, OpInspect, "Read the current build notes. Does not edit the build.", nil),
@@ -326,7 +328,7 @@ func MCPTools() []map[string]any {
 			"components": map[string]any{"type": "string", "description": "Which skill, ascendancy, or gear implements each mechanism."},
 			"unverified": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 		}, []string{"explanation", "unusedInteraction", "chosenVsSamples", "comparedDirections"}),
-		objFull(ToolSetRoute, OpInspect, "Inspect/local facts: write a 1–99 leveling route from the endgame backward. Prefer 4 key milestones (e.g. 12/30/60/99 or 15/35/65/99) so each stage is thorough; do not split into 7 levels. Call this while still using tools — rewriting endgame gear is not a measured 1–99 route. stages must include a campaign start (level ≤20) and an endgame stage (level ≥90), each with level and plan/skill. Then check EACH listed stage: webpob_edit_level, rebuild tree/ascendancy/gems AND gear (armour, weapon, belt, amulet, rings) with rolled affixes so stageFitsLevel is true, apply. Changing only passives or only armour while keeping the previous stage's weapon/jewellery is not a measured stage. Endgame items, gem 20, or 8/8 ascendancy at lv12 is not a measured stage. Finish lv99 (capped resists, defense, full talents, Spirit used) before switching to campaign, or restore 99 after the last campaign stage and finish it. Empty arguments fail and echo receivedKeys. Does not by itself change the tree.", map[string]any{
+		objFull(ToolSetRoute, OpInspect, "Inspect/local facts: write a 1–99 leveling route from the endgame backward. Prefer 4 key milestones (e.g. 12/30/60/99 or 15/35/65/99) so each stage is thorough; do not split into 7 levels. Call this while still using tools — rewriting endgame gear is not a measured 1–99 route. stages must include a campaign start (level ≤20) and an endgame stage (level ≥90), each with level and plan/skill. Then check EACH listed stage: webpob_edit_level, rebuild tree/ascendancy/gems AND gear (armour, weapon, belt, amulet, rings) with rolled affixes so stageFitsLevel is true, apply. Changing only passives or only armour while keeping the previous stage's weapon/jewellery is not a measured stage. Endgame items, gem 20, or 8/8 ascendancy at lv12 is not a measured stage. Finish lv99 (resistances as high as this build can reach, defense, full talents, Spirit used) before switching to campaign, or restore 99 after the last campaign stage and finish it. Empty arguments fail and echo receivedKeys. Does not by itself change the tree.", map[string]any{
 			"stages": map[string]any{
 				"type": "array",
 				"items": map[string]any{
@@ -343,7 +345,7 @@ func MCPTools() []map[string]any {
 			"notes": map[string]any{"type": "string"},
 		}, []string{"stages"}),
 		obj(ToolAuditBuild, OpInspect, "Inspect: audit the current session for empty slots, resistance gaps, skill/item warnings (including duplicateModGroup), unknown bases, config inputs, whether calc is stale after the last gear/skill/tree/level edit, unmeasured route stages, and what the blueprint still marks unverified. After any gear or skill change, call this or webpob_calc and judge the live DPS, life, resists, armour, and eHP yourself. Does not edit the build.", nil),
-		obj(ToolCalc, OpInspect, "Inspect: read the last local WebPoB calculation when the window has reported one (dps, speed, cooldown, projectiles, life, energyShield, effectiveHP, fire/cold/lightning/chaos res, armour, evasion, block, resGaps, emptySlots). At character 80+ resGaps includes chaos below 75%. Also reports stageDPS, endgameOutputLow when ≥90 DPS is still campaign-scale, endgameDefenseThin when ≥90 has no energy shield, no block, and thin armour/evasion/life, and endgameWeakerThanStage when current ≥90 DPS is below a measured campaign/mid stage. Judge offence AND defense from the live window; DPS reaching level×100 is a fact, not the definition of a usable build. If you changed gear/tree/level since the last apply, the result is marked stale/calcStale: those numbers are from before the edit, not the current session. Call webpob_apply then webpob_calc; do not treat starter DPS/life as the live build. Equipped items whose base is not in WebPoB's catalog are listed as unknownItemBases (those contribute 0 weapon damage / 0 armour). rateCollapsed fires when speed is collapsed (~0.13/s) together with very low DPS — not on a grenade that shows <1/s but hundreds of thousands of DPS. A cooldown-adding support still warns via cooldownSupport. Does not edit the build.", nil),
+		obj(ToolCalc, OpInspect, "Inspect: read the last local WebPoB calculation when the window has reported one (dps, speed, cooldown, projectiles, life, energyShield, effectiveHP, fire/cold/lightning/chaos res, armour, evasion, block, resGaps, emptySlots). At character 80+ resGaps reports chaos headroom below 75% (informational; under 75% is not unfinished). Also reports stageDPS, endgameOutputLow when ≥90 DPS is still campaign-scale, endgameDefenseThin when ≥90 has no energy shield, no block, and thin armour/evasion/life, and endgameWeakerThanStage when current ≥90 DPS is below a measured campaign/mid stage. Judge offence AND defense from the live window; DPS reaching level×100 is a fact, not the definition of a usable build. If you changed gear/tree/level since the last apply, the result is marked stale/calcStale: those numbers are from before the edit, not the current session. Call webpob_apply then webpob_calc; do not treat starter DPS/life as the live build. Equipped items whose base is not in WebPoB's catalog are listed as unknownItemBases (those contribute 0 weapon damage / 0 armour). rateCollapsed fires when speed is collapsed (~0.13/s) together with very low DPS — not on a grenade that shows <1/s but hundreds of thousands of DPS. A cooldown-adding support still warns via cooldownSupport. Does not edit the build.", nil),
 		obj(ToolApply, OpLocal, "Show the current session build in the local WebPoB window as one finished XML snapshot. Transport is a full XML; that is not a global redo. Fails if the XML would drop stored fields (field-by-field read-back). Chat waits for the window store export after import. Reports unknownItemBases if an equipped item's base is not a real WebPoB type.", nil),
 		obj(ToolUndo, OpLocal, "Undo the last build-changing MCP edit in this session (WebPoB store undo). Does not change inspect-only reads.", nil),
 		obj(ToolRedo, OpLocal, "Redo the last undone build-changing MCP edit in this session (WebPoB store redo).", nil),
@@ -1291,30 +1293,139 @@ func (s *MCPSession) bestEndgameSnapshot() LiveCalc {
 	return LiveCalc{}
 }
 
-func (s *MCPSession) considerBestEndgameCalc(calc LiveCalc) {
+func (s *MCPSession) considerBestEndgameCalc(calc LiveCalc, snap Snapshot) {
 	if s == nil || !calcLooksLive(calc) {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	update := false
 	if !calcLooksLive(s.bestEndgameCalc) {
-		s.bestEndgameCalc = calc
+		update = true
+	} else if calc.DPS+0.05 >= s.bestEndgameCalc.DPS && !resistsDegraded(calc, s.bestEndgameCalc) {
+		update = true
+	}
+	if !update {
 		return
 	}
-	if calc.DPS+0.05 >= s.bestEndgameCalc.DPS && !resistsDegraded(calc, s.bestEndgameCalc) {
-		s.bestEndgameCalc = calc
+	s.bestEndgameCalc = calc
+	if snap.Level >= 90 && (len(snap.Items) > 0 || len(snap.Skills) > 0) {
+		s.bestEndgameSnap = cloneSnap(snap)
+		s.hasBestEndgameSnap = true
 	}
+}
+
+func (s *MCPSession) bestEndgameGearSnap() Snapshot {
+	if s == nil {
+		return Snapshot{}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.hasBestEndgameSnap {
+		return cloneSnap(s.bestEndgameSnap)
+	}
+	if saved, ok := s.stageSnaps[99]; ok {
+		return cloneSnap(saved)
+	}
+	return Snapshot{}
 }
 
 func resistsDegraded(now, best LiveCalc) bool {
 	return now.FireRes < best.FireRes-0.5 || now.ColdRes < best.ColdRes-0.5 || now.LightningRes < best.LightningRes-0.5 || now.ChaosRes < best.ChaosRes-0.5
 }
 
-func endgameRegressed(now, best LiveCalc) bool {
+func endgameDPSDropped(now, best LiveCalc) bool {
 	if !calcLooksLive(now) || !calcLooksLive(best) {
 		return false
 	}
-	return now.DPS < best.DPS-1 && resistsDegraded(now, best)
+	return now.DPS < best.DPS-1
+}
+
+func endgameRegressed(now, best LiveCalc) bool {
+	return endgameDPSDropped(now, best) && resistsDegraded(now, best)
+}
+
+func gemLabelTW(g Gem) string {
+	if name := gemNameTW(g); name != "" {
+		return name
+	}
+	if name := strings.TrimSpace(g.NameSpec); name != "" {
+		return name
+	}
+	return strings.TrimSpace(g.SkillID)
+}
+
+func mainSkillSupportNamesTW(snap Snapshot) []string {
+	idx := mainSkillGroupIndex(snap)
+	if idx < 0 || idx >= len(snap.Skills) {
+		return nil
+	}
+	var names []string
+	seen := map[string]bool{}
+	for _, g := range snap.Skills[idx].Gems {
+		if g.Disabled || !isSupportGem(g) {
+			continue
+		}
+		name := gemLabelTW(g)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		names = append(names, name)
+	}
+	return names
+}
+
+func stringListDiff(prev, now []string) (added, removed []string) {
+	havePrev := map[string]bool{}
+	haveNow := map[string]bool{}
+	for _, s := range prev {
+		havePrev[s] = true
+	}
+	for _, s := range now {
+		haveNow[s] = true
+		if !havePrev[s] {
+			added = append(added, s)
+		}
+	}
+	for _, s := range prev {
+		if !haveNow[s] {
+			removed = append(removed, s)
+		}
+	}
+	return added, removed
+}
+
+func endgameChangeSummary(prev, now Snapshot) string {
+	if len(prev.Items) == 0 && len(prev.Skills) == 0 {
+		return ""
+	}
+	var parts []string
+	slots := []string{"Weapon 1", "Helmet", "Body Armour", "Gloves", "Boots", "Belt", "Amulet", "Ring 1", "Ring 2"}
+	for _, slot := range slots {
+		a := itemWindowDisplayName(slotItem(prev, slot))
+		b := itemWindowDisplayName(slotItem(now, slot))
+		if a == b {
+			continue
+		}
+		if a == "" {
+			parts = append(parts, slot+" 新裝 "+b)
+			continue
+		}
+		if b == "" {
+			parts = append(parts, slot+" 卸下 "+a)
+			continue
+		}
+		parts = append(parts, slot+" "+a+" → "+b)
+	}
+	added, removed := stringListDiff(mainSkillSupportNamesTW(prev), mainSkillSupportNamesTW(now))
+	if len(removed) > 0 {
+		parts = append(parts, "拿掉輔助 "+strings.Join(removed, "、"))
+	}
+	if len(added) > 0 {
+		parts = append(parts, "加上輔助 "+strings.Join(added, "、"))
+	}
+	return strings.Join(parts, "；")
 }
 
 func (s *MCPSession) noteFailedSupport(query string) {

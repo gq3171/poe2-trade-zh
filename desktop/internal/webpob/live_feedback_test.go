@@ -2718,10 +2718,10 @@ func TestWeak99WindowStaysIncompleteWhenStrongerThanCampaign(t *testing.T) {
 		t.Fatal("827 DPS at 99 must count as endgameOutputLow")
 	}
 	if !endgameChaosOpen(snap, calc) {
-		t.Fatal("chaos 26 at 99 must count as an open res gap")
+		t.Fatal("chaos 26 at 99 must still report as resist headroom")
 	}
 	if !liveBuildIncomplete(sess) {
-		t.Fatal("828 DPS and 26% chaos must stay unfinished even when 99 beats weak campaign stages")
+		t.Fatal("827 DPS at 99 must stay unfinished even when 99 beats weak campaign stages")
 	}
 	apply, err := sess.Call(ToolApply, nil)
 	if err != nil {
@@ -4201,7 +4201,7 @@ func TestHighEffectiveHPIsNotThinDefense(t *testing.T) {
 	}
 }
 
-func TestLv60NegativeLightningResIsStageProblem(t *testing.T) {
+func TestLv60NegativeLightningResIsNotStageProblem(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)
 	}
@@ -4228,21 +4228,57 @@ func TestLv60NegativeLightningResIsStageProblem(t *testing.T) {
 	sess.setSnap(snap)
 	probs := sess.stageSetupProblemsHere(snap)
 	blob := strings.Join(probs, " ")
-	if !strings.Contains(blob, "閃電抗性") || !strings.Contains(blob, "-35") {
-		t.Fatalf("lv60 negative lightning resist must be a stage problem, got %v", probs)
+	if strings.Contains(blob, "閃電抗性") || strings.Contains(blob, "-35") || strings.Contains(blob, "負抗") {
+		t.Fatalf("lv60 negative lightning resist must not be a stage problem, got %v", probs)
 	}
-	if sess.stageFitsHere(snap) {
-		t.Fatal("lv60 with -35% lightning must not fit the level")
+	if !strings.Contains(blob, "Amulet") && !strings.Contains(blob, "Belt") && !strings.Contains(blob, "護符") && !strings.Contains(blob, "腰帶") && !strings.Contains(blob, "Ring") {
+		t.Fatalf("lv60 leftover jewellery from earlier stages must still be a stage problem, got %v", probs)
 	}
 	warns := calcWarnings(snap, calc)
-	found := false
 	for _, w := range warns {
 		if asString(w["reason"]) == "campaignNegativeRes" {
-			found = true
-			break
+			t.Fatalf("calc must not flag campaignNegativeRes, got %#v", warns)
 		}
 	}
-	if !found {
-		t.Fatalf("calc must flag campaignNegativeRes, got %#v", warns)
+}
+
+func TestResistHeadroomReportsNumbersWithoutFailingCompletion(t *testing.T) {
+	snap := Snapshot{Level: 99, ClassName: "Mercenary"}
+	calc := LiveCalc{Available: true, FireRes: 70, ColdRes: 75, LightningRes: 60, ChaosRes: 26, DPS: 9000}
+	gaps := windowResGaps(snap, calc)
+	if gaps["fire"] != 5 || gaps["lightning"] != 15 || gaps["chaos"] != 49 {
+		t.Fatalf("resGaps must still report distance to 75 as headroom, got %#v", gaps)
+	}
+	if _, ok := gaps["cold"]; ok {
+		t.Fatalf("cold at 75 must not be in resGaps, got %#v", gaps)
+	}
+	if !endgameChaosOpen(snap, calc) {
+		t.Fatal("chaos 26 must still be reported as headroom")
+	}
+	campaign := Snapshot{Level: 12, ClassName: "Mercenary"}
+	if len(windowResGaps(campaign, LiveCalc{Available: true, FireRes: -20, ColdRes: -50, LightningRes: -50})) != 0 {
+		t.Fatal("campaign stages must not treat distance-to-75 as resGaps")
+	}
+}
+
+func TestChapterResistPenaltyFollowsAreaLevel(t *testing.T) {
+	cases := []struct {
+		level int
+		want  int
+	}{
+		{1, 0}, {12, 0}, {16, -10}, {30, -10}, {31, -20}, {44, -20}, {45, -30}, {53, -30}, {54, -40}, {59, -40}, {60, -50}, {64, -50}, {65, -60}, {99, -60},
+	}
+	for _, c := range cases {
+		if got := campaignElementalResistPenalty(c.level); got != c.want {
+			t.Fatalf("level %d penalty %d, want %d", c.level, got, c.want)
+		}
+	}
+	xml12 := RenderXML(Snapshot{ClassName: "Mercenary", Level: 12})
+	if !strings.Contains(xml12, `name="resistancePenalty"`) || !strings.Contains(xml12, `number="0"`) {
+		t.Fatalf("Lv.12 XML must write resistancePenalty 0, got %s", xml12)
+	}
+	xml99 := RenderXML(Snapshot{ClassName: "Mercenary", Level: 99})
+	if !strings.Contains(xml99, `name="resistancePenalty" number="-60"`) {
+		t.Fatalf("Lv.99 XML must write resistancePenalty -60, snippet=%s", xml99)
 	}
 }

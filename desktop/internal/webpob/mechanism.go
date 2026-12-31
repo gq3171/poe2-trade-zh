@@ -566,7 +566,7 @@ func (s *MCPSession) saveStageCalc(lv int, calc LiveCalc) {
 		return
 	}
 	if lv >= 90 {
-		s.considerBestEndgameCalc(calc)
+		s.considerBestEndgameCalc(calc, s.live())
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

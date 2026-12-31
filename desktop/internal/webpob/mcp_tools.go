@@ -1720,7 +1720,7 @@ func (s *MCPSession) toolEditLevel(args map[string]any) map[string]any {
 		}
 	}
 	if leftIncompleteEndgame {
-		extra := "終局還未完成（視窗橫幅仍是「配裝尚未完成」）。Lv.99 元素抗未蓋滿或 DPS 仍偏低時不要開始戰役階段。先把 99 的抗性、生命／有效生命、天賦與精魂補完再抽查戰役，或戰役抽查後必須 webpob_edit_level 99 還原再把終局做完。"
+		extra := "終局還未完成（視窗橫幅仍是「配裝尚未完成」）。Lv.99 DPS 仍偏低、生命／有效生命、天賦或精魂還沒做完時不要開始戰役階段。抗性按這套能做到的上限來配，不到 75% 不是開始戰役的阻擋條件。戰役抽查後必須 webpob_edit_level 99 還原再把終局做完。"
 		if asString(out["hint"]) != "" {
 			out["hint"] = asString(out["hint"]) + " " + extra
 		} else {
@@ -1740,7 +1740,7 @@ func (s *MCPSession) toolEditLevel(args map[string]any) map[string]any {
 			out["endgamePassivesIncomplete"] = true
 			out["endgamePassives"] = leftHave
 			out["endgamePassiveBudget"] = displayedPassiveBudget(from)
-			phase := fmt.Sprintf("第一階段還沒做完：Lv.%d 天賦只有 %d/%d（少於 100 點）。請先把終局做到上限（123/123 天賦、8/8 昇華、抗性與輸出），再 webpob_edit_level 去 Lv.12／30／60。現在離開會把這套空殼存成終局快照。", from, leftHave, displayedPassiveBudget(from))
+			phase := fmt.Sprintf("第一階段還沒做完：Lv.%d 天賦只有 %d/%d（少於 100 點）。請先把終局做到上限（123/123 天賦、8/8 昇華、抗性按這套能做到的上限來配、輸出），再 webpob_edit_level 去 Lv.12／30／60。現在離開會把這套空殼存成終局快照。", from, leftHave, displayedPassiveBudget(from))
 			if prev := asString(out["hint"]); prev == "" {
 				out["hint"] = phase
 			} else if !strings.Contains(prev, "第一階段還沒做完") {
@@ -2182,6 +2182,8 @@ func (s *MCPSession) toolCalc() map[string]any {
 		out["calcWarnings"] = warns
 	}
 	attachAttributeChoiceFlip(out, live, calc)
+	attachSupportLimitFix(out, live, calc)
+	attachCampaignStageGaps(out, live, calc)
 	return out
 }
 
@@ -2243,6 +2245,8 @@ func (s *MCPSession) toolApply() map[string]any {
 		out["calcWarnings"] = warns
 	}
 	attachAttributeChoiceFlip(out, live, calc)
+	attachSupportLimitFix(out, live, calc)
+	attachCampaignStageGaps(out, live, calc)
 	if !stageOK {
 		out["hint"] = stageProblemsHintFor(s.stageSetupProblemsHere(live))
 	} else {
@@ -2252,12 +2256,21 @@ func (s *MCPSession) toolApply() map[string]any {
 		}
 	}
 	if live.Level >= 90 && calcLooksLive(calc) {
-		if best := s.bestEndgameSnapshot(); endgameRegressed(calc, best) {
+		if best := s.bestEndgameSnapshot(); endgameDPSDropped(calc, best) {
+			out["endgameDPSDropped"] = true
 			out["endgameRegressed"] = true
-			detail := fmt.Sprintf("這次改動讓終局同時變弱：DPS %.1f → %.1f，抗性（火/冰/電/混沌）%.0f/%.0f/%.0f/%.0f%% → %.0f/%.0f/%.0f/%.0f%%。請還原更強的那一套，不要留下較弱的配裝。",
-				best.DPS, calc.DPS,
-				best.FireRes, best.ColdRes, best.LightningRes, best.ChaosRes,
-				calc.FireRes, calc.ColdRes, calc.LightningRes, calc.ChaosRes)
+			detail := fmt.Sprintf("這次改動讓終局變弱：DPS %.1f → %.1f。", best.DPS, calc.DPS)
+			if change := endgameChangeSummary(s.bestEndgameGearSnap(), live); change != "" {
+				detail += "改動：" + change + "。"
+			}
+			if resistsDegraded(calc, best) {
+				detail += fmt.Sprintf("抗性也下降（火/冰/電/混沌）%.0f/%.0f/%.0f/%.0f%% → %.0f/%.0f/%.0f/%.0f%%。",
+					best.FireRes, best.ColdRes, best.LightningRes, best.ChaosRes,
+					calc.FireRes, calc.ColdRes, calc.LightningRes, calc.ChaosRes)
+			} else {
+				detail += "抗性沒有一起下降，仍請還原更高 DPS 的那一套。"
+			}
+			detail += "這是診斷，寫入已生效；請還原更強的已量過 Lv.99，不要留下較弱的配裝。"
 			out["detailTw"] = detail
 			if prev := asString(out["hint"]); prev != "" {
 				out["hint"] = prev + " " + detail
@@ -2908,24 +2921,24 @@ func craftedRareNameFromBaseString(base string) string {
 	case strings.Contains(low, "staff"):
 		return "鍛造長杖"
 	case strings.Contains(low, "helm"):
-		return "稀有頭盔"
+		return "鍛造頭盔"
 	case strings.Contains(low, "gauntlet"), strings.Contains(low, "glove"), strings.Contains(low, "mitt"):
-		return "稀有手套"
+		return "鍛造手套"
 	case strings.Contains(low, "greave"), strings.Contains(low, "boot"):
-		return "稀有鞋子"
+		return "鍛造鞋子"
 	case strings.Contains(low, "belt"):
-		return "稀有腰帶"
+		return "鍛造腰帶"
 	case strings.Contains(low, "ring"):
-		return "稀有戒指"
+		return "鍛造戒指"
 	case strings.Contains(low, "amulet"):
-		return "稀有護符"
+		return "鍛造護符"
 	case strings.Contains(low, "shield"):
-		return "稀有盾"
+		return "鍛造盾"
 	case strings.Contains(low, "cuirass"), strings.Contains(low, "armour"), strings.Contains(low, "armor"),
 		strings.Contains(low, "robe"), strings.Contains(low, "vest"), strings.Contains(low, "garb"):
-		return "稀有胸甲"
+		return "鍛造胸甲"
 	default:
-		return "稀有物品"
+		return "鍛造物品"
 	}
 }
 
@@ -2936,10 +2949,7 @@ func craftedRareNameTW(base string) string {
 			tw = itemTypeLabelTW[strings.TrimSpace(b.Type)]
 		}
 		if tw != "" {
-			if isWeaponItemType(b.Type) {
-				return "鍛造" + tw
-			}
-			return "稀有" + tw
+			return "鍛造" + tw
 		}
 	}
 	return craftedRareNameFromBaseString(base)

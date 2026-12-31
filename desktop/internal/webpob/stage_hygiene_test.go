@@ -346,6 +346,19 @@ func TestSupportIntLimitHintIsOneCallAttributeFix(t *testing.T) {
 	if !strings.Contains(detail, "不要一顆一顆") {
 		t.Fatalf("must tell the Agent not to strip supports one by one, got %q", detail)
 	}
+	overflowing, _ := hit["overflowingSupports"].([]string)
+	if len(overflowing) < 3 {
+		t.Fatalf("must name overflowing Int supports, got %#v", hit)
+	}
+	if !strings.Contains(detail, overflowing[0]) {
+		t.Fatalf("detail must name overflowing support %q, got %q", overflowing[0], detail)
+	}
+	if asInt(hit["need"]) < 1 {
+		t.Fatalf("need must be the extra Int supports, got %#v", hit)
+	}
+	if ids, _ := hit["nodeIds"].([]int); len(ids) > 0 && !strings.Contains(detail, "剛好") {
+		t.Fatalf("must say the exact number of Attribute Choice nodes to convert, got %q %#v", detail, hit)
+	}
 	h := NewHub()
 	h.ReportLiveCalc(0, 1, calc)
 	sess := h.ensureMCP()
@@ -373,8 +386,11 @@ func TestTwoPhasePromptPacesLevels(t *testing.T) {
 	if !strings.Contains(modelSystemPrompt, "65 輪") {
 		t.Fatalf("phase 1 must pace ~65 rounds, got snippet missing")
 	}
-	if !strings.Contains(modelSystemPrompt, "混沌抗 75%") {
-		t.Fatalf("phase 1 must require Chaos res 75%%")
+	if !strings.Contains(modelSystemPrompt, "抗性按這套能做到的最高來配") {
+		t.Fatalf("phase 1 must configure resists as high as the build can reach, not a fixed 75%%")
+	}
+	if strings.Contains(modelSystemPrompt, "混沌抗 75%") {
+		t.Fatalf("phase 1 must not require Chaos res 75%% as a completion gate")
 	}
 	if !strings.Contains(modelSystemPrompt, "單顆彈丸") {
 		t.Fatalf("phase 1 must warn against settling on ~500 single-pellet DPS")
@@ -533,13 +549,13 @@ func TestWrapUpStripsStaleNotesParagraph(t *testing.T) {
 	})
 	sess := h.ensureMCP()
 	snap := mercenaryGrenadeSnap()
-	snap.Notes = "Lv.99 傭兵 女巫獵人。DPS 1609。生命 2600。護甲 2000。閃避 1000。有效生命 8000。抗性 火 75%、冰 75%、電 75%、混沌 75%。天賦 8/123。昇華 0/8。已鑲珠寶 0 顆。主技能 爆炸擲彈。\nDPS 1608.8, chaos 75%, 鍛造十字弓, 机制"
+	snap.Notes = "Lv.99 傭兵 女巫獵人。DPS 1609。生命 2600。護甲 2000。閃避 1000。有效生命 8000。抗性 火 75%、冰 75%、電 75%、混沌 75%。天賦 8/123。昇華 0/8。已鑲珠寶 0 顆。主技能 爆炸擲彈。\nDPS 1608.8, chaos 75%, 鍛造十字弓, 机制\nDPS 6815 鍛造十字弓 投射物加速III 护符 珠宝 Projectile Acceleration"
 	sess.setSnap(snap)
 	sess.markCalcFresh()
 	sess.prepareEndgameWrapUp()
 	notes := sess.live().Notes
-	if strings.Contains(notes, "1608") || strings.Contains(notes, "机制") || strings.Contains(notes, "鍛造十字弓") {
-		t.Fatalf("wrap-up must strip the stale second paragraph, got %q", notes)
+	if strings.Contains(notes, "1608") || strings.Contains(notes, "机制") || strings.Contains(notes, "鍛造十字弓") || strings.Contains(notes, "6815") || strings.Contains(notes, "护符") || strings.Contains(notes, "珠宝") || strings.Contains(notes, "Projectile") {
+		t.Fatalf("wrap-up must strip every stale later paragraph including Simplified/English, got %q", notes)
 	}
 	if !strings.Contains(notes, "971") {
 		t.Fatalf("wrap-up notes must quote live DPS 971, got %q", notes)
@@ -564,8 +580,11 @@ func TestWrapUpStageSlotSummaryIncludesEmeraldRings(t *testing.T) {
 	if !strings.Contains(line, "Ring 1") && !strings.Contains(line, "綠寶石") && !strings.Contains(line, "Emerald") {
 		t.Fatalf("Lv.30 wrap-up must list equipped emerald rings, got %s", line)
 	}
-	if strings.Contains(line, "空") && strings.Contains(line, "戒指") {
-		t.Fatalf("must not claim rings are empty when both 綠寶石戒指 are on, got %s", line)
+	if i := strings.Index(line, "未裝備欄位"); i >= 0 {
+		emptyPart := line[i:]
+		if strings.Contains(emptyPart, "Ring") || strings.Contains(emptyPart, "戒指") {
+			t.Fatalf("must not list rings as unequipped when both 綠寶石戒指 are on, got %s", line)
+		}
 	}
 	slots := stageEquippedSlotSummary(snap)
 	if !strings.Contains(slots, "綠寶石戒指") && !strings.Contains(slots, "Emerald") {
@@ -657,5 +676,187 @@ func TestWrapUpItemLabelsUseWindowDisplayAndCrimsonAmuletTW(t *testing.T) {
 	}
 	if strings.Contains(am, "赤红项链") {
 		t.Fatalf("must not use Simplified 赤红项链, got %q", am)
+	}
+	if name := craftedRareNameTW("Gladiatorial Helm"); name != "鍛造頭盔" {
+		t.Fatalf("window rare name must be 鍛造頭盔 not 稀有頭盔, got %q", name)
+	}
+}
+
+func TestApplyWarnsWhenEndgameDPSDropsEvenIfResistsHold(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	best := LiveCalc{
+		Available: true, DPS: 6815.29, Life: 2895, EffectiveHP: 15045, Armour: 4621,
+		FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 75,
+	}
+	worse := LiveCalc{
+		Available: true, DPS: 4666, Life: 2895, EffectiveHP: 15045, Armour: 4621,
+		FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 75,
+	}
+	h.ReportLiveCalc(0, 1, best)
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	snap.Items[0] = Item{Slot: "Weapon 1", Lines: assembleItemLines("RARE", "攻城十字弓", "Siege Crossbow", []string{"Adds 8 to 12 Physical Damage"})}
+	sess.setSnap(snap)
+	sess.saveStageCalc(99, best)
+	first, err := sess.Call(ToolApply, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(first["ok"]) {
+		t.Fatalf("first apply must succeed, got %#v", first)
+	}
+	if asBool(first["endgameDPSDropped"]) {
+		t.Fatalf("first measured Lv.99 must not be a DPS drop, got %#v", first)
+	}
+	next := sess.live()
+	next.Items[0] = Item{Slot: "Weapon 1", Lines: []string{"Rarity: UNIQUE", "臨終悲歌", "Desolate Crossbow"}}
+	next.Skills[0].Gems = append(next.Skills[0].Gems, Gem{SkillID: "SupportPlannedFusePlayer", NameSpec: "Planned Fuse", Level: 20})
+	sess.setSnap(next)
+	h.SetPushHandler(func() {
+		steps, _, _, gen, _, _, _ := h.snapshot()
+		seq := 1
+		if len(steps) > 0 {
+			seq = steps[0].Seq
+		}
+		h.ReportLiveCalc(gen, seq, worse)
+	})
+	h.ReportLiveCalc(0, 1, worse)
+	second, err := sess.Call(ToolApply, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(second["ok"]) {
+		t.Fatalf("DPS-drop apply must still write, got %#v", second)
+	}
+	if !asBool(second["endgameDPSDropped"]) && !asBool(second["endgameRegressed"]) {
+		t.Fatalf("DPS drop with holds resists must still warn, got %#v", second)
+	}
+	blob := asString(second["detailTw"]) + asString(second["hint"])
+	if !strings.Contains(blob, "6815") || !strings.Contains(blob, "4666") {
+		t.Fatalf("must quote DPS 6815.29 → 4666, got %s", blob)
+	}
+	if !strings.Contains(blob, "臨終悲歌") && !strings.Contains(blob, "攻城十字弓") && !strings.Contains(blob, "計妥引線") {
+		t.Fatalf("must name the changed item or support, got %s", blob)
+	}
+	if !strings.Contains(blob, "還原") {
+		t.Fatalf("must tell the Agent in Traditional Chinese to revert, got %s", blob)
+	}
+}
+
+func TestWrapUpSeedsSpiritAndStageWearableSlots(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.ReportLiveCalc(0, 1, LiveCalc{
+		Available: true, DPS: 5849, Life: 2895, Armour: 4621, Evasion: 3163, EffectiveHP: 15045,
+		FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 75,
+		Spirit: 100, UnreservedSpirit: 10, Str: 100, Dex: 100, Int: 12,
+	})
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	snap.Items = append(snap.Items,
+		Item{Slot: "Helmet", Lines: assembleItemLines("RARE", "", "Gladiatorial Helm", []string{"+20 to maximum Life"})},
+		Item{Slot: "Flask 1", Lines: []string{"Rarity: CURRENCY", "Ultimate Life Flask"}},
+	)
+	sess.setSnap(snap)
+	lv12 := cloneSnap(snap)
+	lv12.Level = 12
+	lv12.Items = []Item{
+		{Slot: "Weapon 1", Lines: assembleItemLines("RARE", "", "Sturdy Crossbow", []string{"Adds 2 to 4 Physical Damage"})},
+		{Slot: "Helmet", Lines: assembleItemLines("RARE", "", "Fur Cap", []string{"+10 to maximum Life"})},
+		{Slot: "Flask 1", Lines: []string{"Rarity: CURRENCY", "Greater Life Flask"}},
+	}
+	sess.saveStageSnap(12, lv12)
+	sess.saveStageCalc(12, LiveCalc{Available: true, DPS: 40, Life: 400, FireRes: -20, ColdRes: -50, LightningRes: -50, HitChance: 48})
+	sess.markCalcFresh()
+	note := sess.closingWindowSpeakNote()
+	if !strings.Contains(note, "精魂已保留 90/100") && !strings.Contains(note, "還剩 10") {
+		t.Fatalf("wrap-up must seed live Spirit reserved/max, got %s", note)
+	}
+	if strings.Contains(note, "精魂全部用掉") && !strings.Contains(note, "不要說精魂全部用掉") {
+		t.Fatalf("wrap-up must not claim all Spirit is used when 10 is free, got %s", note)
+	}
+	if !strings.Contains(note, "可穿且已裝備欄位") || !strings.Contains(note, "Helmet") && !strings.Contains(note, "頭盔") && !strings.Contains(note, "Fur") {
+		t.Fatalf("Lv.12 wrap-up must list actual wearable slots including helmet, got %s", note)
+	}
+}
+
+func TestCampaignStageGapsSurfaceOnCalc(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	calc := LiveCalc{Available: true, DPS: 80, Life: 500, FireRes: -20, ColdRes: -50, LightningRes: -50, HitChance: 48}
+	h.ReportLiveCalc(0, 1, calc)
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	snap.Level = 12
+	snap.Nodes = []int{1, 2, 3}
+	sess.setSnap(snap)
+	out, err := sess.Call(ToolCalc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob := asString(out["hint"]) + asString(out["detailTw"])
+	for _, w := range warningMaps(out["calcWarnings"]) {
+		blob += asString(w["detailTw"])
+	}
+	if raw, ok := out["stageGaps"].([]string); ok {
+		blob += strings.Join(raw, " ")
+	} else if raw, ok := out["stageGaps"].([]any); ok {
+		blob += strings.Join(jsonStrings(raw), " ")
+	}
+	if strings.Contains(blob, "負抗") || strings.Contains(asString(out["hint"]), "補抗") {
+		t.Fatalf("Lv.12 negative campaign resists must not be treated as a failure, got %#v", out)
+	}
+	for _, w := range warningMaps(out["calcWarnings"]) {
+		if asString(w["reason"]) == "campaignNegativeRes" {
+			t.Fatalf("Lv.12 must not emit campaignNegativeRes, got %#v", out)
+		}
+	}
+	lv30 := cloneSnap(snap)
+	lv30.Level = 30
+	lv30.Items = append(lv30.Items,
+		Item{Slot: "Amulet", Lines: []string{"Rarity: Rare", "Gold Amulet", "+10 to maximum Life"}},
+		Item{Slot: "Belt", Lines: []string{"Rarity: Rare", "Linen Belt", "+10 to maximum Life"}},
+		Item{Slot: "Ring 1", Lines: []string{"Rarity: Rare", "Emerald Ring", "+10 to maximum Life"}},
+		Item{Slot: "Ring 2", Lines: []string{"Rarity: Rare", "Emerald Ring", "+10 to maximum Life"}},
+	)
+	sess.saveStageSnap(30, lv30)
+	lv60 := cloneSnap(lv30)
+	lv60.Level = 60
+	sess.setSnap(lv60)
+	h.ReportLiveCalc(0, 1, LiveCalc{Available: true, DPS: 200, Life: 900, FireRes: 20, ColdRes: -50, LightningRes: -50, HitChance: 80})
+	probs := sess.stageSetupProblemsHere(lv60)
+	joined := strings.Join(probs, " ")
+	if !strings.Contains(joined, "Amulet") && !strings.Contains(joined, "Belt") && !strings.Contains(joined, "護符") && !strings.Contains(joined, "腰帶") && !strings.Contains(joined, "Ring") {
+		t.Fatalf("Lv.60 must flag jewellery still from Lv.30, got %v", probs)
+	}
+	if strings.Contains(joined, "-50") || strings.Contains(joined, "負抗") {
+		t.Fatalf("Lv.60 must not treat campaign negative resists as a stage failure, got %v", probs)
+	}
+}
+
+func TestLeftoverSpiritTenIsNotAllUsed(t *testing.T) {
+	snap := mercenaryGrenadeSnap()
+	snap.Skills = append(snap.Skills, SkillGroup{Gems: []Gem{{SkillID: "HeraldOfAshPlayer", NameSpec: "Herald of Ash", Level: 20}}})
+	calc := LiveCalc{Available: true, DPS: 5000, Life: 3000, Spirit: 100, UnreservedSpirit: 10, FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 75}
+	if unusedSpirit(snap, calc) {
+		t.Fatal("10 leftover with a Herald must not count as unused")
+	}
+	if !leftoverSpirit(snap, calc) {
+		t.Fatal("10 leftover Spirit at Lv.99 must count as leftover so wrap-up does not say 全部用掉")
 	}
 }

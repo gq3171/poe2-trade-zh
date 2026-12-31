@@ -782,7 +782,7 @@ func TestAssembleRareWithoutNameKeepsPoBBaseLine(t *testing.T) {
 
 	helm := assembleItemLines("rare", "", "Gladiatorial Helm", []string{"+70 to maximum Life"})
 	_, hh, _ := itemHeaderParts(helm)
-	if len(hh) < 2 || hh[0] != "稀有頭盔" || hh[1] != "Gladiatorial Helm" {
+	if len(hh) < 2 || hh[0] != "鍛造頭盔" || hh[1] != "Gladiatorial Helm" {
 		t.Fatalf("rare helm without name must keep the Traditional Chinese rare name + base line, got %#v", helm)
 	}
 	hb := LookupItemBase(hh[1])

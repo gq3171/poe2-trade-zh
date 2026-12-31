@@ -61,6 +61,25 @@ These edits live in `patches/` and were applied on top of the pinned commit:
    - Window title is `流亡估價師 — 本機配裝視窗`.
    - Splash and document language are 流亡估價師 / zh-TW, not WebPoB or 流放之路.
 
+## PoE2 campaign resistance penalty (local)
+
+`calc.worker-DrTOB6AA.js` and `BuildCompare-D6PB6mcv.js` no longer hardcode the
+endgame Campaign Penalty (−60 Fire/Cold/Lightning plus Campaign Quest +10, net
+−50) on every stage. They read Config `resistancePenalty` for PoE2 as well as
+PoE1. When it is missing they fall back from character level:
+
+- Act 1 (level &lt; 16): 0
+- Act 2 (16–30): −10
+- Act 3 (31–44): −20
+- Act 4 (45–53): −30
+- Act 5 areas 54–59: −40
+- end of Act 5 / Act 6 (60–64): −50
+- maps / endgame (65+): −60
+
+Chaos has no campaign penalty. Campaign Quest +10 is applied only at level 65+
+when no quest-reward nodes are allocated, so Act 1 is not given a fake +10.
+Go `RenderXML` writes `resistancePenalty` from that same table.
+
 ## Object-form pruning of the embedded copy
 
 The built files in `desktop/web/webpob/app` omit:

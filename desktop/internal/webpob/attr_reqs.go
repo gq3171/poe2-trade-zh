@@ -358,6 +358,28 @@ func supportAttributeCounts(snap Snapshot) (str, dex, intel int) {
 	return str, dex, intel
 }
 
+func overflowingSupportNames(snap Snapshot, color string) []string {
+	var names []string
+	seen := map[string]bool{}
+	for _, grp := range snap.Skills {
+		if grp.Disabled {
+			continue
+		}
+		for _, g := range grp.Gems {
+			if g.Disabled || supportGemColor(g) != color {
+				continue
+			}
+			name := gemLabelTW(g)
+			if name == "" || seen[name] {
+				continue
+			}
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 func supportAttributeLimitWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 	strN, dexN, intN := supportAttributeCounts(snap)
 	haveStr, haveDex, haveInt := characterAttributes(snap, calc)
@@ -371,11 +393,15 @@ func supportAttributeLimitWarnings(snap Snapshot, calc LiveCalc) []map[string]an
 			need = 1
 		}
 		ids := supportLimitAttributeNodeIDs(snap, which, need)
+		overflowing := overflowingSupportNames(snap, which)
 		detail := fmt.Sprintf("%s輔助上限超出（%d/%d；目前%s %d）", label, have, limit, label, attr)
+		if len(overflowing) > 0 {
+			detail += "：超出的" + label + "輔助是「" + strings.Join(overflowing, "、") + "」"
+		}
 		if len(ids) > 0 {
-			detail += fmt.Sprintf("：一次 webpob_edit_attribute nodeIds=[%s] attr=%s 把 %d 個屬性旅行節點改成%s即可（每點 +5 %s，上限從 %d 升到 %d）。或立刻把多的%s輔助換成其他屬性輔助。不要一顆一顆拔輔助。", joinInts(ids, ","), which, len(ids), label, label, limit, limit+len(ids), label)
+			detail += fmt.Sprintf("。請一次 webpob_edit_attribute nodeIds=[%s] attr=%s 把剛好 %d 個屬性旅行節點改成%s（每點 +5 %s，上限從 %d 升到 %d）。或立刻把多的%s輔助換成其他屬性輔助。不要一顆一顆拔輔助。", joinInts(ids, ","), which, len(ids), label, label, limit, limit+len(ids), label)
 		} else {
-			detail += fmt.Sprintf("：樹上沒有可改的屬性旅行節點時，立刻把多的%s輔助換成其他屬性輔助。不要一顆一顆拔。", label)
+			detail += fmt.Sprintf("。需要把 %d 個屬性旅行節點改成%s，但樹上沒有可改的屬性旅行節點時，立刻把多的%s輔助換成其他屬性輔助。不要一顆一顆拔。", need, label, label)
 		}
 		w := map[string]any{
 			"reason":   reason,
@@ -385,6 +411,9 @@ func supportAttributeLimitWarnings(snap Snapshot, calc LiveCalc) []map[string]an
 			"current":  attr,
 			"attr":     which,
 			"need":     need,
+		}
+		if len(overflowing) > 0 {
+			w["overflowingSupports"] = overflowing
 		}
 		if len(ids) > 0 {
 			w["nodeIds"] = ids

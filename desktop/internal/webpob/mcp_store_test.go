@@ -117,8 +117,18 @@ func TestXMLReadBackKeepsStoredPoE2Fields(t *testing.T) {
 	if minion.SkillMinion == "" || !minion.FromItem || minion.SkillMinionSkill != 2 {
 		t.Fatalf("spectre gem %+v", minion)
 	}
-	if len(got.Config) != 3 {
+	if len(got.Config) < 3 {
 		t.Fatalf("config %+v", got.Config)
+	}
+	names := map[string]ConfigInput{}
+	for _, in := range got.Config {
+		names[in.Name] = in
+	}
+	if names["enemyIsBoss"].Text != "Pinnacle" || !names["usePowerCharges"].Bool || names["enemyFireResist"].Number != 40 {
+		t.Fatalf("stored config missing, got %+v", got.Config)
+	}
+	if names["resistancePenalty"].Kind != "number" || names["resistancePenalty"].Number != -60 {
+		t.Fatalf("Lv.84 must write chapter resistancePenalty -60, got %+v", got.Config)
 	}
 	if got.PlannerName != "讀回核對" || len(got.PlannerSlotNotes) != 1 {
 		t.Fatalf("planner name=%q notes=%+v", got.PlannerName, got.PlannerSlotNotes)

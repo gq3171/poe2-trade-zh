@@ -497,7 +497,12 @@ func slotCarriedFromEarlierStage(row map[string]any, snap Snapshot) bool {
 	if from <= 20 {
 		return true
 	}
-	it := slotItem(snap, asString(row["slot"]))
+	slot := asString(row["slot"])
+	jewellery := slot == "Amulet" || slot == "Belt" || slot == "Ring 1" || slot == "Ring 2"
+	if jewellery && snap.Level >= 45 && from < snap.Level {
+		return true
+	}
+	it := slotItem(snap, slot)
 	ok, _ := campaignLeftoverItem(snap, it)
 	return ok
 }
@@ -545,25 +550,12 @@ func (s *MCPSession) stageSetupProblemsHere(snap Snapshot) []string {
 				seen[d] = true
 			}
 		}
-		if snap.Level >= 60 && snap.Level < 90 {
-			for _, row := range []struct {
-				name string
-				val  float64
-			}{
-				{"火焰抗性", calc.FireRes},
-				{"冰冷抗性", calc.ColdRes},
-				{"閃電抗性", calc.LightningRes},
-			} {
-				if row.val >= 0 {
-					continue
-				}
-				msg := fmt.Sprintf("%s %.0f%% 是深負抗，Lv.60 必須把 Lv.12 護符／腰帶／戒指換成接近該等級的底材並補抗性詞綴", row.name, row.val)
-				if seen[msg] {
-					continue
-				}
-				probs = append(probs, msg)
-				seen[msg] = true
+		for _, gap := range campaignCombatGaps(snap, calc) {
+			if seen[gap] {
+				continue
 			}
+			probs = append(probs, gap)
+			seen[gap] = true
 		}
 	}
 	if from := s.gearUnchangedFromLevel(snap); from > 0 {
@@ -772,6 +764,9 @@ func resGaps(c LiveCalc) map[string]float64 {
 }
 
 func windowResGaps(snap Snapshot, c LiveCalc) map[string]float64 {
+	if snap.Level < 65 {
+		return map[string]float64{}
+	}
 	gaps := resGaps(c)
 	if snap.Level >= 80 && c.Available && c.ChaosRes < elementalResCap {
 		gaps["chaos"] = elementalResCap - c.ChaosRes
@@ -1096,11 +1091,7 @@ func liveFeedbackHint(empty []string, warns []map[string]any, snap Snapshot, cal
 	}
 	if calc.Available {
 		if gaps := windowResGaps(snap, calc); len(gaps) > 0 {
-			if _, ok := gaps["chaos"]; ok {
-				parts = append(parts, "calc.resGaps 顯示抗性未到 75%（含混沌抗）。請改詞綴／天賦補抗，不可說無抗性缺口或四抗拉滿。")
-			} else {
-				parts = append(parts, "calc.resGaps 顯示元素抗未到 75%。請改詞綴／天賦補抗，不可說四抗拉滿或抗性已接近上限。")
-			}
+			parts = append(parts, resistHeadroomHint(snap, calc, gaps))
 		}
 	}
 	if len(cwarns) > 0 {
@@ -1112,8 +1103,6 @@ func liveFeedbackHint(empty []string, warns []map[string]any, snap Snapshot, cal
 			parts = append(parts, "calcWarnings：終局防禦層偏薄（能量護盾／格擋／護甲／閃避／生命）。DPS 達不達角色等級×100 不是做完的定義，請繼續改裝備／天賦把防禦層拉起來。")
 		} else if calcWarningHas(cwarns, "endgameOutputLow") {
 			parts = append(parts, "calcWarnings：終局 DPS 還是視窗上的低輸出。這是視窗事實，不是完成定義。請繼續改裝備／天賦／輔助把輸出和防禦層一起拉上去。")
-		} else if calcWarningHas(cwarns, "chaosResGap") {
-			parts = append(parts, "calcWarnings：混沌抗未到 75%。resGaps 有缺口，不可說無抗性缺口。")
 		} else if calcWarningHas(cwarns, "endgameWeakerThanStage") {
 			parts = append(parts, "calcWarnings：終局 DPS 低於已量測戰役階段。這套還沒完成，繼續改裝備／天賦／輔助把 99 的輸出和防禦拉上去。")
 		} else {
@@ -1436,8 +1425,10 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 	if endgameDefenseThin(snap, calc) {
 		add("endgameDefenseThin", fmt.Sprintf("目前 %d 級防禦層偏薄：生命 %.0f、能量護盾 %.0f、護甲 %.0f、閃避 %.0f、格擋 %.0f、有效生命 %.0f。DPS 達不達角色等級×100 不是完成定義；能量護盾／格擋／護甲／閃避／生命也要拉。", snap.Level, calc.Life, calc.EnergyShield, calc.Armour, calc.Evasion, calc.Block, calc.EffectiveHP))
 	}
-	if endgameChaosOpen(snap, calc) {
-		add("chaosResGap", fmt.Sprintf("混沌抗只有 %.0f%%，未到 75%%。resGaps 有缺口，不可說無抗性缺口。", calc.ChaosRes))
+	if snap.Level >= 90 && calc.Available {
+		if hint := resistHeadroomLine(snap, calc); hint != "" {
+			add("resistHeadroom", hint)
+		}
 	}
 	if hitChanceLow(calc) {
 		add("hitChanceLow", fmt.Sprintf("命中率只有 %.0f%%。這套還沒完成，請用命中詞綴／天賦／輔助把命中率拉到 90%% 以上。", calc.HitChance))
@@ -1462,8 +1453,12 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 		out = append(out, w)
 	}
 	if snap.Level >= 20 {
-		if n := unspentPassiveCount(snap); n > 0 && (snap.Level >= 90 || displayedPassiveCount(snap) < displayedPassiveBudget(snap.Level)*3/4) {
-			add("unspentPassives", fmt.Sprintf("已配置天賦 %d/%d，還有 %d 點沒花。請 webpob_edit_passives 把點花完，終局要 123/123，不要停。", displayedPassiveCount(snap), displayedPassiveBudget(snap.Level), n))
+		if n := unspentPassiveCount(snap); n > 0 {
+			if snap.Level >= 90 {
+				add("unspentPassives", fmt.Sprintf("已配置天賦 %d/%d，還有 %d 點沒花。請 webpob_edit_passives 把點花完，終局要 123/123，不要停。", displayedPassiveCount(snap), displayedPassiveBudget(snap.Level), n))
+			} else {
+				add("stageUnspentPassives", fmt.Sprintf("Lv.%d 已配置天賦 %d/%d，還有 %d 點沒花。離開這階段前請 webpob_edit_passives 點完。", snap.Level, displayedPassiveCount(snap), displayedPassiveBudget(snap.Level), n))
+			}
 		}
 		if n := unspentAscendancyCount(snap); n > 0 {
 			add("unspentAscendancy", fmt.Sprintf("昇華天賦還有 %d 點未分配（目前 %d/%d）。請 webpob_edit_passives 把昇華點完，這不是未點的主天賦。", n, displayedAscendancyCount(snap), maxAscendancyForLevel(snap.Level)))
@@ -1506,22 +1501,61 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 	if unset := unsetAttributeChoiceNodeIDs(snap); len(unset) > 0 {
 		add("unsetAttributeChoice", "樹上有 "+strconv.Itoa(len(unset))+" 個屬性旅行節點尚未覆蓋："+joinInts(unset, "、")+"。請一次 webpob_edit_attribute 傳 nodeIds（可一次 10–20 個）設成 str 或 dex，不要對已覆蓋的節點再寫。")
 	}
-	if snap.Level >= 60 && snap.Level < 90 && calc.Available {
-		for _, row := range []struct {
-			name string
-			val  float64
-		}{
-			{"火焰抗性", calc.FireRes},
-			{"冰冷抗性", calc.ColdRes},
-			{"閃電抗性", calc.LightningRes},
-		} {
-			if row.val >= 0 {
-				continue
-			}
-			add("campaignNegativeRes", fmt.Sprintf("Lv.%d %s %.0f%% 是深負抗。請立刻把 Lv.12 護符／腰帶／戒指換成接近該等級的底材並補抗性詞綴，不要把 stageFitsLevel 當成已過關。", snap.Level, row.name, row.val))
+	return out
+}
+
+func resistHeadroomLine(snap Snapshot, calc LiveCalc) string {
+	if !calc.Available {
+		return ""
+	}
+	return fmt.Sprintf("目前抗性 火 %.0f%%、冰 %.0f%%、電 %.0f%%、混沌 %.0f%%。抗性按這套能做到的上限來配，不必追求固定 75%%，不到 75%% 也不算沒做完。不要對玩家說四抗拉滿。", calc.FireRes, calc.ColdRes, calc.LightningRes, calc.ChaosRes)
+}
+
+func resistHeadroomHint(snap Snapshot, calc LiveCalc, gaps map[string]float64) string {
+	line := resistHeadroomLine(snap, calc)
+	if len(gaps) == 0 {
+		return line
+	}
+	return line + " resGaps 只是距離 75% 上限還有多少空間，不是完成條件，不要只因為抗性低於 75% 就停在戰役或改橫幅。"
+}
+
+func campaignCombatGaps(snap Snapshot, calc LiveCalc) []string {
+	if snap.Level >= 90 || snap.Level < 1 {
+		return nil
+	}
+	var gaps []string
+	if hint := campaignGearHint(snap); hint != "" {
+		gaps = append(gaps, hint)
+	}
+	return gaps
+}
+
+func campaignStageGaps(snap Snapshot, calc LiveCalc) []string {
+	gaps := campaignCombatGaps(snap, calc)
+	if snap.Level >= 20 && snap.Level < 90 {
+		if n := unspentPassiveCount(snap); n > 0 {
+			gaps = append(gaps, fmt.Sprintf("Lv.%d 已配置天賦 %d/%d，還有 %d 點沒花，離開這階段前請 webpob_edit_passives 點完", snap.Level, displayedPassiveCount(snap), displayedPassiveBudget(snap.Level), n))
 		}
 	}
-	return out
+	return gaps
+}
+
+func attachCampaignStageGaps(out map[string]any, snap Snapshot, calc LiveCalc) {
+	if out == nil {
+		return
+	}
+	gaps := campaignStageGaps(snap, calc)
+	if len(gaps) == 0 {
+		return
+	}
+	out["stageGaps"] = gaps
+	extra := "戰役階段缺口：" + strings.Join(gaps, "；") + "。離開這階段前請先補上，不要把 stageFitsLevel 當成已過關。"
+	prev := strings.TrimSpace(asString(out["hint"]))
+	if prev == "" {
+		out["hint"] = extra
+	} else if !strings.Contains(prev, "戰役階段缺口") {
+		out["hint"] = prev + " " + extra
+	}
 }
 
 func calcWarningHas(warns []map[string]any, reason string) bool {
@@ -1537,7 +1571,7 @@ func offenceLooksBroken(snap Snapshot, calc LiveCalc) bool {
 	liveAttrs := liveAttributesReported(calc)
 	for _, w := range calcWarnings(snap, calc) {
 		switch asString(w["reason"]) {
-		case "rateCollapsed", "cooldownSupport", "dpsTooLow", "dpsZero", "endgameOutputLow", "chaosResGap", "hitChanceLow", "unusedSpirit", "supportStrLimit", "supportDexLimit", "supportIntLimit", "weaponTypeMismatch", "spiritKeystoneConflict", "spiritZeroConflict", "timedFuseNoDetonator", "giantsBloodReq":
+		case "rateCollapsed", "cooldownSupport", "dpsTooLow", "dpsZero", "endgameOutputLow", "hitChanceLow", "unusedSpirit", "supportStrLimit", "supportDexLimit", "supportIntLimit", "weaponTypeMismatch", "spiritKeystoneConflict", "spiritZeroConflict", "timedFuseNoDetonator", "giantsBloodReq":
 			return true
 		case "unmetStrength", "unmetDexterity", "unmetIntelligence":
 			if liveAttrs {
@@ -1891,6 +1925,9 @@ func campaignLeftoverItem(snap Snapshot, it Item) (bool, *ItemBase) {
 		if snap.Level >= 60 && baseLv <= 16 {
 			return true, b
 		}
+		if snap.Level >= 60 && snap.Level < 90 && baseLv > 0 && baseLv <= snap.Level-20 {
+			return true, b
+		}
 		return false, nil
 	}
 	if snap.Level >= 25 && baseLv <= 16 {
@@ -1982,7 +2019,7 @@ func (s *MCPSession) campaignBeforeEndgameNote() string {
 		parts = append(parts, "Lv.99 還沒有 webpob_apply／webpob_calc 量過。請先把終局天賦、昇華、裝備與寶石做完並 calc，再開始戰役路線。")
 	}
 	if have < 100 {
-		parts = append(parts, fmt.Sprintf("第一階段還沒做完：終局天賦只有 %d/%d（少於 100 點）。請先把 Lv.99 做到上限（123/123 天賦、8/8 昇華、抗性與輸出），再 webpob_edit_level 去 Lv.12／30／60。現在離開會把這套空殼存成終局快照。", have, budget))
+		parts = append(parts, fmt.Sprintf("第一階段還沒做完：終局天賦只有 %d/%d（少於 100 點）。請先把 Lv.99 做到上限（123/123 天賦、8/8 昇華、抗性按這套能做到的上限來配、輸出），再 webpob_edit_level 去 Lv.12／30／60。現在離開會把這套空殼存成終局快照。", have, budget))
 	}
 	if asc == 0 {
 		parts = append(parts, "終局昇華仍是 0/8。請先點完 8 點昇華並 calc，再開始戰役抽查。")
@@ -2050,7 +2087,7 @@ func liveBuildIncomplete(s *MCPSession) bool {
 	if s.endgameWeakerThanMeasuredStage() {
 		return true
 	}
-	if endgameOutputLow(snap, calc) || endgameChaosOpen(snap, calc) {
+	if endgameOutputLow(snap, calc) {
 		return true
 	}
 	if endgameDefenseThin(snap, calc) {
@@ -2071,7 +2108,7 @@ func liveBuildIncomplete(s *MCPSession) bool {
 	if snap.Level >= 90 && unspentPassiveCount(snap) >= 5 {
 		return true
 	}
-	return calc.Available && len(windowResGaps(snap, calc)) > 0
+	return false
 }
 
 func incompleteBuildNudge(s *MCPSession) string {
@@ -2155,8 +2192,12 @@ func incompleteBuildNudge(s *MCPSession) string {
 		}
 	}
 	calc := sessionCalc(s)
-	if calc.Available && len(windowResGaps(snap, calc)) > 0 {
-		parts = append(parts, "抗性未到 75%（含混沌抗）。請改詞綴／天賦補抗，不可說無抗性缺口或四抗拉滿。")
+	if calc.Available {
+		if gaps := windowResGaps(snap, calc); len(gaps) > 0 {
+			parts = append(parts, resistHeadroomHint(snap, calc, gaps))
+		} else if snap.Level >= 90 {
+			parts = append(parts, resistHeadroomLine(snap, calc))
+		}
 	}
 	if extra := endgameWindowWorkHint(snap, calc); extra != "" {
 		parts = append(parts, extra)
@@ -2308,8 +2349,10 @@ func endgameWindowWorkHint(snap Snapshot, calc LiveCalc) string {
 	if endgameDefenseThin(snap, calc) {
 		parts = append(parts, fmt.Sprintf("目前 %d 級防禦層偏薄（生命 %.0f、能量護盾 %.0f、護甲 %.0f、閃避 %.0f、格擋 %.0f、有效生命 %.0f）。DPS 達不達角色等級×100 不是完成定義；請繼續改裝備／天賦把能量護盾／格擋／護甲／閃避／生命拉起來。", snap.Level, calc.Life, calc.EnergyShield, calc.Armour, calc.Evasion, calc.Block, calc.EffectiveHP))
 	}
-	if endgameChaosOpen(snap, calc) {
-		parts = append(parts, fmt.Sprintf("混沌抗 %.0f%%，未到 75%%。不可說無抗性缺口。", calc.ChaosRes))
+	if snap.Level >= 90 && calc.Available {
+		if hint := resistHeadroomLine(snap, calc); hint != "" {
+			parts = append(parts, hint)
+		}
 	}
 	for _, row := range endgameHeadroomLines(snap, calc) {
 		if d := asString(row["detailTw"]); d != "" {
@@ -2696,7 +2739,7 @@ func leftoverSpirit(snap Snapshot, calc LiveCalc) bool {
 	if snap.Level < 90 || !calc.Available || unusedSpirit(snap, calc) || spiritOverReserved(snap, calc) {
 		return false
 	}
-	return calc.Spirit > 0 && calc.UnreservedSpirit >= 20
+	return calc.Spirit > 0 && calc.UnreservedSpirit >= 5
 }
 
 const typicalHeraldSpirit = 30
@@ -3309,7 +3352,12 @@ func unfinishedWindowWorkHint(snap Snapshot, calc LiveCalc) string {
 	if unusedSpirit(snap, calc) {
 		parts = append(parts, "精魂完全沒花。請 webpob_edit_active 掛之捷／光環／持續精魂技能，不要留 100 精魂空著。視窗橫幅若是「配裝尚未完成」就還不能對玩家說這套已完成。")
 	} else if leftoverSpirit(snap, calc) {
-		parts = append(parts, fmt.Sprintf("精魂剩餘 %.0f/%.0f。請 webpob_edit_active 再掛冰霜之捷／閃電之捷／風魔舞者（先 read_description 看精魂消耗）再 calc。", calc.UnreservedSpirit, calc.Spirit))
+		parts = append(parts, fmt.Sprintf("精魂剩餘 %.0f/%.0f。請 webpob_edit_active 再掛冰霜之捷／閃電之捷／風魔舞者（先 read_description 看精魂消耗）再 calc。不要說精魂全部用掉。", calc.UnreservedSpirit, calc.Spirit))
+	}
+	for _, w := range supportAttributeLimitWarnings(snap, calc) {
+		if d := strings.TrimSpace(asString(w["detailTw"])); d != "" {
+			parts = append(parts, d)
+		}
 	}
 	if hitChanceLow(calc) {
 		parts = append(parts, fmt.Sprintf("命中率 %.0f%% 偏低。請用命中詞綴／天賦／輔助拉到 90%% 以上。", calc.HitChance))
@@ -3475,6 +3523,15 @@ func (s *MCPSession) closingWindowSpeakNote() string {
 		fmt.Fprintf(&b, "DPS %.0f。生命 %.0f。能量護盾 %.0f。護甲 %.0f。閃避 %.0f。格擋 %.0f。有效生命 %.0f。", calc.DPS, calc.Life, calc.EnergyShield, calc.Armour, calc.Evasion, calc.Block, calc.EffectiveHP)
 		fmt.Fprintf(&b, "抗性 火 %.0f%%、冰 %.0f%%、電 %.0f%%、混沌 %.0f%%。", calc.FireRes, calc.ColdRes, calc.LightningRes, calc.ChaosRes)
 		fmt.Fprintf(&b, "屬性 力量 %d、敏捷 %d、智慧 %d。", str, dex, intel)
+		if calc.Spirit > 0 {
+			reserved := calc.Spirit - calc.UnreservedSpirit
+			fmt.Fprintf(&b, "精魂已保留 %.0f/%.0f。", reserved, calc.Spirit)
+			if calc.UnreservedSpirit >= 5 {
+				fmt.Fprintf(&b, "還剩 %.0f 點沒花，不要說精魂全部用掉。", calc.UnreservedSpirit)
+			} else if calc.UnreservedSpirit > 0.5 {
+				fmt.Fprintf(&b, "還剩 %.0f 點。", calc.UnreservedSpirit)
+			}
+		}
 	} else {
 		b.WriteString("這個等級還沒有對應的新 calc，不要引用其他等級的 DPS／生命／抗性。")
 	}
@@ -3488,6 +3545,11 @@ func (s *MCPSession) closingWindowSpeakNote() string {
 	}
 	if flasks := wrapUpFlaskLabels(live); flasks != "" {
 		b.WriteString("藥劑：" + flasks + "。")
+	}
+	for _, w := range supportAttributeLimitWarnings(live, calc) {
+		if d := strings.TrimSpace(asString(w["detailTw"])); d != "" {
+			b.WriteString("還原後的 Lv.99 仍有" + d)
+		}
 	}
 	if stages := s.wrapUpStageSnapshotsNote(); stages != "" {
 		b.WriteString(stages)
@@ -3608,8 +3670,19 @@ func formatStageSpeakLine(lv int, snap Snapshot, calc LiveCalc) string {
 	}
 	fmt.Fprintf(&b, "、天賦 %d/%d", displayedPassiveCount(snap), displayedPassiveBudget(lv))
 	if slots := stageEquippedSlotSummary(snap); slots != "" {
-		b.WriteString("、已裝備欄位：")
+		b.WriteString("、可穿且已裝備欄位：")
 		b.WriteString(slots)
+	}
+	if flasks := wrapUpFlaskLabels(snap); flasks != "" {
+		b.WriteString("、藥劑：")
+		b.WriteString(flasks)
+	}
+	if empty := emptyCoreSlots(snap); len(empty) > 0 {
+		b.WriteString("、未裝備欄位：")
+		b.WriteString(strings.Join(empty, "、"))
+	}
+	if lv < 90 {
+		b.WriteString("（可穿欄位以這行已裝備為準，不要說只有武器和藥劑能穿，除非未裝備欄位列出的就是沒裝的護甲／飾品）")
 	}
 	return b.String()
 }
@@ -3890,13 +3963,51 @@ func stripStaleNoteStats(rest string) string {
 	}
 	var kept []string
 	for _, para := range strings.Split(rest, "\n") {
-		t := strings.TrimSpace(para)
-		if t == "" || looksLikeStaleWindowStats(t) {
+		cleaned := stripStaleNoteSentences(para)
+		if cleaned == "" {
 			continue
 		}
-		kept = append(kept, t)
+		kept = append(kept, cleaned)
 	}
 	return strings.Join(kept, "\n")
+}
+
+func stripStaleNoteSentences(para string) string {
+	para = strings.TrimSpace(para)
+	if para == "" {
+		return ""
+	}
+	if looksLikeStaleWindowStats(para) {
+		return ""
+	}
+	var kept []string
+	start := 0
+	runes := []rune(para)
+	for i, r := range runes {
+		if r != '。' && r != '.' && r != '；' && r != ';' {
+			continue
+		}
+		chunk := strings.TrimSpace(string(runes[start : i+1]))
+		start = i + 1
+		if chunk == "" || looksLikeStaleWindowStats(strings.TrimRight(chunk, "。.;；")) {
+			continue
+		}
+		kept = append(kept, strings.TrimRight(chunk, "。.;；"))
+	}
+	if start < len(runes) {
+		tail := strings.TrimSpace(string(runes[start:]))
+		if tail != "" && !looksLikeStaleWindowStats(tail) {
+			kept = append(kept, tail)
+		}
+	}
+	if len(kept) == 0 {
+		return ""
+	}
+	out := strings.Join(kept, "。")
+	if !strings.HasSuffix(out, "。") && !strings.HasSuffix(out, ".") {
+		out += "。"
+	}
+	return out
 }
 
 func looksLikeStaleWindowStats(s string) bool {
@@ -3904,10 +4015,17 @@ func looksLikeStaleWindowStats(s string) bool {
 	if s == "" {
 		return false
 	}
-	if strings.Contains(s, "机制") {
-		return true
+	for _, tok := range []string{"护符", "珠宝", "宝石", "等于", "机制", "头盔", "锻造", "项链", "药剂", "投射物加速"} {
+		if strings.Contains(s, tok) {
+			return true
+		}
 	}
 	low := strings.ToLower(s)
+	for _, tok := range []string{"projectile", "acceleration", "support", "herald", "amulet", "jewel", "flask", "crafted", "crossbow", "chaos"} {
+		if strings.Contains(low, tok) {
+			return true
+		}
+	}
 	hasDPS := strings.Contains(s, "DPS") || strings.Contains(low, "dps")
 	hasRes := strings.Contains(s, "混沌") || strings.Contains(low, "chaos") || strings.Contains(s, "抗性")
 	hasLife := strings.Contains(s, "生命") || strings.Contains(s, "有效生命")
@@ -3916,6 +4034,9 @@ func looksLikeStaleWindowStats(s string) bool {
 		return true
 	}
 	if hasDPS && (strings.ContainsAny(s, "0123456789") || strings.Contains(s, "鍛造") || strings.Contains(s, "十字弓")) {
+		return true
+	}
+	if strings.Contains(s, "鍛造") && strings.ContainsAny(s, "0123456789") {
 		return true
 	}
 	return false
