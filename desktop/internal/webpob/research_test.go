@@ -588,8 +588,8 @@ func TestResearchAffixQueryReturnsItemModTiersNotGenericPages(t *testing.T) {
 	if strings.Contains(crossBlob, "Projectile_Damage") || strings.Contains(crossBlob, "Area_Damage") {
 		t.Fatalf("must not return one-word passive pages, got %s", crossBlob)
 	}
-	if !strings.Contains(crossBlob, "Siege Crossbow") || !strings.Contains(crossBlob, "T1") {
-		t.Fatalf("must return Siege Crossbow affix tiers, got %s", crossBlob)
+	if !strings.Contains(crossBlob, "Siege Crossbow") {
+		t.Fatalf("must name Siege Crossbow in the catalog note, got %s", crossBlob)
 	}
 
 	mail, err := sess.Call(ToolResearch, map[string]any{
@@ -647,6 +647,11 @@ func TestResearchAffixQueryReturnsItemModTiersNotGenericPages(t *testing.T) {
 	if strings.Contains(lowEx, "additional projectile") || strings.Contains(lowEx, "level of all projectile") ||
 		strings.Contains(lowEx, "grenade skills fire") {
 		t.Fatalf("Siege Crossbow area query must not append unrelated projectile/grenade families after the catalog note, got %q", crossEx)
+	}
+	if strings.Contains(crossEx, "LocalLightningDamage") || strings.Contains(crossEx, "LocalFireDamage") ||
+		strings.Contains(crossEx, "LocalColdDamage") || strings.Contains(crossBlob, "LocalLightningDamage") ||
+		strings.Contains(crossBlob, "LocalFireDamage") || strings.Contains(crossBlob, "LocalColdDamage") {
+		t.Fatalf("Siege Crossbow area query must not keep local elemental families after saying there is no area-damage family, got %q blob=%s", crossEx, crossBlob)
 	}
 }
 

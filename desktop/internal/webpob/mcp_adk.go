@@ -622,9 +622,8 @@ func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, setti
 		reply = "模型呼叫失敗：" + runErr.Error() + "。這不是本機規則配裝，也沒有假裝模型已經判斷。"
 	}
 	if !afterCap && ctx.Err() == nil && (runErr == nil || isMaxIterationsErr(runErr) || singleReqTimeout) {
-		parkedBefore, _, _ := s.parkedOffEndgame()
-		s.prepareEndgameWrapUp()
-		if !hadFinalSpeech || parkedBefore {
+		if !hadFinalSpeech {
+			s.prepareEndgameWrapUp()
 			if out := s.speakOnceAboutLiveWindow(ctx, model, settings, history, message); spokenText(out) != "" {
 				reply = out
 			}

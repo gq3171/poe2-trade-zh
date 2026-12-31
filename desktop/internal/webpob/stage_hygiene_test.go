@@ -1049,6 +1049,83 @@ func TestLv30LeftoverAmuletStillCountsAsMeasured(t *testing.T) {
 	}
 }
 
+func TestNoncompliantApplyIsNotMeasured(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{
+		Available: true, DPS: 5.89, Life: 380, EffectiveHP: 387,
+		Str: 11, Dex: 11, Int: 7,
+	})
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	snap.Level = 12
+	snap.AttrStr = []int{100, 101, 102}
+	snap.AttrDex = []int{103, 104}
+	snap.Items = []Item{
+		{Slot: "Weapon 1", Lines: assembleItemLines("RARE", "堅固十字弓", "Sturdy Crossbow", []string{"Adds 2 to 4 Physical Damage"})},
+		{Slot: "Body Armour", Lines: assembleItemLines("RARE", "鐵鍛胸甲", "Iron Cuirass", []string{"+10 to maximum Life"})},
+	}
+	sess.setSnap(snap)
+	sess.markWrotePage()
+	sess.markBuildDirty()
+	estStr, estDex, _ := estimatedCharacterAttributes(snap)
+	if estStr < 13 || estDex < 13 {
+		t.Fatalf("estimates must look wearable so the live calc is what blocks, got str=%d dex=%d", estStr, estDex)
+	}
+	if sess.stageBlocksMeasurement(snap) {
+		t.Fatal("stale/empty session calc must not already block via estimates")
+	}
+	out, err := sess.Call(ToolApply, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("apply must still write, got %#v", out)
+	}
+	if asBool(out["compliant"]) {
+		t.Fatalf("lv12 unmet str/dex must be compliant=false, got %#v", out)
+	}
+	if asBool(out["stageFitsLevel"]) {
+		t.Fatalf("unmet attributes must not count as a fitting stage, got %#v", out)
+	}
+	items, _ := out["cannotWearItems"].([]map[string]any)
+	if len(items) == 0 {
+		if raw, ok := out["cannotWearItems"].([]any); ok {
+			items = make([]map[string]any, 0, len(raw))
+			for _, row := range raw {
+				if m, ok := row.(map[string]any); ok {
+					items = append(items, m)
+				}
+			}
+		}
+	}
+	if len(items) == 0 {
+		t.Fatalf("apply must return cannotWearItems for Sturdy Crossbow / Iron Cuirass, got %#v", out)
+	}
+	hint := asString(out["hint"])
+	if !strings.Contains(hint, "這次不算 1–99 抽查") {
+		t.Fatalf("noncompliant apply must not count as a 1–99 check, got %q", hint)
+	}
+	for _, lv := range sess.measuredLevelList() {
+		if lv == 12 {
+			t.Fatalf("noncompliant lv12 apply must not enter measuredLevels, got %v", sess.measuredLevelList())
+		}
+	}
+	next, err := sess.Call(ToolEditLevel, map[string]any{"level": 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(next["ok"]) {
+		t.Fatalf("host must not refuse edit_level after a noncompliant apply, got %#v", next)
+	}
+}
+
 func TestLv60UnspentAndUnsetAttributeAreStageProblems(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load gems: %v", err)

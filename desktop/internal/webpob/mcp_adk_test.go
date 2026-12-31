@@ -453,17 +453,17 @@ func TestParkedSpeechRestoresEndgameWindow(t *testing.T) {
 		return ai.TurnResult{Content: laterWork}, nil
 	}}
 	play := sess.PlayWithModel(context.Background(), model, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
-	if sess.live().Level < 90 {
-		t.Fatalf("window must return to the saved 99, got level %d", sess.live().Level)
+	if play.reply != laterWork {
+		t.Fatalf("parked campaign window must keep the Agent's own final reply, got %s", play.reply)
+	}
+	if sess.live().Level != 12 {
+		t.Fatalf("hadFinalSpeech must not restore the parked window to 99, got level %d", sess.live().Level)
 	}
 	if strings.Contains(play.reply, "<invoke") || strings.Contains(play.reply, "webpob_set_route") {
 		t.Fatalf("must strip invoke markup, got %s", play.reply)
 	}
-	if strings.Contains(play.reply, "lv30") || strings.Contains(play.reply, "攻城十字弓需求") {
-		t.Fatalf("final speech must observe the restored 99 window, not the parked campaign sentence, got %s", play.reply)
-	}
-	if !strings.Contains(play.reply, "爆炸擲彈") || !strings.Contains(play.reply, "99") {
-		t.Fatalf("final speech must be the model's own 99-window explanation, got %s", play.reply)
+	if play.reply == explained || strings.Contains(play.reply, "99 級 DPS 2547.29") {
+		t.Fatalf("speakOnce must not replace the Agent's parked-window conclusion, got %s", play.reply)
 	}
 	if strings.Contains(play.reply, speakWithoutCanned) {
 		t.Fatalf("must not replace the reply with host text, got %s", play.reply)
@@ -1726,6 +1726,83 @@ func TestParkedCampaignWindowDoesNotQuoteEndgameApply(t *testing.T) {
 			t.Fatalf("must not reintroduce host gates, calls=%v", play.calls)
 		}
 	}
+}
+
+func TestParkedNoteDoesNotYankTo99WhenNoUnmeasuredRoute(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	resetItemModCatalogForTest()
+	ensureItemModCatalog()
+	prevFetch := researchLiveFetch
+	researchLiveFetch = func(ctx context.Context, rawURL string) (int, []byte, error) {
+		t.Fatalf("named-base affix query must not fetch %s", rawURL)
+		return 0, nil, nil
+	}
+	defer func() { researchLiveFetch = prevFetch }()
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{Available: true, DPS: 2030.87, Life: 2658, FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 26})
+	sess := h.ensureMCP()
+	end := filledMercenarySnap()
+	end.Level = 99
+	sess.setSnap(end)
+	sess.saveStageSnap(99, end)
+	sess.markWrotePage()
+	camp := mercenaryGrenadeSnap()
+	camp.Level = 12
+	sess.setSnap(camp)
+	if parked, liveLv, endLv := sess.parkedOffEndgame(); !parked || liveLv != 12 || endLv != 99 {
+		t.Fatalf("setup must be parked at 12 with a 99 snap, parked=%v live=%d end=%d", parked, liveLv, endLv)
+	}
+	assertNoYank := func(label, blob string) {
+		t.Helper()
+		if strings.Contains(blob, "請立刻 webpob_edit_level") {
+			t.Fatalf("%s must not yank back to 99, got %s", label, blob)
+		}
+		if !strings.Contains(blob, "停在 lv12") {
+			t.Fatalf("%s must still say the window is parked at lv12, got %s", label, blob)
+		}
+	}
+	assertNoYank("parkedOffEndgameNote", sess.parkedOffEndgameNote())
+	read, err := sess.Call(ToolReadBuild, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertNoYank("read_build", formatAny(read))
+	research, err := sess.Call(ToolResearch, map[string]any{
+		"query": "Siege Crossbow projectile damage area damage affixes PoE2",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertNoYank("research", formatAny(research)+" "+sess.inspectWorkHint())
+	lv, err := sess.Call(ToolEditLevel, map[string]any{"level": 12})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(lv["ok"]) {
+		t.Fatalf("edit_level 12 must still run, got %#v", lv)
+	}
+	assertNoYank("edit_level", formatAny(lv)+" "+sess.parkedOffEndgameNote())
+	sess.mu.Lock()
+	sess.wantRoute = true
+	sess.mu.Unlock()
+	if out := sess.toolSetRoute(livePromptRouteArgs()); !asBool(out["ok"]) {
+		t.Fatalf("route: %#v", out)
+	}
+	for _, lv := range []int{12, 30, 55, 75, 99} {
+		sess.noteMeasuredStage(lv, 1)
+	}
+	if unmeasured := sess.unmeasuredRouteStages(); len(unmeasured) != 0 {
+		t.Fatalf("fixture must have no unmeasured route stages, got %v", unmeasured)
+	}
+	assertNoYank("measured-route parked note", sess.parkedOffEndgameNote())
+	assertNoYank("inspect after measured route", sess.inspectWorkHint())
+	assertNoYank("after-cap after measured route", sess.afterCapWorkNote())
 }
 
 func TestCampaignNoopShowsCurrentSlotWithoutBlocking(t *testing.T) {

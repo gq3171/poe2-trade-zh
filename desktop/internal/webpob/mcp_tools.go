@@ -2148,7 +2148,7 @@ func (s *MCPSession) toolCalc() map[string]any {
 	}
 	fits := treeFitsLevel(live)
 	stageOK := s.stageFitsHere(live)
-	measureOK := s == nil || !s.stageBlocksMeasurement(live)
+	measureOK := s == nil || !s.stageBlocksMeasurementCalc(live, calc)
 	if s != nil && !stale && measureOK {
 		s.noteMeasuredStage(live.Level, calc.DPS)
 		if calcLooksLive(calc) {
@@ -2169,15 +2169,18 @@ func (s *MCPSession) toolCalc() map[string]any {
 	if under := underlinkedSkillGroups(live); len(under) > 0 {
 		out["underlinkedSkillGroups"] = under
 	}
-	s.attachStageFit(out, live)
+	s.attachStageFitCalc(out, live, calc)
 	if stale {
 		out["stale"] = true
 		out["calcStale"] = true
 		out["hint"] = "這些數字是改裝備／天賦／等級之前視窗回報的，不是目前這一套。請先 webpob_apply 再 webpob_calc，不要把舊 DPS／生命當成已量完。"
 	} else if !measureOK {
-		out["hint"] = stageProblemsHintFor(s.stageSetupProblemsHere(live))
+		out["hint"] = stageProblemsHintFor(s.stageSetupProblemsWithCalc(live, calc))
+		if asString(out["hint"]) == "" {
+			out["hint"] = "這次不算 1–99 抽查：cannotUseSkills／cannotWearItems 仍不合規。host 不會幫你換，也不會擋住 webpob_edit_level。"
+		}
 	} else if !stageOK {
-		out["hint"] = jewelleryLeftoverMeasureHint(live, s.stageSetupProblemsHere(live))
+		out["hint"] = jewelleryLeftoverMeasureHint(live, s.stageSetupProblemsWithCalc(live, calc))
 	} else {
 		out["hint"] = "自己看這次 calc 的輸出和防禦層。還沒拉起來就繼續改裝備／天賦再 apply+calc。視窗橫幅若是「配裝尚未完成」就還不能對玩家說這套已完成。筆記不是給玩家的回覆。終局與戰役最終 calc 後用白話更新筆記，不要寫內部欄位名。"
 		if extra := unfinishedWindowWorkHint(live, calc); extra != "" {
@@ -2248,10 +2251,6 @@ func (s *MCPSession) applyLiveWindow(waitCalc bool) map[string]any {
 	back := ParseSnapshot(xml)
 	fits := treeFitsLevel(live)
 	stageOK := s.stageFitsHere(live)
-	measureOK := !s.stageBlocksMeasurement(live)
-	if measureOK {
-		s.noteMeasuredStage(live.Level, calc.DPS)
-	}
 	s.saveStageSnap(live.Level, live)
 	if calcLooksLive(calc) {
 		s.saveStageCalc(live.Level, calc)
@@ -2263,6 +2262,10 @@ func (s *MCPSession) applyLiveWindow(waitCalc bool) map[string]any {
 		s.markBuildDirty()
 	}
 	s.markWrotePage()
+	measureOK := !s.stageBlocksMeasurementCalc(live, calc)
+	if measureOK {
+		s.noteMeasuredStage(live.Level, calc.DPS)
+	}
 	out := map[string]any{
 		"ok":            true,
 		"operation":     OpLocal,
@@ -2274,7 +2277,7 @@ func (s *MCPSession) applyLiveWindow(waitCalc bool) map[string]any {
 		"treeFitsLevel": fits,
 		"level":         live.Level,
 	}
-	s.attachStageFit(out, live)
+	s.attachStageFitCalc(out, live, calc)
 	if warns := calcWarnings(live, calc); len(warns) > 0 {
 		out["calcWarnings"] = warns
 		attachMissingSkillResearchHint(out, warns)
@@ -2283,9 +2286,12 @@ func (s *MCPSession) applyLiveWindow(waitCalc bool) map[string]any {
 	attachSupportLimitFix(out, live, calc)
 	attachCampaignStageGaps(out, live, calc)
 	if !measureOK {
-		out["hint"] = stageProblemsHintFor(s.stageSetupProblemsHere(live))
+		out["hint"] = stageProblemsHintFor(s.stageSetupProblemsWithCalc(live, calc))
+		if asString(out["hint"]) == "" {
+			out["hint"] = "這次不算 1–99 抽查：cannotUseSkills／cannotWearItems 仍不合規。host 不會幫你換，也不會擋住 webpob_edit_level。"
+		}
 	} else if !stageOK {
-		out["hint"] = jewelleryLeftoverMeasureHint(live, s.stageSetupProblemsHere(live))
+		out["hint"] = jewelleryLeftoverMeasureHint(live, s.stageSetupProblemsWithCalc(live, calc))
 		if extra := unfinishedWindowWorkHint(live, calc); extra != "" {
 			out["hint"] = asString(out["hint"]) + " " + extra
 		}

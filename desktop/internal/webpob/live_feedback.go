@@ -471,11 +471,15 @@ func stageCannotUseSkills(snap Snapshot) []map[string]any {
 }
 
 func stageCannotWearItems(snap Snapshot) []map[string]any {
+	return stageCannotWearItemsCalc(snap, LiveCalc{})
+}
+
+func stageCannotWearItemsCalc(snap Snapshot, calc LiveCalc) []map[string]any {
 	lv := snap.Level
 	if lv < 1 {
 		lv = 1
 	}
-	haveStr, haveDex, haveInt := characterAttributes(snap, LiveCalc{})
+	haveStr, haveDex, haveInt := characterAttributes(snap, calc)
 	var out []map[string]any
 	for _, it := range snap.Items {
 		if !itemSlotFilled(it) {
@@ -715,33 +719,20 @@ func (s *MCPSession) gearUnchangedFromLevel(snap Snapshot) int {
 }
 
 func (s *MCPSession) stageSetupProblemsHere(snap Snapshot) []string {
+	calc := LiveCalc{}
+	if s != nil {
+		calc = sessionCalc(s)
+	}
+	return s.stageSetupProblemsWithCalc(snap, calc)
+}
+
+func (s *MCPSession) stageSetupProblemsWithCalc(snap Snapshot, calc LiveCalc) []string {
 	probs := stageSetupProblems(snap)
+	if calc.Available || liveAttributesReported(calc) {
+		probs = appendUnmetAndGaps(probs, snap, calc)
+	}
 	if s == nil {
 		return probs
-	}
-	if calc := sessionCalc(s); calc.Available {
-		seen := map[string]bool{}
-		for _, p := range probs {
-			seen[p] = true
-		}
-		for _, w := range unmetAttributeWarnings(snap, calc) {
-			switch asString(w["reason"]) {
-			case "unmetStrength", "unmetDexterity", "unmetIntelligence":
-				d := strings.TrimSpace(asString(w["detailTw"]))
-				if d == "" || seen[d] {
-					continue
-				}
-				probs = append(probs, d)
-				seen[d] = true
-			}
-		}
-		for _, gap := range campaignCombatGaps(snap, calc) {
-			if seen[gap] {
-				continue
-			}
-			probs = append(probs, gap)
-			seen[gap] = true
-		}
 	}
 	if from := s.gearUnchangedFromLevel(snap); from > 0 {
 		probs = append(probs, fmt.Sprintf("裝備仍是 %d 級那一套，只改天賦不算這個階段重建", from))
@@ -794,19 +785,53 @@ func isJewelleryOnlyLeftoverProblem(p string, snap Snapshot) bool {
 }
 
 func (s *MCPSession) stageBlocksMeasurement(snap Snapshot) bool {
-	var probs []string
-	if s == nil {
-		probs = stageSetupProblems(snap)
-	} else {
-		probs = s.stageSetupProblemsHere(snap)
+	calc := LiveCalc{}
+	if s != nil {
+		calc = sessionCalc(s)
 	}
-	for _, p := range probs {
+	return s.stageBlocksMeasurementCalc(snap, calc)
+}
+
+func (s *MCPSession) stageBlocksMeasurementCalc(snap Snapshot, calc LiveCalc) bool {
+	if len(stageCannotUseSkills(snap)) > 0 {
+		return true
+	}
+	if len(stageCannotWearItemsCalc(snap, calc)) > 0 {
+		return true
+	}
+	for _, p := range s.stageSetupProblemsWithCalc(snap, calc) {
 		if isJewelleryOnlyLeftoverProblem(p, snap) {
 			continue
 		}
 		return true
 	}
 	return false
+}
+
+func appendUnmetAndGaps(probs []string, snap Snapshot, calc LiveCalc) []string {
+	seen := map[string]bool{}
+	for _, p := range probs {
+		seen[p] = true
+	}
+	for _, w := range unmetAttributeWarnings(snap, calc) {
+		switch asString(w["reason"]) {
+		case "unmetStrength", "unmetDexterity", "unmetIntelligence":
+			d := strings.TrimSpace(asString(w["detailTw"]))
+			if d == "" || seen[d] {
+				continue
+			}
+			probs = append(probs, d)
+			seen[d] = true
+		}
+	}
+	for _, gap := range campaignCombatGaps(snap, calc) {
+		if seen[gap] {
+			continue
+		}
+		probs = append(probs, gap)
+		seen[gap] = true
+	}
+	return probs
 }
 
 func jewelleryLeftoverMeasureHint(snap Snapshot, probs []string) string {
@@ -830,23 +855,33 @@ func (s *MCPSession) stageFitsHere(snap Snapshot) bool {
 }
 
 func (s *MCPSession) attachStageFit(out map[string]any, snap Snapshot) {
+	calc := LiveCalc{}
+	if s != nil {
+		calc = sessionCalc(s)
+	}
+	s.attachStageFitCalc(out, snap, calc)
+}
+
+func (s *MCPSession) attachStageFitCalc(out map[string]any, snap Snapshot, calc LiveCalc) {
 	if out == nil {
 		return
 	}
-	probs := s.stageSetupProblemsHere(snap)
+	probs := s.stageSetupProblemsWithCalc(snap, calc)
 	out["stageFitsLevel"] = len(probs) == 0
 	if len(probs) > 0 {
 		out["stageProblems"] = probs
 	}
-	if skills := stageCannotUseSkills(snap); len(skills) > 0 {
+	skills := stageCannotUseSkills(snap)
+	if len(skills) > 0 {
 		out["cannotUseSkills"] = skills
 		out["replaceThese"] = true
 	}
-	if items := stageCannotWearItems(snap); len(items) > 0 {
+	items := stageCannotWearItemsCalc(snap, calc)
+	if len(items) > 0 {
 		out["cannotWearItems"] = items
 		out["replaceThese"] = true
 	}
-	out["compliant"] = len(probs) == 0
+	out["compliant"] = len(probs) == 0 && len(skills) == 0 && len(items) == 0
 	if len(probs) > 0 {
 		out["complianceProblems"] = append([]string(nil), probs...)
 		extra := "這次檢查不合規：" + strings.Join(probs, "；") + "。離開這階段或對玩家說做完之前，先自己換成這個等級能用的技能／能穿的裝備，再 webpob_calc 或 webpob_audit_build 核對。host 不會幫你換，也不會擋住 webpob_edit_level。"
@@ -4150,7 +4185,7 @@ func (s *MCPSession) flushStageBeingLeft(from int) map[string]any {
 	if !dirty {
 		if c := sessionCalc(s); calcLooksLive(c) {
 			s.saveStageCalc(from, c)
-			if !s.stageBlocksMeasurement(live) {
+			if !s.stageBlocksMeasurementCalc(live, c) {
 				s.noteMeasuredStage(from, c.DPS)
 			}
 			extra["leftStageCalculated"] = true
@@ -4398,7 +4433,7 @@ func (s *MCPSession) applyRestoredSnapshot(snap Snapshot, saved LiveCalc) LiveCa
 	c.TitleTW = applyBannerTitle(s, snap, calc, reply)
 	c.DetailTW = applyBannerDetail(c.TitleTW, goal, snap, calc)
 	s.hub.updateCommandBanner(c.Seq, c.TitleTW, c.DetailTW)
-	if !s.stageBlocksMeasurement(snap) {
+	if !s.stageBlocksMeasurementCalc(snap, calc) {
 		s.noteMeasuredStage(snap.Level, calc.DPS)
 	}
 	s.saveStageSnap(snap.Level, snap)
@@ -4487,7 +4522,7 @@ func (s *MCPSession) parkedOffEndgameNote() string {
 	if unmeasured := s.unmeasuredRouteStages(); len(unmeasured) > 0 {
 		return fmt.Sprintf("目前視窗停在 lv%d，不是終局 lv%d。尚未重建抽查：%s。每個戰役階段都要把裝備換成該等級底材（含武器／腰帶／護符／戒指）再 apply，全部抽查完後 webpob_edit_level %d 還原終局套並 apply，然後才對玩家說明。不要引用對話裡更早一次 %d apply 的 DPS／抗性／裝備；目前視窗是 lv%d 的 items／emptySlots／天賦。", liveLv, endLv, joinInts(unmeasured, "／"), endLv, endLv, liveLv)
 	}
-	return fmt.Sprintf("目前視窗停在 lv%d，不是終局 lv%d。請立刻 webpob_edit_level %d 還原終局套並 apply，對玩家說明用還原後的 %d 視窗。不要引用對話裡更早一次 %d apply 的 DPS／抗性／裝備。", liveLv, endLv, endLv, endLv, endLv)
+	return fmt.Sprintf("目前視窗停在 lv%d，不是終局 lv%d。對玩家說明用目前 lv%d 視窗。不要引用對話裡更早一次 %d apply 的 DPS／抗性／裝備。全部戰役階段做完後再 webpob_edit_level %d 還原終局套並 apply。", liveLv, endLv, liveLv, endLv, endLv)
 }
 
 func (s *MCPSession) attachParkedOffEndgame(out map[string]any) {
