@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -36,10 +37,11 @@ var (
 	researchLastFetch time.Time
 	researchLiveFetch = httpResearchFetch
 
-	reHTMLScript = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
-	reHTMLStyle  = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
-	reHTMLTag    = regexp.MustCompile(`(?is)<[^>]+>`)
-	reHTMLSpace  = regexp.MustCompile(`\s+`)
+	reHTMLScript   = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
+	reHTMLStyle    = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
+	reHTMLTag      = regexp.MustCompile(`(?is)<[^>]+>`)
+	reHTMLSpace    = regexp.MustCompile(`\s+`)
+	rePatchVersion = regexp.MustCompile(`\b0\.\d+(\.\d+)?\b`)
 )
 
 type ResearchFinding struct {
@@ -307,40 +309,32 @@ func htmlToVisibleText(raw []byte) string {
 }
 
 func clipExcerpt(s string, query string) string {
-	s = strings.TrimSpace(s)
+	s = strings.TrimSpace(skipPatchNotesPreamble(s))
 	if s == "" {
 		return ""
 	}
 	runes := []rune(s)
 	if q := strings.TrimSpace(query); q != "" {
 		low := strings.ToLower(s)
-		at := strings.Index(low, strings.ToLower(q))
-		if at < 0 {
-			for _, tok := range strings.Fields(q) {
-				if len([]rune(tok)) < 2 {
-					continue
-				}
-				at = strings.Index(low, strings.ToLower(tok))
-				if at >= 0 {
-					break
-				}
+		at := indexQueryInText(low, q)
+		if at >= 0 && looksLikePatchNote(windowAround(s, at, 160)) {
+			rest := s[at:]
+			if next := indexNonPatchQuery(rest, q); next >= 0 {
+				at = at + next
+			} else {
+				s = skipPatchNotesPreamble(s)
+				runes = []rune(s)
+				at = indexQueryInText(strings.ToLower(s), q)
 			}
 		}
 		if at >= 0 {
-			start := at - 280
+			start := at - 80
 			if start < 0 {
 				start = 0
 			}
-			end := at + researchExcerptRunes
-			if end > len(runes) {
-				end = len(runes)
-			}
-			if start > 0 {
-				// at is byte index; fall back to prefix clip
-				if start < len(s) {
-					s = s[start:]
-					runes = []rune(s)
-				}
+			if start > 0 && start < len(s) {
+				s = s[start:]
+				runes = []rune(s)
 			}
 			if len(runes) > researchExcerptRunes {
 				return strings.TrimSpace(string(runes[:researchExcerptRunes])) + "…"
@@ -354,38 +348,442 @@ func clipExcerpt(s string, query string) string {
 	return s
 }
 
+func windowAround(s string, at, n int) string {
+	if at < 0 {
+		at = 0
+	}
+	start := at - n
+	if start < 0 {
+		start = 0
+	}
+	end := at + n
+	if end > len(s) {
+		end = len(s)
+	}
+	return s[start:end]
+}
+
+func indexQueryInText(low, query string) int {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return -1
+	}
+	if at := strings.Index(low, q); at >= 0 {
+		return at
+	}
+	best := -1
+	for _, tok := range researchQueryTokens(query) {
+		at := strings.Index(low, strings.ToLower(tok))
+		if at >= 0 && (best < 0 || at < best) {
+			best = at
+		}
+	}
+	return best
+}
+
+func indexNonPatchQuery(s, query string) int {
+	low := strings.ToLower(s)
+	q := strings.ToLower(strings.TrimSpace(query))
+	from := 0
+	for from < len(s) {
+		at := -1
+		if q != "" {
+			at = strings.Index(low[from:], q)
+		}
+		if at < 0 {
+			at = indexQueryInText(low[from:], query)
+		}
+		if at < 0 {
+			return -1
+		}
+		at += from
+		if !looksLikePatchNote(windowAround(s, at, 160)) {
+			return at
+		}
+		from = at + 1
+	}
+	return -1
+}
+
+func skipPatchNotesPreamble(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return s
+	}
+	parts := splitResearchSentences(s)
+	start := 0
+	for start < len(parts) && looksLikePatchNote(parts[start]) {
+		start++
+	}
+	if start > 0 && start < len(parts) {
+		return strings.TrimSpace(strings.Join(parts[start:], " "))
+	}
+	return s
+}
+
+func splitResearchSentences(s string) []string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil
+	}
+	var out []string
+	var buf strings.Builder
+	flush := func() {
+		piece := strings.TrimSpace(buf.String())
+		buf.Reset()
+		if piece != "" {
+			out = append(out, piece)
+		}
+	}
+	rs := []rune(s)
+	for i, r := range rs {
+		buf.WriteRune(r)
+		if r == '。' {
+			flush()
+			continue
+		}
+		if r == '.' && (i+1 >= len(rs) || rs[i+1] == ' ' || rs[i+1] == '\n') {
+			flush()
+		}
+	}
+	flush()
+	if len(out) == 0 {
+		return []string{s}
+	}
+	return out
+}
+
+func looksLikePatchNote(s string) bool {
+	low := strings.ToLower(strings.TrimSpace(s))
+	if low == "" {
+		return false
+	}
+	if rePatchVersion.MatchString(low) {
+		return true
+	}
+	if strings.Contains(low, "patch notes") || strings.Contains(low, "hotfix") {
+		return true
+	}
+	if strings.HasPrefix(low, "now ") || strings.Contains(low, " has been ") {
+		return true
+	}
+	return false
+}
+
 func excerptHash(s string) string {
 	sum := sha1.Sum([]byte(strings.Join(strings.Fields(strings.ToLower(s)), " ")))
 	return hex.EncodeToString(sum[:8])
 }
 
 func wikiSlug(s string) string {
-	s = strings.TrimSpace(s)
-	s = strings.ReplaceAll(s, " ", "_")
-	var b strings.Builder
-	for _, r := range s {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '-' {
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
+	return researchWikiSlug(s)
 }
 
-func researchCandidateURLs(query string, hits []map[string]any) []string {
+func researchWikiSlug(s string) string {
+	s = strings.TrimSpace(s)
+	s = strings.ReplaceAll(s, " ", "_")
+	var parts []string
+	for _, p := range strings.Split(s, "_") {
+		var b strings.Builder
+		for _, r := range p {
+			if (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' {
+				b.WriteRune(r)
+			}
+		}
+		p = b.String()
+		if p == "" {
+			continue
+		}
+		if isAllLowerASCII(p) || isAllUpperASCII(p) {
+			p = strings.ToUpper(p[:1]) + strings.ToLower(p[1:])
+		}
+		parts = append(parts, p)
+	}
+	return strings.Join(parts, "_")
+}
+
+func isAllLowerASCII(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			return false
+		}
+	}
+	return true
+}
+
+func isAllUpperASCII(s string) bool {
+	if s == "" {
+		return false
+	}
+	has := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'a' && c <= 'z' {
+			return false
+		}
+		if c >= 'A' && c <= 'Z' {
+			has = true
+		}
+	}
+	return has
+}
+
+func researchStopWord(s string) bool {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "how", "does", "work", "the", "a", "an", "of", "to", "for", "with",
+		"from", "and", "or", "is", "in", "on", "by", "what", "why", "when",
+		"chapter":
+		return true
+	}
+	switch strings.TrimSpace(s) {
+	case "章節", "的", "如何", "怎麼", "規則", "什麼", "為何", "怎麽":
+		return true
+	}
+	return false
+}
+
+func researchQueryTokens(query string) []string {
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return nil
+	}
+	var out []string
+	var buf strings.Builder
+	flush := func() {
+		tok := strings.TrimSpace(buf.String())
+		buf.Reset()
+		if tok == "" || researchStopWord(tok) || len([]rune(tok)) < 2 {
+			return
+		}
+		out = append(out, tok)
+	}
+	for _, r := range q {
+		if unicode.IsSpace(r) || r == '_' || r == '-' || r == '/' {
+			flush()
+			continue
+		}
+		if unicode.In(r, unicode.Han) {
+			flush()
+			buf.WriteRune(r)
+			continue
+		}
+		buf.WriteRune(r)
+	}
+	flush()
+	if len(out) == 0 {
+		for _, tok := range strings.Fields(q) {
+			if !researchStopWord(tok) {
+				out = append(out, tok)
+			}
+		}
+	}
+	return out
+}
+
+func researchEnglishSlugs(query string) []string {
+	ensureGemCatalog()
+	ensureContentCatalog()
 	var slugs []string
 	seen := map[string]bool{}
 	add := func(s string) {
-		s = wikiSlug(s)
+		s = researchWikiSlug(s)
+		if s == "" {
+			return
+		}
+		key := strings.ToLower(s)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		slugs = append(slugs, s)
+	}
+	q := strings.TrimSpace(query)
+	if mostlyLatinQuery(q) {
+		add(q)
+		for _, w := range strings.Fields(q) {
+			if researchStopWord(w) {
+				continue
+			}
+			add(w)
+		}
+	}
+	type named struct {
+		en string
+		n  int
+		ex int
+	}
+	var hits []named
+	consider := func(g *GemInfo) {
+		if g == nil || strings.TrimSpace(g.En) == "" {
+			return
+		}
+		if strings.EqualFold(g.En, q) || g.ZhTw == q || g.Zh == q || strings.EqualFold(g.ID, q) {
+			add(g.En)
+			return
+		}
+		zh := strings.TrimSpace(g.ZhTw)
+		if zh == "" {
+			zh = strings.TrimSpace(g.Zh)
+		}
+		if zh != "" && strings.Contains(q, zh) && len([]rune(zh)) >= 2 {
+			hits = append(hits, named{en: g.En, n: len([]rune(zh)), ex: 1})
+		} else if zh != "" && !mostlyLatinQuery(q) && len(strings.Fields(g.En)) <= 2 {
+			if n := catalogAffixOverlap(q, zh); n >= 2 {
+				hits = append(hits, named{en: g.En, n: n, ex: 0})
+			}
+		}
+		if mostlyLatinQuery(q) && strings.Contains(strings.ToLower(q), strings.ToLower(g.En)) && len(strings.Fields(g.En)) <= 3 {
+			hits = append(hits, named{en: g.En, n: len(g.En), ex: 0})
+		}
+	}
+	for _, g := range allGems() {
+		consider(g)
+	}
+	for _, g := range allUniques() {
+		consider(g)
+	}
+	for _, g := range allPassives() {
+		consider(g)
+	}
+	for _, g := range allAscendancies() {
+		consider(g)
+	}
+	sort.SliceStable(hits, func(i, j int) bool {
+		if hits[i].n != hits[j].n {
+			return hits[i].n > hits[j].n
+		}
+		return len(hits[i].en) < len(hits[j].en)
+	})
+	for _, h := range hits {
+		add(h.en)
+	}
+	slugs = expandMechanicSlugs(slugs)
+	if researchLooksLikeQuestion(query) {
+		sort.SliceStable(slugs, func(i, j int) bool {
+			si, sj := strings.Count(slugs[i], "_"), strings.Count(slugs[j], "_")
+			if si != sj {
+				return si < sj
+			}
+			return len(slugs[i]) < len(slugs[j])
+		})
+	} else {
+		sort.SliceStable(slugs, func(i, j int) bool {
+			return len(slugs[i]) > len(slugs[j])
+		})
+	}
+	if len(slugs) > 4 {
+		slugs = slugs[:4]
+	}
+	return slugs
+}
+
+func expandMechanicSlugs(slugs []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(s string) {
+		s = researchWikiSlug(s)
+		if s == "" {
+			return
+		}
+		key := strings.ToLower(s)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, s)
+	}
+	for _, s := range slugs {
+		add(s)
+		parts := strings.Split(s, "_")
+		if len(parts) < 2 {
+			continue
+		}
+		last := parts[len(parts)-1]
+		add(last)
+		if strings.HasSuffix(last, "s") && len(last) > 4 {
+			add(strings.TrimSuffix(last, "s"))
+		}
+	}
+	return out
+}
+
+func catalogAffixOverlap(query, name string) int {
+	nr := []rune(name)
+	if len(nr) < 2 || len(nr) > 8 {
+		return 0
+	}
+	best := 0
+	limit := 4
+	if len(nr) < limit {
+		limit = len(nr)
+	}
+	for n := limit; n >= 2; n-- {
+		head := string(nr[:n])
+		tail := string(nr[len(nr)-n:])
+		if strings.Contains(query, head) || strings.Contains(query, tail) {
+			return n
+		}
+	}
+	return best
+}
+
+func mostlyLatinQuery(q string) bool {
+	letters := 0
+	latin := 0
+	for _, r := range q {
+		if unicode.IsLetter(r) {
+			letters++
+			if r <= unicode.MaxASCII {
+				latin++
+			}
+		}
+	}
+	return letters > 0 && latin*2 >= letters
+}
+
+func researchNameClose(query, en, tw string) bool {
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return false
+	}
+	if strings.EqualFold(en, q) || tw == q {
+		return true
+	}
+	ql := strings.ToLower(q)
+	el := strings.ToLower(strings.TrimSpace(en))
+	if el != "" && (ql == el || strings.Contains(ql, el) || strings.Contains(el, ql)) && len(strings.Fields(el)) <= 4 {
+		return true
+	}
+	if tw != "" && (strings.Contains(q, tw) || strings.Contains(tw, q)) && len([]rune(tw)) >= 2 {
+		return true
+	}
+	return false
+}
+
+func researchCandidateURLs(query string, hits []map[string]any) []string {
+	slugs := researchEnglishSlugs(query)
+	seen := map[string]bool{}
+	for _, s := range slugs {
+		seen[strings.ToLower(s)] = true
+	}
+	addHit := func(s string) {
+		s = researchWikiSlug(s)
 		if s == "" || seen[strings.ToLower(s)] {
 			return
 		}
 		seen[strings.ToLower(s)] = true
 		slugs = append(slugs, s)
 	}
-	add(query)
 	for _, h := range hits {
-		add(asString(h["en"]))
-		add(asString(h["zhTw"]))
+		en := asString(h["en"])
+		tw := asString(h["zhTw"])
+		if researchNameClose(query, en, tw) {
+			addHit(en)
+		}
 	}
 	if len(slugs) > 4 {
 		slugs = slugs[:4]
@@ -400,9 +798,9 @@ func researchCandidateURLs(query string, hits []map[string]any) []string {
 		urls = append(urls, u)
 	}
 	for _, slug := range slugs {
+		push("https://www.poe2wiki.net/wiki/" + slug)
 		push("https://poe2db.tw/us/" + slug)
 		push("https://poe2db.tw/tw/" + slug)
-		push("https://www.poe2wiki.net/wiki/" + slug)
 	}
 	return urls
 }
@@ -514,15 +912,20 @@ func embeddedSettles(query string, hits []map[string]any) bool {
 	if researchLooksLikeQuestion(query) {
 		return false
 	}
-	q := strings.ToLower(strings.TrimSpace(query))
+	q := strings.TrimSpace(query)
 	for _, h := range hits {
-		en := strings.ToLower(asString(h["en"]))
+		kind := strings.ToLower(asString(h["kind"]))
+		if kind == "passive" || kind == "support" || kind == "node" {
+			continue
+		}
+		en := asString(h["en"])
 		tw := asString(h["zhTw"])
-		id := strings.ToLower(asString(h["id"]))
-		if en == q || tw == query || id == q || strings.Contains(en, q) || strings.Contains(tw, query) {
-			if len(asString(h["desc"]))+len(asString(h["descZhTw"])) >= 40 {
-				return true
-			}
+		id := asString(h["id"])
+		if !(strings.EqualFold(en, q) || tw == q || strings.EqualFold(id, q)) {
+			continue
+		}
+		if len(asString(h["desc"]))+len(asString(h["descZhTw"])) >= 40 {
+			return true
 		}
 	}
 	return false
@@ -538,9 +941,11 @@ func researchLooksLikeQuestion(q string) bool {
 		strings.Contains(q, "怎麼") || strings.Contains(q, "如何") ||
 		strings.Contains(q, "規則") || strings.Contains(q, "懲罰") ||
 		strings.Contains(q, "觸發") || strings.Contains(q, "差") ||
+		strings.Contains(q, "機率") || strings.Contains(q, "抗性") ||
+		strings.Contains(q, "感電") ||
 		strings.Contains(low, "how ") || strings.Contains(low, "why ") ||
 		strings.Contains(low, "penalty") || strings.Contains(low, "trigger") ||
-		strings.Contains(low, "chance")
+		strings.Contains(low, "chance") || strings.Contains(low, "resistance")
 }
 
 func fetchPublicResearch(ctx context.Context, query string, hits []map[string]any, extraURL string) []map[string]any {
@@ -666,9 +1071,9 @@ func (s *MCPSession) toolResearch(args map[string]any) map[string]any {
 			"excerpt": prev.Excerpt,
 			"keptAt":  prev.KeptAt,
 		}
-		if prev.ExcerptHash != "" && freshHash != "" && prev.ExcerptHash != freshHash {
+		if researchConflict(prev, finding, freshExcerpt) {
 			out["conflict"] = true
-			out["hint"] = "先前留下的說法與這次查到的原文不一致。不要死記舊結論，以這次 embedded／public 原文為準；若確認新說法，再 keep=true 覆寫。"
+			out["hint"] = "先前留下的說法與這次查到的結論不一致。不要死記舊結論，以這次 embedded／public 原文為準；若確認新說法，再 keep=true 覆寫。"
 		} else {
 			out["reused"] = true
 			store.bumpReuse(key)
@@ -706,6 +1111,35 @@ func (s *MCPSession) toolResearch(args map[string]any) map[string]any {
 		}
 	}
 	return out
+}
+
+func researchConclusionKey(s string) string {
+	s = strings.ToLower(strings.TrimSpace(tradify(s)))
+	s = strings.Join(strings.Fields(s), " ")
+	return s
+}
+
+func researchConflict(prev ResearchFinding, newFinding, freshExcerpt string) bool {
+	prevFind := researchConclusionKey(prev.Finding)
+	newFind := researchConclusionKey(newFinding)
+	if prevFind != "" && newFind != "" {
+		if prevFind == newFind {
+			return false
+		}
+		if strings.Contains(newFind, prevFind) || strings.Contains(prevFind, newFind) {
+			return false
+		}
+		return true
+	}
+	prevEx := researchConclusionKey(prev.Excerpt)
+	newEx := researchConclusionKey(freshExcerpt)
+	if prevEx == "" || newEx == "" {
+		return false
+	}
+	if strings.Contains(newEx, prevEx) || strings.Contains(prevEx, newEx) {
+		return false
+	}
+	return true
 }
 
 func researchCombinedExcerpt(embedded, pages []map[string]any) string {

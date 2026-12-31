@@ -508,7 +508,7 @@ func resolveItemsForWrite(items []Item, hint baseHint) ([]Item, []map[string]any
 			}
 			continue
 		}
-		out = append(out, it)
+		out = append(out, ensureDeclaredItemLevel(it, hint.Level))
 	}
 	return out, resolved, warns
 }

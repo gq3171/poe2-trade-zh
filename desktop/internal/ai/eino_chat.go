@@ -39,7 +39,7 @@ func (c *Client) generateTurn(ctx context.Context, s Settings, messages []TurnMe
 		defer cancel()
 	}
 	out, err := cm.Generate(ctx, in)
-	if err != nil && isTransientHTTPStatus(err) {
+	if err != nil && (isTransientHTTPStatus(err) || isRequestTimeoutErr(err)) && ctx.Err() == nil {
 		if waitErr := sleepCtx(ctx, chatTurnRetryWait); waitErr == nil {
 			out, err = cm.Generate(ctx, in)
 		}
@@ -79,6 +79,18 @@ func (c *Client) doChat(ctx context.Context, s Settings, req chatRequest) (strin
 		modelName = s.Model
 	}
 	return res.Content, modelName, latency, nil
+}
+
+func isRequestTimeoutErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "deadline exceeded") || strings.Contains(msg, "context deadline") ||
+		strings.Contains(msg, "timed out") || strings.Contains(msg, "timeout")
 }
 
 func mapEinoErr(err error, apiKey string) error {

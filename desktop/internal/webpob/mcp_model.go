@@ -44,7 +44,7 @@ const modelSystemPrompt = `你是專業的《流亡黯道 2》BD 研究大師，
 - webpob_export_build：匯出目前配裝的 XML／PoB 碼，不改配裝。不要反覆 export；那不算抽查。每個戰役階段 12／30／60 都必須重建後 webpob_calc／webpob_apply。
 - webpob_edit_class：職業／昇華身分變化，等於新開一套。必須傳 class。只改名稱或武器組請用 edit_meta。
 - webpob_study_builds：只讀研究。傳你選的 class／ascendancy／skill／playstyle。回傳每個樣本的機制、條件、失敗情形、樣本之間的差異、還沒被用的互動，以及樣本做得差的地方。不回傳 PoB 碼，也不能拿來 import。研究是為了理解機制、找別人還沒發現的細節，然後自己組一套新 BD；不要從天梯共識當起點，不要把其中一個樣本的技能套餐整組複製。同一主技能可以留。研究回的 unusedInteractions 是事實，用來自己組機制，不要整組複製樣本技能套餐。若 poe.ninja 被擋住，工具可能回 2026-12-30 的快取觀察（cached:true，標明不是即時抓取）；那仍不是可複製的成品。研究方向對不到 Witchhunter／Mercenary 且快取沒有相關技能時，工具會說沒有符合的樣本，不要發明其他職業的天梯 BD。
-- webpob_research：拿不準的規則自己查。先搜嵌入的技能／傳奇／天賦／昇華原文；不夠再抓 poe2db.tw 或 poe2wiki.net，回傳原文與 URL。keep=true 把查證過的說法連來源留下。之後若新查對不上就再查，不要死記。不改配裝、不阻擋寫入。
+- webpob_research：拿不準的規則自己查。先搜嵌入的技能／傳奇／天賦／昇華原文；同名天賦節點或輔助不是規則本文，不夠就抓 poe2db.tw 或 poe2wiki.net，回傳原文與 URL。keep=true 把查證過的說法連來源留下。之後若結論變了再查，原文變長不算衝突。不改配裝、不阻擋寫入。
 - webpob_set_blueprint：在組裝備／技能／天賦之前寫可證偽的機制藍圖。參數要寫在 arguments 頂層，不要傳空 {}。必須答 explanation、unusedInteraction、chosenVsSamples、comparedDirections（至少兩個），以及 damage_delivery／clear／boss／defense／sustain／spirit。缺欄位會回錯誤並帶 receivedKeys。
 - webpob_set_route：從終局往回寫 1–99 路線。請用 4 個關鍵里程碑（例如 12／30／60／99 或 15／35／65／99），每個階段把天賦、詞綴、寶石做完；不要拆成 7 級（1、20、40、60、75、90、99）。含 ≤20 與 ≥90 的階段，再對列出的每一個過渡等級 webpob_edit_level，把天賦／昇華點到接近該等級預算、寶石改成該角色能裝備的等級（不要留寶石 5 在 lv40）、裝備（含武器／腰帶／護符／戒指）改成那等級真實底材與該階段能骰的詞綴（stageFitsLevel；0 詞綴空白稀有不算），apply 後才算抽查。戰役階段不要掛解鎖階層高過目前角色的技能（燃油擲彈階層 9 約需 33 級，lv20 請用爆炸擲彈）。全部量完後 webpob_edit_level 改回終局還原並 apply，然後才對玩家說明目前視窗。只改天賦、或只換護甲留下上一階段武器／珠寶，都不算重建。終局裝、20 等寶石、滿昇華、ilvl 65 詞綴、泛稱 Ring 留在 lv12／30／60 不算。不要停在 lv30 對玩家講更早一次 99 apply。
 - webpob_audit_build：核對空欄、抗性缺口、詞綴／技能警告、未賺到的 config、尚未驗證的部分。改完傷害裝備後立刻再看生命／抗性／有效生命。

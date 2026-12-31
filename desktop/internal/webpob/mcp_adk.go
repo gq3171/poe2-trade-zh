@@ -127,7 +127,22 @@ func (m *compactingChatModel) Generate(ctx context.Context, input []*schema.Mess
 	if m == nil || m.inner == nil {
 		return nil, errors.New("no AI client")
 	}
-	return m.inner.Generate(ctx, compactAgentMessages(input), opts...)
+	compacted := compactAgentMessages(input)
+	var last error
+	for attempt := 0; attempt < 2; attempt++ {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		out, err := m.inner.Generate(ctx, compacted, opts...)
+		if err == nil {
+			return out, nil
+		}
+		last = err
+		if !isTimeoutErr(err) || ctx.Err() != nil {
+			return nil, err
+		}
+	}
+	return nil, last
 }
 
 func (m *compactingChatModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
@@ -695,10 +710,11 @@ func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, setti
 			}
 		}
 	}
-	if isTimeoutErr(runErr) || isTimeoutErr(ctx.Err()) {
-		err := runErr
-		if !isTimeoutErr(err) {
-			err = ctx.Err()
+	playDead := ctx != nil && ctx.Err() != nil && isTimeoutErr(ctx.Err())
+	if playDead {
+		err := ctx.Err()
+		if isTimeoutErr(runErr) {
+			err = runErr
 		}
 		kind, part := kindFromCalls(s.Calls())
 		return mcpPlayResult{
@@ -711,6 +727,7 @@ func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, setti
 			err:    err,
 		}
 	}
+	singleReqTimeout := isTimeoutErr(runErr)
 	if spokenText(reply) == "" && !isDegenerateLengthReply(lastSpoken, "") {
 		reply = lastSpoken
 	}
@@ -725,8 +742,8 @@ func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, setti
 		reply = lastSpoken
 	}
 	reply = stripInternalFlags(scrubForbidden(reply))
-	if isMaxIterationsErr(runErr) {
-		if !afterCap && liveBuildIncomplete(s) {
+	if isMaxIterationsErr(runErr) || singleReqTimeout {
+		if !afterCap && liveBuildIncomplete(s) && ctx.Err() == nil {
 			extra := s.runEinoAgent(ctx, model, settings, history, strings.TrimSpace(message+"\n"+s.afterCapWorkNote()), afterCapMaxIterations, true)
 			if spokenText(extra.reply) != "" {
 				reply = extra.reply
@@ -735,7 +752,7 @@ func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, setti
 	} else if spokenText(reply) == "" && runErr != nil {
 		reply = "模型呼叫失敗：" + runErr.Error() + "。這不是本機規則配裝，也沒有假裝模型已經判斷。"
 	}
-	if !afterCap && (runErr == nil || isMaxIterationsErr(runErr)) {
+	if !afterCap && ctx.Err() == nil && (runErr == nil || isMaxIterationsErr(runErr) || singleReqTimeout) {
 		s.prepareEndgameWrapUp()
 		if out := s.speakOnceAboutLiveWindow(ctx, model, settings, history, message); spokenText(out) != "" {
 			reply = out

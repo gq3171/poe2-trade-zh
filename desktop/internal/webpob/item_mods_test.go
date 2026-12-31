@@ -669,6 +669,36 @@ func TestHighItemLevelLowLifeTierIsDiagnosticNotRefuse(t *testing.T) {
 	}
 }
 
+func TestEditEquipmentWritesItemLevelWhenOmitted(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	out, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot":   "Amulet",
+		"base":   "Gold Amulet",
+		"rarity": "Rare",
+		"lines":  []any{"+15 to maximum Life", "+12% to Fire Resistance"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("legal jewellery without Item Level must write, got %#v", out)
+	}
+	it := slotItem(sess.live(), "Amulet")
+	if itemDeclaredItemLevel(it) != 99 {
+		t.Fatalf("written Item Level must be character level 99, lines=%v", it.Lines)
+	}
+	row := itemGearTierReport(it, 99)
+	if row == nil || asInt(row["itemLevel"]) != 99 {
+		t.Fatalf("gearTiers itemLevel must be 99, got %#v", row)
+	}
+}
+
 func TestAffixAboveDeclaredItemLevelRefused(t *testing.T) {
 	if err := LoadBaseCatalogFromDisk(); err != nil {
 		t.Fatalf("load bases: %v", err)

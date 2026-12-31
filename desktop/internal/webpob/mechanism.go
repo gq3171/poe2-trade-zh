@@ -231,9 +231,25 @@ func (s *MCPSession) toolSetRoute(args map[string]any) map[string]any {
 	}
 	campaignNote := s.campaignBeforeEndgameNote()
 	s.mu.Lock()
+	prevMeasured := append([]int(nil), s.measuredLevels...)
+	prevDPS := s.measuredStageDPS
 	s.route = route
 	s.measuredLevels = nil
 	s.measuredStageDPS = nil
+	for _, lv := range prevMeasured {
+		if lv < 90 {
+			continue
+		}
+		s.measuredLevels = append(s.measuredLevels, lv)
+		if prevDPS != nil {
+			if dps, ok := prevDPS[lv]; ok {
+				if s.measuredStageDPS == nil {
+					s.measuredStageDPS = map[int]float64{}
+				}
+				s.measuredStageDPS[lv] = dps
+			}
+		}
+	}
 	s.mu.Unlock()
 	levels := make([]string, 0)
 	for _, st := range routeStages(route) {

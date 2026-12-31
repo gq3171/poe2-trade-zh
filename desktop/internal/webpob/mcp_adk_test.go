@@ -1938,6 +1938,44 @@ func TestCompactPromptRunsOnEveryGenerate(t *testing.T) {
 	}
 }
 
+func TestPlayWithModelSingleRequestTimeoutDoesNotEndChat(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	n := 0
+	model := &scriptedModel{fnCtx: func(ctx context.Context, messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		n++
+		if ctx.Err() != nil {
+			return ai.TurnResult{}, ctx.Err()
+		}
+		if n == 1 && len(tools) > 0 {
+			return ai.TurnResult{}, fmt.Errorf("Client.Timeout exceeded while awaiting headers")
+		}
+		if len(tools) == 0 {
+			return ai.TurnResult{Content: "這套傭兵範圍攻擊還在做，主技能是爆炸擲彈。"}, nil
+		}
+		if !alreadyCalled(messages, ToolReadBuild) {
+			return callTool(ToolReadBuild, map[string]any{}), nil
+		}
+		return callTool(ToolCalc, nil), nil
+	}}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	play := sess.PlayWithModel(ctx, model, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if play.reply == webpobTimeoutReply {
+		t.Fatal("a single slow model call must not end the whole build with the 20-minute timeout sentence")
+	}
+	if !strings.Contains(play.reply, "爆炸擲彈") {
+		t.Fatalf("run must continue after a request timeout, reply=%q n=%d err=%v", play.reply, n, play.err)
+	}
+	if n < 2 {
+		t.Fatalf("timed-out Generate must be retried while the chat deadline remains, n=%d", n)
+	}
+}
+
 func TestPlayWithModelTimeoutIsErrorNotStaleReply(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)

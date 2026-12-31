@@ -968,6 +968,49 @@ func extractAffixRanges(s string) [][2]float64 {
 	return out
 }
 
+func ensureDeclaredItemLevel(it Item, charLevel int) Item {
+	if len(it.Lines) == 0 {
+		return it
+	}
+	if itemDeclaredItemLevel(it) > 0 {
+		return it
+	}
+	if charLevel < 1 {
+		return it
+	}
+	it.Lines = insertItemLevelLine(it.Lines, charLevel)
+	return it
+}
+
+func insertItemLevelLine(lines []string, lv int) []string {
+	line := "Item Level: " + strconv.Itoa(lv)
+	i := 0
+	if i < len(lines) && isRarityLine(lines[i]) {
+		i++
+	}
+	skipName := func(s string) bool {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			return false
+		}
+		if strings.Contains(s, ":") {
+			return false
+		}
+		return true
+	}
+	if i < len(lines) && skipName(lines[i]) {
+		i++
+	}
+	if i < len(lines) && skipName(lines[i]) {
+		i++
+	}
+	out := make([]string, 0, len(lines)+1)
+	out = append(out, lines[:i]...)
+	out = append(out, line)
+	out = append(out, lines[i:]...)
+	return out
+}
+
 func itemDeclaredItemLevel(it Item) int {
 	for _, line := range it.Lines {
 		s := strings.TrimSpace(line)

@@ -408,6 +408,18 @@ func TestSelectModsHappyPath(t *testing.T) {
 	}
 }
 
+func TestChatTurnTimeoutIsLongerThanRequestTimeout(t *testing.T) {
+	if RequestTimeout != 35*time.Second {
+		t.Fatalf("RequestTimeout=%s want 35s for non-ReAct calls", RequestTimeout)
+	}
+	if ChatTurnTimeout < 2*time.Minute {
+		t.Fatalf("ChatTurnTimeout=%s is too short for a 96k-token ReAct Generate", ChatTurnTimeout)
+	}
+	if ChatTurnTimeout <= RequestTimeout {
+		t.Fatalf("ChatTurnTimeout=%s must exceed RequestTimeout=%s", ChatTurnTimeout, RequestTimeout)
+	}
+}
+
 func TestSelectModsTimeoutGraceful(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(200 * time.Millisecond)

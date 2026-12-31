@@ -3621,6 +3621,28 @@ func TestSetRouteNotesUnmeasuredEndgame(t *testing.T) {
 	}
 }
 
+func TestSetRouteKeepsMeasuredEndgame(t *testing.T) {
+	h := NewHub()
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	sess.setSnap(snap)
+	sess.noteMeasuredLevel(99)
+	out := sess.toolSetRoute(livePromptRouteArgs())
+	if !asBool(out["ok"]) {
+		t.Fatalf("set_route must not refuse, got %#v", out)
+	}
+	if !strings.Contains(joinInts(sess.measuredLevelList(), "/"), "99") {
+		t.Fatalf("writing the route must keep already-measured lv99, got %v", sess.measuredLevelList())
+	}
+	if strings.Contains(asString(out["hint"]), "Lv.99 還沒有") {
+		t.Fatalf("measured lv99 must not be described as unapplied, got %s", asString(out["hint"]))
+	}
+	lv12 := sess.toolEditLevel(map[string]any{"level": 12})
+	if strings.Contains(asString(lv12["hint"]), "Lv.99 還沒有") {
+		t.Fatalf("lv12 hint must not claim lv99 was never calculated when measuredLevels has 99, got %s", asString(lv12["hint"]))
+	}
+}
+
 func TestEditLevelNotesUnmeasuredEndgame(t *testing.T) {
 	h := NewHub()
 	sess := h.ensureMCP()

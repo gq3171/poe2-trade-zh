@@ -205,6 +205,202 @@ func TestResearchEmptyQueryListsStore(t *testing.T) {
 	}
 }
 
+func TestResearchChapterPenaltyUsesEnglishResistanceURL(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadDescribedCatalogFromDisk(); err != nil {
+		t.Fatalf("load catalog: %v", err)
+	}
+	urls := researchCandidateURLs("章節抗性懲罰", searchEmbeddedResearch("章節抗性懲罰"))
+	if len(urls) == 0 {
+		t.Fatal("rule query must produce public page candidates")
+	}
+	blob := strings.Join(urls, "\n")
+	for _, u := range urls {
+		if strings.Contains(u, "章") || strings.Contains(u, "抗") || strings.Contains(u, "%E") {
+			t.Fatalf("Chinese slugs 404; got %s", u)
+		}
+	}
+	if !strings.Contains(blob, "Resistance") {
+		t.Fatalf("want Resistance page, got %v", urls)
+	}
+
+	prevGap := researchMinGap
+	researchMinGap = 0
+	defer func() { researchMinGap = prevGap }()
+	prev := researchLiveFetch
+	var fetched []string
+	researchLiveFetch = func(ctx context.Context, rawURL string) (int, []byte, error) {
+		fetched = append(fetched, rawURL)
+		if strings.Contains(rawURL, "Resistance") {
+			html := `<html><body><h1>Resistance</h1><p>Elemental resistance is reduced by a penalty based on the area's chapter, not character level alone.</p></body></html>`
+			return 200, []byte(html), nil
+		}
+		return 404, []byte("not found"), nil
+	}
+	defer func() { researchLiveFetch = prev }()
+
+	dir := t.TempDir()
+	prevStore := UseResearchStore(OpenResearchStore(filepath.Join(dir, "research.json")))
+	defer UseResearchStore(prevStore)
+	h := NewHub()
+	sess := h.ensureMCP()
+	out, err := sess.Call(ToolResearch, map[string]any{"query": "章節抗性懲罰"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["settled"]) {
+		t.Fatalf("chapter penalty must not settle from a same-named node, got %#v", out)
+	}
+	pub := formatAny(out["public"])
+	if !strings.Contains(pub, "https://") || !strings.Contains(pub, "chapter") && !strings.Contains(pub, "penalty") && !strings.Contains(pub, "Resistance") {
+		t.Fatalf("must return public rule text plus URL, got %s fetched=%v", pub, fetched)
+	}
+}
+
+func TestResearchResistancePenaltyDoesNotFetchUnrelatedHits(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadDescribedCatalogFromDisk(); err != nil {
+		t.Fatalf("load catalog: %v", err)
+	}
+	hits := searchEmbeddedResearch("resistance penalty")
+	urls := researchCandidateURLs("resistance penalty", hits)
+	blob := strings.Join(urls, "\n")
+	if strings.Contains(blob, "Minion") || strings.Contains(blob, "Cast_on") || strings.Contains(blob, "Cast_On") {
+		t.Fatalf("must not build URLs from unrelated embedded hits, got %v hits=%s", urls, formatAny(hits))
+	}
+	if !strings.Contains(blob, "Resistance") {
+		t.Fatalf("want Resistance, got %v", urls)
+	}
+}
+
+func TestResearchShockChanceKeepsCanonicalSlugCase(t *testing.T) {
+	if got := researchWikiSlug("shock chance"); got != "Shock_Chance" {
+		t.Fatalf("slug=%q want Shock_Chance", got)
+	}
+	urls := researchCandidateURLs("shock chance", nil)
+	found := false
+	for _, u := range urls {
+		if strings.Contains(u, "shock_chance") && !strings.Contains(u, "Shock_Chance") {
+			t.Fatalf("lowercase slug displaced Shock_Chance: %v", urls)
+		}
+		if strings.Contains(u, "Shock_Chance") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("want Shock_Chance URL, got %v", urls)
+	}
+
+	prevGap := researchMinGap
+	researchMinGap = 0
+	defer func() { researchMinGap = prevGap }()
+	prev := researchLiveFetch
+	var fetched []string
+	researchLiveFetch = func(ctx context.Context, rawURL string) (int, []byte, error) {
+		fetched = append(fetched, rawURL)
+		if strings.Contains(rawURL, "Shock_Chance") || strings.HasSuffix(rawURL, "Shock") {
+			return 200, []byte(`<html><body>Lightning damage from Hits contributes to Shock chance. Shock bolts cannot shock.</body></html>`), nil
+		}
+		return 404, nil, nil
+	}
+	defer func() { researchLiveFetch = prev }()
+	dir := t.TempDir()
+	prevStore := UseResearchStore(OpenResearchStore(filepath.Join(dir, "research.json")))
+	defer UseResearchStore(prevStore)
+	h := NewHub()
+	sess := h.ensureMCP()
+	out, err := sess.Call(ToolResearch, map[string]any{"query": "shock chance", "fetch": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := formatAny(out["public"])
+	if !strings.Contains(pub, "https://") || !strings.Contains(strings.ToLower(pub), "shock") {
+		t.Fatalf("fetch=true must return a public page, got %s fetched=%v", pub, fetched)
+	}
+}
+
+func TestResearchSameNamedNodeIsNotSettled(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadDescribedCatalogFromDisk(); err != nil {
+		t.Fatalf("load catalog: %v", err)
+	}
+	prevGap := researchMinGap
+	researchMinGap = 0
+	defer func() { researchMinGap = prevGap }()
+	prev := researchLiveFetch
+	researchLiveFetch = func(ctx context.Context, rawURL string) (int, []byte, error) {
+		return 200, []byte(`<html><body>Lightning damage from Hits contributes to Shock chance. Resistances are reduced by area chapter penalties.</body></html>`), nil
+	}
+	defer func() { researchLiveFetch = prev }()
+	dir := t.TempDir()
+	prevStore := UseResearchStore(OpenResearchStore(filepath.Join(dir, "research.json")))
+	defer UseResearchStore(prevStore)
+	h := NewHub()
+	sess := h.ensureMCP()
+	for _, q := range []string{"感電機率", "Shock", "感電", "Resistance"} {
+		out, err := sess.Call(ToolResearch, map[string]any{"query": q})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if asBool(out["settled"]) {
+			t.Fatalf("%q must not settle from a same-named node/support, got %#v", q, out)
+		}
+		if formatAny(out["public"]) == "" {
+			t.Fatalf("%q must fetch a public page, got %#v", q, out)
+		}
+	}
+}
+
+func TestResearchExcerptSkipsPatchNotes(t *testing.T) {
+	body := "0.3.0 Patch Notes Shock now deals less damage. Hotfix 0.3.1. Lightning damage from Hits contributes to Shock chance instead of only lightning gems."
+	got := clipExcerpt(body, "Shock")
+	if strings.Contains(got, "Patch Notes") || strings.HasPrefix(got, "0.3") {
+		t.Fatalf("excerpt must skip patch notes, got %q", got)
+	}
+	if !strings.Contains(got, "contributes to Shock chance") {
+		t.Fatalf("excerpt must keep the rule, got %q", got)
+	}
+}
+
+func TestResearchGrowingExcerptIsNotConflict(t *testing.T) {
+	dir := t.TempDir()
+	store := OpenResearchStore(filepath.Join(dir, "research.json"))
+	short := "Lightning damage from hits contributes to Shock chance."
+	store.remember(ResearchFinding{
+		Query:       "shock chance",
+		QueryKey:    researchQueryKey("shock chance"),
+		Finding:     "預設擊中閃電傷害累積感電。",
+		Source:      "embedded",
+		Excerpt:     short,
+		ExcerptHash: excerptHash(short),
+	})
+	prevStore := UseResearchStore(store)
+	defer UseResearchStore(prevStore)
+	prev := researchLiveFetch
+	researchLiveFetch = func(ctx context.Context, rawURL string) (int, []byte, error) {
+		return 200, []byte(`<html><body>Lightning damage from hits contributes to Shock chance. All Damage from Hits Contributes to Shock Chance is an exception.</body></html>`), nil
+	}
+	defer func() { researchLiveFetch = prev }()
+	h := NewHub()
+	sess := h.ensureMCP()
+	out, err := sess.Call(ToolResearch, map[string]any{"query": "shock chance", "fetch": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["conflict"]) {
+		t.Fatalf("adding a public page to the same conclusion is not a conflict, got %#v", out)
+	}
+	if !asBool(out["reused"]) {
+		t.Fatalf("same conclusion must reuse the stored finding, got %#v", out)
+	}
+}
+
 func formatAny(v any) string {
 	return strings.TrimSpace(strings.ReplaceAll(strings.Join(strings.Fields(stringify(v)), " "), "  ", " "))
 }

@@ -33,7 +33,7 @@ func (c *Client) httpForEino(apiKey string) *http.Client {
 	base := c.HTTPClient
 	if base == nil {
 		base = &http.Client{
-			Timeout:   RequestTimeout,
+			Timeout:   ChatTurnTimeout,
 			Transport: meta.NewSystemProxyTransport(10 * time.Second),
 		}
 	}
@@ -44,8 +44,12 @@ func (c *Client) httpForEino(apiKey string) *http.Client {
 	if c.extra == nil {
 		c.extra = newExtraStore()
 	}
+	timeout := ChatTurnTimeout
+	if base.Timeout > 0 && base.Timeout != RequestTimeout {
+		timeout = base.Timeout
+	}
 	return &http.Client{
-		Timeout: base.Timeout,
+		Timeout: timeout,
 		Transport: &einoTransport{
 			base:      rt,
 			stripAuth: strings.TrimSpace(apiKey) == "",
@@ -90,7 +94,7 @@ func (c *Client) NewChatModel(ctx context.Context, s Settings, call modelCallOpt
 			Model:       s.Model,
 			BaseURL:     strings.TrimSpace(s.BaseURL),
 			HTTPClient:  hc,
-			Timeout:     RequestTimeout,
+			Timeout:     ChatTurnTimeout,
 			MaxTokens:   maxTok,
 			Temperature: temp,
 		}
@@ -110,26 +114,26 @@ func (c *Client) NewChatModel(ctx context.Context, s Settings, call modelCallOpt
 		})
 	case "claude-bedrock":
 		return claude.NewChatModel(ctx, &claude.Config{
-			ByBedrock:      true,
-			AccessKey:      s.AccessKey,
+			ByBedrock:       true,
+			AccessKey:       s.AccessKey,
 			SecretAccessKey: s.SecretKey,
-			SessionToken:   s.SessionToken,
-			Region:         firstNonEmpty(s.Region, "us-west-2"),
-			Model:          s.Model,
-			MaxTokens:      maxTok,
-			Temperature:    ptrF32(temp),
-			HTTPClient:     hc,
+			SessionToken:    s.SessionToken,
+			Region:          firstNonEmpty(s.Region, "us-west-2"),
+			Model:           s.Model,
+			MaxTokens:       maxTok,
+			Temperature:     ptrF32(temp),
+			HTTPClient:      hc,
 		})
 	case "claude-vertex":
 		return claude.NewChatModel(ctx, &claude.Config{
-			ByVertex:                true,
-			VertexProjectID:         s.VertexProject,
-			VertexRegion:            firstNonEmpty(s.VertexRegion, "us-east5"),
+			ByVertex:                 true,
+			VertexProjectID:          s.VertexProject,
+			VertexRegion:             firstNonEmpty(s.VertexRegion, "us-east5"),
 			VertexServiceAccountJSON: []byte(s.VertexJSON),
-			Model:                   s.Model,
-			MaxTokens:               maxTok,
-			Temperature:             ptrF32(temp),
-			HTTPClient:              hc,
+			Model:                    s.Model,
+			MaxTokens:                maxTok,
+			Temperature:              ptrF32(temp),
+			HTTPClient:               hc,
 		})
 	case "azure":
 		return einoopenai.NewChatModel(ctx, &einoopenai.ChatModelConfig{
@@ -139,7 +143,7 @@ func (c *Client) NewChatModel(ctx context.Context, s Settings, call modelCallOpt
 			APIVersion:  firstNonEmpty(s.APIVersion, "2024-06-01"),
 			Model:       s.Model,
 			HTTPClient:  hc,
-			Timeout:     RequestTimeout,
+			Timeout:     ChatTurnTimeout,
 			MaxTokens:   ptrInt(maxTok),
 			Temperature: ptrF32(temp),
 		})
@@ -187,7 +191,7 @@ func (c *Client) NewChatModel(ctx context.Context, s Settings, call modelCallOpt
 			BaseURL:     base,
 			Model:       s.Model,
 			HTTPClient:  hc,
-			Timeout:     RequestTimeout,
+			Timeout:     ChatTurnTimeout,
 			MaxTokens:   ptrInt(maxTok),
 			Temperature: ptrF32(temp),
 		})
