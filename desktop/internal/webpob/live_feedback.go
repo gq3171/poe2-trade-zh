@@ -2,6 +2,7 @@ package webpob
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -10,6 +11,7 @@ import (
 )
 
 const elementalResCap = 75.0
+const severeOvercapWaste = 50.0
 const maxCompatibleSupports = 12
 const maxChatHistoryMsgs = 16
 
@@ -3001,7 +3003,7 @@ func mechanicConflictWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 		add("giantsBloodReq", "天賦「巨人之血」會把軍用武器（含十字弓）的力量／敏捷／智慧需求變成三倍。未滿足屬性警告已按三倍計算。若裝備因此穿不上、DPS 崩掉，請 webpob_edit_passives remove "+strconv.Itoa(id)+" 拿掉巨人之血。")
 	}
 	if names := plannedFuseWithoutDetonator(snap); len(names) > 0 {
-		add("timedFuseNoDetonator", "輔助「計妥引線」掛在 "+strings.Join(names, "、")+" 上，但配裝沒有引爆技能，技能不會爆炸（冷卻擲彈只是在等引爆）。請拿掉計妥引線，或加爆破箭矢／閃光擲彈等能引爆的技能，或改成可連射的弩彈藥／多重擊中技能，再 webpob_calc 比較輸出。")
+		add("timedFuseNoDetonator", timedFuseNoDetonatorDetail(snap, names))
 	}
 	if id := allocatedKeystoneID(snap, "Withering Disintegration"); id != 0 {
 		if names := enabledDoTOrIgniteSupportNames(snap); len(names) > 0 {
@@ -3232,6 +3234,120 @@ func plannedFuseWithoutDetonator(snap Snapshot) []string {
 	return fused
 }
 
+func timedFuseNoDetonatorDetail(snap Snapshot, names []string) string {
+	msg := "輔助「計妥引線」掛在 " + strings.Join(names, "、") + " 上。計妥引線會阻止擲彈自己爆炸，必須用有 Detonator 標籤的技能引爆。目前配裝沒有引爆技能，技能不會爆炸（冷卻擲彈只是在等引爆）。閃光擲彈沒有 Detonator 標籤，不能引爆。"
+	dets := catalogDetonatorSkillNames(snap, names, 4)
+	if len(dets) > 0 {
+		msg += "請 webpob_edit_active 掛這套可用的引爆技能（" + strings.Join(dets, "、") + "），或拿掉／換成其他輔助再 webpob_calc。不要把閃光擲彈等非 Detonator 技能當成引爆。"
+	} else {
+		msg += "請拿掉／換成其他輔助，或裝備真正有 Detonator 標籤的技能再 webpob_calc。不要把閃光擲彈等非 Detonator 技能當成引爆。"
+	}
+	return msg
+}
+
+func catalogDetonatorSkillNames(snap Snapshot, skipNames []string, limit int) []string {
+	if limit <= 0 {
+		limit = 3
+	}
+	skip := map[string]bool{}
+	for _, n := range skipNames {
+		if k := strings.ToLower(strings.TrimSpace(n)); k != "" {
+			skip[k] = true
+		}
+	}
+	type cand struct {
+		score int
+		label string
+	}
+	var list []cand
+	for _, g := range allGems() {
+		if g == nil || !skillIsDetonator(g) {
+			continue
+		}
+		if strings.EqualFold(g.Cat, "support") || strings.EqualFold(g.Kind, KindSupport) {
+			continue
+		}
+		if skillIsGrenade(g) {
+			continue
+		}
+		if !skillUsableByClass(g, snap.ClassName) {
+			continue
+		}
+		tw := displayNameTW(g)
+		en := strings.TrimSpace(g.En)
+		if tw == "" {
+			tw = en
+		}
+		if tw == "" {
+			continue
+		}
+		if skip[strings.ToLower(tw)] || skip[strings.ToLower(en)] || skip[strings.ToLower(g.ID)] {
+			continue
+		}
+		label := tw
+		if en != "" && !strings.EqualFold(en, tw) {
+			label = tw + "／" + en
+		}
+		list = append(list, cand{score: detonatorWeaponScore(g, snap), label: label})
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		if list[i].score != list[j].score {
+			return list[i].score > list[j].score
+		}
+		return list[i].label < list[j].label
+	})
+	seen := map[string]bool{}
+	var out []string
+	for _, c := range list {
+		key := strings.ToLower(c.label)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, c.label)
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out
+}
+
+func detonatorWeaponScore(info *GemInfo, snap Snapshot) int {
+	if info == nil {
+		return 0
+	}
+	score := 0
+	if len(info.Cls) > 0 {
+		score++
+	}
+	want := equippedWeaponType(snap)
+	skillW := skillWeaponType(info)
+	if want != "" && skillW != "" && strings.EqualFold(want, skillW) {
+		score += 3
+	}
+	if strings.EqualFold(want, "Crossbow") {
+		for _, t := range append(append([]string{}, info.Tags...), info.Stypes...) {
+			low := strings.ToLower(strings.TrimSpace(t))
+			if low == "crossbowammoskill" || low == "ammunition" {
+				score += 2
+			}
+		}
+	}
+	return score
+}
+
+func equippedWeaponType(snap Snapshot) string {
+	if it := slotItem(snap, "Weapon 1"); itemSlotFilled(it) {
+		if b := itemBaseOf(it); b != nil && strings.TrimSpace(b.Type) != "" {
+			return b.Type
+		}
+	}
+	if t := classWeaponType[snap.ClassName]; t != "" {
+		return t
+	}
+	return ""
+}
+
 func gemIsPlannedFuse(g Gem, info *GemInfo) bool {
 	blob := strings.ToLower(g.SkillID + " " + g.NameSpec)
 	if info != nil {
@@ -3324,8 +3440,7 @@ func skillIsDetonator(info *GemInfo) bool {
 			return true
 		}
 	}
-	blob := strings.ToLower(info.En + " " + info.ZhTw)
-	return strings.Contains(blob, "detonate") || strings.Contains(blob, "引爆")
+	return false
 }
 
 func unusedSpirit(snap Snapshot, calc LiveCalc) bool {
@@ -3356,7 +3471,11 @@ func unusedSpiritDetail(calc LiveCalc) string {
 }
 
 func leftoverSpiritDetail(calc LiveCalc) string {
-	return fmt.Sprintf("精魂剩餘 %.0f/%.0f。持續精魂技能／之捷／Herald／防禦增益是免費的輸出與防禦層。這是視窗現在的精魂事實，不是完成門檻。", calc.UnreservedSpirit, calc.Spirit)
+	msg := fmt.Sprintf("精魂剩餘 %.0f/%.0f。持續精魂技能／之捷／Herald／防禦增益是免費的輸出與防禦層。這是視窗現在的精魂事實，不是完成門檻。", calc.UnreservedSpirit, calc.Spirit)
+	if calc.UnreservedSpirit >= 30 {
+		msg += fmt.Sprintf("精魂還剩 %.0f 沒用（>=30），這是缺少的終局層。", calc.UnreservedSpirit)
+	}
+	return msg
 }
 
 func mainSkillSupportUsage(snap Snapshot) (used, limit int, skillTw string) {
@@ -3694,6 +3813,159 @@ func equippedFlaskCount(snap Snapshot) int {
 	return n
 }
 
+func equippedCharmCount(snap Snapshot) int {
+	n := 0
+	for _, it := range snap.Items {
+		slot := strings.ToLower(normalizeEquipmentSlot(it.Slot))
+		if strings.HasPrefix(slot, "charm") && itemSlotFilled(it) {
+			n++
+		}
+	}
+	return n
+}
+
+func missingEndgameLayerLine(snap Snapshot, calc LiveCalc) string {
+	var layers []string
+	if equippedJewelCount(snap) == 0 {
+		layers = append(layers, "0 jewels socketed")
+	}
+	if equippedCharmCount(snap) == 0 {
+		layers = append(layers, "0 charms equipped")
+	}
+	if calc.Available && calc.UnreservedSpirit >= 30 && !spiritOverReserved(snap, calc) {
+		layers = append(layers, fmt.Sprintf("%.0f unused Spirit", calc.UnreservedSpirit))
+	}
+	if len(layers) == 0 {
+		return ""
+	}
+	return strings.Join(layers, ", ") + "。這些是缺少的終局層，不是完成門檻。"
+}
+
+var resistPercentRe = regexp.MustCompile(`([+-]?\d+(?:\.\d+)?)\s*%`)
+
+func signedPercentInLine(line string) float64 {
+	m := resistPercentRe.FindStringSubmatch(line)
+	if len(m) < 2 {
+		return 0
+	}
+	v, err := strconv.ParseFloat(m[1], 64)
+	if err != nil {
+		return 0
+	}
+	return v
+}
+
+func resistValuesFromLine(line string) (fire, cold, lightning, chaos float64) {
+	n := signedPercentInLine(line)
+	if n == 0 {
+		return
+	}
+	low := strings.ToLower(line)
+	allRes := strings.Contains(low, "all resistance") || strings.Contains(line, "全部抗") || strings.Contains(line, "所有抗")
+	allEle := strings.Contains(low, "all elemental") || strings.Contains(line, "全部元素") || strings.Contains(line, "所有元素")
+	if allRes {
+		return n, n, n, n
+	}
+	if allEle {
+		return n, n, n, 0
+	}
+	if strings.Contains(low, "fire") || strings.Contains(line, "火焰") || strings.Contains(line, "火抗") {
+		fire = n
+	}
+	if strings.Contains(low, "cold") || strings.Contains(line, "冰冷") || strings.Contains(line, "冰抗") || strings.Contains(line, "寒霜") {
+		cold = n
+	}
+	if strings.Contains(low, "lightning") || strings.Contains(line, "閃電") || strings.Contains(line, "電抗") || strings.Contains(line, "闪电") {
+		lightning = n
+	}
+	if strings.Contains(low, "chaos") || strings.Contains(line, "混沌") {
+		chaos = n
+	}
+	return
+}
+
+func itemResistTotals(snap Snapshot) (fire, cold, lightning, chaos float64) {
+	for _, it := range snap.Items {
+		if !itemSlotFilled(it) {
+			continue
+		}
+		for _, line := range itemExplicitModLines(it.Lines) {
+			f, c, l, h := resistValuesFromLine(line)
+			fire += f
+			cold += c
+			lightning += l
+			chaos += h
+		}
+	}
+	return
+}
+
+func maxFloat(a, b float64) float64 {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+func severelyOvercappedResLine(snap Snapshot, calc LiveCalc) string {
+	itemF, itemC, itemL, _ := itemResistTotals(snap)
+	type row struct {
+		en       string
+		uncapped float64
+	}
+	rows := []row{
+		{"Fire Res", maxFloat(calc.FireRes, itemF)},
+		{"Cold Res", maxFloat(calc.ColdRes, itemC)},
+		{"Lightning Res", maxFloat(calc.LightningRes, itemL)},
+	}
+	var parts []string
+	var waste float64
+	for _, r := range rows {
+		w := r.uncapped - elementalResCap
+		if w >= severeOvercapWaste {
+			parts = append(parts, fmt.Sprintf("%s uncapped %.0f%%", r.en, r.uncapped))
+			if w > waste {
+				waste = w
+			}
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, ", ") + fmt.Sprintf("，多餘約 %.0f%%，可換成生命／混沌抗／傷害。這是視窗現在的抗性事實，不是完成門檻。", waste)
+}
+
+func equipmentSlotEN(slot string) string {
+	switch normalizeEquipmentSlot(slot) {
+	case "Weapon 1":
+		return "Weapon"
+	case "Weapon 2":
+		return "Offhand"
+	case "Body Armour":
+		return "Body Armour"
+	case "Helmet":
+		return "Helmet"
+	case "Gloves":
+		return "Gloves"
+	case "Boots":
+		return "Boots"
+	case "Belt":
+		return "Belt"
+	case "Amulet":
+		return "Amulet"
+	case "Ring 1":
+		return "Ring 1"
+	case "Ring 2":
+		return "Ring 2"
+	default:
+		s := normalizeEquipmentSlot(slot)
+		if s == "" {
+			return "Slot"
+		}
+		return s
+	}
+}
+
 func equipmentSlotTW(slot string) string {
 	switch normalizeEquipmentSlot(slot) {
 	case "Weapon 1", "Weapon 2":
@@ -3810,7 +4082,7 @@ func endgameHeadroomLines(snap Snapshot, calc LiveCalc) []map[string]any {
 		out = append(out, map[string]any{"reason": reason, "detailTw": detail})
 	}
 	var affixParts []string
-	var thinArmorSlots []string
+	var affixCompact []string
 	for _, it := range snap.Items {
 		slot := normalizeEquipmentSlot(it.Slot)
 		if skipAffixSlot(slot) || !itemSlotFilled(it) {
@@ -3830,7 +4102,9 @@ func endgameHeadroomLines(snap Snapshot, calc LiveCalc) []map[string]any {
 			maxTotal = 6
 		}
 		slotTW := equipmentSlotTW(slot)
-		if filled < 5 || nS < maxS && isWeaponSlot(slot) || filled < maxTotal && isWeaponSlot(slot) {
+		open := filled < maxTotal || (nS < maxS && isWeaponSlot(slot))
+		if open {
+			affixCompact = append(affixCompact, fmt.Sprintf("%s %d/%d", equipmentSlotEN(slot), filled, maxTotal))
 			msg := fmt.Sprintf("%s僅 %d/%d 詞綴", slotTW, filled, maxTotal)
 			if isWeaponSlot(slot) {
 				if miss := weaponMissingOffensiveTW(it.Lines); len(miss) > 0 {
@@ -3846,27 +4120,13 @@ func endgameHeadroomLines(snap Snapshot, calc LiveCalc) []map[string]any {
 			}
 			affixParts = append(affixParts, msg)
 		}
-		if isArmourDefenseSlot(slot) {
-			if miss := armourMissingDefenseTW(it.Lines); len(miss) > 0 {
-				thinArmorSlots = append(thinArmorSlots, slotTW)
-			}
-			if filled < 5 {
-				seen := false
-				for _, p := range affixParts {
-					if strings.HasPrefix(p, slotTW) {
-						seen = true
-						break
-					}
-				}
-				if !seen {
-					affixParts = append(affixParts, fmt.Sprintf("%s僅 %d/%d 詞綴", slotTW, filled, maxTotal))
-				}
-			}
-		}
 	}
 	if len(affixParts) > 0 {
-		detail := strings.Join(affixParts, "，") + "。終局稀有請一次寫滿 5–6 詞綴（武器 3 前綴+3 後綴），不要停在骨架。"
+		detail := strings.Join(affixCompact, ", ") + "。" + strings.Join(affixParts, "，") + "。終局稀有請一次寫滿 5–6 詞綴（武器 3 前綴+3 後綴），不要停在骨架。詞綴還沒滿 6 的欄不要說全部滿詞綴。這是視窗現在的詞綴事實，不是完成門檻。"
 		add("openAffixSlots", detail)
+	}
+	if over := severelyOvercappedResLine(snap, calc); over != "" {
+		add("overcappedElementalRes", over)
 	}
 	emptyJewels := emptyJewelSocketCount(snap)
 	if emptyJewels > 0 {
@@ -3884,6 +4144,9 @@ func endgameHeadroomLines(snap Snapshot, calc LiveCalc) []map[string]any {
 	}
 	if equippedFlaskCount(snap) == 0 {
 		add("flasksMissing", "還沒配藥劑。請 webpob_edit_equipment 寫入 slot=Flask 1 的 Ultimate Life Flask（戰役用 Lesser／Medium／Greater Life Flask）、slot=Flask 2 的 Ultimate Mana Flask、slot=Charm 1 的 Staunching Charm 或 Thawing Charm；泛稱 Life Flask 會回 suggestedBases。寫入後 webpob_toggle_flask。")
+	}
+	if layers := missingEndgameLayerLine(snap, calc); layers != "" {
+		add("missingEndgameLayers", layers)
 	}
 	if calc.Available && calc.Speed > 0 && calc.Speed < 0.5 {
 		add("endgameApsLow", fmt.Sprintf("主技能每秒攻擊／施放只有 %.2f（低於 0.5/s）。這通常是冷卻鎖定的擲彈（例如爆炸擲彈掛計妥引線卻沒有引爆技能）。終局請用 calculate 比較可連射的弩彈藥／多重擊中／真實技能對技能引爆，不要停在 0.26/s 的兩三千 DPS。", calc.Speed))

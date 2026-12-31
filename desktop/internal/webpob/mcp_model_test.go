@@ -35,6 +35,13 @@ func TestAgentPreFinishSelfCheckPrompt(t *testing.T) {
 		"Lv.1 尚未寫入升級路線或尚未量測",
 		"有效生命都是事實警告",
 		"ascendancyFrontier",
+		"compliant=true 只代表目前沒有非法狀態",
+		"不是做完",
+		"timedFuseNoDetonator",
+		"稀有欄未滿 6 詞綴",
+		"嚴重超額元素抗",
+		"大量沒用精魂",
+		"1 詞綴骨架",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("pre-finish self-check missing %q", want)

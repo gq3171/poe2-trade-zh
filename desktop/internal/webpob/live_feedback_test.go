@@ -3780,6 +3780,9 @@ func TestCalcFlagsPlannedFuseWithoutDetonator(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)
 	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
 	snap := mercenaryGrenadeSnap()
 	snap.Skills = []SkillGroup{{Gems: []Gem{
 		{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade", Level: 20},
@@ -3788,6 +3791,71 @@ func TestCalcFlagsPlannedFuseWithoutDetonator(t *testing.T) {
 	warns := calcWarnings(snap, LiveCalc{Available: true, DPS: 666, Life: 2000})
 	if !calcWarningHas(warns, "timedFuseNoDetonator") {
 		t.Fatalf("Planned Fuse on the only grenade without a detonator must be flagged, got %#v", warns)
+	}
+	blob := fmt.Sprintf("%v", warns)
+	if !strings.Contains(blob, "計妥引線會阻止擲彈自己爆炸") {
+		t.Fatalf("must say Short Fuse prevents self-explode, got %s", blob)
+	}
+	if !strings.Contains(blob, "爆炸箭矢") || !strings.Contains(blob, "Explosive Shot") {
+		t.Fatalf("must name catalog Detonator Explosive Shot, got %s", blob)
+	}
+	if strings.Contains(blob, "爆破箭矢／閃光擲彈") || strings.Contains(blob, "閃光擲彈等能引爆") {
+		t.Fatalf("must not recommend Flash Grenade as a detonator, got %s", blob)
+	}
+	i := strings.Index(blob, "這套可用的引爆技能（")
+	if i < 0 {
+		t.Fatalf("must list usable Detonator skills, got %s", blob)
+	}
+	list := blob[i:]
+	if end := strings.Index(list, "）"); end > 0 {
+		list = list[:end]
+	}
+	if strings.Contains(list, "閃光擲彈") {
+		t.Fatalf("usable Detonator list must not include Flash Grenade, got %s", list)
+	}
+}
+
+func TestTimedFuseStillFiresWhenFlashGrenadeEquipped(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	snap := mercenaryGrenadeSnap()
+	snap.Skills = []SkillGroup{
+		{Gems: []Gem{
+			{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade", Level: 20},
+			{SkillID: "SupportPlannedFusePlayer", NameSpec: "Planned Fuse", Level: 20},
+		}},
+		{Gems: []Gem{
+			{SkillID: "FlashGrenadePlayer", NameSpec: "Flash Grenade", Level: 20},
+		}},
+	}
+	warns := calcWarnings(snap, LiveCalc{Available: true, DPS: 666, Life: 2000})
+	if !calcWarningHas(warns, "timedFuseNoDetonator") {
+		t.Fatalf("Flash Grenade is not a Detonator; timedFuseNoDetonator must still fire, got %#v", warns)
+	}
+	blob := fmt.Sprintf("%v", warns)
+	if !strings.Contains(blob, "閃光擲彈沒有 Detonator 標籤，不能引爆") {
+		t.Fatalf("must explicitly say Flash Grenade cannot detonate, got %s", blob)
+	}
+}
+
+func TestTimedFuseClearsWhenExplosiveShotEquipped(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	snap := mercenaryGrenadeSnap()
+	snap.Skills = []SkillGroup{
+		{Gems: []Gem{
+			{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade", Level: 20},
+			{SkillID: "SupportPlannedFusePlayer", NameSpec: "Planned Fuse", Level: 20},
+		}},
+		{Gems: []Gem{
+			{SkillID: "ExplosiveShotPlayer", NameSpec: "Explosive Shot", Level: 20},
+		}},
+	}
+	warns := calcWarnings(snap, LiveCalc{Available: true, DPS: 666, Life: 2000})
+	if calcWarningHas(warns, "timedFuseNoDetonator") {
+		t.Fatalf("Explosive Shot is a Detonator; timedFuseNoDetonator must not fire, got %#v", warns)
 	}
 }
 
@@ -4007,6 +4075,12 @@ func TestCalcHeadroomSurfacesOpenAffixesSpiritJewelsAndUniques(t *testing.T) {
 	}
 	if !strings.Contains(blob, "還沒試過任何傳奇") {
 		t.Fatalf("must surface unexplored uniques/synergies, got %s", blob)
+	}
+	if !strings.Contains(blob, "0 jewels socketed") || !strings.Contains(blob, "0 charms equipped") {
+		t.Fatalf("must surface missing endgame layers, got %s", blob)
+	}
+	if !strings.Contains(blob, "40 unused Spirit") && !strings.Contains(blob, ">=30") {
+		t.Fatalf("must surface leftover spirit as a missing endgame layer, got %s", blob)
 	}
 	if !strings.Contains(blob, "還沒配藥劑") {
 		t.Fatalf("must surface missing flasks, got %s", blob)
@@ -4712,5 +4786,145 @@ func TestMissingLv1RouteIsNotedWhenRouteStartsLater(t *testing.T) {
 	hint := sess.inspectWorkHint() + asString(out["hint"])
 	if !strings.Contains(hint, "Lv.1") {
 		t.Fatalf("live feedback must mention missing Lv.1, got %s", hint)
+	}
+}
+
+func TestEndgameHeadroomFlagsRareSlotsUnderSixAffixes(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	four := []string{
+		"+40 to maximum Life",
+		"+25 to Strength",
+		"+24% to Fire Resistance",
+		"+20% to Cold Resistance",
+	}
+	snap := filledMercenarySnap()
+	snap.Level = 99
+	snap.Items = []Item{
+		{Slot: "Weapon 1", Lines: assembleItemLines("RARE", "", "Siege Crossbow", []string{
+			"Adds 51 to 77 Physical Damage",
+			"Adds 67 to 102 Fire Damage",
+			"18% increased Physical Damage",
+			"18% increased Attack Speed",
+			"+1 to Level of all Projectile Skills",
+			"+35% to Critical Damage Bonus",
+		})},
+		{Slot: "Helmet", Lines: assembleItemLines("RARE", "", "Gladiatorial Helm", []string{
+			"+80 to maximum Life", "+40 to Armour", "+24% to Fire Resistance",
+			"+20% to Cold Resistance", "+20% to Lightning Resistance", "+15 to Dexterity",
+		})},
+		{Slot: "Body Armour", Lines: assembleItemLines("RARE", "", "Vaal Cuirass", []string{
+			"+90 to maximum Life", "+80 to Armour", "+24% to Fire Resistance",
+			"+20% to Cold Resistance", "+20% to Lightning Resistance", "+20 to Strength",
+		})},
+		{Slot: "Gloves", Lines: assembleItemLines("RARE", "", "Blacksteel Gauntlets", four)},
+		{Slot: "Boots", Lines: assembleItemLines("RARE", "", "Steeltoe Boots", four)},
+		{Slot: "Belt", Lines: assembleItemLines("RARE", "", "Heavy Belt", four)},
+		{Slot: "Amulet", Lines: assembleItemLines("RARE", "", "Gold Amulet", []string{
+			"+80 to maximum Life", "+24% to Fire Resistance", "+20% to Cold Resistance",
+			"+20% to Lightning Resistance", "+15 to Dexterity", "+15 to Strength",
+		})},
+		{Slot: "Ring 1", Lines: assembleItemLines("RARE", "", "Ruby Ring", []string{
+			"+40 to maximum Life", "+30% to Fire Resistance", "+20% to Cold Resistance",
+			"+20% to Lightning Resistance", "+15 to Dexterity", "+15 to Strength",
+		})},
+		{Slot: "Ring 2", Lines: assembleItemLines("RARE", "", "Sapphire Ring", []string{
+			"+40 to maximum Life", "+30% to Cold Resistance", "+20% to Fire Resistance",
+			"+20% to Lightning Resistance", "+15 to Dexterity", "+15 to Strength",
+		})},
+	}
+	warns := calcWarnings(snap, LiveCalc{
+		Available: true, DPS: 8000, Life: 4000, Speed: 1.2,
+		FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 0,
+		Spirit: 100, UnreservedSpirit: 0,
+	})
+	blob := fmt.Sprintf("%v", warns)
+	if !strings.Contains(blob, "Gloves 4/6") || !strings.Contains(blob, "Boots 4/6") || !strings.Contains(blob, "Belt 4/6") {
+		t.Fatalf("must name rare slots under 6 affixes, got %s", blob)
+	}
+	if !strings.Contains(blob, "不要說全部滿詞綴") {
+		t.Fatalf("must tell the agent not to claim full affixes, got %s", blob)
+	}
+}
+
+func TestEndgameHeadroomFlagsOvercappedFireRes(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	snap := mercenaryGrenadeSnap()
+	snap.Level = 99
+	snap.Items = []Item{
+		{Slot: "Helmet", Lines: assembleItemLines("RARE", "", "Gladiatorial Helm", []string{"+70% to Fire Resistance", "+70% to Fire Resistance"})},
+		{Slot: "Gloves", Lines: assembleItemLines("RARE", "", "Blacksteel Gauntlets", []string{"+56% to Fire Resistance"})},
+		{Slot: "Boots", Lines: assembleItemLines("RARE", "", "Steeltoe Boots", []string{"+56% to Fire Resistance"})},
+	}
+	warns := calcWarnings(snap, LiveCalc{
+		Available: true, DPS: 3000, Life: 2500, Speed: 1.1,
+		FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 0,
+		Spirit: 100, UnreservedSpirit: 0,
+	})
+	blob := fmt.Sprintf("%v", warns)
+	if !calcWarningHas(warns, "overcappedElementalRes") {
+		t.Fatalf("severely overcapped fire res from gear must be a fact, got %s", blob)
+	}
+	if !strings.Contains(blob, "Fire Res uncapped") {
+		t.Fatalf("must name Fire Res uncapped, got %s", blob)
+	}
+	if !strings.Contains(blob, "可換成生命／混沌抗／傷害") {
+		t.Fatalf("must say wasted resist budget, got %s", blob)
+	}
+
+	fromCalc := calcWarnings(snap, LiveCalc{
+		Available: true, DPS: 3000, Life: 2500, Speed: 1.1,
+		FireRes: 252, ColdRes: 75, LightningRes: 75, ChaosRes: 0,
+		Spirit: 100, UnreservedSpirit: 0,
+	})
+	calcBlob := fmt.Sprintf("%v", fromCalc)
+	if !strings.Contains(calcBlob, "Fire Res uncapped 252%") {
+		t.Fatalf("window uncapped fire res must surface 252%%, got %s", calcBlob)
+	}
+	if !strings.Contains(calcBlob, "177") {
+		t.Fatalf("must report ~177%% wasted resist budget, got %s", calcBlob)
+	}
+}
+
+func TestEndgameHeadroomFlagsMissingJewelsCharmsAndSpirit(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	snap := mercenaryGrenadeSnap()
+	snap.Level = 99
+	snap.Jewels = map[int]int{}
+	snap.Items = append(snap.Items, Item{
+		Slot:  "Flask 1",
+		Lines: assembleItemLines("MAGIC", "", "Ultimate Life Flask", []string{"50% increased Life recovered"}),
+	})
+	warns := calcWarnings(snap, LiveCalc{
+		Available: true, DPS: 3000, Life: 2500, Speed: 1.1,
+		FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 0,
+		Spirit: 100, UnreservedSpirit: 40,
+	})
+	blob := fmt.Sprintf("%v", warns)
+	if !strings.Contains(blob, "0 jewels socketed") {
+		t.Fatalf("must flag 0 jewels, got %s", blob)
+	}
+	if !strings.Contains(blob, "0 charms equipped") {
+		t.Fatalf("must flag 0 charms even when a flask is equipped, got %s", blob)
+	}
+	if !strings.Contains(blob, "40 unused Spirit") {
+		t.Fatalf("must flag >=30 unused Spirit, got %s", blob)
+	}
+	if calcWarningHas(warns, "overcappedElementalRes") {
+		t.Fatalf("must not invent overcap on this fixture, got %s", blob)
 	}
 }
