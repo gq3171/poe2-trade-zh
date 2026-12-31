@@ -775,8 +775,11 @@ func TestFullPassivesShortAscendancyNamesMissingAscendancy(t *testing.T) {
 		if strings.Contains(joined, fmt.Sprintf("已配置天賦 %d/%d 遠少於這等級預算", budget, budget)) {
 			t.Fatalf("full passives at lv%d must not be labeled short, got %v", lv, probs)
 		}
-		if !strings.Contains(joined, "昇華") || !strings.Contains(joined, "還差") {
+		if !strings.Contains(joined, "昇華") {
 			t.Fatalf("lv%d must name missing ascendancy points, got %v", lv, probs)
+		}
+		if !strings.Contains(joined, "還差") && !strings.Contains(joined, "ascendancyUnallocated") {
+			t.Fatalf("lv%d 0 ascendancy must be a compliance problem, got %v", lv, probs)
 		}
 	}
 }
@@ -990,6 +993,16 @@ func campaignFillNodes(n int) []int {
 	return out
 }
 
+// dummyPassiveIDs returns n IDs outside the embedded tree so they count as
+// spent passives without colliding with real ascendancy / class-start nodes.
+func dummyPassiveIDs(n int) []int {
+	out := make([]int, n)
+	for i := 0; i < n; i++ {
+		out[i] = 800000 + i
+	}
+	return out
+}
+
 func TestLv30LeftoverAmuletStillCountsAsMeasured(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load gems: %v", err)
@@ -1013,7 +1026,11 @@ func TestLv30LeftoverAmuletStillCountsAsMeasured(t *testing.T) {
 	sess.saveStageSnap(12, lv12)
 	lv30 := mercenaryGrenadeSnap()
 	lv30.Level = 30
-	lv30.Nodes = campaignFillNodes(33)
+	paid := ascendancyNodeIDs("Witchhunter", true)
+	if len(paid) < 2 {
+		t.Fatalf("need Witchhunter paid nodes, got %d", len(paid))
+	}
+	lv30.Nodes = append(dummyPassiveIDs(33), paid[:2]...)
 	lv30.Skills = []SkillGroup{{Gems: []Gem{{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade"}}}}
 	lv30.Items = append(lv30.Items, amber)
 	sess.setSnap(lv30)
@@ -1221,6 +1238,113 @@ func TestZeroPassivesAtCampaignBudgetIsNoncompliant(t *testing.T) {
 		}
 		if strings.Contains(blob, "負抗") || (strings.Contains(blob, "抗") && strings.Contains(blob, "-20")) {
 			t.Fatalf("campaign negative resists must stay out of compliance, got %v", out["complianceProblems"])
+		}
+	}
+}
+
+func TestSparseCampaignTreeAndZeroAscendancyAreNoncompliant(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	type caseSpec struct {
+		level      int
+		passives   int
+		wantHalf   bool
+		wantAsc    bool
+		wantRemain bool
+	}
+	for _, tc := range []caseSpec{
+		{level: 30, passives: 11, wantHalf: true, wantAsc: true},
+		{level: 90, passives: 52, wantHalf: true, wantAsc: true},
+		{level: 30, passives: 28, wantHalf: false, wantAsc: true},
+		{level: 60, passives: 73, wantHalf: false, wantRemain: true},
+		{level: 90, passives: 110, wantHalf: false, wantRemain: true},
+		{level: 99, passives: 122, wantHalf: false, wantRemain: true},
+	} {
+		snap := Snapshot{
+			ClassName:  "Mercenary",
+			Ascendancy: "Witchhunter",
+			Level:      tc.level,
+			Nodes:      dummyPassiveIDs(tc.passives),
+			Skills:     []SkillGroup{{Gems: []Gem{{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade", Level: maxWearableGemLevel(tc.level)}}}},
+		}
+		if tc.wantRemain {
+			paid := ascendancyNodeIDs("Witchhunter", true)
+			wantAsc := maxAscendancyForLevel(tc.level)
+			if len(paid) < wantAsc {
+				t.Fatalf("lv%d need %d paid Witchhunter nodes, got %d", tc.level, wantAsc, len(paid))
+			}
+			snap.Nodes = append(append([]int(nil), snap.Nodes...), paid[:wantAsc]...)
+		}
+		budget := displayedPassiveBudget(tc.level)
+		used := displayedPassiveCount(snap)
+		if used != tc.passives {
+			t.Fatalf("lv%d fixture passives %d want %d (budget %d)", tc.level, used, tc.passives, budget)
+		}
+		probs := stageSetupProblems(snap)
+		joined := strings.Join(probs, "；")
+		half := fmt.Sprintf("已配置天賦 %d/%d，還不到這階段預算的一半", used, budget)
+		if tc.wantHalf {
+			if !strings.Contains(joined, half) {
+				t.Fatalf("lv%d %d/%d must be sparse-tree compliance, got %v", tc.level, used, budget, probs)
+			}
+			if stageFitsLevel(snap) {
+				t.Fatalf("lv%d %d/%d must be stageFitsLevel=false, problems=%v", tc.level, used, budget, probs)
+			}
+		} else if strings.Contains(joined, "還不到這階段預算的一半") || strings.Contains(joined, "這一階段還沒點天賦") {
+			t.Fatalf("lv%d %d/%d leftover must not be sparse-tree compliance, got %v", tc.level, used, budget, probs)
+		}
+		if tc.wantAsc {
+			if !strings.Contains(joined, "ascendancyUnallocated") {
+				t.Fatalf("lv%d 0 ascendancy must set ascendancyUnallocated, got %v", tc.level, probs)
+			}
+			if stageFitsLevel(snap) {
+				t.Fatalf("lv%d 0/%d ascendancy must be noncompliant, problems=%v", tc.level, maxAscendancyForLevel(tc.level), probs)
+			}
+		}
+		if tc.wantRemain {
+			for _, p := range probs {
+				if strings.Contains(p, "還不到這階段預算的一半") || strings.Contains(p, "還沒點天賦") || strings.Contains(p, "還沒點昇華") {
+					t.Fatalf("lv%d near-full %d/%d must stay clear of empty-tree gates, got %v", tc.level, used, budget, probs)
+				}
+			}
+		}
+		h := NewHub()
+		h.UseHonestWindow()
+		h.ReportLiveCalc(0, 1, LiveCalc{
+			Available: true, DPS: 80, Life: 400,
+			FireRes: -20, ColdRes: -20, LightningRes: -20, ChaosRes: -30,
+		})
+		sess := h.ensureMCP()
+		sess.setSnap(snap)
+		sess.markCalcFresh()
+		out, err := sess.Call(ToolCalc, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		blob := strings.Join(asStrings(out["complianceProblems"]), "；")
+		if strings.Contains(blob, "負抗") || (strings.Contains(blob, "抗") && strings.Contains(blob, "-20")) {
+			t.Fatalf("campaign negative resists must stay out of compliance, got %v", out["complianceProblems"])
+		}
+		if tc.wantHalf || tc.wantAsc {
+			if asBool(out["compliant"]) {
+				t.Fatalf("lv%d sparse/empty-asc must be compliant=false, got %#v", tc.level, out)
+			}
+			if tc.wantAsc && !asBool(out["ascendancyUnallocated"]) {
+				t.Fatalf("lv%d calc must set ascendancyUnallocated, got %#v", tc.level, out)
+			}
+		}
+		if tc.wantRemain {
+			if strings.Contains(blob, "還不到這階段預算的一半") {
+				t.Fatalf("lv%d near-full leftover must not be sparse compliance, got %v", tc.level, out["complianceProblems"])
+			}
+		}
+		warnBlob := fmt.Sprintf("%v", out["calcWarnings"])
+		if strings.Contains(warnBlob, "不是完成門檻") {
+			t.Fatalf("unspent/sparse facts must not say 不是完成門檻, got %s", warnBlob)
 		}
 	}
 }

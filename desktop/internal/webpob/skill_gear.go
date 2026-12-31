@@ -48,7 +48,7 @@ func skillGearSynergyWarnings(snap Snapshot) []map[string]any {
 			skillTw := displayNameTW(sk.info)
 			detail := "技能「" + skillTw + "」的敘述需要" + label + "才能觸發或放大，但目前裝備、珠寶、天賦與其他已啟用技能都沒有能在擊中當下提供" + label + "的來源。"
 			detail += usualAilmentHint(tok)
-			detail += "請補上真正條件，不要從技能名的傷害類型猜。拿不準就 webpob_research 查該技能公開原文（含 URL），不要只把「沒有來源」寫進筆記。這是診斷，不是完成門檻。"
+			detail += "請補上真正條件，不要從技能名的傷害類型猜。拿不準就 webpob_research 查該技能公開原文（含 URL），不要只把「沒有來源」寫進筆記。這是診斷。"
 			add("missingSkillCondition", skillTw, string(tok), detail)
 		}
 		for want, q := range need.NeedPartner {
@@ -64,7 +64,7 @@ func skillGearSynergyWarnings(snap Snapshot) []map[string]any {
 			if quote != "" {
 				detail += "（「" + clipQuote(quote) + "」）"
 			}
-			detail += "，但目前沒有已啟用的相符技能。請補上該條件，再 calc。這是診斷，不是完成門檻。"
+			detail += "，但目前沒有已啟用的相符技能。請補上該條件，再 calc。這是診斷。"
 			add("missingSkillCondition", skillTw, want, detail)
 		}
 	}
@@ -546,13 +546,13 @@ func wastedGearAffixWarnings(snap Snapshot) []map[string]any {
 	if len(minionSlots) > 0 {
 		out = append(out, map[string]any{
 			"reason":   "wastedGearAffix",
-			"detailTw": "目前沒有召喚物技能，但 " + strings.Join(uniqueStrings(minionSlots), "、") + " 寫了召喚物詞綴，對已裝備技能沒有效用。請改成這套技能用得到的詞綴，再 calc。這是診斷，不是完成門檻。",
+			"detailTw": "目前沒有召喚物技能，但 " + strings.Join(uniqueStrings(minionSlots), "、") + " 寫了召喚物詞綴，對已裝備技能沒有效用。請改成這套技能用得到的詞綴，再 calc。這是診斷。",
 		})
 	}
 	if len(attackOnSpell) > 0 {
 		out = append(out, map[string]any{
 			"reason":   "wastedGearAffix",
-			"detailTw": "這是法術構築，但 " + strings.Join(uniqueStrings(attackOnSpell), "、") + " 寫了攻擊專用進攻詞綴。請改成法術傷害／法術暴擊／施速，再 calc。這是診斷，不是完成門檻。",
+			"detailTw": "這是法術構築，但 " + strings.Join(uniqueStrings(attackOnSpell), "、") + " 寫了攻擊專用進攻詞綴。請改成法術傷害／法術暴擊／施速，再 calc。這是診斷。",
 		})
 	}
 	return out

@@ -706,6 +706,103 @@ func TestEditEquipmentWritesItemLevelWhenOmitted(t *testing.T) {
 	}
 }
 
+func TestMidLowTierRaresListedInEndgameHeadroom(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	weapon := Item{Slot: "Weapon 1", Lines: assembleItemLines("RARE", "圍城十字弓", "Siege Crossbow", []string{
+		"Item Level: 84",
+		"120% increased Physical Damage",
+	})}
+	body := Item{Slot: "Body Armour", Lines: assembleItemLines("RARE", "鐵鍛胸甲", "Iron Cuirass", []string{
+		"Item Level: 84",
+		"40.5% increased Armour",
+	})}
+	ring := Item{Slot: "Ring 1", Lines: assembleItemLines("RARE", "紅玉戒指", "Ruby Ring", []string{
+		"Item Level: 84",
+		"+50 to maximum Life",
+	})}
+	snap := Snapshot{
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Level:      99,
+		Items:      []Item{weapon, body, ring},
+	}
+	var flagged []string
+	for _, it := range snap.Items {
+		row := itemGearTierReport(it, snap.Level)
+		if row == nil {
+			continue
+		}
+		ok := false
+		for _, a := range gearTierAffixRows(row) {
+			tier := asInt(a["tier"])
+			best := asInt(a["bestLegalTier"])
+			if tier >= 4 && best > 0 && tier > best {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			t.Fatalf("%s must parse as T4+ vs ilvl 84+ top tier, got %#v", normalizeEquipmentSlot(it.Slot), row)
+		}
+		flagged = append(flagged, normalizeEquipmentSlot(it.Slot))
+	}
+	got := midLowTierRareSlots(snap)
+	for _, want := range flagged {
+		found := false
+		for _, s := range got {
+			if s == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("midLowTierRareSlots missing %s, got %v", want, got)
+		}
+	}
+	lines := endgameHeadroomLines(snap, LiveCalc{Available: true, DPS: 3263.73, FireRes: 200, ColdRes: 180, LightningRes: 164})
+	blob := fmt.Sprintf("%v", lines)
+	if !strings.Contains(blob, "含中低階詞綴") {
+		t.Fatalf("Lv.90+ headroom must list mid-low tiers, got %v", lines)
+	}
+	if !strings.Contains(blob, "Weapon 1") || !strings.Contains(blob, "Body Armour") || !strings.Contains(blob, "Ring 1") {
+		t.Fatalf("headroom must name Weapon 1 / Body Armour / Ring 1, got %v", lines)
+	}
+	if !strings.Contains(blob, "全 T1 詞綴") {
+		t.Fatalf("headroom must tell the agent not to claim 全 T1 詞綴, got %v", lines)
+	}
+	probs := stageSetupProblems(snap)
+	for _, p := range probs {
+		if strings.Contains(p, "中低階") || strings.Contains(p, "T4") || strings.Contains(p, "全 T1") {
+			t.Fatalf("low-tier rares must stay facts, not compliant=false, got %v", probs)
+		}
+	}
+}
+
+func TestNearFullLeftoverPassivesAreNotSparseCompliance(t *testing.T) {
+	snap := Snapshot{
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Level:      60,
+		Nodes:      dummyPassiveIDs(73),
+	}
+	paid := ascendancyNodeIDs("Witchhunter", true)
+	if len(paid) < 6 {
+		t.Fatalf("need 6 paid Witchhunter nodes, got %d", len(paid))
+	}
+	snap.Nodes = append(snap.Nodes, paid[:6]...)
+	if displayedPassiveCount(snap) != 73 {
+		t.Fatalf("fixture passives %d want 73", displayedPassiveCount(snap))
+	}
+	for _, p := range stageSetupProblems(snap) {
+		if strings.Contains(p, "還不到這階段預算的一半") || strings.Contains(p, "還沒點天賦") {
+			t.Fatalf("73/75 must remain compliant on the tree, got %v", stageSetupProblems(snap))
+		}
+	}
+}
+
 func TestAffixAboveDeclaredItemLevelRefused(t *testing.T) {
 	if err := LoadBaseCatalogFromDisk(); err != nil {
 		t.Fatalf("load bases: %v", err)

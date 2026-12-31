@@ -52,6 +52,10 @@ func TestAgentPreFinishSelfCheckPrompt(t *testing.T) {
 		"skippedDueToBudget",
 		"passivesRemaining",
 		"那不是天賦預算已滿",
+		"ascendancyUnallocated",
+		"11/33",
+		"含中低階詞綴",
+		"全 T1 詞綴",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("pre-finish self-check missing %q", want)

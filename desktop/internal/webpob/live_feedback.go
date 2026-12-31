@@ -329,13 +329,19 @@ func stageSetupProblems(snap Snapshot) []string {
 	if havePassives > budget {
 		problems = append(problems, fmt.Sprintf("已配置天賦 %d/%d，超過這等級能點的點數", havePassives, budget))
 	}
-	if budget >= 10 && havePassives == 0 {
-		problems = append(problems, fmt.Sprintf("已配置天賦 0/%d，這一階段還沒點天賦", budget))
+	if budget >= 10 && havePassives*2 < budget {
+		if havePassives == 0 {
+			problems = append(problems, fmt.Sprintf("已配置天賦 0/%d，這一階段還沒點天賦", budget))
+		} else {
+			problems = append(problems, fmt.Sprintf("已配置天賦 %d/%d，還不到這階段預算的一半", havePassives, budget))
+		}
 	}
 	if maxAscendancyForLevel(lv) > 0 {
 		ascHave := displayedAscendancyCount(snap)
 		ascWant := maxAscendancyForLevel(lv)
-		if lv >= 60 && ascHave < ascWant {
+		if ascWant >= 2 && ascHave == 0 {
+			problems = append(problems, fmt.Sprintf("昇華 0/%d，這一階段還沒點昇華（ascendancyUnallocated）", ascWant))
+		} else if lv >= 60 && ascHave < ascWant {
 			problems = append(problems, fmt.Sprintf("昇華 %d/%d，這等級還差 %d 點昇華", ascHave, ascWant, ascWant-ascHave))
 		}
 	}
@@ -886,6 +892,9 @@ func (s *MCPSession) attachStageFitCalc(out map[string]any, snap Snapshot, calc 
 		out["replaceThese"] = true
 	}
 	out["compliant"] = len(probs) == 0 && len(skills) == 0 && len(items) == 0
+	if maxAscendancyForLevel(snap.Level) >= 2 && displayedAscendancyCount(snap) == 0 {
+		out["ascendancyUnallocated"] = true
+	}
 	if len(probs) > 0 {
 		out["complianceProblems"] = append([]string(nil), probs...)
 		const stageNoncompliantTail = "離開這階段或對玩家說做完之前，先自己換成這個等級能用的技能／能穿的裝備，再 webpob_calc 或 webpob_audit_build 核對。host 不會幫你換，也不會擋住 webpob_edit_level。"
@@ -1872,7 +1881,7 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 		}
 	}
 	if hitChanceLow(calc) {
-		add("hitChanceLow", fmt.Sprintf("命中率 %.0f%%。這是視窗現在的命中事實，90%% 不是完成門檻。", calc.HitChance))
+		add("hitChanceLow", fmt.Sprintf("命中率 %.0f%%。這是視窗現在的命中事實。", calc.HitChance))
 	}
 	if unusedSpirit(snap, calc) {
 		add("unusedSpirit", unusedSpiritDetail(calc))
@@ -1899,15 +1908,15 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 	if snap.Level >= 20 {
 		if n := unspentPassiveCount(snap); n > 0 {
 			if snap.Level >= 90 {
-				add("unspentPassives", fmt.Sprintf("已配置天賦 %d/%d，未花 %d 點。這是視窗現在的天賦事實，不是完成門檻。", displayedPassiveCount(snap), displayedPassiveBudget(snap.Level), n))
+				add("unspentPassives", fmt.Sprintf("已配置天賦 %d/%d，未花 %d 點。這是視窗現在的天賦事實。", displayedPassiveCount(snap), displayedPassiveBudget(snap.Level), n))
 			} else {
-				add("stageUnspentPassives", fmt.Sprintf("Lv.%d 已配置天賦 %d/%d，未花 %d 點。這是視窗現在的天賦事實，不是完成門檻。", snap.Level, displayedPassiveCount(snap), displayedPassiveBudget(snap.Level), n))
+				add("stageUnspentPassives", fmt.Sprintf("Lv.%d 已配置天賦 %d/%d，未花 %d 點。這是視窗現在的天賦事實。", snap.Level, displayedPassiveCount(snap), displayedPassiveBudget(snap.Level), n))
 			}
 		}
 	}
 	if maxAscendancyForLevel(snap.Level) > 0 {
 		if n := unspentAscendancyCount(snap); n > 0 {
-			add("unspentAscendancy", fmt.Sprintf("昇華天賦還有 %d 點未分配（目前 %d/%d）。這是視窗現在的昇華事實，不是完成門檻。", n, displayedAscendancyCount(snap), maxAscendancyForLevel(snap.Level)))
+			add("unspentAscendancy", fmt.Sprintf("昇華天賦還有 %d 點未分配（目前 %d/%d）。這是視窗現在的昇華事實。", n, displayedAscendancyCount(snap), maxAscendancyForLevel(snap.Level)))
 		}
 	}
 	if under := underlinkedSkillGroups(snap); len(under) > 0 {
@@ -2800,10 +2809,10 @@ func incompleteBuildNudge(s *MCPSession) string {
 		parts = append(parts, extra)
 	}
 	if maxAscendancyForLevel(snap.Level) > 0 && displayedAscendancyCount(snap) == 0 {
-		parts = append(parts, fmt.Sprintf("昇華還是 0/%d。這是視窗現在的昇華事實，不是完成門檻。", maxAscendancyForLevel(snap.Level)))
+		parts = append(parts, fmt.Sprintf("昇華還是 0/%d。這是視窗現在的昇華事實。", maxAscendancyForLevel(snap.Level)))
 	}
 	if treeIsOnlyClassStart(snap) {
-		parts = append(parts, "目前只有職業起點，還沒點其他天賦。這是視窗現在的天賦事實，不是完成門檻。")
+		parts = append(parts, "目前只有職業起點，還沒點其他天賦。這是視窗現在的天賦事實。")
 	}
 	if s.wroteNewPage() && !s.hasMechanismPlan() && s.hub != nil && len(s.hub.studySamples()) > 0 {
 		parts = append(parts, "還沒寫機制藍圖。請先 webpob_set_blueprint：比較兩個以上方向、說明與樣本的差異、填 coverage（damage_delivery／clear／boss／defense／sustain／spirit），再組裝備與技能。")
@@ -4150,6 +4159,9 @@ func endgameHeadroomLines(snap Snapshot, calc LiveCalc) []map[string]any {
 		detail := strings.Join(affixCompact, ", ") + "。" + strings.Join(affixParts, "，") + "。終局稀有請一次寫滿 5–6 詞綴（武器 3 前綴+3 後綴），不要停在骨架。詞綴還沒滿 6 的欄不要說全部滿詞綴。"
 		add("openAffixSlots", detail)
 	}
+	if lowSlots := midLowTierRareSlots(snap); len(lowSlots) > 0 {
+		add("lowTierRares", strings.Join(lowSlots, " / ")+" 含中低階詞綴。終局稀有請改成該物品等級能骰的 T1／T2，不要對玩家或 buildNotes 說「全 T1 詞綴」。")
+	}
 	if over := severelyOvercappedResLine(snap, calc); over != "" {
 		add("overcappedElementalRes", over)
 	}
@@ -4361,21 +4373,21 @@ func unfinishedWindowWorkHint(snap Snapshot, calc LiveCalc) string {
 		}
 	}
 	if hitChanceLow(calc) {
-		parts = append(parts, fmt.Sprintf("命中率 %.0f%%。這是視窗現在的命中事實，90%% 不是完成門檻。", calc.HitChance))
+		parts = append(parts, fmt.Sprintf("命中率 %.0f%%。這是視窗現在的命中事實。", calc.HitChance))
 	}
 	if under := underlinkedSkillGroups(snap); len(under) > 0 {
 		parts = append(parts, "副技能輔助不足："+strings.Join(under, "、")+"。請把副技能輔助補齊。")
 	}
 	if snap.Level >= 20 {
 		if n := unspentPassiveCount(snap); n > 0 {
-			parts = append(parts, fmt.Sprintf("已配置天賦 %d/%d，未花 %d 點。這是視窗現在的天賦事實，不是完成門檻。", displayedPassiveCount(snap), displayedPassiveBudget(snap.Level), n))
+			parts = append(parts, fmt.Sprintf("已配置天賦 %d/%d，未花 %d 點。這是視窗現在的天賦事實。", displayedPassiveCount(snap), displayedPassiveBudget(snap.Level), n))
 		}
 		if n := unspentAscendancyCount(snap); n > 0 {
 			parts = append(parts, fmt.Sprintf("昇華天賦還有 %d 點未分配。請 webpob_edit_passives 把昇華點完。", n))
 		}
 	}
 	if snap.Level >= 90 && calc.Available && calc.Life+calc.EnergyShield < 1 {
-		parts = append(parts, "視窗橫幅只陳述目前視窗事實，不是完成門檻。")
+		parts = append(parts, "視窗橫幅只陳述目前視窗事實。")
 	}
 	return strings.Join(parts, " ")
 }
@@ -5576,7 +5588,7 @@ func (s *MCPSession) afterCapWorkNote() string {
 		parts = append(parts, "emptySlots 仍空："+strings.Join(empty, "、")+"。請 webpob_edit_equipment 填滿。")
 	}
 	if maxAscendancyForLevel(live.Level) > 0 && displayedAscendancyCount(live) == 0 {
-		parts = append(parts, fmt.Sprintf("昇華還是 0/%d。這是視窗現在的昇華事實，不是完成門檻。", maxAscendancyForLevel(live.Level)))
+		parts = append(parts, fmt.Sprintf("昇華還是 0/%d。這是視窗現在的昇華事實。", maxAscendancyForLevel(live.Level)))
 	}
 	if s.hasLevelingRoute() {
 		parts = append(parts, "1–99 路線已寫入（階段 "+joinInts(s.routeLevelList(), "／")+"）。已量測等級："+joinInts(s.measuredLevelList(), "／")+"。")

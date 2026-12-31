@@ -5006,6 +5006,20 @@ func TestFinishingDisclaimersDroppedFromActionableFacts(t *testing.T) {
 	if !strings.Contains(unused, "精魂剩餘 70/100") {
 		t.Fatalf("unused spirit must stay factual, got %q", unused)
 	}
+	warns := calcWarnings(Snapshot{
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Level:      30,
+		Nodes:      dummyPassiveIDs(11),
+		Skills:     []SkillGroup{{Gems: []Gem{{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade"}}}},
+	}, LiveCalc{Available: true, DPS: 40, Life: 400, HitChance: 70})
+	warnBlob := fmt.Sprintf("%v", warns)
+	if strings.Contains(warnBlob, "不是完成門檻") {
+		t.Fatalf("partial unspent / hit-chance facts must not say 不是完成門檻, got %s", warnBlob)
+	}
+	if !calcWarningHas(warns, "stageUnspentPassives") && !calcWarningHas(warns, "unspentPassives") {
+		t.Fatalf("11/33 must still surface unspent passives as a fact, got %#v", warns)
+	}
 }
 
 func TestMeasuredCompletenessFactsDropFinishingDisclaimer(t *testing.T) {

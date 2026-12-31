@@ -1593,6 +1593,78 @@ func itemGearTierReport(it Item, charLevel int) map[string]any {
 	return row
 }
 
+func isHeadroomRareGearSlot(slot string) bool {
+	switch normalizeEquipmentSlot(slot) {
+	case "Weapon 1", "Weapon 2", "Helmet", "Body Armour", "Gloves", "Boots", "Belt", "Amulet", "Ring 1", "Ring 2":
+		return true
+	default:
+		return false
+	}
+}
+
+func gearTierAffixRows(row map[string]any) []map[string]any {
+	if row == nil {
+		return nil
+	}
+	switch v := row["affixes"].(type) {
+	case []map[string]any:
+		return v
+	case []any:
+		var out []map[string]any
+		for _, x := range v {
+			if m, ok := x.(map[string]any); ok {
+				out = append(out, m)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+// rareSlotHasMidLowTiers is true when a high-ilvl rare still has T4 or worse
+// rolls while that item level could legally roll a better tier (typically T1/T2).
+func rareSlotHasMidLowTiers(it Item, charLevel int) bool {
+	if itemRarityKind(it.Lines) != "rare" {
+		return false
+	}
+	row := itemGearTierReport(it, charLevel)
+	if row == nil {
+		return false
+	}
+	for _, a := range gearTierAffixRows(row) {
+		tier := asInt(a["tier"])
+		best := asInt(a["bestLegalTier"])
+		if tier >= 4 && best > 0 && tier > best {
+			return true
+		}
+	}
+	return false
+}
+
+func midLowTierRareSlots(snap Snapshot) []string {
+	if snap.Level < 90 {
+		return nil
+	}
+	var slots []string
+	seen := map[string]bool{}
+	for _, it := range snap.Items {
+		slot := normalizeEquipmentSlot(it.Slot)
+		if slot == "" || skipAffixSlot(slot) || !itemSlotFilled(it) || !isHeadroomRareGearSlot(slot) {
+			continue
+		}
+		if !rareSlotHasMidLowTiers(it, snap.Level) {
+			continue
+		}
+		if seen[slot] {
+			continue
+		}
+		seen[slot] = true
+		slots = append(slots, slot)
+	}
+	return slots
+}
+
 func snapshotGearTiers(snap Snapshot) []map[string]any {
 	var out []map[string]any
 	for _, it := range snap.Items {
