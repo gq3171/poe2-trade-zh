@@ -797,3 +797,101 @@ func TestTooManySuffixesNamesIllegalAndLegalWithoutChoosingItem(t *testing.T) {
 		t.Fatalf("must list legalSuffixes examples, got %#v", out)
 	}
 }
+
+func TestLegalRolledRanksByStatFamilyNotMinion(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	ring := LookupItemBase("Gold Ring")
+	if ring == nil {
+		ring = LookupItemBase("Ruby Ring")
+	}
+	if ring == nil {
+		t.Fatal("need a ring base for legalRolled ranking")
+	}
+	belt := LookupItemBase("Rawhide Belt")
+	if belt == nil {
+		belt = LookupItemBase("Wide Belt")
+	}
+	if belt == nil {
+		t.Fatal("need a belt base for legalRolled ranking")
+	}
+	assertNoMinionLead := func(t *testing.T, base *ItemBase, refused string, wantSub ...string) {
+		t.Helper()
+		got := legalRolledAffixesOnBaseAtLevel(base, refused, 3, 99)
+		if len(got) == 0 {
+			t.Fatalf("%s refused %q: expected legalRolled examples", base.Name, refused)
+		}
+		blob := strings.ToLower(strings.Join(got, " | "))
+		if strings.Contains(blob, "minion") {
+			t.Fatalf("%s refused %q must not lead with Minion mods, got %v", base.Name, refused, got)
+		}
+		if len(wantSub) == 0 {
+			return
+		}
+		found := false
+		for _, w := range wantSub {
+			if strings.Contains(blob, strings.ToLower(w)) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("%s refused %q legalRolled=%v want one of %v", base.Name, refused, got, wantSub)
+		}
+	}
+	assertNoMinionLead(t, ring, "+200 to maximum Life", "life")
+	assertNoMinionLead(t, ring, "+45% to Lightning Resistance", "lightning", "resistance")
+	assertNoMinionLead(t, ring, "+45% to Fire Resistance", "fire", "resistance")
+	assertNoMinionLead(t, belt, "+200 to maximum Life", "life")
+	assertNoMinionLead(t, belt, "+45% to Chaos Resistance", "chaos", "resistance")
+	assertNoMinionLead(t, ring, "20% increased Attack Speed", "attack speed", "life", "resistance", "strength", "dexterity", "intelligence")
+	generic := legalRolledAffixesOnBaseAtLevel(ring, "105% increased Armour and Evasion", 3, 99)
+	if len(generic) == 0 {
+		t.Fatal("fallback legalRolled must still return high-value combat/defense rolls")
+	}
+	if strings.Contains(strings.ToLower(strings.Join(generic, " ")), "minion") {
+		t.Fatalf("non-minion fallback must not lead with Minion mods, got %v", generic)
+	}
+
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	out, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot":   "Ring 1",
+		"base":   ring.Name,
+		"name":   "假生命戒",
+		"rarity": "Rare",
+		"lines":  []any{"+200 to maximum Life"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) && asString(out["reason"]) == "" {
+		// +200 life may be legal on some rings; try a clearly unobtainable minion-unrelated line.
+		out, err = sess.Call(ToolEditEquipment, map[string]any{
+			"slot":   "Ring 1",
+			"base":   ring.Name,
+			"name":   "假混合戒",
+			"rarity": "Rare",
+			"lines":  []any{"105% increased Armour and Evasion"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if asString(out["reason"]) != "unobtainableAffix" && asString(out["reason"]) != "affixTooHighIlvl" {
+		t.Fatalf("reason=%q want unobtainableAffix, got %#v", asString(out["reason"]), out)
+	}
+	rolled := strings.ToLower(fmt.Sprint(out["legalRolled"]))
+	if rolled == "" || rolled == "<nil>" || rolled == "[]" {
+		t.Fatalf("unobtainableAffix must include legalRolled, got %#v", out)
+	}
+	if strings.Contains(rolled, "minion") {
+		t.Fatalf("ring legalRolled must not poison with Minion mods, got %s", rolled)
+	}
+}

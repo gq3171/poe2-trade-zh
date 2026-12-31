@@ -32,6 +32,9 @@ func TestAgentPreFinishSelfCheckPrompt(t *testing.T) {
 		"爆裂射擊",
 		"buildNotes",
 		"禁止對玩家說做完",
+		"Lv.1 尚未寫入升級路線或尚未量測",
+		"有效生命都是事實警告",
+		"ascendancyFrontier",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("pre-finish self-check missing %q", want)

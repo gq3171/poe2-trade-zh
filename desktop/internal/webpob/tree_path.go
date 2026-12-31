@@ -352,6 +352,99 @@ func nodeIsConnectableHighlight(n treeNodeMeta) bool {
 	return strings.EqualFold(strings.TrimSpace(n.en), "Jewel Socket")
 }
 
+func nodeIsConnectableAscendancyHighlight(n treeNodeMeta, ascendancy string) bool {
+	if strings.TrimSpace(ascendancy) == "" || n.asc == "" {
+		return false
+	}
+	if !strings.EqualFold(n.asc, ascendancy) {
+		return false
+	}
+	return n.kind == "n" || n.kind == "K"
+}
+
+const connectableAscendancyLimit = 8
+
+func connectableAscendancyCandidates(snap Snapshot, limit int) []map[string]any {
+	asc := strings.TrimSpace(snap.Ascendancy)
+	if asc == "" {
+		return nil
+	}
+	if limit <= 0 {
+		limit = connectableAscendancyLimit
+	}
+	ensureTreeIndex()
+	allocated := map[int]bool{}
+	for _, id := range snap.Nodes {
+		allocated[id] = true
+	}
+	edgeOK := func(n treeNodeMeta) bool {
+		return strings.EqualFold(n.asc, asc)
+	}
+	seed := cloneSnap(snap)
+	if start := ascendancyStartID(asc); start != 0 && !allocated[start] {
+		seed = withNodes(seed, []int{start})
+		allocated[start] = true
+	}
+	dist := distancesFromAllocated(seed, edgeOK)
+	treeIdxMu.Lock()
+	var hits []connectableHit
+	if treeByID != nil {
+		for id, n := range treeByID {
+			if allocated[id] || !nodeIsConnectableAscendancyHighlight(n, asc) {
+				continue
+			}
+			if strings.Contains(n.sid, "Start") {
+				continue
+			}
+			d, reach := dist[id]
+			if !reach || d <= 0 {
+				continue
+			}
+			hits = append(hits, connectableHit{
+				id:    id,
+				steps: d,
+				kind:  n.kind,
+				en:    n.en,
+				st:    append([]string(nil), n.st...),
+			})
+		}
+	}
+	treeIdxMu.Unlock()
+	sort.SliceStable(hits, func(i, j int) bool {
+		if hits[i].steps != hits[j].steps {
+			return hits[i].steps < hits[j].steps
+		}
+		pi, pj := highlightPriority(hits[i].kind, hits[i].en), highlightPriority(hits[j].kind, hits[j].en)
+		if pi != pj {
+			return pi < pj
+		}
+		return hits[i].id < hits[j].id
+	})
+	if len(hits) > limit {
+		hits = hits[:limit]
+	}
+	out := make([]map[string]any, 0, len(hits))
+	for _, h := range hits {
+		row := map[string]any{
+			"nodeId": h.id,
+			"steps":  h.steps,
+			"cat":    highlightCat(h.kind, h.en),
+		}
+		zh, stats := highlightNameAndStats(h)
+		if zh != "" {
+			row["zhTw"] = zh
+		}
+		if h.en != "" {
+			row["en"] = h.en
+		}
+		if stats != "" {
+			row["stats"] = stats
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
 func distancesFromAllocated(snap Snapshot, edgeOK func(treeNodeMeta) bool) map[int]int {
 	ensureTreeIndex()
 	treeIdxMu.Lock()

@@ -38,10 +38,13 @@ var afterCapMaxBatches = productionAfterCapMaxBatches
 
 const leftoverMarkupSpeechNote = "上一則助手訊息只有 <invoke> / <tool_call> 標記，沒有真正的 function call。若還要改配裝請用 function call；若這輪要對玩家說明，請寫官方繁中，不要再輸出 <invoke>、<tool_call> 或 webpob_ 標記。"
 
-// emptyLengthContinueNote is sent after a finish_reason=length turn that
-// emitted neither tool calls nor speech (reasoning used the whole max_tokens
-// budget). It is not a whole-run end and not a host completeness gate.
-const emptyLengthContinueNote = "上一則輸出在推理時用盡了 max_tokens（finish_reason=length），還沒發出 function call。請把推理寫短，立刻用 function call 發出原本要做的工具呼叫。"
+// emptyLengthContinueNote is a one-shot recovery nudge after a
+// finish_reason=length turn that emitted neither tool calls nor speech
+// (reasoning used the whole max_tokens budget). It is not a whole-run end
+// and not a host completeness gate. It must not tell the model to skip
+// reasoning, and compactAgentMessages drops it from later turns so it never
+// stays in persisted history after the turn recovers.
+const emptyLengthContinueNote = "上一則輸出在推理時用盡了 max_tokens（finish_reason=length），還沒發出 function call。請繼續寫一小段推理（一段即可），然後立刻用 function call 發出原本要做的工具呼叫。不要省略推理。"
 
 // emptyLengthRetryMax is how many times one stuck Generate may retry after an
 // empty finish_reason=length truncation. It is not a whole-run turn cap.
@@ -262,10 +265,52 @@ func (m *compactingChatModel) WithTools(tools []*schema.ToolInfo) (model.ToolCal
 	return &compactingChatModel{inner: inner}, nil
 }
 
+func isEmptyLengthContinueNote(m *schema.Message) bool {
+	return m != nil && m.Role == schema.User && strings.TrimSpace(m.Content) == emptyLengthContinueNote
+}
+
+// dropRecoveredEmptyLengthNudge removes the one-shot empty-length recovery
+// user note (and the truncated empty assistant it followed) once it is no
+// longer the last message. The active retry keeps the trailing nudge so the
+// model can emit the tool call; recovered history must not keep it, or later
+// turns collapse to reasoning_tokens=1.
+func dropRecoveredEmptyLengthNudge(msgs []*schema.Message) []*schema.Message {
+	if len(msgs) == 0 {
+		return msgs
+	}
+	skip := make([]bool, len(msgs))
+	dropped := false
+	for i, m := range msgs {
+		if !isEmptyLengthContinueNote(m) {
+			continue
+		}
+		if i == len(msgs)-1 {
+			continue
+		}
+		skip[i] = true
+		dropped = true
+		if i > 0 && isTruncatedEmptyLengthReply(msgs[i-1]) {
+			skip[i-1] = true
+		}
+	}
+	if !dropped {
+		return msgs
+	}
+	out := make([]*schema.Message, 0, len(msgs))
+	for i, m := range msgs {
+		if m == nil || skip[i] {
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
 func compactAgentMessages(msgs []*schema.Message) []*schema.Message {
 	if len(msgs) == 0 {
 		return msgs
 	}
+	msgs = dropRecoveredEmptyLengthNudge(msgs)
 	toolIdx := make([]int, 0, len(msgs))
 	assistantIdx := make([]int, 0, len(msgs))
 	for i, m := range msgs {
@@ -1125,10 +1170,13 @@ func (m *unfinishedSpeechModel) Generate(ctx context.Context, input []*schema.Me
 		if attempt == emptyLengthRetryMax {
 			break
 		}
-		next := make([]*schema.Message, 0, len(cur)+2)
-		next = append(next, cur...)
-		next = append(next, msg, schema.UserMessage(emptyLengthContinueNote))
-		cur = next
+		// Retry from the original ADK input plus one truncated assistant and
+		// one recovery nudge. Do not stack earlier nudges onto later retries,
+		// and do not mutate the caller's slice (ADK history stays clean).
+		retry := make([]*schema.Message, 0, len(input)+2)
+		retry = append(retry, input...)
+		retry = append(retry, msg, schema.UserMessage(emptyLengthContinueNote))
+		cur = retry
 	}
 	last = stripDegenerateSpeech(last)
 	return m.stripInvokeContent(last), nil
@@ -1368,6 +1416,9 @@ func (s *MCPSession) speakOnceAboutLiveWindow(ctx context.Context, model ai.Chat
 	speak := closingNoToolsSpeak + " " + wrapUpSpeakGuard + " 這是給玩家的完整配裝說明，不是「抽查完成／回終局還原」這種進度句。請用官方繁中寫機制、主技能與輔助、裝備（含藥劑／符咒的官方繁中底材名）、天賦／昇華數字，以及目前視窗最終數字與已抽查的等級。視窗數字與警告是事實，由你判斷這套是否已到天花板。不要套固定模板。不要唸內部英文欄位名。"
 	if s.hasLevelingRoute() {
 		speak += " 並講實際抽查過的 1–99。"
+		if extra := s.missingLevel1RouteNote(); extra != "" {
+			speak += " " + extra
+		}
 	} else {
 		speak += " 1–99 路線尚未寫入。對玩家說明用目前視窗這一套，不要唸內部欄位名。"
 	}

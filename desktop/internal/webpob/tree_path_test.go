@@ -156,6 +156,89 @@ func TestEditPassivesUnknownIDsReturnConnectableCandidates(t *testing.T) {
 	}
 }
 
+func candidateMaps(v any) []map[string]any {
+	if rows, ok := v.([]map[string]any); ok {
+		return rows
+	}
+	raw, ok := v.([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]map[string]any, 0, len(raw))
+	for _, row := range raw {
+		if m, ok := row.(map[string]any); ok {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func TestEditPassivesUnknownIDsReturnAscendancyFrontier(t *testing.T) {
+	if err := LoadDescribedCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(Snapshot{
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Level:      99,
+		Nodes:      append([]int(nil), classStart("Mercenary")...),
+		Skills:     []SkillGroup{{Gems: []Gem{{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade", Level: 20}}}},
+	})
+	live := sess.live()
+	if displayedAscendancyCount(live) >= maxAscendancyForLevel(live.Level) {
+		t.Fatalf("fixture must have unused ascendancy budget, used=%d budget=%d", displayedAscendancyCount(live), maxAscendancyForLevel(live.Level))
+	}
+	out, err := sess.Call(ToolEditPassives, map[string]any{"add": []any{1000, 1001, 1005}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("made-up node ids must fail, got %#v", out)
+	}
+	if asString(out["reason"]) != "unknownNodeIds" {
+		t.Fatalf("reason=%q want unknownNodeIds, got %#v", asString(out["reason"]), out)
+	}
+	frontier := candidateMaps(out["ascendancyFrontier"])
+	if len(frontier) == 0 {
+		t.Fatalf("unused ascendancy budget must include ascendancyFrontier, got %#v", out)
+	}
+	if len(frontier) > connectableAscendancyLimit {
+		t.Fatalf("ascendancyFrontier want ≤%d, got %d %#v", connectableAscendancyLimit, len(frontier), frontier)
+	}
+	seen := map[int]bool{}
+	for _, row := range frontier {
+		id := asInt(row["nodeId"])
+		if id == 0 || id == 1000 || id == 1001 || id == 1005 {
+			t.Fatalf("frontier must be a real ascendancy nodeId, got %#v", row)
+		}
+		if seen[id] {
+			t.Fatalf("duplicate frontier nodeId %d", id)
+		}
+		seen[id] = true
+		meta, ok := treeNode(id)
+		if !ok {
+			t.Fatalf("frontier nodeId %d is not on the tree", id)
+		}
+		if !strings.EqualFold(meta.asc, "Witchhunter") {
+			t.Fatalf("frontier must be Witchhunter, got %#v meta=%#v", row, meta)
+		}
+		if asInt(row["steps"]) <= 0 {
+			t.Fatalf("frontier must include shortest-path steps, got %#v", row)
+		}
+		if strings.TrimSpace(asString(row["zhTw"])) == "" {
+			t.Fatalf("frontier must include zh-TW name, got %#v", row)
+		}
+		if strings.TrimSpace(asString(row["stats"])) == "" {
+			t.Fatalf("frontier must include a stat summary, got %#v", row)
+		}
+	}
+	if !strings.Contains(asString(out["detailTw"])+asString(out["hint"]), "ascendancyFrontier") {
+		t.Fatalf("hint must point at ascendancyFrontier, got %#v", out)
+	}
+}
+
 func TestEditPassivesShortestPathFromSorceressStart(t *testing.T) {
 	live := Snapshot{
 		Name:       "流亡估價師配裝",

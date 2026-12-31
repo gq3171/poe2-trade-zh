@@ -4631,3 +4631,86 @@ func TestEndgameDPSBelowMeasuredLv90IsWarned(t *testing.T) {
 		t.Fatalf("warning must name the stronger Lv.90 snapshot, got %s", blob)
 	}
 }
+
+func TestEndgameEHPBelowMeasuredLv90IsWarned(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{
+		Available: true, DPS: 2250, Life: 2100, EffectiveHP: 5268,
+		FireRes: 75, ColdRes: 75, LightningRes: 36, Spirit: 100, UnreservedSpirit: 10,
+	})
+	sess := h.ensureMCP()
+	sess.setSnap(liveRoute99ReadySnap(t))
+	sess.noteMeasuredStage(90, 976)
+	sess.saveStageCalc(90, LiveCalc{
+		Available: true, DPS: 976, Life: 2400, EffectiveHP: 6115,
+		FireRes: 75, ColdRes: 75, LightningRes: 75,
+	})
+	out := map[string]any{}
+	sess.attachLiveFeedback(out, sess.live())
+	if !asBool(out["endgameEHPWeakerThanStage"]) {
+		t.Fatalf("Lv.99 eHP below measured Lv.90 must set endgameEHPWeakerThanStage, got %#v", out)
+	}
+	if asInt(out["higherEHPStage"]) != 90 {
+		t.Fatalf("higherEHPStage must be 90, got %#v", out["higherEHPStage"])
+	}
+	if asFloat(out["higherEHP"]) != 6115 {
+		t.Fatalf("higherEHP must be 6115, got %#v", out["higherEHP"])
+	}
+	blob := fmt.Sprint(out["calcWarnings"]) + asString(out["hint"])
+	if !strings.Contains(blob, "90") || !strings.Contains(blob, "6115") || !strings.Contains(blob, "有效生命") {
+		t.Fatalf("warning must name the stronger Lv.90 eHP snapshot, got %s", blob)
+	}
+	if strings.Contains(fmt.Sprint(out["complianceProblems"]), "endgameEHPWeakerThanStage") {
+		t.Fatalf("eHP regression must stay a fact warning, not a compliance gate, got %#v", out["complianceProblems"])
+	}
+}
+
+func TestMissingLv1RouteIsNotedWhenRouteStartsLater(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	sess := h.ensureMCP()
+	sess.setSnap(liveRoute99ReadySnap(t))
+	sess.markWrotePage()
+	if out := sess.toolSetRoute(livePromptRouteArgs()); !asBool(out["ok"]) {
+		t.Fatalf("route: %#v", out)
+	}
+	if !sess.hasLevelingRoute() {
+		t.Fatal("fixture route must be written")
+	}
+	if sess.routeHasLevel(1) {
+		t.Fatal("livePromptRouteArgs starts at 12, not 1")
+	}
+	if !sess.missingLevel1Route() {
+		t.Fatal("Lv.1 missing from route and measured must be a fact")
+	}
+	note := sess.missingLevel1RouteNote()
+	if !strings.Contains(note, "Lv.1") || !strings.Contains(note, "尚未") {
+		t.Fatalf("missing Lv.1 note, got %q", note)
+	}
+	wrap := sess.closingWindowSpeakNote()
+	if !strings.Contains(wrap, "Lv.1") {
+		t.Fatalf("wrap-up self-check must note missing Lv.1, got %s", wrap)
+	}
+	out := map[string]any{}
+	sess.attachSessionProgress(out)
+	if !asBool(out["missingLevel1Route"]) {
+		t.Fatalf("live feedback must set missingLevel1Route, got %#v", out)
+	}
+	hint := sess.inspectWorkHint() + asString(out["hint"])
+	if !strings.Contains(hint, "Lv.1") {
+		t.Fatalf("live feedback must mention missing Lv.1, got %s", hint)
+	}
+}

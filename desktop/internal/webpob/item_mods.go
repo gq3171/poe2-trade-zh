@@ -544,21 +544,86 @@ func rollCatalogStat(stat string) string {
 	})
 }
 
+func affixLooksMinion(t string) bool {
+	t = strings.ToLower(strings.TrimSpace(t))
+	if t == "" {
+		return false
+	}
+	for _, kw := range []string{"minion", "召唤", "召喚", "仆从", "僕從", "魔侍", "spectre", "skeleton"} {
+		if strings.Contains(t, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+func affixStatFamilies(s string) []string {
+	t := affixTemplate(s)
+	if t == "" {
+		return nil
+	}
+	var out []string
+	add := func(f string, ok bool) {
+		if !ok {
+			return
+		}
+		for _, have := range out {
+			if have == f {
+				return
+			}
+		}
+		out = append(out, f)
+	}
+	add("minion", affixLooksMinion(t))
+	add("life", strings.Contains(t, "maximumlife") || strings.Contains(t, "tolife") || (strings.Contains(t, "life") && !affixLooksMinion(t)))
+	add("resist", strings.Contains(t, "resistance") || strings.Contains(t, "allresistan"))
+	add("fire", strings.Contains(t, "fire"))
+	add("cold", strings.Contains(t, "cold"))
+	add("lightning", strings.Contains(t, "lightning"))
+	add("chaos", strings.Contains(t, "chaos"))
+	add("damage", strings.Contains(t, "damage") && !affixLooksMinion(t))
+	add("attackspeed", strings.Contains(t, "attackspeed"))
+	add("critical", strings.Contains(t, "critical"))
+	add("attributes", strings.Contains(t, "strength") || strings.Contains(t, "dexterity") || strings.Contains(t, "intelligence") ||
+		strings.Contains(t, "allattributes") || strings.Contains(t, "toallattributes") || strings.Contains(t, "tostrength") ||
+		strings.Contains(t, "todexterity") || strings.Contains(t, "tointelligence"))
+	add("armour", strings.Contains(t, "armour") || strings.Contains(t, "armor"))
+	add("evasion", strings.Contains(t, "evasion"))
+	return out
+}
+
 func affixRelatedScore(refused, candidate string) int {
 	rt := affixTemplate(refused)
 	ct := affixTemplate(candidate)
-	if rt == "" || ct == "" {
+	if ct == "" {
 		return 0
 	}
-	stripped := strings.ReplaceAll(rt, "toattacks", "")
-	stripped = strings.ReplaceAll(stripped, "toattack", "")
-	if stripped != rt && stripped != "" && (ct == stripped || strings.Contains(ct, stripped) || strings.Contains(stripped, ct)) {
-		return 100
+	if affixLooksMinion(ct) && !affixLooksMinion(rt) {
+		return 0
 	}
 	score := 0
-	for _, kw := range []string{"firedamage", "colddamage", "lightningdamage", "physicaldamage", "chaosdamage", "maximumlife", "fireresistance", "coldresistance", "lightningresistance", "attackspeed", "armour", "evasion"} {
-		if strings.Contains(rt, kw) && strings.Contains(ct, kw) {
-			score += 80
+	if rt != "" {
+		stripped := strings.ReplaceAll(rt, "toattacks", "")
+		stripped = strings.ReplaceAll(stripped, "toattack", "")
+		if stripped != rt && stripped != "" && (ct == stripped || strings.Contains(ct, stripped) || strings.Contains(stripped, ct)) {
+			score = 100
+		}
+		for _, kw := range []string{"firedamage", "colddamage", "lightningdamage", "physicaldamage", "chaosdamage", "maximumlife", "fireresistance", "coldresistance", "lightningresistance", "attackspeed", "armour", "evasion"} {
+			if strings.Contains(rt, kw) && strings.Contains(ct, kw) {
+				score += 80
+			}
+		}
+	}
+	rf := affixStatFamilies(refused)
+	cf := affixStatFamilies(candidate)
+	for _, a := range rf {
+		if a == "minion" && !affixLooksMinion(rt) {
+			continue
+		}
+		for _, b := range cf {
+			if a == b {
+				score += 80
+			}
 		}
 	}
 	return score
@@ -566,6 +631,9 @@ func affixRelatedScore(refused, candidate string) int {
 
 func affixRoleBucket(rolled string) string {
 	t := affixTemplate(rolled)
+	if affixLooksMinion(t) {
+		return "minion"
+	}
 	switch {
 	case strings.Contains(t, "firedamage"), strings.Contains(t, "colddamage"), strings.Contains(t, "lightningdamage"),
 		strings.Contains(t, "physicaldamage"), strings.Contains(t, "chaosdamage"), strings.Contains(t, "increaseddamage"),
@@ -580,6 +648,9 @@ func affixRoleBucket(rolled string) string {
 	case strings.Contains(t, "fireresistance"), strings.Contains(t, "coldresistance"), strings.Contains(t, "lightningresistance"),
 		strings.Contains(t, "chaosresistance"), strings.Contains(t, "allresistan"):
 		return "resist"
+	case strings.Contains(t, "strength"), strings.Contains(t, "dexterity"), strings.Contains(t, "intelligence"),
+		strings.Contains(t, "allattributes"), strings.Contains(t, "toallattributes"):
+		return "attributes"
 	default:
 		return "other"
 	}
@@ -593,6 +664,10 @@ func affixBuildRoleScore(rolled string) int {
 		return 35
 	case "resist":
 		return 35
+	case "attributes":
+		return 35
+	case "minion":
+		return 0
 	default:
 		return 0
 	}
@@ -706,6 +781,10 @@ func legalRolledAffixesOnBaseAtLevelKind(base *ItemBase, refusedLine string, lim
 		}
 		score := affixRelatedScore(refusedLine, rolled)
 		role := affixBuildRoleScore(rolled)
+		if affixLooksMinion(affixTemplate(rolled)) && !affixLooksMinion(affixTemplate(refusedLine)) {
+			score = 0
+			role = 0
+		}
 		prev, ok := best[g]
 		better := !ok ||
 			score > prev.score ||
@@ -746,9 +825,13 @@ func legalRolledAffixesOnBaseAtLevelKind(base *ItemBase, refusedLine string, lim
 		bucketN[h.kind]++
 		out = append(out, h.rolled)
 	}
+	refusedMinion := affixLooksMinion(affixTemplate(refusedLine))
 	related := 0
 	for _, h := range rows {
 		if h.score <= 0 {
+			continue
+		}
+		if h.kind == "minion" && !refusedMinion {
 			continue
 		}
 		before := len(out)
@@ -760,10 +843,16 @@ func legalRolledAffixesOnBaseAtLevelKind(base *ItemBase, refusedLine string, lim
 			break
 		}
 	}
-	for _, want := range []string{"damage", "defense", "resist"} {
+	// Fallback high-value combat/defense rolls when the refused line has no
+	// family match: Life / Elemental Resistance / Attributes, then damage.
+	// Never lead with niche Minion mods for a non-minion request.
+	for _, want := range []string{"defense", "resist", "attributes", "damage"} {
 		n := 0
 		for _, h := range rows {
 			if h.kind != want {
+				continue
+			}
+			if h.kind == "minion" && !refusedMinion {
 				continue
 			}
 			before := len(out)
@@ -777,6 +866,9 @@ func legalRolledAffixesOnBaseAtLevelKind(base *ItemBase, refusedLine string, lim
 		}
 	}
 	for _, h := range rows {
+		if h.kind == "minion" && !refusedMinion {
+			continue
+		}
 		addHit(h)
 	}
 	return out

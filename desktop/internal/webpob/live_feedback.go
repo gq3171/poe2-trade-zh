@@ -1254,6 +1254,15 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 			"higherDPS":      cmp.PeakDPS,
 		})
 	}
+	if s != nil && s.endgameEHPWeakerThanMeasuredStage() {
+		cmp := s.stageEHPComparison()
+		cwarns = append(cwarns, map[string]any{
+			"reason":         "endgameEHPWeakerThanStage",
+			"detailTw":       fmt.Sprintf("目前 %d 級有效生命 %.0f 低於已量測的 %d 級有效生命 %.0f。終局有效生命比更低等級的快照弱。", cmp.CurrentLevel, cmp.CurrentEHP, cmp.PeakLevel, cmp.PeakEHP),
+			"higherEHPStage": cmp.PeakLevel,
+			"higherEHP":      cmp.PeakEHP,
+		})
+	}
 	s.attachEndgameCeilingFacts(out, snap, calc)
 	if len(cwarns) > 0 {
 		out["calcWarnings"] = cwarns
@@ -1325,6 +1334,22 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 			if prev == "" {
 				out["hint"] = extra
 			} else if !strings.Contains(prev, "endgameWeakerThanStage") {
+				out["hint"] = prev + " " + extra
+			}
+		}
+		if extra := s.stageEHPWorkHint(); extra != "" {
+			prev := strings.TrimSpace(asString(out["hint"]))
+			if prev == "" {
+				out["hint"] = extra
+			} else if !strings.Contains(prev, "有效生命") {
+				out["hint"] = prev + " " + extra
+			}
+		}
+		if extra := s.missingLevel1RouteNote(); extra != "" {
+			prev := strings.TrimSpace(asString(out["hint"]))
+			if prev == "" {
+				out["hint"] = extra
+			} else if !strings.Contains(prev, extra) {
 				out["hint"] = prev + " " + extra
 			}
 		}
@@ -2763,6 +2788,28 @@ func (s *MCPSession) missingRouteWorkNote() string {
 	return "1–99 路線尚未寫入。"
 }
 
+func (s *MCPSession) missingLevel1Route() bool {
+	if s == nil || !s.hasLevelingRoute() {
+		return false
+	}
+	if s.routeHasLevel(1) {
+		return false
+	}
+	for _, lv := range s.measuredLevelList() {
+		if lv == 1 {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *MCPSession) missingLevel1RouteNote() string {
+	if !s.missingLevel1Route() {
+		return ""
+	}
+	return "Lv.1 尚未寫入升級路線，也尚未量測。"
+}
+
 func (s *MCPSession) inspectWorkHint() string {
 	if s == nil {
 		return ""
@@ -2812,6 +2859,12 @@ func (s *MCPSession) inspectWorkHint() string {
 		parts = append(parts, hint)
 	}
 	if extra := s.stageDPSWorkHint(); extra != "" {
+		parts = append(parts, extra)
+	}
+	if extra := s.stageEHPWorkHint(); extra != "" {
+		parts = append(parts, extra)
+	}
+	if extra := s.missingLevel1RouteNote(); extra != "" {
 		parts = append(parts, extra)
 	}
 	if extra := endgameWindowWorkHint(s.live(), sessionCalc(s)); extra != "" {
@@ -3321,6 +3374,12 @@ func (s *MCPSession) attachEndgameCeilingFacts(out map[string]any, snap Snapshot
 			out["endgameWeakerThanStage"] = true
 			out["higherDPSStage"] = cmp.PeakLevel
 			out["higherDPS"] = cmp.PeakDPS
+		}
+		ehp := s.stageEHPComparison()
+		if ehp.Weaker {
+			out["endgameEHPWeakerThanStage"] = true
+			out["higherEHPStage"] = ehp.PeakLevel
+			out["higherEHP"] = ehp.PeakEHP
 		}
 	}
 }
@@ -3976,6 +4035,14 @@ func (s *MCPSession) stageDPSWorkHint() string {
 	return fmt.Sprintf("endgameWeakerThanStage=true：目前 %d 級 DPS %.2f 低於已量測的 %d 級 DPS %.2f。終局比更低等級的快照弱，把較強那一套帶回 Lv.99。appliedWindow 含能量護盾、格擋、護甲、有效生命。", cmp.CurrentLevel, cmp.CurrentDPS, cmp.PeakLevel, cmp.PeakDPS)
 }
 
+func (s *MCPSession) stageEHPWorkHint() string {
+	if s == nil || !s.endgameEHPWeakerThanMeasuredStage() {
+		return ""
+	}
+	cmp := s.stageEHPComparison()
+	return fmt.Sprintf("目前 %d 級有效生命 %.0f 低於已量測的 %d 級有效生命 %.0f。終局有效生命比更低等級的快照弱。", cmp.CurrentLevel, cmp.CurrentEHP, cmp.PeakLevel, cmp.PeakEHP)
+}
+
 func joinInts(vals []int, sep string) string {
 	if len(vals) == 0 {
 		return ""
@@ -4138,6 +4205,12 @@ func (s *MCPSession) closingWindowSpeakNote() string {
 	}
 	if stages := s.wrapUpStageSnapshotsNote(); stages != "" {
 		b.WriteString(stages)
+	}
+	if extra := s.stageEHPWorkHint(); extra != "" {
+		b.WriteString(extra)
+	}
+	if extra := s.missingLevel1RouteNote(); extra != "" {
+		b.WriteString(extra)
 	}
 	if len(measured) > 0 {
 		b.WriteString("已抽查戰役階段：" + joinInts(measured, "、") + "。")
@@ -4888,6 +4961,9 @@ func (s *MCPSession) attachSessionProgress(out map[string]any) {
 	if s.missingRouteWorkNote() != "" {
 		out["needRoute"] = true
 	}
+	if s.missingLevel1Route() {
+		out["missingLevel1Route"] = true
+	}
 	if levels := s.routeLevelList(); len(levels) > 0 {
 		out["routeLevels"] = levels
 	}
@@ -4944,6 +5020,12 @@ func (s *MCPSession) afterCapWorkNote() string {
 	if extra := s.stageDPSWorkHint(); extra != "" {
 		parts = append(parts, extra)
 	}
+	if extra := s.stageEHPWorkHint(); extra != "" {
+		parts = append(parts, extra)
+	}
+	if extra := s.missingLevel1RouteNote(); extra != "" {
+		parts = append(parts, extra)
+	}
 	if extra := endgameWindowWorkHint(live, sessionCalc(s)); extra != "" {
 		parts = append(parts, extra)
 	}
@@ -4957,6 +5039,9 @@ func (s *MCPSession) afterCapWorkNote() string {
 		parts = append(parts, "1–99 路線已寫入（階段 "+joinInts(s.routeLevelList(), "／")+"）。已量測等級："+joinInts(s.measuredLevelList(), "／")+"。")
 		if unmeasured := s.unmeasuredRouteStages(); len(unmeasured) > 0 {
 			parts = append(parts, "尚未列入 measuredLevels："+joinInts(unmeasured, "／")+"。")
+		}
+		if extra := s.missingLevel1RouteNote(); extra != "" {
+			parts = append(parts, extra)
 		}
 	} else {
 		parts = append(parts, "1–99 路線尚未寫入。")

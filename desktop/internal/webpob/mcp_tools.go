@@ -195,7 +195,15 @@ func refusedUnknownPassives(live Snapshot, unknown, disconnected []int) map[stri
 	if cands := connectablePassiveCandidates(live, connectableCandidateLimit); len(cands) > 0 {
 		out["connectableCandidates"] = cands
 	}
+	if displayedAscendancyCount(live) < maxAscendancyForLevel(live.Level) {
+		if frontier := connectableAscendancyCandidates(live, connectableAscendancyLimit); len(frontier) > 0 {
+			out["ascendancyFrontier"] = frontier
+		}
+	}
 	out["detailTw"] = "這些 nodeId 不存在或從目前天賦樹連不過去。請立刻用 connectableCandidates 裡的真實 nodeId 呼叫 webpob_edit_passives add，不要再猜 1000／2000。"
+	if _, ok := out["ascendancyFrontier"]; ok {
+		out["detailTw"] = asString(out["detailTw"]) + " 若還有昇華預算，請用 ascendancyFrontier 的真實昇華 nodeId add，不要猜 1000／1001／1005。"
+	}
 	out["hint"] = asString(out["detailTw"])
 	return out
 }

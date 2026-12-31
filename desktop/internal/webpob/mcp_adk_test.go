@@ -3084,8 +3084,65 @@ func TestEmptyLengthTruncationRetriesToolCalls(t *testing.T) {
 	if !strings.Contains(blob, emptyLengthContinueNote) {
 		t.Fatalf("retry must include empty-length continuation, got %q", blob)
 	}
+	if strings.Contains(emptyLengthContinueNote, "省略推理") == false {
+		t.Fatal("empty-length continuation must tell the model not to skip reasoning")
+	}
+	if strings.Contains(emptyLengthContinueNote, "不要推理") || strings.Contains(emptyLengthContinueNote, "跳過推理") || strings.Contains(emptyLengthContinueNote, "跳过推理") {
+		t.Fatalf("empty-length continuation must not suppress reasoning, got %q", emptyLengthContinueNote)
+	}
 	if got == nil || len(got.ToolCalls) != 1 || got.ToolCalls[0].Function.Name != ToolEditEquipment {
 		t.Fatalf("retry must emit the planned tool calls, got %#v", got)
+	}
+}
+
+func TestCompactAgentMessagesDropsRecoveredEmptyLengthNudge(t *testing.T) {
+	truncated := &schema.Message{
+		Role:             schema.Assistant,
+		Content:          "",
+		ReasoningContent: "long plan that used the whole budget",
+		ResponseMeta:     &schema.ResponseMeta{FinishReason: "length"},
+	}
+	nudge := schema.UserMessage(emptyLengthContinueNote)
+	recovered := &schema.Message{
+		Role: schema.Assistant,
+		ToolCalls: []schema.ToolCall{{
+			ID:       "c_read",
+			Function: schema.FunctionCall{Name: ToolReadBuild, Arguments: `{}`},
+		}},
+	}
+	got := compactAgentMessages([]*schema.Message{
+		schema.SystemMessage("sys"),
+		schema.UserMessage("帮我做一个从lv1到99都强势的范围攻击佣兵的BD"),
+		truncated,
+		nudge,
+		recovered,
+		schema.UserMessage("continue the build"),
+	})
+	for _, m := range got {
+		if m == nil {
+			continue
+		}
+		if strings.TrimSpace(m.Content) == emptyLengthContinueNote {
+			t.Fatalf("recovered history must not keep the empty-length continuation note, got %#v", got)
+		}
+		if isTruncatedEmptyLengthReply(m) {
+			t.Fatalf("recovered history must not keep the truncated empty assistant, got %#v", m)
+		}
+	}
+	retry := compactAgentMessages([]*schema.Message{
+		schema.SystemMessage("sys"),
+		schema.UserMessage("帮我做一个从lv1到99都强势的范围攻击佣兵的BD"),
+		truncated,
+		nudge,
+	})
+	found := false
+	for _, m := range retry {
+		if m != nil && strings.TrimSpace(m.Content) == emptyLengthContinueNote {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("active retry must keep the trailing continuation note, got %#v", retry)
 	}
 }
 
@@ -3323,6 +3380,9 @@ func TestEmptyLengthTruncationDoesNotEndAgentLoop(t *testing.T) {
 		}
 		blob := messageBlob(messages)
 		if strings.Contains(blob, emptyLengthContinueNote) {
+			if alreadyCalled(messages, ToolReadBuild) {
+				t.Fatal("recovered turn must not keep the empty-length continuation note in persisted history")
+			}
 			sawContinue = true
 		}
 		if strings.Contains(blob, "目前這套還沒做完。請繼續呼叫工具") {

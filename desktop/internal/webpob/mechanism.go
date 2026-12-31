@@ -500,6 +500,54 @@ func (s *MCPSession) endgameWeakerThanMeasuredStage() bool {
 	return s.stageDPSComparison().Weaker
 }
 
+type stageEHPCmp struct {
+	CurrentLevel int
+	CurrentEHP   float64
+	PeakLevel    int
+	PeakEHP      float64
+	Weaker       bool
+}
+
+func (s *MCPSession) stageEHPComparison() stageEHPCmp {
+	if s == nil {
+		return stageEHPCmp{}
+	}
+	live := s.live()
+	currentLevel := live.Level
+	currentEHP := 0.0
+	stale := s.calcNeedsRefresh()
+	if s.hub != nil && !stale {
+		if c := s.hub.liveCalc(); c.Available {
+			currentEHP = c.EffectiveHP
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if currentLevel >= 90 && (stale || currentEHP == 0) && s.hasAppliedWindow && s.appliedSnap.Level >= 90 && s.appliedCalc.Available {
+		currentLevel = s.appliedSnap.Level
+		currentEHP = s.appliedCalc.EffectiveHP
+	}
+	peakLevel, peakEHP := 0, 0.0
+	for lv, calc := range s.stageCalcs {
+		if lv >= currentLevel || !calc.Available || calc.EffectiveHP <= peakEHP {
+			continue
+		}
+		peakEHP = calc.EffectiveHP
+		peakLevel = lv
+	}
+	return stageEHPCmp{
+		CurrentLevel: currentLevel,
+		CurrentEHP:   currentEHP,
+		PeakLevel:    peakLevel,
+		PeakEHP:      peakEHP,
+		Weaker:       currentLevel >= 90 && currentEHP > 0 && peakLevel > 0 && peakEHP > currentEHP,
+	}
+}
+
+func (s *MCPSession) endgameEHPWeakerThanMeasuredStage() bool {
+	return s.stageEHPComparison().Weaker
+}
+
 func (s *MCPSession) measuredStageDPSList() []map[string]any {
 	if s == nil {
 		return nil
@@ -536,6 +584,16 @@ func (s *MCPSession) attachStageDPSFacts(out map[string]any) {
 	}
 	if cmp.Weaker {
 		out["endgameWeakerThanStage"] = true
+	}
+	ehp := s.stageEHPComparison()
+	if ehp.PeakLevel > 0 {
+		out["peakCampaignEHP"] = ehp.PeakEHP
+		out["peakCampaignEHPLevel"] = ehp.PeakLevel
+	}
+	if ehp.Weaker {
+		out["endgameEHPWeakerThanStage"] = true
+		out["higherEHPStage"] = ehp.PeakLevel
+		out["higherEHP"] = ehp.PeakEHP
 	}
 }
 
