@@ -1810,11 +1810,12 @@ func (s *MCPSession) toolEditNotes(args map[string]any) map[string]any {
 		return toolFail("webpob_edit_notes requires notes you chose.")
 	}
 	clean := stripInternalNoteFlags(notes)
+	clean = rewriteUnmeasuredStageClaims(clean, s.measuredLevelList())
 	live := s.live()
 	next := cloneSnap(live)
 	if asBool(args["append"]) {
 		next = appendNote(next, clean)
-		next.Notes = stripInternalNoteFlags(next.Notes)
+		next.Notes = rewriteUnmeasuredStageClaims(stripInternalNoteFlags(next.Notes), s.measuredLevelList())
 	} else {
 		next.Notes = clean
 	}

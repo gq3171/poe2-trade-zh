@@ -3970,6 +3970,64 @@ func TestStageSetupCatchesUnmetWeaponAttributes(t *testing.T) {
 	}
 }
 
+func TestEditNotesDoesNotClaimUnmeasuredStages(t *testing.T) {
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(sparkLiveSnap())
+	sess.noteMeasuredLevel(99)
+	out, err := sess.Call(ToolEditNotes, map[string]any{
+		"notes": "1-99路線已抽查12/30/99。終局還在改詞綴。",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("edit_notes must succeed, got %#v", out)
+	}
+	got := sess.live().Notes
+	if strings.Contains(got, "已抽查12/30/99") || strings.Contains(got, "已抽查 12/30/99") {
+		t.Fatalf("notes must not claim unmeasured 12/30 were checked, got %q", got)
+	}
+	if !strings.Contains(got, "尚未抽查") || !strings.Contains(got, "12") || !strings.Contains(got, "30") {
+		t.Fatalf("notes must say 12/30 were not checked, got %q", got)
+	}
+	if !strings.Contains(got, "99") {
+		t.Fatalf("measured 99 must remain, got %q", got)
+	}
+}
+
+func TestHighRequirementBaseIsNotLabeledAsEarlierStageLeftover(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	siege := []string{"Rarity: Rare", "圍城十字弓", "Siege Crossbow", "Requires Level 79", "+40 to maximum Life"}
+	lv12 := Snapshot{
+		ClassName: "Mercenary",
+		Level:     12,
+		Items:     []Item{{Slot: "Weapon 1", Lines: siege}},
+	}
+	sess.saveStageSnap(12, lv12)
+	live := Snapshot{
+		ClassName: "Mercenary",
+		Level:     30,
+		Items: []Item{
+			{Slot: "Weapon 1", Lines: siege},
+			{Slot: "Amulet", Lines: []string{"Rarity: Rare", "Amber Amulet"}},
+		},
+	}
+	sess.setSnap(live)
+	probs := sess.stageSetupProblemsHere(live)
+	joined := strings.Join(probs, "；")
+	if strings.Contains(joined, "仍是 12 級的") {
+		t.Fatalf("Siege Crossbow must not be called a lv12 leftover, got %v", probs)
+	}
+	if !strings.Contains(joined, "需求等級") {
+		t.Fatalf("high-requirement base must still be flagged, got %v", probs)
+	}
+}
+
 func TestEditNotesStripsInternalDiagnosticFlags(t *testing.T) {
 	h := NewHub()
 	sess := h.ensureMCP()

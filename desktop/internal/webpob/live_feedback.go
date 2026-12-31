@@ -504,6 +504,13 @@ func slotCarriedFromEarlierStage(row map[string]any, snap Snapshot) bool {
 	}
 	slot := asString(row["slot"])
 	it := slotItem(snap, slot)
+	itemLv := itemRequiredLevel(it)
+	if b := itemBaseOf(it); b != nil && b.Level > itemLv {
+		itemLv = b.Level
+	}
+	if itemLv > from {
+		return false
+	}
 	if snap.Level >= 90 {
 		ok, _ := campaignLeftoverItem(snap, it)
 		return ok

@@ -41,6 +41,10 @@ var (
 	reHTMLStyle    = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
 	reHTMLTag      = regexp.MustCompile(`(?is)<[^>]+>`)
 	reHTMLSpace    = regexp.MustCompile(`\s+`)
+	reHTMLRowEnd   = regexp.MustCompile(`(?i)</tr>`)
+	reHTMLCellEnd  = regexp.MustCompile(`(?i)</t[dh]>`)
+	reHTMLHSpace   = regexp.MustCompile(`[^\S\n]+`)
+	reHTMLNewlines = regexp.MustCompile(`[ \t]*\n[ \t]*`)
 	rePatchVersion = regexp.MustCompile(`\b0\.\d+(\.\d+)?\b`)
 )
 
@@ -302,9 +306,13 @@ func htmlToVisibleText(raw []byte) string {
 	s = strings.ReplaceAll(s, "<br>", "\n")
 	s = strings.ReplaceAll(s, "<br/>", "\n")
 	s = strings.ReplaceAll(s, "<br />", "\n")
+	s = reHTMLRowEnd.ReplaceAllString(s, "\n")
+	s = reHTMLCellEnd.ReplaceAllString(s, " | ")
 	s = reHTMLTag.ReplaceAllString(s, " ")
 	s = html.UnescapeString(s)
-	s = reHTMLSpace.ReplaceAllString(s, " ")
+	s = reHTMLHSpace.ReplaceAllString(s, " ")
+	s = reHTMLNewlines.ReplaceAllString(s, "\n")
+	s = strings.ReplaceAll(s, "\n\n\n", "\n\n")
 	return strings.TrimSpace(s)
 }
 
@@ -313,35 +321,10 @@ func clipExcerpt(s string, query string) string {
 	if s == "" {
 		return ""
 	}
-	runes := []rune(s)
-	if q := strings.TrimSpace(query); q != "" {
-		low := strings.ToLower(s)
-		at := indexQueryInText(low, q)
-		if at >= 0 && looksLikePatchNote(windowAround(s, at, 160)) {
-			rest := s[at:]
-			if next := indexNonPatchQuery(rest, q); next >= 0 {
-				at = at + next
-			} else {
-				s = skipPatchNotesPreamble(s)
-				runes = []rune(s)
-				at = indexQueryInText(strings.ToLower(s), q)
-			}
-		}
-		if at >= 0 {
-			start := at - 80
-			if start < 0 {
-				start = 0
-			}
-			if start > 0 && start < len(s) {
-				s = s[start:]
-				runes = []rune(s)
-			}
-			if len(runes) > researchExcerptRunes {
-				return strings.TrimSpace(string(runes[:researchExcerptRunes])) + "…"
-			}
-			return strings.TrimSpace(string(runes))
-		}
+	if got := bestRuleExcerpt(s, query); got != "" {
+		return got
 	}
+	runes := []rune(s)
 	if len(runes) > researchExcerptRunes {
 		return strings.TrimSpace(string(runes[:researchExcerptRunes])) + "…"
 	}
@@ -591,7 +574,7 @@ func researchEnglishSlugs(query string) []string {
 	seen := map[string]bool{}
 	add := func(s string) {
 		s = researchWikiSlug(s)
-		if s == "" {
+		if s == "" || researchGenericStatSlug(s) {
 			return
 		}
 		key := strings.ToLower(s)
@@ -686,7 +669,7 @@ func expandMechanicSlugs(slugs []string) []string {
 	seen := map[string]bool{}
 	add := func(s string) {
 		s = researchWikiSlug(s)
-		if s == "" {
+		if s == "" || researchGenericStatSlug(s) {
 			return
 		}
 		key := strings.ToLower(s)
@@ -765,24 +748,32 @@ func researchNameClose(query, en, tw string) bool {
 }
 
 func researchCandidateURLs(query string, hits []map[string]any) []string {
+	if researchLooksLikeAffixQuery(query) && findItemBaseInQuery(query) != nil {
+		return nil
+	}
 	slugs := researchEnglishSlugs(query)
+	if researchLooksLikePenaltyQuery(query) {
+		slugs = []string{"Resistance", "Campaign"}
+	}
 	seen := map[string]bool{}
 	for _, s := range slugs {
 		seen[strings.ToLower(s)] = true
 	}
 	addHit := func(s string) {
 		s = researchWikiSlug(s)
-		if s == "" || seen[strings.ToLower(s)] {
+		if s == "" || researchGenericStatSlug(s) || seen[strings.ToLower(s)] {
 			return
 		}
 		seen[strings.ToLower(s)] = true
 		slugs = append(slugs, s)
 	}
-	for _, h := range hits {
-		en := asString(h["en"])
-		tw := asString(h["zhTw"])
-		if researchNameClose(query, en, tw) {
-			addHit(en)
+	if !researchLooksLikePenaltyQuery(query) && !researchLooksLikeAffixQuery(query) {
+		for _, h := range hits {
+			en := asString(h["en"])
+			tw := asString(h["zhTw"])
+			if researchNameClose(query, en, tw) {
+				addHit(en)
+			}
 		}
 	}
 	if len(slugs) > 4 {
@@ -985,6 +976,9 @@ func fetchPublicResearch(ctx context.Context, query string, hits []map[string]an
 			continue
 		}
 		excerpt := clipExcerpt(text, query)
+		if strings.TrimSpace(excerpt) == "" {
+			continue
+		}
 		pages = append(pages, map[string]any{
 			"source":  "public",
 			"url":     rawURL,
@@ -1030,6 +1024,12 @@ func (s *MCPSession) toolResearch(args map[string]any) map[string]any {
 	out["query"] = query
 
 	embedded := searchEmbeddedResearch(query)
+	if p := researchPenaltyRule(query); p != nil {
+		embedded = append([]map[string]any{p}, embedded...)
+	}
+	if affix := researchAffixTiers(query); len(affix) > 0 {
+		embedded = append(affix, embedded...)
+	}
 	if len(embedded) > 0 {
 		out["embedded"] = embedded
 	}
@@ -1058,9 +1058,12 @@ func (s *MCPSession) toolResearch(args map[string]any) map[string]any {
 		}
 	}
 
-	freshExcerpt := researchCombinedExcerpt(embedded, pages)
+	freshExcerpt := researchCombinedExcerpt(query, embedded, pages)
 	freshHash := excerptHash(freshExcerpt)
 	out["excerptHash"] = freshHash
+	if strings.TrimSpace(freshExcerpt) != "" {
+		out["excerpt"] = freshExcerpt
+	}
 
 	if prev, ok := store.lookup(key); ok {
 		out["rememberedFinding"] = map[string]any{
@@ -1091,6 +1094,12 @@ func (s *MCPSession) toolResearch(args map[string]any) map[string]any {
 			src = "public"
 		}
 		excerpt := freshExcerpt
+		if findingContradictsExcerpt(finding, excerpt) {
+			out["kept"] = false
+			out["contradiction"] = true
+			out["hint"] = "finding 與來源原文相反，沒有寫入記憶。請依原文改 finding，不要留下和 Cannot inflict／無法造成 相衝的說法。"
+			return out
+		}
 		if finding == "" {
 			finding = clipExcerpt(excerpt, query)
 		}
@@ -1120,20 +1129,12 @@ func researchConclusionKey(s string) string {
 }
 
 func researchConflict(prev ResearchFinding, newFinding, freshExcerpt string) bool {
-	prevFind := researchConclusionKey(prev.Finding)
-	newFind := researchConclusionKey(newFinding)
-	if prevFind != "" && newFind != "" {
-		if prevFind == newFind {
-			return false
-		}
-		if strings.Contains(newFind, prevFind) || strings.Contains(prevFind, newFind) {
-			return false
-		}
-		return true
-	}
 	prevEx := researchConclusionKey(prev.Excerpt)
 	newEx := researchConclusionKey(freshExcerpt)
 	if prevEx == "" || newEx == "" {
+		return false
+	}
+	if prevEx == newEx {
 		return false
 	}
 	if strings.Contains(newEx, prevEx) || strings.Contains(prevEx, newEx) {
@@ -1142,7 +1143,7 @@ func researchConflict(prev ResearchFinding, newFinding, freshExcerpt string) boo
 	return true
 }
 
-func researchCombinedExcerpt(embedded, pages []map[string]any) string {
+func researchCombinedExcerpt(query string, embedded, pages []map[string]any) string {
 	var parts []string
 	for _, h := range embedded {
 		d := strings.TrimSpace(asString(h["descZhTw"]))
@@ -1155,11 +1156,16 @@ func researchCombinedExcerpt(embedded, pages []map[string]any) string {
 		if stats, ok := h["statLines"].([]string); ok {
 			parts = append(parts, strings.Join(stats, " "))
 		}
+		if tiers, ok := h["tiers"].([]map[string]any); ok {
+			for _, row := range tiers {
+				parts = append(parts, asString(row["tierLabel"])+" "+asString(row["range"])+" ilvl "+asString(row["requiredItemLevel"]))
+			}
+		}
 	}
 	for _, p := range pages {
 		if ex := strings.TrimSpace(asString(p["excerpt"])); ex != "" {
 			parts = append(parts, ex)
 		}
 	}
-	return clipExcerpt(strings.Join(parts, "\n"), "")
+	return clipExcerpt(strings.Join(parts, "\n"), query)
 }

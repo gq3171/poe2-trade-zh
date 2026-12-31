@@ -257,6 +257,12 @@ func TestResearchChapterPenaltyUsesEnglishResistanceURL(t *testing.T) {
 	if !strings.Contains(pub, "https://") || !strings.Contains(pub, "chapter") && !strings.Contains(pub, "penalty") && !strings.Contains(pub, "Resistance") {
 		t.Fatalf("must return public rule text plus URL, got %s fetched=%v", pub, fetched)
 	}
+	blob = formatAny(out)
+	for _, want := range []string{"-10", "-20", "-30", "-40", "-50", "-60"} {
+		if !strings.Contains(blob, want) {
+			t.Fatalf("chapter penalty lookup must include the per-act amounts, missing %s in %s", want, blob)
+		}
+	}
 }
 
 func TestResearchResistancePenaltyDoesNotFetchUnrelatedHits(t *testing.T) {
@@ -398,6 +404,163 @@ func TestResearchGrowingExcerptIsNotConflict(t *testing.T) {
 	}
 	if !asBool(out["reused"]) {
 		t.Fatalf("same conclusion must reuse the stored finding, got %#v", out)
+	}
+}
+
+func TestResearchWikiTableKeepsPenaltyAmounts(t *testing.T) {
+	raw := []byte(`<html><body><p>Elemental resistances are lowered as you progress.</p>
+<table><tr><th>Act</th><th>Penalty</th></tr>
+<tr><td>Act 1</td><td>0%</td></tr>
+<tr><td>Act 2</td><td>-10%</td></tr>
+<tr><td>Act 3</td><td>-20%</td></tr>
+</table></body></html>`)
+	got := htmlToVisibleText(raw)
+	if !strings.Contains(got, "-10") || !strings.Contains(got, "Act 2") {
+		t.Fatalf("table rows must stay in visible text, got %q", got)
+	}
+	ex := clipExcerpt(got, "章節抗性懲罰")
+	if !strings.Contains(ex, "-10") {
+		t.Fatalf("rule excerpt must include the penalty amounts, got %q", ex)
+	}
+}
+
+func TestResearchPoe2dbShockExcerptSkipsPatchNotes(t *testing.T) {
+	body := "0.3.0  0.2.0  Patch Notes Shock chance now applies later. Hotfix 0.3.1.1 changed ailment magnitude. Lightning damage from Hits contributes to Shock chance. Herald of Thunder Cannot inflict Shock."
+	got := clipExcerpt(body, "shock chance")
+	if strings.HasPrefix(strings.TrimSpace(got), "0.3") || strings.Contains(got[:min(40, len(got))], "Patch Notes") {
+		t.Fatalf("poe2db excerpt must not start in patch notes, got %q", got)
+	}
+	if !strings.Contains(got, "contributes to Shock chance") {
+		t.Fatalf("excerpt must keep the shock rule, got %q", got)
+	}
+}
+
+func TestResearchKeepRejectsFindingThatContradictsExcerpt(t *testing.T) {
+	dir := t.TempDir()
+	prevStore := UseResearchStore(OpenResearchStore(filepath.Join(dir, "research.json")))
+	defer UseResearchStore(prevStore)
+	prevGap := researchMinGap
+	researchMinGap = 0
+	defer func() { researchMinGap = prevGap }()
+	prev := researchLiveFetch
+	researchLiveFetch = func(ctx context.Context, rawURL string) (int, []byte, error) {
+		return 200, []byte(`<html><body>Herald of Thunder: Cannot inflict Shock. Lightning damage from Hits contributes to Shock chance.</body></html>`), nil
+	}
+	defer func() { researchLiveFetch = prev }()
+	h := NewHub()
+	sess := h.ensureMCP()
+	out, err := sess.Call(ToolResearch, map[string]any{
+		"query":   "閃電之捷 感電",
+		"keep":    true,
+		"finding": "閃電之捷的雷擊可以自己造成感電",
+		"fetch":   true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["kept"]) {
+		t.Fatalf("must not store a finding that contradicts Cannot inflict Shock, got %#v", out)
+	}
+	if !asBool(out["contradiction"]) {
+		t.Fatalf("must flag contradiction, got %#v", out)
+	}
+	again, err := sess.Call(ToolResearch, map[string]any{"query": "閃電之捷 感電"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mem := formatAny(again["rememberedFinding"])
+	if strings.Contains(mem, "可以自己造成感電") {
+		t.Fatalf("contradicting finding must not survive, got %s", mem)
+	}
+}
+
+func TestResearchDifferentFindingIsNotConflictWhenSourceUnchanged(t *testing.T) {
+	dir := t.TempDir()
+	store := OpenResearchStore(filepath.Join(dir, "research.json"))
+	src := "Lightning damage from hits contributes to Shock chance. Herald of Thunder Cannot inflict Shock."
+	store.remember(ResearchFinding{
+		Query:       "how does shock chance work",
+		QueryKey:    researchQueryKey("how does shock chance work"),
+		Finding:     "預設擊中閃電傷害累積感電；閃電之捷無法造成感電。",
+		Source:      "public",
+		Excerpt:     src,
+		ExcerptHash: excerptHash(src),
+	})
+	prevStore := UseResearchStore(store)
+	defer UseResearchStore(prevStore)
+	prevGap := researchMinGap
+	researchMinGap = 0
+	defer func() { researchMinGap = prevGap }()
+	prev := researchLiveFetch
+	researchLiveFetch = func(ctx context.Context, rawURL string) (int, []byte, error) {
+		return 200, []byte(`<html><body>` + src + `</body></html>`), nil
+	}
+	defer func() { researchLiveFetch = prev }()
+	h := NewHub()
+	sess := h.ensureMCP()
+	out, err := sess.Call(ToolResearch, map[string]any{
+		"query":   "how does shock chance work",
+		"finding": "閃電之捷的雷擊可以自己造成感電",
+		"fetch":   true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["conflict"]) {
+		t.Fatalf("a different finding argument is not a source conflict, got %#v", out)
+	}
+	if !asBool(out["reused"]) {
+		t.Fatalf("unchanged source must reuse the stored finding, got %#v", out)
+	}
+}
+
+func TestResearchAffixQueryReturnsItemModTiersNotGenericPages(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	prev := researchLiveFetch
+	researchLiveFetch = func(ctx context.Context, rawURL string) (int, []byte, error) {
+		t.Fatalf("affix/tier query with a named base must not fetch %s", rawURL)
+		return 0, nil, nil
+	}
+	defer func() { researchLiveFetch = prev }()
+	dir := t.TempDir()
+	prevStore := UseResearchStore(OpenResearchStore(filepath.Join(dir, "research.json")))
+	defer UseResearchStore(prevStore)
+	h := NewHub()
+	sess := h.ensureMCP()
+
+	cross, err := sess.Call(ToolResearch, map[string]any{
+		"query": "Siege Crossbow projectile damage area damage affixes PoE2",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	crossBlob := formatAny(cross)
+	if strings.Contains(crossBlob, "Projectile_Damage") || strings.Contains(crossBlob, "Area_Damage") {
+		t.Fatalf("must not return one-word passive pages, got %s", crossBlob)
+	}
+	if !strings.Contains(crossBlob, "Siege Crossbow") || !strings.Contains(crossBlob, "T1") {
+		t.Fatalf("must return Siege Crossbow affix tiers, got %s", crossBlob)
+	}
+
+	mail, err := sess.Call(ToolResearch, map[string]any{
+		"query": "Thane Mail maximum life affix tiers PoE2 rolled value",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mailBlob := formatAny(mail)
+	if strings.Contains(mailBlob, "poe2db") && strings.Contains(mailBlob, "Maximum") && !strings.Contains(mailBlob, "maximum Life") {
+		t.Fatalf("must not return a Maximum title page, got %s", mailBlob)
+	}
+	if !strings.Contains(mailBlob, "Thane Mail") || !strings.Contains(strings.ToLower(mailBlob), "life") || !strings.Contains(mailBlob, "T1") {
+		t.Fatalf("must return Thane Mail life affix tiers, got %s", mailBlob)
+	}
+	urls := researchCandidateURLs("Thane Mail maximum life affix tiers PoE2 rolled value", nil)
+	if len(urls) != 0 {
+		t.Fatalf("named-base affix query must not build public URLs, got %v", urls)
 	}
 }
 
