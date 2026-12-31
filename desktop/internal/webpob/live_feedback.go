@@ -732,6 +732,10 @@ func (s *MCPSession) stageSetupProblemsWithCalc(snap Snapshot, calc LiveCalc) []
 		}
 		probs = append(probs, fmt.Sprintf("%s 仍是 %d 級的 %s，這個階段要把武器／腰帶／護符／戒指也換成該等級底材，不要只換護甲", slot, from, base))
 	}
+	if spiritOverReserved(snap, calc) {
+		reserved := spiritReservedAmount(calc)
+		probs = append(probs, fmt.Sprintf("精魂超額保留：已保留 %.0f / 上限 %.0f（剩餘 %.0f）", reserved, calc.Spirit, calc.UnreservedSpirit))
+	}
 	return probs
 }
 
@@ -1198,6 +1202,7 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 			}
 		}
 	}
+	out["skillGroups"] = skillGroupsJSON(snap)
 	out["allocatedPassives"] = displayedPassiveCount(snap)
 	out["passiveBudget"] = displayedPassiveBudget(snap.Level)
 	out["unspentPassives"] = unspentPassiveCount(snap)
@@ -1223,6 +1228,9 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 				"lightningRes": calc.LightningRes - prev.LightningRes,
 			}
 		}
+	}
+	if s != nil {
+		s.attachSpiritReservation(out, snap)
 	}
 	cwarns := calcWarnings(snap, calc)
 	if s != nil && s.endgameWeakerThanMeasuredStage() {
@@ -1739,8 +1747,7 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 		add("leftoverSpirit", fmt.Sprintf("精魂剩餘 %.0f/%.0f。請 webpob_edit_active 再掛冰霜之捷／閃電之捷／風魔舞者（先 read_description 看精魂消耗）再 calc。", calc.UnreservedSpirit, calc.Spirit))
 	}
 	if spiritOverReserved(snap, calc) {
-		reserved := calc.Spirit - calc.UnreservedSpirit
-		add("spiritOverReserved", fmt.Sprintf("精魂超額保留：已保留 %.0f / 上限 %.0f（剩餘 %.0f）。請立刻關掉多餘之捷／光環／持續精魂技能（webpob_toggle_skill_group enabled=false 或 webpob_edit_active remove），或加精魂，不要在精魂為負時繼續改裝備。", reserved, calc.Spirit, calc.UnreservedSpirit))
+		add("spiritOverReserved", spiritOverReservedDetail(snap, calc))
 	}
 	for _, row := range endgameHeadroomLines(snap, calc) {
 		out = append(out, row)
@@ -2339,7 +2346,10 @@ func (s *MCPSession) unmeasuredCurrentStageNote() string {
 }
 
 func (s *MCPSession) unmeasuredCurrentStageNoteFor(snap Snapshot) string {
-	if s == nil || snap.Level < 1 || snap.Level >= 90 {
+	if s == nil || snap.Level < 1 {
+		return ""
+	}
+	if snap.Level >= 90 && !s.routeHasLevel(snap.Level) {
 		return ""
 	}
 	for _, lv := range s.measuredLevelList() {
@@ -2626,7 +2636,11 @@ func incompleteBuildNudge(s *MCPSession) string {
 		parts = append(parts, extra)
 	}
 	if s.needsLevelingRoute() && s.wroteNewPage() && s.hasLevelingRoute() && !s.routeStagesMeasured() {
-		parts = append(parts, "1–99 路線已寫入但還沒把每個戰役階段都重建再 calc。請對 unmeasuredRouteStages 每一級 webpob_edit_level，把武器／護甲／腰帶／護符／戒指都換成該等級底材後 apply，全部抽查完再 webpob_edit_level 回到終局還原並 apply。")
+		if unmeasured := s.unmeasuredRouteStages(); len(unmeasured) > 0 {
+			parts = append(parts, "1–99 路線已寫入。尚未列入抽查："+joinInts(unmeasured, "／")+"。")
+		} else {
+			parts = append(parts, "1–99 路線已寫入。尚未列入抽查的階段仍有。")
+		}
 	}
 	if extra := s.parkedOffEndgameNote(); extra != "" {
 		parts = append(parts, extra)
@@ -3142,23 +3156,33 @@ func leftoverSpirit(snap Snapshot, calc LiveCalc) bool {
 	return calc.Spirit > 0 && calc.UnreservedSpirit >= 5
 }
 
-const typicalHeraldSpirit = 30
-
 func spiritOverReserved(snap Snapshot, calc LiveCalc) bool {
-	if !calc.Available || calc.Spirit <= 0 || calc.UnreservedSpirit >= -0.05 {
+	if !calc.Available || calc.Spirit <= 0 {
 		return false
 	}
-	disabled := len(disabledSpiritSkillNames(snap))
-	if disabled > 0 {
-		reserved := calc.Spirit - calc.UnreservedSpirit
-		if reserved-typicalHeraldSpirit*float64(disabled) <= calc.Spirit+0.05 {
-			return false
-		}
+	if calc.UnreservedSpirit < -0.05 {
+		return true
 	}
-	if len(enabledSpiritSkillNames(snap)) == 0 {
-		return false
+	reserved := calc.Spirit - calc.UnreservedSpirit
+	return reserved > calc.Spirit+0.05
+}
+
+func spiritReservedAmount(calc LiveCalc) float64 {
+	return calc.Spirit - calc.UnreservedSpirit
+}
+
+func spiritOverReservedDetail(snap Snapshot, calc LiveCalc) string {
+	reserved := spiritReservedAmount(calc)
+	msg := fmt.Sprintf("精魂超額保留：已保留 %.0f / 上限 %.0f（剩餘 %.0f）", reserved, calc.Spirit, calc.UnreservedSpirit)
+	if on := enabledSpiritSkillNames(snap); len(on) > 0 {
+		msg += "。目前啟用：" + strings.Join(on, "、")
+	} else {
+		msg += "。目前沒有啟用的精魂技能"
 	}
-	return true
+	if off := disabledSpiritSkillNames(snap); len(off) > 0 {
+		msg += "；已停用：" + strings.Join(off, "、")
+	}
+	return msg + "。"
 }
 
 func mainActiveGemLevel(snap Snapshot) int {
@@ -3283,12 +3307,18 @@ func (s *MCPSession) attachSpiritReservation(out map[string]any, snap Snapshot) 
 		}
 		return
 	}
-	reserved := calc.Spirit - calc.UnreservedSpirit
+	reserved := spiritReservedAmount(calc)
 	out["spiritOverReserved"] = true
 	out["spirit"] = calc.Spirit
 	out["spiritReserved"] = reserved
 	out["spiritUnreserved"] = calc.UnreservedSpirit
-	hint := fmt.Sprintf("精魂超額保留：已保留 %.0f / 上限 %.0f（剩餘 %.0f）。請立刻關掉多餘之捷／光環／持續精魂技能（webpob_toggle_skill_group enabled=false 或 webpob_edit_active remove），或加精魂，不要在精魂為負時繼續改裝備。", reserved, calc.Spirit, calc.UnreservedSpirit)
+	if on := enabledSpiritSkillNames(snap); len(on) > 0 {
+		out["enabledSpiritSkills"] = on
+	}
+	if off := disabledSpiritSkillNames(snap); len(off) > 0 {
+		out["disabledSpiritSkills"] = off
+	}
+	hint := spiritOverReservedDetail(snap, calc)
 	if prev := asString(out["hint"]); prev != "" {
 		out["hint"] = prev + " " + hint
 	} else {
@@ -3805,34 +3835,35 @@ func (s *MCPSession) finalWindowSpeakFacts() map[string]any {
 		items = append(items, itemWindowLabel(it))
 	}
 	out := map[string]any{
-		"level":                 live.Level,
-		"class":                 live.ClassName,
-		"ascendancy":            live.Ascendancy,
-		"dps":                   calc.DPS,
-		"life":                  calc.Life,
-		"energyShield":          calc.EnergyShield,
-		"armour":                calc.Armour,
-		"evasion":               calc.Evasion,
-		"block":                 calc.Block,
-		"effectiveHP":           calc.EffectiveHP,
-		"fireRes":               calc.FireRes,
-		"coldRes":               calc.ColdRes,
-		"lightningRes":          calc.LightningRes,
-		"chaosRes":              calc.ChaosRes,
-		"str":                   str,
-		"dex":                   dex,
-		"int":                   intel,
-		"allocatedPassives":     displayedPassiveCount(live),
-		"passiveBudget":         displayedPassiveBudget(live.Level),
-		"ascendancyUsed":        displayedAscendancyCount(live),
-		"ascendancyBudget":      maxAscendancyForLevel(live.Level),
-		"skillGroups":           skillGroupsJSON(live),
-		"items":                 items,
-		"emptySlots":            emptyCoreSlots(live),
-		"measuredLevels":        s.measuredLevelList(),
-		"routeLevels":           s.routeLevelList(),
-		"unmeasuredRouteStages": s.unmeasuredRouteStages(),
-		"quoteTheseNumbers":     calc.Available,
+		"level":                     live.Level,
+		"class":                     live.ClassName,
+		"ascendancy":                live.Ascendancy,
+		"dps":                       calc.DPS,
+		"life":                      calc.Life,
+		"energyShield":              calc.EnergyShield,
+		"armour":                    calc.Armour,
+		"evasion":                   calc.Evasion,
+		"block":                     calc.Block,
+		"effectiveHP":               calc.EffectiveHP,
+		"fireRes":                   calc.FireRes,
+		"coldRes":                   calc.ColdRes,
+		"lightningRes":              calc.LightningRes,
+		"chaosRes":                  calc.ChaosRes,
+		"str":                       str,
+		"dex":                       dex,
+		"int":                       intel,
+		"allocatedPassives":         displayedPassiveCount(live),
+		"passiveBudget":             displayedPassiveBudget(live.Level),
+		"ascendancyUsed":            displayedAscendancyCount(live),
+		"ascendancyBudget":          maxAscendancyForLevel(live.Level),
+		"skillGroups":               skillGroupsJSON(live),
+		"items":                     items,
+		"emptySlots":                emptyCoreSlots(live),
+		"measuredLevels":            s.measuredLevelList(),
+		"routeLevels":               s.routeLevelList(),
+		"unmeasuredRouteStages":     s.unmeasuredRouteStages(),
+		"appliedNoncompliantLevels": s.appliedNoncompliantList(),
+		"quoteTheseNumbers":         calc.Available,
 	}
 	if _, tw := resolveClassName(live.ClassName); tw != "" {
 		out["classTw"] = tw
@@ -3863,15 +3894,9 @@ func (s *MCPSession) closingWindowSpeakNote() string {
 	}
 	var skills []string
 	for _, grp := range live.Skills {
-		if grp.Disabled {
-			continue
-		}
 		label := strings.TrimSpace(grp.Label)
 		var gems []string
 		for _, g := range grp.Gems {
-			if g.Disabled {
-				continue
-			}
 			name := strings.TrimSpace(g.NameSpec)
 			if name == "" {
 				name = g.SkillID
@@ -3885,9 +3910,15 @@ func (s *MCPSession) closingWindowSpeakNote() string {
 					name = tw
 				}
 			}
+			if g.Disabled {
+				name += "（停用）"
+			}
 			gems = append(gems, name)
 		}
 		line := strings.Join(gems, "、")
+		if grp.Disabled && line != "" && !strings.Contains(line, "停用") {
+			line += "（停用）"
+		}
 		if label != "" {
 			line = label + "：" + line
 		}
@@ -3949,8 +3980,11 @@ func (s *MCPSession) closingWindowSpeakNote() string {
 	} else {
 		b.WriteString("已抽查戰役階段：無。")
 	}
+	if non := s.appliedNoncompliantList(); len(non) > 0 {
+		b.WriteString("已套用但不合規、未列入抽查：" + joinInts(non, "、") + "。")
+	}
 	if len(missing) > 0 {
-		b.WriteString("尚未抽查：" + joinInts(missing, "、") + "。請先對缺少的階段 webpob_edit_level 重建再 calc／apply，不要重複 export 或 edit_notes。")
+		b.WriteString("尚未抽查：" + joinInts(missing, "、") + "。")
 	} else {
 		b.WriteString("尚未抽查：無。")
 	}
@@ -4032,6 +4066,14 @@ func (s *MCPSession) wrapUpStageSnapshotsNote() string {
 		return ""
 	}
 	sort.Ints(levels)
+	measured := map[int]bool{}
+	for _, lv := range s.measuredLevelList() {
+		measured[lv] = true
+	}
+	noncomp := map[int]bool{}
+	for _, lv := range s.appliedNoncompliantList() {
+		noncomp[lv] = true
+	}
 	var parts []string
 	for _, lv := range levels {
 		snap, ok := s.loadStageSnap(lv)
@@ -4039,12 +4081,55 @@ func (s *MCPSession) wrapUpStageSnapshotsNote() string {
 			continue
 		}
 		calc, _ := s.loadStageCalc(lv)
-		parts = append(parts, formatStageSpeakLine(lv, snap, calc))
+		line := formatStageSpeakLine(lv, snap, calc)
+		if measured[lv] {
+			line += "（已列入抽查）"
+		} else if noncomp[lv] {
+			line += "（已套用但不合規，未列入抽查）"
+		}
+		parts = append(parts, line)
 	}
 	if len(parts) == 0 {
 		return ""
 	}
 	return "各階段已存快照（Lv.99 只能引用 Lv.99 那一行）：" + strings.Join(parts, "；") + "。"
+}
+
+func skillGroupsSpeakLabels(snap Snapshot) []string {
+	var out []string
+	for _, grp := range snap.Skills {
+		active := ""
+		off := grp.Disabled
+		for _, g := range grp.Gems {
+			if isSupportGem(g) {
+				continue
+			}
+			name := gemNameTW(g)
+			if name == "" {
+				name = strings.TrimSpace(g.NameSpec)
+			}
+			if name == "" {
+				name = g.SkillID
+			}
+			if name == "" {
+				continue
+			}
+			if g.Disabled {
+				off = true
+			}
+			if active == "" {
+				active = name
+			}
+		}
+		if active == "" {
+			continue
+		}
+		if off {
+			active += "（停用）"
+		}
+		out = append(out, active)
+	}
+	return out
 }
 
 func formatStageSpeakLine(lv int, snap Snapshot, calc LiveCalc) string {
@@ -4059,6 +4144,10 @@ func formatStageSpeakLine(lv int, snap Snapshot, calc LiveCalc) string {
 		b.WriteString("尚未有對應 calc")
 	}
 	fmt.Fprintf(&b, "、天賦 %d/%d、昇華 %d/%d", displayedPassiveCount(snap), displayedPassiveBudget(lv), displayedAscendancyCount(snap), maxAscendancyForLevel(lv))
+	if skills := skillGroupsSpeakLabels(snap); len(skills) > 0 {
+		b.WriteString("、技能：")
+		b.WriteString(strings.Join(skills, "、"))
+	}
 	if slots := stageEquippedSlotSummary(snap); slots != "" {
 		b.WriteString("、可穿且已裝備欄位：")
 		b.WriteString(slots)
@@ -4120,6 +4209,18 @@ func (s *MCPSession) routeLevelList() []int {
 	return out
 }
 
+func (s *MCPSession) routeHasLevel(lv int) bool {
+	if s == nil || lv <= 0 {
+		return false
+	}
+	for _, have := range s.routeLevelList() {
+		if have == lv {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *MCPSession) unmeasuredRouteStages() []int {
 	if s == nil || !s.hasLevelingRoute() {
 		return nil
@@ -4131,7 +4232,7 @@ func (s *MCPSession) unmeasuredRouteStages() []int {
 	var out []int
 	for _, st := range routeStages(route) {
 		lv := asInt(st["level"])
-		if lv <= 0 || lv >= 90 {
+		if lv <= 0 {
 			continue
 		}
 		found := false
@@ -4629,6 +4730,9 @@ func (s *MCPSession) attachSessionProgress(out map[string]any) {
 	}
 	if unmeasured := s.unmeasuredRouteStages(); len(unmeasured) > 0 {
 		out["unmeasuredRouteStages"] = unmeasured
+	}
+	if non := s.appliedNoncompliantList(); len(non) > 0 {
+		out["appliedNoncompliantLevels"] = non
 	}
 	s.attachParkedOffEndgame(out)
 	s.attachStageDPSFacts(out)

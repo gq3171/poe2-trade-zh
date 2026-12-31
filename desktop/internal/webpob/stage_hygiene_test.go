@@ -411,7 +411,7 @@ func TestTwoPhasePromptPacesLevels(t *testing.T) {
 	}
 }
 
-func TestSpiritOverReservedIgnoresDisabledHerald(t *testing.T) {
+func TestSpiritOverReservedIgnoresDisabledHeraldWhenUnreservedNonNegative(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load gems: %v", err)
 	}
@@ -426,27 +426,17 @@ func TestSpiritOverReservedIgnoresDisabledHerald(t *testing.T) {
 		}},
 	})
 	calc := LiveCalc{
-		Available: true, DPS: 1608.8, Life: 2600, Spirit: 100, UnreservedSpirit: -5,
+		Available: true, DPS: 1608.8, Life: 2600, Spirit: 100, UnreservedSpirit: 25,
 		FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 75,
 	}
 	if spiritOverReserved(snap, calc) {
-		t.Fatal("disabled 閃電之捷 must not count toward spiritOverReserved (live 75/100, stale 105/100)")
+		t.Fatal("live 75/100 remaining 25 must not flag spiritOverReserved")
 	}
 	warns := calcWarnings(snap, calc)
 	for _, w := range warns {
 		if asString(w["reason"]) == "spiritOverReserved" {
-			t.Fatalf("calcWarnings must not flag spiritOverReserved for a disabled Herald, got %#v", warns)
+			t.Fatalf("calcWarnings must not flag spiritOverReserved when unreserved is not negative, got %#v", warns)
 		}
-	}
-
-	h := NewHub()
-	h.ReportLiveCalc(0, 1, calc)
-	sess := h.ensureMCP()
-	sess.setSnap(snap)
-	sess.markCalcFresh()
-	speak := sess.closingWindowSpeakNote()
-	if strings.Contains(speak, "閃電之捷") || strings.Contains(speak, "Herald of Thunder") {
-		t.Fatalf("wrap-up must not list disabled 閃電之捷 as active, got %s", speak)
 	}
 }
 

@@ -646,10 +646,16 @@ func otherSkillGroupsTW(snap Snapshot) []string {
 			}
 			if active == "" {
 				active = gemNameTW(g)
+				if g.Disabled {
+					active += "（停用）"
+				}
 			}
 		}
 		if active == "" {
 			continue
+		}
+		if grp.Disabled && !strings.Contains(active, "停用") {
+			active += "（停用）"
 		}
 		if len(sup) > 0 {
 			out = append(out, active+"（"+strings.Join(sup, "、")+"）")

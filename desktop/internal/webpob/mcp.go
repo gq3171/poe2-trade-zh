@@ -95,55 +95,58 @@ type mcpToolCall struct {
 
 // MCPSession is one model's working copy of the local WebPoB build.
 type MCPSession struct {
-	mu                   sync.Mutex
-	hub                  *Hub
-	snap                 Snapshot
-	goal                 Goal
-	users                []string
-	calls                []string
-	titles               []string
-	past                 []Snapshot
-	future               []Snapshot
-	skipHistory          bool
-	failedSupports       []string
-	descQueries          map[string]int
-	lastDescKey          string
-	lastDescStreak       int
-	blueprint            map[string]any
-	route                map[string]any
-	wantRoute            bool
-	wrotePage            bool
-	lastCalc             LiveCalc
-	callTrace            []map[string]any
-	measuredLevels       []int
-	measuredStageDPS     map[int]float64
-	calcStale            bool
-	refusedItems         map[string]int
-	writtenItems         map[string]int
-	slotWriteFPs         map[string][]string
-	recentTrees          []string
-	recentPassiveOps     []passiveOp
-	stageSnaps           map[int]Snapshot
-	stageCalcs           map[int]LiveCalc
-	appliedSnap          Snapshot
-	appliedCalc          LiveCalc
-	hasAppliedWindow     bool
-	failedToolCounts     map[string]int
-	failedToolLast       map[string]string
-	failedToolLastByName map[string]string
-	failedToolOrder      []string
-	failedToolStreakName string
-	failedToolStreak     int
-	failedToolLastReason string
-	supportToggleLast    map[string]string
-	supportToggleCycles  map[string]int
-	activeToggleLast     map[string]string
-	activeToggleCycles   map[string]int
-	bestEndgameCalc      LiveCalc
-	bestEndgameSnap      Snapshot
-	hasBestEndgameSnap   bool
-	bestEndgameDefense   LiveCalc
-	droppedOffhand       []string
+	mu                        sync.Mutex
+	hub                       *Hub
+	snap                      Snapshot
+	goal                      Goal
+	users                     []string
+	calls                     []string
+	titles                    []string
+	past                      []Snapshot
+	future                    []Snapshot
+	skipHistory               bool
+	failedSupports            []string
+	descQueries               map[string]int
+	lastDescKey               string
+	lastDescStreak            int
+	blueprint                 map[string]any
+	route                     map[string]any
+	wantRoute                 bool
+	wrotePage                 bool
+	lastCalc                  LiveCalc
+	callTrace                 []map[string]any
+	measuredLevels            []int
+	measuredStageDPS          map[int]float64
+	calcStale                 bool
+	refusedItems              map[string]int
+	writtenItems              map[string]int
+	slotWriteFPs              map[string][]string
+	recentTrees               []string
+	recentPassiveOps          []passiveOp
+	stageSnaps                map[int]Snapshot
+	stageCalcs                map[int]LiveCalc
+	appliedSnap               Snapshot
+	appliedCalc               LiveCalc
+	hasAppliedWindow          bool
+	appliedNoncompliantLevels []int
+	identicalFailFP           string
+	identicalFailCount        int
+	failedToolCounts          map[string]int
+	failedToolLast            map[string]string
+	failedToolLastByName      map[string]string
+	failedToolOrder           []string
+	failedToolStreakName      string
+	failedToolStreak          int
+	failedToolLastReason      string
+	supportToggleLast         map[string]string
+	supportToggleCycles       map[string]int
+	activeToggleLast          map[string]string
+	activeToggleCycles        map[string]int
+	bestEndgameCalc           LiveCalc
+	bestEndgameSnap           Snapshot
+	hasBestEndgameSnap        bool
+	bestEndgameDefense        LiveCalc
+	droppedOffhand            []string
 }
 
 // passiveOp is one webpob_edit_passives attempt. Add 11366 then remove 14934
@@ -237,7 +240,7 @@ func MCPTools() []map[string]any {
 		obj(ToolEditSkill, OpLocal, "Local operation: set the main skill to the skill you pass. You must pass skill. Omitting it returns an error. Other skill groups stay.", map[string]any{
 			"skill": map[string]any{"type": "string", "description": "Main skill id or official name you chose."},
 		}),
-		obj(ToolEditActive, OpLocal, "Local operation: add, replace, or remove a non-main active skill group (aura, movement, curse, etc.). You must pass skill. Newly added skills use the max gem level this character can equip (Lv.20 at 99, lower in campaign), quality 20. Disabled groups (enabled=false) are not counted in spiritOverReserved. If reserved Spirit exceeds max Spirit after enabled groups only (e.g. 150/100), the result includes spiritOverReserved so you immediately disable extra Heralds/auras before moving on. After a write, inspect the live result (webpob_calc or webpob_audit_build): cannotUseSkills, unmet attributes, spiritOverReserved. remove=true drops that extra group. replace names the extra group to swap. Does not change the main skill, passives, equipment, or other groups. Omitting skill returns an error.", map[string]any{
+		obj(ToolEditActive, OpLocal, "Local operation: add, replace, or remove a non-main active skill group (aura, movement, curse, etc.). You must pass skill. Newly added skills use the max gem level this character can equip (Lv.20 at 99, lower in campaign), quality 20. If live calc reports unreserved Spirit < 0 (reserved > total), spiritOverReserved is always set and compliant=false, even when another spirit skill is disabled. The result names reserved/total and which spirit skills are enabled vs disabled. After a write, inspect the live result (webpob_calc or webpob_audit_build): cannotUseSkills, unmet attributes, spiritOverReserved. remove=true drops that extra group. replace names the extra group to swap. Does not change the main skill, passives, equipment, or other groups. Omitting skill returns an error.", map[string]any{
 			"skill":   map[string]any{"type": "string", "description": "Active skill id or official name you chose."},
 			"remove":  map[string]any{"type": "boolean", "description": "Remove this extra skill group."},
 			"replace": map[string]any{"type": "string", "description": "Existing extra skill to replace with skill."},
@@ -1775,6 +1778,7 @@ func skillGroupsJSON(s Snapshot) []map[string]any {
 	for _, grp := range s.Skills {
 		active := ""
 		activeTw := ""
+		activeOff := false
 		sup := make([]string, 0)
 		supTw := make([]string, 0)
 		for _, g := range grp.Gems {
@@ -1788,17 +1792,27 @@ func skillGroupsJSON(s Snapshot) []map[string]any {
 			if active == "" {
 				active = g.SkillID
 				activeTw = gemNameTW(g)
+				activeOff = g.Disabled
 			}
 		}
 		if active == "" && len(sup) == 0 {
 			continue
 		}
-		out = append(out, map[string]any{
+		enabled := !grp.Disabled && !activeOff
+		if !enabled && activeTw != "" && !strings.Contains(activeTw, "停用") {
+			activeTw += "（停用）"
+		}
+		row := map[string]any{
 			"active":    active,
 			"activeTw":  activeTw,
 			"supports":  sup,
 			"supportTw": supTw,
-		})
+			"enabled":   enabled,
+		}
+		if !enabled {
+			row["disabled"] = true
+		}
+		out = append(out, row)
 	}
 	return out
 }

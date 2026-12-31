@@ -435,7 +435,79 @@ func (s *MCPSession) runMCPTool(name string, args map[string]any, userMessage st
 			text = extra + "\n" + text
 		}
 	}
+	failed := callErr != nil || (out != nil && !asBool(out["ok"]))
+	n := s.trackIdenticalToolFailure(name, args, failed)
+	if notice := identicalFailingCallNotice(n, name, out); notice != "" {
+		text = notice + "\n" + text
+	}
 	return text
+}
+
+const identicalFailNoticeFrom = 2
+
+func (s *MCPSession) trackIdenticalToolFailure(name string, args map[string]any, failed bool) int {
+	if s == nil {
+		return 0
+	}
+	fp := toolCallFingerprint(name, args)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !failed {
+		s.identicalFailFP = ""
+		s.identicalFailCount = 0
+		return 0
+	}
+	if fp != "" && fp == s.identicalFailFP {
+		s.identicalFailCount++
+	} else {
+		s.identicalFailFP = fp
+		s.identicalFailCount = 1
+	}
+	return s.identicalFailCount
+}
+
+func identicalFailingCallNotice(n int, name string, out map[string]any) string {
+	if n < identicalFailNoticeFrom {
+		return ""
+	}
+	reason := asString(out["reason"])
+	if reason == "" {
+		reason = asString(out["error"])
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "同一呼叫已連續失敗 %d 次（工具 %s", n, name)
+	if reason != "" {
+		fmt.Fprintf(&b, "，reason=%s", reason)
+	}
+	b.WriteString("），參數沒有變，結果也不會變。")
+	if cands := toolResultCandidateNote(out); cands != "" {
+		b.WriteString(" 這次回傳裡已有可用候選：")
+		b.WriteString(cands)
+		b.WriteString("。")
+	}
+	return b.String()
+}
+
+func toolResultCandidateNote(out map[string]any) string {
+	if out == nil {
+		return ""
+	}
+	var parts []string
+	add := func(label string, v any) {
+		names := asStrings(v)
+		if len(names) == 0 {
+			return
+		}
+		if len(names) > 8 {
+			names = names[:8]
+		}
+		parts = append(parts, label+"="+strings.Join(names, "、"))
+	}
+	add("suggestedSupports", out["suggestedSupports"])
+	add("compatibleSupports", out["compatibleSupports"])
+	add("closestMatches", out["closestMatches"])
+	add("suggestedBases", out["suggestedBases"])
+	return strings.Join(parts, "；")
 }
 
 func schemaAssistantText(msg *schema.Message) string {

@@ -400,6 +400,33 @@ func (s *MCPSession) noteMeasuredLevel(lv int) {
 	s.noteMeasuredStage(lv, dps)
 }
 
+func (s *MCPSession) noteAppliedCompliance(lv int, compliant bool) {
+	if s == nil || lv <= 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := make([]int, 0, len(s.appliedNoncompliantLevels)+1)
+	for _, have := range s.appliedNoncompliantLevels {
+		if have != lv {
+			next = append(next, have)
+		}
+	}
+	if !compliant {
+		next = append(next, lv)
+	}
+	s.appliedNoncompliantLevels = next
+}
+
+func (s *MCPSession) appliedNoncompliantList() []int {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]int(nil), s.appliedNoncompliantLevels...)
+}
+
 func (s *MCPSession) noteMeasuredStage(lv int, dps float64) {
 	if s == nil || lv <= 0 {
 		return
@@ -536,7 +563,7 @@ func (s *MCPSession) routeStagesMeasured() bool {
 	matched := 0
 	for _, st := range routeStages(route) {
 		lv := asInt(st["level"])
-		if lv <= 0 || lv >= 90 {
+		if lv <= 0 {
 			continue
 		}
 		needed++

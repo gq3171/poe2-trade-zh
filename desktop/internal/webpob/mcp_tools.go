@@ -2283,6 +2283,7 @@ func (s *MCPSession) applyLiveWindow(waitCalc bool) map[string]any {
 		"level":         live.Level,
 	}
 	s.attachStageFitCalc(out, live, calc)
+	s.noteAppliedCompliance(live.Level, asBool(out["compliant"]))
 	if warns := calcWarnings(live, calc); len(warns) > 0 {
 		out["calcWarnings"] = warns
 		attachMissingSkillResearchHint(out, warns)
