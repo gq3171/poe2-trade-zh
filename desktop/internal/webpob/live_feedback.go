@@ -1248,10 +1248,13 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 	if s != nil && s.endgameWeakerThanMeasuredStage() {
 		cmp := s.stageDPSComparison()
 		cwarns = append(cwarns, map[string]any{
-			"reason":   "endgameWeakerThanStage",
-			"detailTw": fmt.Sprintf("目前 %d 級 DPS %.2f 低於已量測的 %d 級 DPS %.2f。終局比戰役階段弱，這套還沒完成。請繼續改裝備／天賦／輔助把 99 的輸出和防禦拉上去。", cmp.CurrentLevel, cmp.CurrentDPS, cmp.PeakLevel, cmp.PeakDPS),
+			"reason":         "endgameWeakerThanStage",
+			"detailTw":       fmt.Sprintf("目前 %d 級 DPS %.2f 低於已量測的 %d 級 DPS %.2f。終局比更低等級的快照弱，把較強那一套帶回 Lv.99。", cmp.CurrentLevel, cmp.CurrentDPS, cmp.PeakLevel, cmp.PeakDPS),
+			"higherDPSStage": cmp.PeakLevel,
+			"higherDPS":      cmp.PeakDPS,
 		})
 	}
+	s.attachEndgameCeilingFacts(out, snap, calc)
 	if len(cwarns) > 0 {
 		out["calcWarnings"] = cwarns
 	} else {
@@ -1447,7 +1450,7 @@ func liveFeedbackHint(empty []string, warns []map[string]any, snap Snapshot, cal
 		} else if calcWarningHas(cwarns, "endgameOutputLow") {
 			parts = append(parts, "calcWarnings：終局 DPS 還是視窗上的低輸出。這是視窗事實，不是完成定義。請繼續改裝備／天賦／輔助把輸出和防禦層一起拉上去。")
 		} else if calcWarningHas(cwarns, "endgameWeakerThanStage") {
-			parts = append(parts, "calcWarnings：終局 DPS 低於已量測戰役階段。這套還沒完成，繼續改裝備／天賦／輔助把 99 的輸出和防禦拉上去。")
+			parts = append(parts, "calcWarnings：終局 DPS 低於已量測的較低等級。把較強那一套帶回 Lv.99。")
 		} else {
 			used := false
 			for _, w := range cwarns {
@@ -1811,9 +1814,14 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 		add("hitChanceLow", fmt.Sprintf("命中率 %.0f%%。這是視窗現在的命中事實，90%% 不是完成門檻。", calc.HitChance))
 	}
 	if unusedSpirit(snap, calc) {
-		add("unusedSpirit", fmt.Sprintf("精魂剩餘 %.0f/%.0f，計算上還沒花掉。這是視窗現在的精魂事實，不是完成門檻。", calc.UnreservedSpirit, calc.Spirit))
+		add("unusedSpirit", unusedSpiritDetail(calc))
 	} else if leftoverSpirit(snap, calc) {
-		add("leftoverSpirit", fmt.Sprintf("精魂剩餘 %.0f/%.0f。請 webpob_edit_active 再掛冰霜之捷／閃電之捷／風魔舞者（先 read_description 看精魂消耗）再 calc。", calc.UnreservedSpirit, calc.Spirit))
+		add("leftoverSpirit", leftoverSpiritDetail(calc))
+	}
+	if snap.Level >= 90 {
+		if w := openMainSupportSlotsWarning(snap); w != nil {
+			out = append(out, w)
+		}
 	}
 	if spiritOverReserved(snap, calc) {
 		add("spiritOverReserved", spiritOverReservedDetail(snap, calc))
@@ -2840,7 +2848,7 @@ func endgameWindowWorkHint(snap Snapshot, calc LiveCalc) string {
 		}
 	}
 	if leftoverSpirit(snap, calc) {
-		parts = append(parts, fmt.Sprintf("精魂剩餘 %.0f/%.0f，可再掛光環或精魂輔助技能。", calc.UnreservedSpirit, calc.Spirit))
+		parts = append(parts, leftoverSpiritDetail(calc))
 	}
 	return strings.Join(parts, " ")
 }
@@ -3220,6 +3228,101 @@ func leftoverSpirit(snap Snapshot, calc LiveCalc) bool {
 		return false
 	}
 	return calc.Spirit > 0 && calc.UnreservedSpirit >= 5
+}
+
+func unusedSpiritDetail(calc LiveCalc) string {
+	if calc.Spirit > 0 && calc.UnreservedSpirit >= calc.Spirit-0.5 {
+		return fmt.Sprintf("精魂剩餘 %.0f/%.0f，完全沒用。持續精魂技能／之捷／Herald／防禦增益是免費的輸出與防禦層。這是視窗現在的精魂事實，不是完成門檻。", calc.UnreservedSpirit, calc.Spirit)
+	}
+	return fmt.Sprintf("精魂剩餘 %.0f/%.0f，計算上還沒花掉。持續精魂技能／之捷／Herald／防禦增益是免費的輸出與防禦層。這是視窗現在的精魂事實，不是完成門檻。", calc.UnreservedSpirit, calc.Spirit)
+}
+
+func leftoverSpiritDetail(calc LiveCalc) string {
+	return fmt.Sprintf("精魂剩餘 %.0f/%.0f。持續精魂技能／之捷／Herald／防禦增益是免費的輸出與防禦層。這是視窗現在的精魂事實，不是完成門檻。", calc.UnreservedSpirit, calc.Spirit)
+}
+
+func mainSkillSupportUsage(snap Snapshot) (used, limit int, skillTw string) {
+	idx := mainSkillGroupIndex(snap)
+	if idx < 0 || idx >= len(snap.Skills) {
+		return 0, 0, ""
+	}
+	grp := snap.Skills[idx]
+	used = groupSupportCount(grp)
+	var active *GemInfo
+	for _, g := range grp.Gems {
+		if isSupportGem(g) {
+			continue
+		}
+		info := LookupGem(g.SkillID)
+		if info == nil {
+			info = LookupGem(g.NameSpec)
+		}
+		if info != nil {
+			active = info
+			skillTw = displayNameTW(info)
+			break
+		}
+		if skillTw == "" {
+			skillTw = strings.TrimSpace(g.NameSpec)
+			if skillTw == "" {
+				skillTw = g.SkillID
+			}
+		}
+	}
+	limit = skillSupportSlotLimit(active)
+	return used, limit, skillTw
+}
+
+func openMainSupportSlotsWarning(snap Snapshot) map[string]any {
+	used, limit, skillTw := mainSkillSupportUsage(snap)
+	if limit <= 0 || used >= limit {
+		return nil
+	}
+	label := strings.TrimSpace(skillTw)
+	if label == "" {
+		label = "主技能"
+	}
+	open := limit - used
+	return map[string]any{
+		"reason":           "openSupportSlots",
+		"skillTw":          label,
+		"mainSupportCount": used,
+		"mainSupportLimit": limit,
+		"openSupportSlots": open,
+		"detailTw":         fmt.Sprintf("%s 目前掛了 %d/%d 輔助，還有 %d 個插槽空著。這是視窗現在的連線事實，不是完成門檻。", label, used, limit, open),
+	}
+}
+
+func (s *MCPSession) attachEndgameCeilingFacts(out map[string]any, snap Snapshot, calc LiveCalc) {
+	if out == nil {
+		return
+	}
+	used, limit, skillTw := mainSkillSupportUsage(snap)
+	if limit > 0 {
+		open := limit - used
+		if open < 0 {
+			open = 0
+		}
+		out["mainSupportCount"] = used
+		out["mainSupportLimit"] = limit
+		out["openSupportSlots"] = open
+		if skillTw != "" {
+			out["mainSkillTw"] = skillTw
+		}
+	}
+	if calc.Available && calc.Spirit > 0 {
+		out["spirit"] = calc.Spirit
+		out["spiritUnreserved"] = calc.UnreservedSpirit
+		out["spiritRemaining"] = calc.UnreservedSpirit
+	}
+	if s != nil {
+		cmp := s.stageDPSComparison()
+		if cmp.Weaker {
+			out["endgameWeakerThanStage"] = true
+			out["higherDPSStage"] = cmp.PeakLevel
+			out["higherDPS"] = cmp.PeakDPS
+		}
+	}
 }
 
 func spiritOverReserved(snap Snapshot, calc LiveCalc) bool {
@@ -3836,9 +3939,9 @@ func spiritSkillEquipped(snap Snapshot) bool {
 func unfinishedWindowWorkHint(snap Snapshot, calc LiveCalc) string {
 	var parts []string
 	if unusedSpirit(snap, calc) {
-		parts = append(parts, fmt.Sprintf("精魂剩餘 %.0f/%.0f，計算上還沒花掉。這是視窗現在的精魂事實，不是完成門檻。", calc.UnreservedSpirit, calc.Spirit))
+		parts = append(parts, unusedSpiritDetail(calc))
 	} else if leftoverSpirit(snap, calc) {
-		parts = append(parts, fmt.Sprintf("精魂剩餘 %.0f/%.0f。這是視窗現在的精魂事實，不是完成門檻。", calc.UnreservedSpirit, calc.Spirit))
+		parts = append(parts, leftoverSpiritDetail(calc))
 	}
 	for _, w := range supportAttributeLimitWarnings(snap, calc) {
 		if d := strings.TrimSpace(asString(w["detailTw"])); d != "" {
@@ -3870,7 +3973,7 @@ func (s *MCPSession) stageDPSWorkHint() string {
 		return ""
 	}
 	cmp := s.stageDPSComparison()
-	return fmt.Sprintf("endgameWeakerThanStage=true：目前 %d 級 DPS %.2f 低於已量測的 %d 級 DPS %.2f。終局比戰役階段弱，這套還沒完成。請繼續改裝備／天賦／輔助把 99 的輸出和防禦拉上去。appliedWindow 含能量護盾、格擋、護甲、有效生命。", cmp.CurrentLevel, cmp.CurrentDPS, cmp.PeakLevel, cmp.PeakDPS)
+	return fmt.Sprintf("endgameWeakerThanStage=true：目前 %d 級 DPS %.2f 低於已量測的 %d 級 DPS %.2f。終局比更低等級的快照弱，把較強那一套帶回 Lv.99。appliedWindow 含能量護盾、格擋、護甲、有效生命。", cmp.CurrentLevel, cmp.CurrentDPS, cmp.PeakLevel, cmp.PeakDPS)
 }
 
 func joinInts(vals []int, sep string) string {

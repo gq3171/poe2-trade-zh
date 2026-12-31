@@ -1178,6 +1178,116 @@ func affixTierFromLevels(need int, levels []int) int {
 	return len(levels)
 }
 
+func affixTooHighIlvlWarning(slot string, base *ItemBase, line string, need, tier, declared, charLevel, cap int, tags []string) map[string]any {
+	baseName := ""
+	if base != nil {
+		baseName = base.Name
+	}
+	detail := "詞綴「" + line + "」需要物品等級 " + strconv.Itoa(need)
+	if tier > 0 {
+		detail += "（T" + strconv.Itoa(tier) + "）"
+	}
+	if declared > 0 && need > declared {
+		detail += "，這件物品等級只有 " + strconv.Itoa(declared)
+	} else {
+		detail += "，目前角色只有 " + strconv.Itoa(charLevel)
+	}
+	detail += "，不能寫入。此件合法 ilvl 上限是 " + strconv.Itoa(cap) + "。"
+	legalRange, rolled, legalNeed, legalTier := affixHighestLegalAtCap(line, tags, cap)
+	if legalTier > 0 {
+		detail += " 此上限能骰的最高階層是 T" + strconv.Itoa(legalTier)
+		if legalNeed > 0 {
+			detail += "（需物等 " + strconv.Itoa(legalNeed) + "）"
+		}
+		detail += "。"
+	}
+	if legalRange != "" {
+		detail += " 合法層級範圍：" + legalRange + "。"
+	}
+	if rolled != "" {
+		detail += " 可寫成品例如 " + rolled + "。"
+	} else {
+		detail += " 請改用該上限能骰的較低 T 階層單一骰值。"
+	}
+	row := map[string]any{
+		"slot":              slot,
+		"base":              baseName,
+		"line":              line,
+		"reason":            "affixTooHighIlvl",
+		"requiredItemLevel": need,
+		"itemLevel":         declared,
+		"characterLevel":    charLevel,
+		"legalIlvlCap":      cap,
+		"tier":              tier,
+		"detailTw":          detail,
+	}
+	if legalTier > 0 {
+		row["bestLegalTier"] = legalTier
+	}
+	if legalNeed > 0 {
+		row["maxLegalIlvl"] = legalNeed
+	}
+	if legalRange != "" {
+		row["legalRange"] = legalRange
+	}
+	if rolled != "" {
+		row["legalRolled"] = []string{rolled}
+	} else if base != nil {
+		if alts := legalRolledAffixesOnBaseAtLevel(base, line, 3, cap); len(alts) > 0 {
+			row["legalRolled"] = append([]string(nil), alts...)
+		}
+	}
+	return row
+}
+
+func affixHighestLegalAtCap(line string, tags []string, cap int) (legalRange, rolled string, need, tier int) {
+	group := affixGroupOnBase(line, tags)
+	levels := affixFamilyLevelsOnTags(group, tags)
+	if cap < 1 || len(levels) == 0 {
+		return
+	}
+	for _, lv := range levels {
+		if lv <= cap {
+			need = lv
+			break
+		}
+	}
+	if need == 0 {
+		return
+	}
+	tier = affixTierFromLevels(need, levels)
+	ensureItemModCatalog()
+	itemModMu.Lock()
+	mods := itemModCatalog
+	itemModMu.Unlock()
+	for _, m := range mods {
+		if m == nil || strings.TrimSpace(m.Group) != group || m.Level != need {
+			continue
+		}
+		k := strings.ToUpper(strings.TrimSpace(m.Kind))
+		if k != "P" && k != "S" {
+			continue
+		}
+		if !modSpawnsOn(m, tags) {
+			continue
+		}
+		for _, stat := range m.Stats {
+			stat = strings.TrimSpace(stat)
+			if stat == "" {
+				continue
+			}
+			if ranges := extractAffixRanges(stat); len(ranges) > 0 {
+				legalRange = strings.TrimSpace(stat)
+			} else {
+				legalRange = stat
+			}
+			rolled = rollCatalogStat(stat)
+			return
+		}
+	}
+	return
+}
+
 func bestLegalAffixTier(levels []int, cap int) int {
 	if cap < 1 {
 		return 0
@@ -1363,40 +1473,21 @@ func itemStageLevelWarnings(it Item, charLevel int) []map[string]any {
 		levels := affixFamilyLevelsOnTags(group, tags)
 		tier := affixTierFromLevels(need, levels)
 		if declared > 0 && need > declared {
-			detail := "詞綴「" + line + "」需要物品等級 " + strconv.Itoa(need)
-			if tier > 0 {
-				detail += "（T" + strconv.Itoa(tier) + "）"
+			cap := declared
+			if charLevel > 0 && charLevel < cap {
+				cap = charLevel
 			}
-			detail += "，這件物品等級只有 " + strconv.Itoa(declared) + "，不能寫入。請改用該物品等級能骰的 T 階層，或提高物品等級；不要把更高物等才能骰的階層寫進較低物等物品。"
-			out = append(out, map[string]any{
-				"slot":              slot,
-				"base":              base.Name,
-				"line":              line,
-				"reason":            "affixTooHighIlvl",
-				"requiredItemLevel": need,
-				"itemLevel":         declared,
-				"characterLevel":    charLevel,
-				"tier":              tier,
-				"detailTw":          detail,
-			})
+			row := affixTooHighIlvlWarning(slot, base, line, need, tier, declared, charLevel, cap, tags)
+			out = append(out, row)
 			continue
 		}
 		if need > charLevel {
-			detail := "詞綴「" + line + "」大約需要物品等級 " + strconv.Itoa(need)
-			if tier > 0 {
-				detail += "（T" + strconv.Itoa(tier) + "）"
+			cap := charLevel
+			if declared > 0 && declared < cap {
+				cap = declared
 			}
-			detail += "，目前角色只有 " + strconv.Itoa(charLevel) + "。戰役階段請改用該等級能骰的較低 T 階層單一骰值。"
-			out = append(out, map[string]any{
-				"slot":              slot,
-				"base":              base.Name,
-				"line":              line,
-				"reason":            "affixTooHighIlvl",
-				"requiredItemLevel": need,
-				"characterLevel":    charLevel,
-				"tier":              tier,
-				"detailTw":          detail,
-			})
+			row := affixTooHighIlvlWarning(slot, base, line, need, tier, declared, charLevel, cap, tags)
+			out = append(out, row)
 		}
 	}
 	return out
@@ -1528,16 +1619,9 @@ func itemAffixWarningsForLevel(it Item, charLevel int) []map[string]any {
 		} else {
 			detail += "請改成這個底材能骰出的詞綴。"
 		}
-		alts := legalRolledAffixesOnBaseAtLevel(base, line, 8, charLevel)
+		alts := legalRolledAffixesOnBaseAtLevel(base, line, 3, charLevel)
 		if len(alts) > 0 {
-			detail += "此底材可寫入的高層傷害／防禦／抗性成品詞綴例如：" + strings.Join(alts, "；") + "。終局稀有請寫滿 3 前綴 + 3 後綴。"
-		}
-		prefs := legalRolledPrefixesOnBaseAtLevel(base, "", 4, charLevel)
-		sfx := legalRolledSuffixesOnBaseAtLevel(base, "", 4, charLevel)
-		if extra := legalPrefixSuffixHintTW(prefs, sfx); extra != "" {
-			detail += extra
-		} else if isWeaponItemType(base.Type) && len(sfx) > 0 {
-			detail += "此底材可寫後綴例如：" + strings.Join(sfx, "；") + "（遠程本地攻速最高 19%，不要寫 20%+）。"
+			detail += " 可寫入例如：" + strings.Join(alts, "；") + "。"
 		}
 		row := map[string]any{
 			"slot":     slot,

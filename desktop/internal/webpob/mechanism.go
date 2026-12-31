@@ -481,7 +481,7 @@ func (s *MCPSession) stageDPSComparison() stageDPSCmp {
 	}
 	peakLevel, peakDPS := 0, 0.0
 	for lv, dps := range s.measuredStageDPS {
-		if lv >= 90 || dps <= peakDPS {
+		if lv >= currentLevel || dps <= peakDPS {
 			continue
 		}
 		peakDPS = dps

@@ -716,6 +716,68 @@ func TestEditEquipmentRefusesGenericRing(t *testing.T) {
 	}
 }
 
+func TestUnknownGenericSlotBasesReturnFourToSixWearableWithLevel(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	cases := []struct {
+		slot string
+		base string
+		want []string
+	}{
+		{"Belt", "Belt", []string{"Belt"}},
+		{"Amulet", "Amulet", []string{"Amulet"}},
+		{"Ring 1", "Ring", []string{"Ring"}},
+		{"Flask 1", "Life Flask", []string{"Life Flask"}},
+		{"Charm 1", "Charm", []string{"Charm"}},
+	}
+	for _, c := range cases {
+		out, err := sess.Call(ToolEditEquipment, map[string]any{
+			"slot":   c.slot,
+			"base":   c.base,
+			"rarity": "Rare",
+		})
+		if err != nil {
+			t.Fatalf("%s %s: %v", c.slot, c.base, err)
+		}
+		if asBool(out["ok"]) {
+			t.Fatalf("%s generic %q must be refused, got %#v", c.slot, c.base, out)
+		}
+		if asString(out["reason"]) != "unknownBase" {
+			t.Fatalf("%s reason=%q want unknownBase, got %#v", c.slot, asString(out["reason"]), out)
+		}
+		rows := warningMaps(out["suggestedBases"])
+		if n := len(rows); n < 4 || n > 6 {
+			t.Fatalf("%s suggestedBases want 4–6 rows, got %d %#v", c.slot, n, rows)
+		}
+		blob := suggestedBasesWithLevels(rows) + asString(out["hint"]) + asString(out["detailTw"])
+		if !strings.Contains(blob, "需求等級") {
+			t.Fatalf("%s must include required levels, got %s %#v", c.slot, blob, rows)
+		}
+		hit := false
+		for _, row := range rows {
+			name := asString(row["name"])
+			if name == "" || asInt(row["level"]) <= 0 {
+				t.Fatalf("%s suggestion missing name/level: %#v", c.slot, row)
+			}
+			for _, w := range c.want {
+				if strings.Contains(name, w) {
+					hit = true
+				}
+			}
+		}
+		if !hit {
+			t.Fatalf("%s suggestions must match slot type %v, got %#v", c.slot, c.want, rows)
+		}
+	}
+}
+
 func TestEditEquipmentFlaskBasesFromMetadata(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load gems: %v", err)

@@ -1271,7 +1271,7 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 		if sb := pick["suggestedBases"]; sb != nil {
 			out["suggestedBases"] = sb
 		} else if r := asString(out["reason"]); r == "unknownBase" || r == "wrongSlot" {
-			if suggest := suggestWearableBases(baseHint{Slot: it.Slot, Class: live.ClassName, Skill: LookupGem(mainSkillID(live)), Level: live.Level}, 8); len(suggest) > 0 {
+			if suggest := suggestWearableBases(baseHint{Slot: it.Slot, Class: live.ClassName, Skill: LookupGem(mainSkillID(live)), Level: live.Level}, 6); len(suggest) > 0 {
 				out["suggestedBases"] = suggest
 			}
 		}
@@ -1323,6 +1323,11 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 		if n := pick["limit"]; n != nil {
 			out["limit"] = n
 		}
+		for _, k := range []string{"requiredItemLevel", "itemLevel", "characterLevel", "legalIlvlCap", "bestLegalTier", "maxLegalIlvl"} {
+			if pick[k] != nil {
+				out[k] = pick[k]
+			}
+		}
 		if tag := asString(pick["spawnTag"]); tag != "" {
 			out["spawnTag"] = tag
 			out["spawnWeight"] = pick["spawnWeight"]
@@ -1342,8 +1347,8 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 		if asString(out["reason"]) == "unknownBase" {
 			out["error"] = "webpob_edit_equipment refused: this base is not in the WebPoB catalog (unknownBase). Use a suggestedBases English name wearable at this character level."
 			hint := "底材不在資料庫，沒有寫入。"
-			if names := suggestedBaseNames(warningMaps(out["suggestedBases"])); names != "" {
-				hint += " 角色等級 " + strconv.Itoa(live.Level) + " 可穿的真實底材例如 " + names + "。"
+			if names := suggestedBasesWithLevels(warningMaps(out["suggestedBases"])); names != "" {
+				hint += " 角色等級 " + strconv.Itoa(live.Level) + " 可穿的真實底材例如 " + names + "。請用其中一個英文底材名再寫。"
 			}
 			if cur := asString(out["currentItem"]); cur != "" {
 				hint += " 目前這格是 " + cur + "。"
@@ -1407,17 +1412,18 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 			} else if asBool(out["currentEmpty"]) {
 				hint += " 目前這格是空的。"
 			}
-			if extra := legalPrefixSuffixHintTW(asStrings(out["legalPrefixes"]), asStrings(out["legalSuffixes"])); extra != "" && !strings.Contains(hint, "此欄可寫前綴") && !strings.Contains(hint, "此欄可寫後綴") {
-				hint += extra
-			} else if names := legalRolledNames(out["legalRolled"]); names != "" {
-				hint += " 請改用 legalRolled 裡該底材能骰的高層傷害／防禦／抗性成品詞綴，例如 " + names + "。終局稀有請寫滿 3 前綴 + 3 後綴（5–6 條），不要把同一條再送一次。"
+			if names := legalRolledNames(out["legalRolled"]); names != "" {
+				hint += " 可寫入例如 " + names + "。"
 			} else if lr := asString(out["legalRange"]); lr != "" && !strings.HasPrefix(lr, "none ") {
 				hint += " 請把數值改成 legalRange 列出的某一層裡的單一骰值。"
 			}
+			if extra := legalPrefixSuffixHintTW(asStrings(out["legalPrefixes"]), asStrings(out["legalSuffixes"])); extra != "" && !strings.Contains(hint, "前綴") {
+				hint += " 請用 legalPrefixes／legalSuffixes 的成品補滿前綴與後綴。"
+			}
+			hint += " 終局稀有請寫滿 3 前綴 + 3 後綴。"
 			if n > 1 {
 				hint += " 同一條已拒絕 " + strconv.Itoa(n) + " 次，再送同一條也不會寫入。"
 			}
-			hint += " 立刻用 legalPrefixes／legalSuffixes 各 3–4 條成品一次寫入這一格，不要對同一護符重寫幾十次。"
 			out["hint"] = hint
 		} else if asString(out["reason"]) == "rawBaseStat" {
 			illegal := asString(out["illegalLine"])
@@ -1432,10 +1438,13 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 			if hint == "" {
 				hint = "詞綴、物品等級或底材需求等級高過目前角色等級，沒有寫入。"
 			}
-			if names := suggestedBaseNames(warningMaps(out["suggestedBases"])); names != "" && asString(out["reason"]) == "itemReqLevelTooHigh" {
+			if cap := asInt(out["legalIlvlCap"]); cap > 0 && !strings.Contains(hint, "合法 ilvl 上限") {
+				hint += " 合法 ilvl 上限是 " + strconv.Itoa(cap) + "。"
+			}
+			if names := suggestedBasesWithLevels(warningMaps(out["suggestedBases"])); names != "" && asString(out["reason"]) == "itemReqLevelTooHigh" {
 				hint += " 立刻改用 suggestedBases 例如 " + names + "。"
 			} else if names := legalRolledNames(out["legalRolled"]); names != "" {
-				hint += " 立刻改用這個等級能骰的 legalRolled，例如 " + names + "。"
+				hint += " 此上限可寫例如 " + names + "。"
 			}
 			hint += " 不要再送同一條高 ilvl／高需求詞綴。"
 			out["hint"] = hint

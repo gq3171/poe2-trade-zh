@@ -93,6 +93,13 @@ func TestRangedAttackSpeedAbove19Refused(t *testing.T) {
 	if strings.Contains(strings.Join(it.Lines, "\n"), "20% increased Attack Speed") {
 		t.Fatalf("illegal attack speed must not be written: %#v", it.Lines)
 	}
+	legal := asStrings(out["legalRolled"])
+	if len(legal) == 0 {
+		t.Fatalf("unobtainableAffix must include 2–3 legalRolled lines, got %#v", out)
+	}
+	if len(legal) > 3 {
+		t.Fatalf("unobtainableAffix legalRolled must stay compact (≤3), got %v", legal)
+	}
 }
 
 func TestStrArmourArmourAndEvasion105Refused(t *testing.T) {
@@ -721,6 +728,19 @@ func TestAffixAboveDeclaredItemLevelRefused(t *testing.T) {
 	}
 	if asString(out["reason"]) != "affixTooHighIlvl" {
 		t.Fatalf("reason=%q out=%#v", asString(out["reason"]), out)
+	}
+	if asInt(out["legalIlvlCap"]) != 20 {
+		t.Fatalf("legalIlvlCap must be the item's ilvl 20, got %#v", out)
+	}
+	if asInt(out["requiredItemLevel"]) < 21 {
+		t.Fatalf("requiredItemLevel must exceed the cap, got %#v", out)
+	}
+	blob := asString(out["detailTw"]) + asString(out["hint"]) + fmt.Sprint(out["legalRolled"]) + asString(out["legalRange"])
+	if !strings.Contains(blob, "20") {
+		t.Fatalf("affixTooHighIlvl must name the legal ilvl cap, got %s %#v", blob, out)
+	}
+	if asInt(out["bestLegalTier"]) <= 0 && asString(out["legalRange"]) == "" && len(asStrings(out["legalRolled"])) == 0 {
+		t.Fatalf("must include highest legal tier, range, or rolled example, got %#v", out)
 	}
 }
 

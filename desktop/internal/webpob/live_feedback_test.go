@@ -4552,3 +4552,82 @@ func TestChapterResistPenaltyFollowsAreaLevel(t *testing.T) {
 		t.Fatalf("Lv.99 XML must write resistancePenalty -60, snippet=%s", xml99)
 	}
 }
+
+func TestEndgameCalcReportsOpenSupportSlotsAndUnusedSpirit(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	calc := LiveCalc{
+		Available: true, DPS: 991.72, Life: 2800, FireRes: 75, ColdRes: 75, LightningRes: 75,
+		Spirit: 100, UnreservedSpirit: 100, HitChance: 95,
+	}
+	h.ReportLiveCalc(0, 1, calc)
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	snap.Skills = []SkillGroup{{Gems: []Gem{
+		{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade", Level: 20},
+		{SkillID: "SupportRapidCastingPlayer", NameSpec: "Rapid Casting", Level: 20},
+		{SkillID: "SupportPayloadPlayer", NameSpec: "Payload", Level: 20},
+		{SkillID: "SupportFastForwardPlayer", NameSpec: "Fast Forward", Level: 20},
+	}}}
+	sess.setSnap(snap)
+	out := map[string]any{}
+	sess.attachLiveFeedback(out, snap)
+	if asInt(out["mainSupportCount"]) != 3 {
+		t.Fatalf("mainSupportCount=3 want, got %#v", out["mainSupportCount"])
+	}
+	if asInt(out["mainSupportLimit"]) != 5 {
+		t.Fatalf("mainSupportLimit=5 want, got %#v", out["mainSupportLimit"])
+	}
+	if asInt(out["openSupportSlots"]) != 2 {
+		t.Fatalf("openSupportSlots=2 want, got %#v", out)
+	}
+	if asFloat(out["spiritUnreserved"]) != 100 {
+		t.Fatalf("spiritUnreserved must be 100, got %#v", out["spiritUnreserved"])
+	}
+	blob := fmt.Sprint(out["calcWarnings"]) + asString(out["hint"])
+	if !strings.Contains(blob, "openSupportSlots") && !strings.Contains(blob, "還有 2 個插槽空著") {
+		t.Fatalf("must surface open main-skill support slots, got %s", blob)
+	}
+	if !strings.Contains(blob, "完全沒用") && !strings.Contains(blob, "100/100") {
+		t.Fatalf("must surface unused 100/100 spirit, got %s", blob)
+	}
+	if !strings.Contains(blob, "免費") {
+		t.Fatalf("unused spirit must remind that persistent spirit skills are free layers, got %s", blob)
+	}
+}
+
+func TestEndgameDPSBelowMeasuredLv90IsWarned(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{
+		Available: true, DPS: 991.72, Life: 2800, FireRes: 75, ColdRes: 75, LightningRes: 75,
+		Spirit: 100, UnreservedSpirit: 10,
+	})
+	sess := h.ensureMCP()
+	sess.setSnap(liveRoute99ReadySnap(t))
+	sess.noteMeasuredStage(90, 1124)
+	out := map[string]any{}
+	sess.attachLiveFeedback(out, sess.live())
+	if !asBool(out["endgameWeakerThanStage"]) {
+		t.Fatalf("Lv.99 DPS below measured Lv.90 must set endgameWeakerThanStage, got %#v", out)
+	}
+	if asInt(out["higherDPSStage"]) != 90 {
+		t.Fatalf("higherDPSStage must be 90, got %#v", out["higherDPSStage"])
+	}
+	if asFloat(out["higherDPS"]) != 1124 {
+		t.Fatalf("higherDPS must be 1124, got %#v", out["higherDPS"])
+	}
+	blob := fmt.Sprint(out["calcWarnings"]) + asString(out["hint"])
+	if !strings.Contains(blob, "90") || !strings.Contains(blob, "1124") {
+		t.Fatalf("warning must name the stronger Lv.90 snapshot, got %s", blob)
+	}
+}

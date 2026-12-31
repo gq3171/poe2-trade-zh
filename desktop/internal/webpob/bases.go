@@ -441,16 +441,16 @@ func resolveItemsForWrite(items []Item, hint baseHint) ([]Item, []map[string]any
 				resolved = append(resolved, row)
 			}
 			if res.Reason == "auto" || res.Reason == "unknown" || res.Reason == "wrongSlot" {
-				suggest := suggestWearableBases(slotHint, 8)
+				suggest := suggestWearableBases(slotHint, 6)
 				detail := "底材「" + res.From + "」不是 WebPoB 可計算的真實底材。"
 				if res.Reason == "wrongSlot" {
 					detail = "底材「" + res.From + "」不屬於欄位 " + res.Slot + "，沒有寫入。"
-					if names := suggestedBaseNames(suggest); names != "" {
+					if names := suggestedBasesWithLevels(suggest); names != "" {
 						detail += "這個欄位的真實底材例如 " + names + "。請用屬於該欄的英文底材名再寫。"
 					}
 				} else if res.Reason == "unknown" {
 					detail += "沒有改寫成高需求底材。"
-					if names := suggestedBaseNames(suggest); names != "" {
+					if names := suggestedBasesWithLevels(suggest); names != "" {
 						if slotHint.Level > 0 {
 							detail += fmt.Sprintf("角色等級 %d 可穿的真實底材例如 %s。請用其中一個英文底材名再寫。", slotHint.Level, names)
 						} else {
@@ -720,6 +720,22 @@ func suggestedBaseNames(rows []map[string]any) string {
 		}
 	}
 	return strings.Join(names, "、")
+}
+
+func suggestedBasesWithLevels(rows []map[string]any) string {
+	parts := make([]string, 0, len(rows))
+	for _, row := range rows {
+		n := asString(row["name"])
+		if n == "" {
+			continue
+		}
+		if lv := asInt(row["level"]); lv > 0 {
+			parts = append(parts, fmt.Sprintf("%s（需求等級 %d）", n, lv))
+		} else {
+			parts = append(parts, n)
+		}
+	}
+	return strings.Join(parts, "、")
 }
 
 func itemCatalogBase(it Item) string {

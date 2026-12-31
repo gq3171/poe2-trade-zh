@@ -25,6 +25,13 @@ func TestAgentPreFinishSelfCheckPrompt(t *testing.T) {
 		"unspentPassives",
 		"spiritRemaining",
 		"這是你自己的檢查",
+		"主技能輔助要掛滿",
+		"100/100",
+		"空插槽",
+		"webpob_read_description",
+		"爆裂射擊",
+		"buildNotes",
+		"禁止對玩家說做完",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("pre-finish self-check missing %q", want)
