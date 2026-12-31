@@ -322,8 +322,26 @@ func stageSetupProblems(snap Snapshot) []string {
 	for _, name := range overTierSkillNames(snap) {
 		problems = append(problems, name)
 	}
-	if lv >= 20 && treeShortOfLevel("", snap) {
-		problems = append(problems, fmt.Sprintf("已配置天賦 %d/%d 遠少於這等級預算，請 webpob_edit_passives 把這階段的點點完", displayedPassiveCount(snap), displayedPassiveBudget(lv)))
+	havePassives := displayedPassiveCount(snap)
+	budget := displayedPassiveBudget(lv)
+	if lv >= 20 {
+		minPassives := budget * 3 / 4
+		if minPassives < 16 {
+			minPassives = 16
+		}
+		if havePassives < minPassives {
+			problems = append(problems, fmt.Sprintf("已配置天賦 %d/%d 遠少於這等級預算，請 webpob_edit_passives 把這階段的點點完", havePassives, budget))
+		}
+	}
+	if lv >= 60 {
+		ascHave := displayedAscendancyCount(snap)
+		ascWant := maxAscendancyForLevel(lv)
+		if ascWant < 1 {
+			ascWant = 8
+		}
+		if ascHave < ascWant {
+			problems = append(problems, fmt.Sprintf("昇華 %d/%d，這等級還差 %d 點昇華，請 webpob_edit_passives 把昇華點完", ascHave, ascWant, ascWant-ascHave))
+		}
 	}
 	for _, it := range snap.Items {
 		if !itemSlotFilled(it) {
@@ -2289,13 +2307,16 @@ func (s *MCPSession) campaignBeforeEndgameNote() string {
 	budget := displayedPassiveBudget(99)
 	var parts []string
 	if !measured99 {
-		parts = append(parts, "Lv.99 還沒有 webpob_apply／webpob_calc 量過。請先把終局天賦、昇華、裝備與寶石做完並 calc，再開始戰役路線。")
+		parts = append(parts, "Lv.99 還沒有 webpob_apply／webpob_calc 量過。這套終局已存成快照。")
 	}
 	if have < 100 {
-		parts = append(parts, fmt.Sprintf("第一階段還沒做完：終局天賦只有 %d/%d（少於 100 點）。請先把 Lv.99 做到上限（123/123 天賦、8/8 昇華、抗性按這套能做到的上限來配、輸出），再 webpob_edit_level 去 Lv.12／30／60。現在離開會把這套空殼存成終局快照。", have, budget))
+		parts = append(parts, fmt.Sprintf("終局天賦只有 %d/%d。", have, budget))
 	}
 	if asc == 0 {
-		parts = append(parts, "終局昇華仍是 0/8。請先點完 8 點昇華並 calc，再開始戰役抽查。")
+		parts = append(parts, "終局昇華仍是 0/8。")
+	}
+	if len(parts) > 0 {
+		parts = append(parts, "先把目前這個戰役階段配成這個等級能用能穿，不要因為終局還沒做完就放棄這一階段回 99。")
 	}
 	return strings.Join(parts, " ")
 }
@@ -4092,6 +4113,20 @@ func (h *Hub) hasSimWindow() bool {
 	return h.windowApply != nil
 }
 
+func stageSavedItemLabels(snap Snapshot) []string {
+	var out []string
+	for _, it := range snap.Items {
+		if !itemSlotFilled(it) {
+			continue
+		}
+		lab := itemWindowLabel(it)
+		if lab != "" {
+			out = append(out, lab)
+		}
+	}
+	return out
+}
+
 func (s *MCPSession) flushStageBeingLeft(from int) map[string]any {
 	extra := map[string]any{}
 	if s == nil || from <= 0 {
@@ -4099,49 +4134,33 @@ func (s *MCPSession) flushStageBeingLeft(from int) map[string]any {
 	}
 	extra["leftStage"] = from
 	live := s.live()
+	s.saveStageSnap(from, live)
+	extra["savedLive"] = true
+	if labels := stageSavedItemLabels(live); len(labels) > 0 {
+		extra["savedItems"] = labels
+	}
+	leave := fmt.Sprintf("離開 Lv.%d 時已把目前這套存成該階段快照（含尚未 apply 的改動）。下次 webpob_edit_level %d 會還原這套，不會用更早一次套用／計算覆蓋你剛寫入的裝備。", from, from)
+	if labels := stageSavedItemLabels(live); len(labels) > 0 {
+		if len(labels) > 6 {
+			labels = labels[:6]
+		}
+		leave += " 已存：" + strings.Join(labels, "、") + "。"
+	}
 	dirty := s.calcNeedsRefresh() || s.liveDiffersFromLastApplied()
-	var snap Snapshot
-	var calc LiveCalc
-	savedOK := false
 	if !dirty {
 		if c := sessionCalc(s); calcLooksLive(c) {
-			snap = live
-			calc = c
-			savedOK = true
-		}
-	}
-	if !savedOK {
-		if prev, prevCalc, ok := s.lastCalculatedStageSnap(from); ok {
-			snap = prev
-			calc = prevCalc
-			savedOK = true
-			extra["savedLastCalculated"] = true
-		}
-	}
-	if !savedOK && s.hub != nil && s.hub.hasSimWindow() {
-		calc = s.applyRestoredSnapshot(live, sessionCalc(s))
-		if calcLooksLive(calc) {
-			snap = s.live()
-			savedOK = true
-			extra["savedAndCalculatedFrom"] = from
-		}
-	}
-	if savedOK {
-		s.saveStageSnap(from, snap)
-		if calcLooksLive(calc) {
-			s.saveStageCalc(from, calc)
-			if !s.stageBlocksMeasurement(snap) {
-				s.noteMeasuredStage(from, calc.DPS)
+			s.saveStageCalc(from, c)
+			if !s.stageBlocksMeasurement(live) {
+				s.noteMeasuredStage(from, c.DPS)
 			}
 			extra["leftStageCalculated"] = true
+			extra["stageLeaveHint"] = leave
 			return extra
 		}
-	} else if _, _, ok := s.lastCalculatedStageSnap(from); !ok {
-		s.saveStageSnap(from, live)
 	}
 	extra["leftStageCalculated"] = false
 	extra["unmeasuredLeaving"] = from
-	extra["stageLeaveHint"] = fmt.Sprintf("你正要離開 Lv.%d，這個階段還沒有 webpob_calc，measuredLevels 不會包含 %d。請先 webpob_apply 再 webpob_calc 測完再切等級。", from, from)
+	extra["stageLeaveHint"] = leave + fmt.Sprintf(" 這個階段還沒有對目前這套 webpob_calc，measuredLevels 不會包含 %d。請先 webpob_apply 再 webpob_calc 測完再切等級。", from)
 	return extra
 }
 

@@ -1,6 +1,7 @@
 package webpob
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -655,7 +656,130 @@ func TestEditLevelWarnsWhenEndgamePassivesBelow100(t *testing.T) {
 	}
 	hint := asString(out["hint"])
 	if !strings.Contains(hint, "第一階段") || !strings.Contains(hint, "123") {
-		t.Fatalf("must tell the Agent in Traditional Chinese to finish Phase 1 Lv.99 first, got %q", hint)
+		t.Fatalf("must name the unfinished Phase 1 snapshot in Traditional Chinese, got %q", hint)
+	}
+	if strings.Contains(hint, "不要開始戰役") || strings.Contains(hint, "戰役抽查後必須") {
+		t.Fatalf("campaign-stage hint must not yank the Agent back to 99 before it fixes this stage, got %q", hint)
+	}
+}
+
+func TestFlushStageBeingLeftKeepsUnappliedEdits(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	endgame := mercenaryGrenadeSnap()
+	endgame.Level = 99
+	sess.saveStageSnap(99, endgame)
+
+	lv12 := mercenaryGrenadeSnap()
+	lv12.Level = 12
+	lv12.Items = []Item{
+		{Slot: "Weapon 1", Lines: []string{"Rarity: Rare", "Makeshift Crossbow", "+10 to maximum Life"}},
+		{Slot: "Helmet", Lines: []string{"Rarity: Rare", "衛士之盔", "Gladiatorial Helm", "+20 to maximum Life"}},
+	}
+	sess.setSnap(lv12)
+	sess.noteAppliedWindow(lv12, LiveCalc{Available: true, DPS: 57.36, Life: 1152})
+	sess.saveStageSnap(12, lv12)
+	sess.saveStageCalc(12, LiveCalc{Available: true, DPS: 57.36, Life: 1152})
+	sess.markWrotePage()
+	sess.markCalcFresh()
+
+	edited := cloneSnap(lv12)
+	for i, it := range edited.Items {
+		if it.Slot == "Helmet" {
+			edited.Items[i].Lines = []string{"Rarity: Rare", "士兵巨盔", "Soldier Greathelm", "+20 to maximum Life"}
+		}
+	}
+	sess.setSnap(edited)
+	sess.markBuildDirty()
+
+	out, err := sess.Call(ToolEditLevel, map[string]any{"level": 99})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("edit_level must still switch, got %#v", out)
+	}
+	if asBool(out["savedLastCalculated"]) {
+		t.Fatalf("must not save the older applied snap over newer writes, got %#v", out)
+	}
+	if !asBool(out["savedLive"]) {
+		t.Fatalf("leave must save the live stage edits, got %#v", out)
+	}
+	hint := asString(out["hint"])
+	if !strings.Contains(hint, "已把目前這套") && !strings.Contains(hint, "士兵") && !strings.Contains(hint, "Soldier") {
+		t.Fatalf("leave result must say what was saved, got %q", hint)
+	}
+	saved, ok := sess.loadStageSnap(12)
+	if !ok {
+		t.Fatal("lv12 snap must exist")
+	}
+	helm := strings.Join(slotItem(saved, "Helmet").Lines, "\n")
+	if !strings.Contains(helm, "Soldier Greathelm") {
+		t.Fatalf("saved lv12 snap must keep Soldier Greathelm, got %q", helm)
+	}
+	if strings.Contains(helm, "Gladiatorial Helm") {
+		t.Fatalf("must not restore older Gladiatorial Helm over newer writes, got %q", helm)
+	}
+
+	back, err := sess.Call(ToolEditLevel, map[string]any{"level": 12})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(back["ok"]) {
+		t.Fatalf("return to lv12 must succeed, got %#v", back)
+	}
+	liveHelm := strings.Join(slotItem(sess.live(), "Helmet").Lines, "\n")
+	if !strings.Contains(liveHelm, "Soldier Greathelm") {
+		t.Fatalf("restored lv12 must keep the unapplied Soldier Greathelm, got %q", liveHelm)
+	}
+	if strings.Contains(liveHelm, "Gladiatorial Helm") {
+		t.Fatalf("restored lv12 must not bring back Gladiatorial Helm, got %q", liveHelm)
+	}
+}
+
+func TestFullPassivesShortAscendancyNamesMissingAscendancy(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	for _, lv := range []int{60, 99} {
+		snap := mercenaryGrenadeSnap()
+		snap.Level = lv
+		budget := displayedPassiveBudget(lv)
+		var nodes []int
+		for i := 0; len(nodes) < budget+16; i++ {
+			id := 11000 + i*3
+			if nodeIsAscendancy(id) || nodeIsClassStart(id, snap.ClassName) {
+				continue
+			}
+			nodes = append(nodes, id)
+		}
+		snap.Nodes = nodes
+		for displayedPassiveCount(snap) > budget && len(snap.Nodes) > 0 {
+			snap.Nodes = snap.Nodes[:len(snap.Nodes)-1]
+		}
+		if displayedPassiveCount(snap) != budget {
+			t.Fatalf("lv%d fixture passives %d want %d", lv, displayedPassiveCount(snap), budget)
+		}
+		if displayedAscendancyCount(snap) != 0 {
+			t.Fatalf("lv%d fixture ascendancy must be 0, got %d", lv, displayedAscendancyCount(snap))
+		}
+		probs := stageSetupProblems(snap)
+		joined := strings.Join(probs, " ")
+		if strings.Contains(joined, fmt.Sprintf("已配置天賦 %d/%d 遠少於這等級預算", budget, budget)) {
+			t.Fatalf("full passives at lv%d must not be labeled short, got %v", lv, probs)
+		}
+		if !strings.Contains(joined, "昇華") || !strings.Contains(joined, "還差") {
+			t.Fatalf("lv%d must name missing ascendancy points, got %v", lv, probs)
+		}
 	}
 }
 
@@ -1076,11 +1200,15 @@ func TestLeaving99SavesLastCalculatedSnapshotNotDirtyAmulet(t *testing.T) {
 	}
 	am := slotItem(saved, "Amulet")
 	blob := strings.Join(am.Lines, "\n")
-	if strings.Contains(blob, "Jade Amulet") || strings.Contains(blob, "未計算護符") {
-		t.Fatalf("leaving 99 must not save the uncalculated amulet edit, got %s", blob)
+	if !strings.Contains(blob, "Jade Amulet") && !strings.Contains(blob, "未計算護符") {
+		t.Fatalf("leaving 99 must keep the Agent's unapplied amulet write, got %s", blob)
 	}
-	if !strings.Contains(blob, "Gold Amulet") && !strings.Contains(blob, "終局護符") {
-		t.Fatalf("leaving 99 must keep the last calculated amulet, got %s", blob)
+	if asBool(out["savedLastCalculated"]) {
+		t.Fatalf("must not silently restore an older calculated snap over newer writes, got %#v", out)
+	}
+	hint := asString(out["hint"])
+	if !strings.Contains(hint, "已把目前這套") && !strings.Contains(hint, "未計算護符") && !strings.Contains(hint, "Jade") {
+		t.Fatalf("leave result must say what was saved, got %q", hint)
 	}
 }
 

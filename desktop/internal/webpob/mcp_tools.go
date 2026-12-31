@@ -749,26 +749,6 @@ func (s *MCPSession) toolEditActive(args map[string]any) map[string]any {
 	return s.activeEditOut(next, displayNameTW(info))
 }
 
-func repeatedActiveToggleResult(info *GemInfo) map[string]any {
-	name := displayNameTW(info)
-	if name == "" && info != nil {
-		name = info.En
-	}
-	if name == "" {
-		name = "這個技能"
-	}
-	out := toolFail("webpob_edit_active refused: " + name + " was added and removed twice. A third add is refused.")
-	out["ok"] = false
-	out["reason"] = "repeatedActiveToggle"
-	if info != nil {
-		out["skill"] = info.ID
-		out["skillTw"] = name
-	}
-	out["detailTw"] = "技能「" + name + "」已經加過又拿掉兩次。第三次加入已拒絕。請改用其他精魂／之捷／光環，或 webpob_toggle_skill_group 啟用已關掉的技能組，不要再對同一技能來回 add/remove。"
-	out["hint"] = asString(out["detailTw"])
-	return out
-}
-
 func (s *MCPSession) activeEditOut(next Snapshot, skillTw string) map[string]any {
 	out := compactBuild(next)
 	out["ok"] = true
@@ -1689,7 +1669,6 @@ func (s *MCPSession) toolEditLevel(args map[string]any) map[string]any {
 		n = 100
 	}
 	from := live.Level
-	leftIncompleteEndgame := from >= 90 && n < 90 && liveBuildIncomplete(s)
 	campaignEarlyNote := ""
 	if n < 90 {
 		campaignEarlyNote = s.campaignBeforeEndgameNote()
@@ -1756,19 +1735,11 @@ func (s *MCPSession) toolEditLevel(args map[string]any) map[string]any {
 		out["hint"] = "這個等級還沒存檔。已把天賦／昇華／寶石收到等級 " + strconv.Itoa(n) + " 的上限。請換成該等級底材再 apply。只改天賦不算這個階段重建。回到終局會還原剛才存的 99 套。"
 	}
 	if n < 90 {
-		campaign := "請立刻把這個階段的天賦與昇華點到接近預算、寶石改成該角色能裝備的等級、裝備換成可穿的真實底材與能骰詞綴，然後 webpob_calc 核對：沒有未滿足的屬性需求、沒有輔助屬性上限超出、DPS 與抗性是這個階段的真實數字。確認後才能 webpob_edit_level 去下一階段。"
+		campaign := "請立刻把這個階段的天賦與昇華點到接近預算、寶石改成該角色能裝備的等級、裝備換成可穿的真實底材與能骰詞綴，然後 webpob_calc 核對：沒有未滿足的屬性需求、沒有輔助屬性上限超出、DPS 與抗性是這個階段的真實數字。確認後才能 webpob_edit_level 去下一階段。不要因為終局還沒做完就中途放棄回 99。"
 		if asString(out["hint"]) != "" {
 			out["hint"] = asString(out["hint"]) + " " + campaign
 		} else {
 			out["hint"] = campaign
-		}
-	}
-	if leftIncompleteEndgame {
-		extra := "終局還未完成（視窗橫幅仍是「配裝尚未完成」）。Lv.99 DPS 仍偏低、生命／有效生命、天賦或精魂還沒做完時不要開始戰役階段。抗性按這套能做到的上限來配，不到 75% 不是開始戰役的阻擋條件。戰役抽查後必須 webpob_edit_level 99 還原再把終局做完。"
-		if asString(out["hint"]) != "" {
-			out["hint"] = asString(out["hint"]) + " " + extra
-		} else {
-			out["hint"] = extra
 		}
 	}
 	if campaignEarlyNote != "" {
@@ -1784,10 +1755,10 @@ func (s *MCPSession) toolEditLevel(args map[string]any) map[string]any {
 			out["endgamePassivesIncomplete"] = true
 			out["endgamePassives"] = leftHave
 			out["endgamePassiveBudget"] = displayedPassiveBudget(from)
-			phase := fmt.Sprintf("第一階段還沒做完：Lv.%d 天賦只有 %d/%d（少於 100 點）。請先把終局做到上限（123/123 天賦、8/8 昇華、抗性按這套能做到的上限來配、輸出），再 webpob_edit_level 去 Lv.12／30／60。現在離開會把這套空殼存成終局快照。", from, leftHave, displayedPassiveBudget(from))
+			phase := fmt.Sprintf("第一階段離開時天賦只有 %d/%d。這套已存成 Lv.%d 快照。先把目前這個戰役階段配成這個等級能用能穿，不要因為終局還沒做完就 webpob_edit_level 回 99 放棄這一階段。", leftHave, displayedPassiveBudget(from), from)
 			if prev := asString(out["hint"]); prev == "" {
 				out["hint"] = phase
-			} else if !strings.Contains(prev, "第一階段還沒做完") {
+			} else if !strings.Contains(prev, "第一階段離開時") {
 				out["hint"] = prev + " " + phase
 			}
 		}
@@ -2531,78 +2502,6 @@ func incompatibleSupportResult(live Snapshot, idx int, skill, sup *GemInfo, mism
 	return out
 }
 
-func repeatedSupportToggleResult(live Snapshot, idx int, skill, sup *GemInfo) map[string]any {
-	skillTw := displayNameTW(skill)
-	supTw := displayNameTW(sup)
-	if skillTw == "" {
-		skillTw = "這個技能"
-	}
-	if supTw == "" {
-		supTw = "這顆輔助"
-	}
-	out := toolFail("webpob_edit_support refused: " + supTw + " on " + skillTw + " was added and removed twice. A third add is refused.")
-	out["ok"] = false
-	out["reason"] = "repeatedSupportToggle"
-	if skill != nil {
-		out["skill"] = skill.ID
-		out["skillTw"] = skillTw
-	}
-	if sup != nil {
-		out["support"] = sup.ID
-		out["supportTw"] = supTw
-	}
-	out["detailTw"] = "輔助「" + supTw + "」在「" + skillTw + "」上已經加過又拿掉兩次。第三次加入已拒絕。請改用 suggestedSupports 裡其他相容輔助，不要再對同一顆來回 add/remove。"
-	out["hint"] = asString(out["detailTw"])
-	attachCompatibleSupports(out, live, idx)
-	dropSuggestedSupportName(out, supTw, displayNameTW(sup), asString(out["support"]))
-	return out
-}
-
-func dropSuggestedSupportName(out map[string]any, names ...string) {
-	if out == nil {
-		return
-	}
-	deny := map[string]bool{}
-	for _, n := range names {
-		n = strings.ToLower(strings.TrimSpace(n))
-		if n != "" {
-			deny[n] = true
-		}
-	}
-	if len(deny) == 0 {
-		return
-	}
-	filter := func(key string) {
-		raw, _ := out[key].([]string)
-		if raw == nil {
-			if list, ok := out[key].([]any); ok {
-				for _, x := range list {
-					if s, ok := x.(string); ok {
-						raw = append(raw, s)
-					}
-				}
-			}
-		}
-		if len(raw) == 0 {
-			return
-		}
-		kept := make([]string, 0, len(raw))
-		for _, n := range raw {
-			if deny[strings.ToLower(n)] {
-				continue
-			}
-			kept = append(kept, n)
-		}
-		if len(kept) > 0 {
-			out[key] = kept
-		} else {
-			delete(out, key)
-		}
-	}
-	filter("compatibleSupports")
-	filter("suggestedSupports")
-}
-
 func compatibleSupportNames(skill *GemInfo, limit int) []string {
 	rows := compatibleSupports(skill, limit)
 	if len(rows) == 0 {
@@ -2755,29 +2654,6 @@ func (s *MCPSession) windowClassForAscendancyLookup(requested string) string {
 		return live
 	}
 	return requested
-}
-
-func (s *MCPSession) repeatedDescFail(query, kind string) map[string]any {
-	out := map[string]any{
-		"ok":       false,
-		"error":    "already read",
-		"reason":   "repeatedDescQuery",
-		"repeated": true,
-		"query":    query,
-		"hint":     "這個 query 已連續讀過 2 次。請不要再呼叫同一個 read_description。拿到 nodeId 就 webpob_edit_passives add，或改查不同名稱／改做 webpob_calc。",
-	}
-	if strings.TrimSpace(kind) != "" {
-		out["kind"] = kind
-	}
-	if isAscendancyDescKind(kind) {
-		class := s.windowClassForAscendancyLookup(query)
-		if rows := validAscendancyRows(class); len(rows) > 0 {
-			out["validAscendancies"] = rows
-			out["class"] = class
-		}
-		out["hint"] = "這個昇華 query 已連續讀過 2 次，沒有新的 nodeId。請立刻 webpob_edit_passives add 真實昇華節點，或改用 validAscendancies 裡的名稱。不要再查 Grenadier 這種普通 notable。"
-	}
-	return out
 }
 
 func (s *MCPSession) readAscendancyDescription(query string, total int, requestedClass string) map[string]any {

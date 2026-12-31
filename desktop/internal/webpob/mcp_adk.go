@@ -185,15 +185,27 @@ func summarizeToolResult(name, content string) string {
 	}
 	var obj map[string]any
 	if err := json.Unmarshal([]byte(raw), &obj); err != nil {
-		line := strings.ReplaceAll(raw, "\n", " ")
-		if len([]rune(line)) > 80 {
-			line = string([]rune(line)[:80]) + "…"
+		obj = nil
+		if i := strings.Index(raw, "{"); i >= 0 {
+			_ = json.Unmarshal([]byte(raw[i:]), &obj)
 		}
-		return name + " " + line + " （較早一次結果已精簡）"
+		if len(obj) == 0 {
+			line := strings.ReplaceAll(raw, "\n", " ")
+			if len([]rune(line)) > 80 {
+				line = string([]rune(line)[:80]) + "…"
+			}
+			return name + " " + line + " （較早一次結果已精簡）"
+		}
 	}
 	parts := []string{name}
 	if _, ok := obj["ok"]; ok {
 		parts = append(parts, "ok="+strconv.FormatBool(asBool(obj["ok"])))
+	}
+	if _, ok := obj["compliant"]; ok {
+		parts = append(parts, "compliant="+strconv.FormatBool(asBool(obj["compliant"])))
+	}
+	if _, ok := obj["stageFitsLevel"]; ok {
+		parts = append(parts, "stageFitsLevel="+strconv.FormatBool(asBool(obj["stageFitsLevel"])))
 	}
 	if lv := asInt(obj["level"]); lv > 0 {
 		parts = append(parts, "level="+strconv.Itoa(lv))
@@ -205,6 +217,12 @@ func summarizeToolResult(name, content string) string {
 	}
 	if slot := asString(obj["slot"]); slot != "" {
 		parts = append(parts, slot)
+	}
+	if probs := asStrings(obj["complianceProblems"]); len(probs) > 0 {
+		if len(probs) > 3 {
+			probs = probs[:3]
+		}
+		parts = append(parts, "complianceProblems="+strings.Join(probs, "；"))
 	}
 	return strings.Join(parts, " ") + " （較早一次結果已精簡）"
 }
@@ -277,13 +295,26 @@ func (s *MCPSession) runMCPTool(name string, args map[string]any, userMessage st
 		raw, _ := json.Marshal(slimToolOut(out))
 		text = string(raw)
 	}
+	if out != nil {
+		if _, has := out["compliant"]; has && !asBool(out["compliant"]) {
+			head := "compliant=false。ok=true 只代表這次寫入沒被擋住，不是合規，也不是這一階段做完。"
+			if probs := asStrings(out["complianceProblems"]); len(probs) > 0 {
+				if len(probs) > 4 {
+					probs = probs[:4]
+				}
+				head += " " + strings.Join(probs, "；") + "。"
+			}
+			head += " 先自己換成這個等級能用的技能／裝備，再核對。不要把不合規的階段當成已抽查，也不要對玩家說做完。"
+			text = head + "\n" + text
+		}
+	}
 	if hint := requestedLevelHint(userMessage, s.live()); hint != "" {
 		text = strings.TrimSpace(text + "\n" + hint)
 	}
 	if hint := campaignGearHint(s.live()); hint != "" {
 		text = strings.TrimSpace(text + "\n" + hint)
 	}
-	if asBool(out["noop"]) {
+	if out != nil && asBool(out["noop"]) {
 		n := asInt(out["repeatCount"])
 		head := "progress=false noop=true 這次寫入不是進度，格子沒有變。"
 		if cur := asString(out["currentItem"]); cur != "" {
@@ -304,7 +335,7 @@ func (s *MCPSession) runMCPTool(name string, args map[string]any, userMessage st
 		if h := asString(out["hint"]); h != "" {
 			text = strings.TrimSpace(text + "\n" + h)
 		}
-	} else if asBool(out["repeated"]) {
+	} else if out != nil && asBool(out["repeated"]) {
 		if asString(out["reason"]) == "unknownBase" {
 			n := asInt(out["repeatCount"])
 			head := "progress=false unknownBase 底材不在資料庫，沒有寫入。"
@@ -352,7 +383,7 @@ func (s *MCPSession) runMCPTool(name string, args map[string]any, userMessage st
 			text = strings.TrimSpace(text + "\n" + work)
 		}
 	}
-	if toolDirtiesCalc(name) && s.calcNeedsRefresh() && !asBool(out["noop"]) {
+	if out != nil && toolDirtiesCalc(name) && s.calcNeedsRefresh() && !asBool(out["noop"]) {
 		text = strings.TrimSpace(text + "\ncalcStale=true 這次改動後的 DPS／平均擊中／投射物還不是視窗數字。對玩家說明前先 webpob_apply 再 webpob_calc，不要引用上一次 apply 的數字。")
 	}
 	switch name {
@@ -513,6 +544,7 @@ func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, setti
 	var lastSpoken string
 	var runErr error
 	sawMarkup := false
+	hadFinalSpeech := false
 	for {
 		ev, ok := iter.Next()
 		if !ok {
@@ -543,6 +575,7 @@ func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, setti
 			lastSpoken = content
 			if len(msg.ToolCalls) == 0 {
 				reply = content
+				hadFinalSpeech = true
 			}
 		}
 	}
@@ -589,9 +622,12 @@ func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, setti
 		reply = "模型呼叫失敗：" + runErr.Error() + "。這不是本機規則配裝，也沒有假裝模型已經判斷。"
 	}
 	if !afterCap && ctx.Err() == nil && (runErr == nil || isMaxIterationsErr(runErr) || singleReqTimeout) {
+		parkedBefore, _, _ := s.parkedOffEndgame()
 		s.prepareEndgameWrapUp()
-		if out := s.speakOnceAboutLiveWindow(ctx, model, settings, history, message); spokenText(out) != "" {
-			reply = out
+		if !hadFinalSpeech || parkedBefore {
+			if out := s.speakOnceAboutLiveWindow(ctx, model, settings, history, message); spokenText(out) != "" {
+				reply = out
+			}
 		}
 	}
 	kind, part := kindFromCalls(s.Calls())
@@ -645,12 +681,6 @@ func (s *MCPSession) speakOnceAboutLiveWindow(ctx context.Context, model ai.Chat
 	}
 	attempts := [][]ai.TurnMessage{msgs, short}
 	for i := 0; i < speakOnceMaxAttempts; i++ {
-		if i == speakOnceMaxAttempts-1 {
-			if out := s.finalCleanSummary(ctx, model, settings, msgs); spokenText(out) != "" {
-				return out
-			}
-			continue
-		}
 		ask := msgs
 		if i < len(attempts) {
 			ask = attempts[i]

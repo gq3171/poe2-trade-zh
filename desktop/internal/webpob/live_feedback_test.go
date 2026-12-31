@@ -1186,6 +1186,7 @@ func TestModelSystemPromptCoversSlotsCalcAndSkillTags(t *testing.T) {
 		"endgameWeakerThanStage",
 		"compliant",
 		"complianceProblems",
+		"ok=true 只代表",
 		"webpob_audit_build",
 		"defenseLayers",
 		"gearUnchangedFromStage",
@@ -2170,9 +2171,6 @@ func TestUnfinishedSpeechDoesNotRetryTools(t *testing.T) {
 		return ai.TurnResult{Content: explained}, nil
 	}}
 	play := sess.PlayWithModel(context.Background(), model, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
-	if n < 2 {
-		t.Fatalf("wrap-up must still ask the model to speak, turns=%d", n)
-	}
 	for _, c := range play.calls {
 		if c == ToolCalc {
 			t.Fatalf("unfinished speech must not leftover-retry into tools, calls=%v", play.calls)
@@ -2181,8 +2179,11 @@ func TestUnfinishedSpeechDoesNotRetryTools(t *testing.T) {
 			t.Fatalf("must not reintroduce host gates, calls=%v", play.calls)
 		}
 	}
-	if !strings.Contains(play.reply, "爆炸擲彈") {
-		t.Fatalf("player reply is the model's own wrap-up speech, got %s", play.reply)
+	if !strings.Contains(play.reply, "副手") {
+		t.Fatalf("player reply must keep the Agent's own conclusion, got %s", play.reply)
+	}
+	if play.reply == explained || strings.Contains(play.reply, "這套主技能是爆炸擲彈，輔助疾速施放。生命與抗性見計算。1 級用十字弓過渡，99 級用爆炸擲彈。") {
+		t.Fatalf("speakOnce must not replace the Agent's own conclusion, got %s", play.reply)
 	}
 }
 
@@ -2235,8 +2236,11 @@ func TestUnfinishedSpeechDoesNotForceCampaignTools(t *testing.T) {
 		return ai.TurnResult{Content: explained}, nil
 	}}
 	play := sess.PlayWithModel(context.Background(), model, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
-	if play.reply != explained && !strings.Contains(play.reply, "都抽查過了") {
-		t.Fatalf("player reply must be wrap-up speech, got %s", play.reply)
+	if !strings.Contains(play.reply, "還沒重建抽查") {
+		t.Fatalf("player reply must keep the Agent's own conclusion, got %s", play.reply)
+	}
+	if play.reply == explained || strings.Contains(play.reply, "都抽查過了") {
+		t.Fatalf("speakOnce must not replace the Agent's own conclusion, got %s", play.reply)
 	}
 	for _, c := range play.calls {
 		if c == ToolEditLevel || c == ToolCalc {
@@ -2246,9 +2250,7 @@ func TestUnfinishedSpeechDoesNotForceCampaignTools(t *testing.T) {
 			t.Fatalf("must not reintroduce host gates, calls=%v", play.calls)
 		}
 	}
-	if n < 2 {
-		t.Fatalf("wrap-up must still ask the model to speak, turns=%d", n)
-	}
+	_ = n
 }
 
 func TestSpeechStopsWhenLiveBuildIsComplete(t *testing.T) {

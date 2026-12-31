@@ -644,9 +644,9 @@ func TestResearchAffixQueryReturnsItemModTiersNotGenericPages(t *testing.T) {
 	if strings.Contains(lowEx, "increased area damage") || strings.Contains(lowEx, "% increased area") {
 		t.Fatalf("must not invent an area-damage affix, got %q", crossEx)
 	}
-	if strings.HasPrefix(strings.TrimSpace(lowEx), "grenade skills fire") ||
-		(strings.Contains(lowEx, "additional projectile") && !strings.Contains(lowEx, "no area-damage") && !strings.Contains(crossEx, "沒有範圍傷害")) {
-		t.Fatalf("must not substitute implicit grenade projectile for area damage, got %q", crossEx)
+	if strings.Contains(lowEx, "additional projectile") || strings.Contains(lowEx, "level of all projectile") ||
+		strings.Contains(lowEx, "grenade skills fire") {
+		t.Fatalf("Siege Crossbow area query must not append unrelated projectile/grenade families after the catalog note, got %q", crossEx)
 	}
 }
 

@@ -314,17 +314,12 @@ func researchAffixTiers(query string) []map[string]any {
 			}
 		}
 		if !hasArea {
-			wantProj := strings.Contains(lowQ, "projectile") || strings.Contains(query, "投射")
 			var keep []fam
 			for _, f := range fams {
-				st := strings.ToLower(f.rows[0].stat)
-				if familyIsAreaDamage(st) {
-					keep = append(keep, f)
+				if familyIsUnrelatedProjectileSkill(f.rows[0].stat) {
 					continue
 				}
-				if wantProj && strings.Contains(st, "projectile") {
-					keep = append(keep, f)
-				}
+				keep = append(keep, f)
 			}
 			note := fam{
 				group: "catalog",
@@ -405,6 +400,20 @@ func familyIsAreaDamage(stat string) bool {
 		return false
 	}
 	return strings.Contains(low, "area damage") || strings.Contains(low, "area of effect")
+}
+
+func familyIsUnrelatedProjectileSkill(stat string) bool {
+	low := strings.ToLower(stat)
+	if strings.Contains(low, "level of") && strings.Contains(low, "projectile") {
+		return true
+	}
+	if strings.Contains(low, "additional projectile") {
+		return true
+	}
+	if strings.Contains(low, "grenade") && (strings.Contains(low, "projectile") || strings.Contains(low, "fire")) {
+		return true
+	}
+	return false
 }
 
 func researchLooksLikeDesecratedQuery(q string) bool {

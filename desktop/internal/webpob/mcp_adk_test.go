@@ -1950,6 +1950,28 @@ func TestCompactAgentMessagesSummarizesOldToolResults(t *testing.T) {
 	}
 }
 
+func TestSummarizeToolResultKeepsCompliantFalse(t *testing.T) {
+	raw := `{"ok":true,"compliant":false,"stageFitsLevel":false,"level":12,"complianceProblems":["寶石解鎖過高","頭盔穿不下"]}`
+	got := summarizeToolResult("webpob_edit_level", raw)
+	if !strings.Contains(got, "compliant=false") {
+		t.Fatalf("compacted older result must keep compliant=false, got %q", got)
+	}
+	if !strings.Contains(got, "stageFitsLevel=false") {
+		t.Fatalf("compacted older result must keep stageFitsLevel, got %q", got)
+	}
+	if !strings.Contains(got, "寶石解鎖過高") {
+		t.Fatalf("compacted older result must keep complianceProblems, got %q", got)
+	}
+	prefixed := "compliant=false。ok=true 只代表這次寫入沒被擋住，不是合規，也不是這一階段做完。 寶石解鎖過高。\n" + raw
+	got2 := summarizeToolResult("webpob_apply", prefixed)
+	if !strings.Contains(got2, "compliant=false") {
+		t.Fatalf("prefixed tool result must still keep compliant=false after compact, got %q", got2)
+	}
+	if !strings.Contains(got2, "頭盔穿不下") {
+		t.Fatalf("prefixed tool result must keep complianceProblems after compact, got %q", got2)
+	}
+}
+
 type captureChatModel struct {
 	got []*schema.Message
 }
