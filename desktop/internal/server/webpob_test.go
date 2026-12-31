@@ -911,6 +911,38 @@ func TestWebPoBBundleParsesAndReplacesBootSplash(t *testing.T) {
 	}
 }
 
+func TestWebPoBLiveCalculatorReportsLife(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Fatal("node is required to drive the live WebPoB calculator check")
+	}
+	if findChrome() == "" {
+		t.Fatal("chrome is required for the live WebPoB calculator check")
+	}
+
+	t.Setenv("POE2_CONFIG_DIR", t.TempDir())
+	srv, err := Start(trade.NewClient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(root, "tests", "verify_webpob_calc.mjs")
+	cmd := exec.Command("node", script, srv.URL())
+	cmd.Dir = root
+	out, err := cmd.CombinedOutput()
+	t.Log(string(out))
+	if err != nil {
+		t.Fatalf("verify_webpob_calc.mjs: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "PASS webpob live calc") {
+		t.Fatal("live calculator must report available=true with life>0")
+	}
+}
+
 func TestOverlayMentionsLocalWebPoBWindow(t *testing.T) {
 	js, err := os.ReadFile(filepath.Join("..", "..", "web", "assets", "app.js"))
 	if err != nil {

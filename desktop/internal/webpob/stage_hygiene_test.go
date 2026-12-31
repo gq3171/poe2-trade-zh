@@ -392,6 +392,9 @@ func TestTwoPhasePromptPacesLevels(t *testing.T) {
 	if strings.Contains(modelSystemPrompt, "混沌抗 75%") {
 		t.Fatalf("phase 1 must not require Chaos res 75%% as a completion gate")
 	}
+	if strings.Contains(modelSystemPrompt, "抗性蓋滿") {
+		t.Fatalf("prompt must not tell the Agent to cap resists at 75%%")
+	}
 	if !strings.Contains(modelSystemPrompt, "單顆彈丸") {
 		t.Fatalf("phase 1 must warn against settling on ~500 single-pellet DPS")
 	}

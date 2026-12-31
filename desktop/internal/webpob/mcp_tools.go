@@ -1959,7 +1959,7 @@ func (s *MCPSession) toolReadDescription(args map[string]any) map[string]any {
 		return s.repeatedDescFail(query, kind)
 	}
 	if isAscendancyDescKind(kind) {
-		return s.readAscendancyDescription(query, total)
+		return s.readAscendancyDescription(query, total, firstArg(args, "class"))
 	}
 	info := LookupDescribed(query)
 	if info == nil {
@@ -2640,6 +2640,33 @@ func (s *MCPSession) liveClassName() string {
 	return strings.TrimSpace(s.live().ClassName)
 }
 
+func resolveRequestedClass(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if en, _ := resolveClassName(raw); en != "" {
+		return en
+	}
+	if owner, _ := classOwningAscendancy(raw); owner != "" {
+		return owner
+	}
+	return raw
+}
+
+// windowClassForAscendancyLookup uses a real written class. A blank or
+// placeholder Witch window must not steal Mercenary ascendancy lookups.
+func (s *MCPSession) windowClassForAscendancyLookup(requested string) string {
+	requested = resolveRequestedClass(requested)
+	if s == nil || isPlaceholderStart(s.live()) {
+		return requested
+	}
+	if live := s.liveClassName(); live != "" {
+		return live
+	}
+	return requested
+}
+
 func (s *MCPSession) repeatedDescFail(query, kind string) map[string]any {
 	out := map[string]any{
 		"ok":       false,
@@ -2653,7 +2680,7 @@ func (s *MCPSession) repeatedDescFail(query, kind string) map[string]any {
 		out["kind"] = kind
 	}
 	if isAscendancyDescKind(kind) {
-		class := s.liveClassName()
+		class := s.windowClassForAscendancyLookup(query)
 		if rows := validAscendancyRows(class); len(rows) > 0 {
 			out["validAscendancies"] = rows
 			out["class"] = class
@@ -2663,16 +2690,19 @@ func (s *MCPSession) repeatedDescFail(query, kind string) map[string]any {
 	return out
 }
 
-func (s *MCPSession) readAscendancyDescription(query string, total int) map[string]any {
-	class := s.liveClassName()
+func (s *MCPSession) readAscendancyDescription(query string, total int, requestedClass string) map[string]any {
+	class := s.windowClassForAscendancyLookup(requestedClass)
 	asc := ""
-	if s != nil {
+	if s != nil && !isPlaceholderStart(s.live()) {
 		asc = s.live().Ascendancy
 	}
 	searchQ := query
 	if named, _ := resolveAscendancy(query); named != "" {
 		if class != "" && !ascendancyBelongsToClass(named, class) {
 			return unknownAscendancyFail(class, query)
+		}
+		if class == "" {
+			class, _ = classOwningAscendancy(named)
 		}
 		searchQ = named
 		if strings.TrimSpace(asc) == "" {

@@ -467,6 +467,48 @@ func TestNewBuildRejectsFakeAscendancyGrenadier(t *testing.T) {
 	}
 }
 
+func TestReadDescriptionWitchhunterBeforeNewBuildUsesRequestedClass(t *testing.T) {
+	if err := LoadDescribedCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(Snapshot{
+		ClassName: "Witch",
+		Level:     1,
+		Skills:    []SkillGroup{{Gems: []Gem{{SkillID: "FlameWallPlayer"}}}},
+	})
+	if !isPlaceholderStart(sess.live()) {
+		t.Fatal("default Flame Wall Witch must count as a blank window")
+	}
+	cases := []struct {
+		query  string
+		wantEn string
+	}{
+		{"Witchhunter", "Witchhunter"},
+		{"女巫獵人", "Witchhunter"},
+		{"Gemling Legionnaire", "Gemling Legionnaire"},
+		{"古靈軍團", "Gemling Legionnaire"},
+	}
+	for _, c := range cases {
+		out := sess.toolReadDescription(map[string]any{"query": c.query, "kind": "ascendancy"})
+		if !asBool(out["ok"]) {
+			t.Fatalf("blank window must look up %s, got %#v", c.query, out)
+		}
+		got := asString(out["ascendancy"])
+		if got == "" {
+			got = asString(out["en"])
+		}
+		if got != c.wantEn {
+			t.Fatalf("%s: want ascendancy %s, got %#v", c.query, c.wantEn, out)
+		}
+	}
+	stillWitch := sess.toolReadDescription(map[string]any{"query": "Grenadier", "kind": "ascendancy"})
+	if asBool(stillWitch["ok"]) {
+		t.Fatalf("Grenadier must still be refused on a blank window, got %#v", stillWitch)
+	}
+}
+
 func TestReadDescriptionAscendancyDoesNotReturnGrenadierNotable(t *testing.T) {
 	if err := LoadDescribedCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)
