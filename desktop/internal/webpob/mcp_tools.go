@@ -461,10 +461,7 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 		out["allocatedPassives"] = displayedPassiveCount(live)
 		out["passiveBudget"] = displayedPassiveBudget(live.Level)
 		out["ascendancyUsed"] = displayedAscendancyCount(live)
-		out["skippedDueToBudget"] = skippedBudget
-		out["passivesUsed"] = displayedPassiveCount(live)
-		out["passivesBudget"] = displayedPassiveBudget(live.Level)
-		out["hint"] = fmt.Sprintf("天賦預算已滿（%d/%d），這些 nodeId 沒有點上：%s。請先 remove 不需要的點，或等角色升級後再 add。", displayedPassiveCount(live), displayedPassiveBudget(live.Level), joinInts(skippedBudget, "、"))
+		attachSkippedDueToBudget(out, live, skippedBudget)
 		return out
 	}
 	nextKey := nodeSetKey(next.Nodes)
@@ -512,18 +509,46 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 		out["hint"] = "已略過其他昇華專屬節點（" + label + "）。PoB 不會點上那些 id，請只點目前昇華可點的天賦。"
 	}
 	if len(skippedBudget) > 0 {
-		out["skippedDueToBudget"] = skippedBudget
-		out["passivesUsed"] = displayedPassiveCount(next)
-		out["passivesBudget"] = displayedPassiveBudget(next.Level)
-		note := fmt.Sprintf("天賦預算已滿（%d/%d），這些 nodeId 沒有點上：%s。請先 remove 不需要的點，或等角色升級後再 add。", displayedPassiveCount(next), displayedPassiveBudget(next.Level), joinInts(skippedBudget, "、"))
-		prev := asString(out["hint"])
-		if prev == "" {
-			out["hint"] = note
-		} else if !strings.Contains(prev, "skippedDueToBudget") && !strings.Contains(prev, "天賦預算已滿") {
-			out["hint"] = prev + " " + note
-		}
+		attachSkippedDueToBudget(out, next, skippedBudget)
 	}
 	return out
+}
+
+func attachSkippedDueToBudget(out map[string]any, snap Snapshot, skipped []int) {
+	if out == nil || len(skipped) == 0 {
+		return
+	}
+	used := displayedPassiveCount(snap)
+	budget := displayedPassiveBudget(snap.Level)
+	remaining := budget - used
+	if remaining < 0 {
+		remaining = 0
+	}
+	out["skippedDueToBudget"] = skipped
+	out["passivesUsed"] = used
+	out["passivesBudget"] = budget
+	out["passivesRemaining"] = remaining
+	note := budgetSkipHint(used, budget, remaining, skipped)
+	prev := asString(out["hint"])
+	if prev == "" {
+		out["hint"] = note
+	} else if !strings.Contains(prev, "skippedDueToBudget") && !strings.Contains(prev, "天賦預算已滿") && !strings.Contains(prev, "目標最短路徑超出剩餘點數") {
+		out["hint"] = prev + " " + note
+	}
+	if remaining > 0 {
+		if frontier := inBudgetFrontier(snap, remaining, connectableCandidateLimit); len(frontier) > 0 {
+			out["frontier"] = frontier
+			out["connectableCandidates"] = frontier
+		}
+	}
+}
+
+func budgetSkipHint(used, budget, remaining int, skipped []int) string {
+	ids := joinInts(skipped, "、")
+	if remaining <= 0 {
+		return fmt.Sprintf("天賦預算已滿（%d/%d），這些 nodeId 沒有點上：%s。請先 remove 不需要的點，或等角色升級後再 add。", used, budget, ids)
+	}
+	return fmt.Sprintf("目前 %d/%d，還剩 %d 點，目標最短路徑超出剩餘點數。這些 nodeId 沒有點上：%s。請立刻用 frontier 裡 steps ≤ %d 的真實 nodeId add，不要以為預算已滿。", used, budget, remaining, ids, remaining)
 }
 
 // applyChosenPassives changes only the tree. Target ids in nodes/add are

@@ -506,6 +506,30 @@ type connectableHit struct {
 	st    []string
 }
 
+// inBudgetFrontier returns connectable notables/keystones/sockets whose
+// shortest path from the current tree costs at most remaining passive points.
+func inBudgetFrontier(snap Snapshot, remaining, limit int) []map[string]any {
+	if remaining <= 0 {
+		return nil
+	}
+	if limit <= 0 {
+		limit = connectableCandidateLimit
+	}
+	raw := connectablePassiveCandidates(snap, 64)
+	out := make([]map[string]any, 0, limit)
+	for _, row := range raw {
+		steps := asInt(row["steps"])
+		if steps <= 0 || steps > remaining {
+			continue
+		}
+		out = append(out, row)
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out
+}
+
 func connectablePassiveCandidates(snap Snapshot, limit int) []map[string]any {
 	if limit <= 0 {
 		limit = connectableCandidateLimit

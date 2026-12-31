@@ -1171,6 +1171,60 @@ func TestLv60UnspentAndUnsetAttributeAreStageProblems(t *testing.T) {
 	}
 }
 
+func TestZeroPassivesAtCampaignBudgetIsNoncompliant(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	for _, lv := range []int{12, 30} {
+		snap := Snapshot{
+			ClassName:  "Mercenary",
+			Ascendancy: "Witchhunter",
+			Level:      lv,
+			Nodes:      classStart("Mercenary"),
+			Skills:     []SkillGroup{{Gems: []Gem{{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade", Level: maxWearableGemLevel(lv)}}}},
+		}
+		budget := displayedPassiveBudget(lv)
+		if budget < 10 {
+			t.Fatalf("lv%d budget=%d want >=10", lv, budget)
+		}
+		if displayedPassiveCount(snap) != 0 {
+			t.Fatalf("lv%d class-start-only must be 0 passives, got %d", lv, displayedPassiveCount(snap))
+		}
+		probs := stageSetupProblems(snap)
+		joined := strings.Join(probs, "；")
+		want := fmt.Sprintf("已配置天賦 0/%d", budget)
+		if !strings.Contains(joined, want) {
+			t.Fatalf("lv%d 0/%d must be a compliance problem, got %v", lv, budget, probs)
+		}
+		h := NewHub()
+		h.UseHonestWindow()
+		h.ReportLiveCalc(0, 1, LiveCalc{
+			Available: true, DPS: 40, Life: 200,
+			FireRes: -20, ColdRes: -20, LightningRes: -20, ChaosRes: -30,
+		})
+		sess := h.ensureMCP()
+		sess.setSnap(snap)
+		sess.markCalcFresh()
+		out, err := sess.Call(ToolCalc, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if asBool(out["compliant"]) {
+			t.Fatalf("lv%d 0/%d must be compliant=false, got %#v", lv, budget, out)
+		}
+		blob := strings.Join(asStrings(out["complianceProblems"]), "；")
+		if !strings.Contains(blob, want) {
+			t.Fatalf("calc complianceProblems must name 0/%d, got %v", budget, out["complianceProblems"])
+		}
+		if strings.Contains(blob, "負抗") || (strings.Contains(blob, "抗") && strings.Contains(blob, "-20")) {
+			t.Fatalf("campaign negative resists must stay out of compliance, got %v", out["complianceProblems"])
+		}
+	}
+}
+
 func TestApplyWarnsWhenEndgameDefenseDropsEvenIfDPSRises(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load gems: %v", err)

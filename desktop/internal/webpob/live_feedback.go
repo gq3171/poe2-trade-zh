@@ -329,6 +329,9 @@ func stageSetupProblems(snap Snapshot) []string {
 	if havePassives > budget {
 		problems = append(problems, fmt.Sprintf("已配置天賦 %d/%d，超過這等級能點的點數", havePassives, budget))
 	}
+	if budget >= 10 && havePassives == 0 {
+		problems = append(problems, fmt.Sprintf("已配置天賦 0/%d，這一階段還沒點天賦", budget))
+	}
 	if maxAscendancyForLevel(lv) > 0 {
 		ascHave := displayedAscendancyCount(snap)
 		ascWant := maxAscendancyForLevel(lv)

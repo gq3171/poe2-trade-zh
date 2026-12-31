@@ -49,6 +49,9 @@ func TestAgentPreFinishSelfCheckPrompt(t *testing.T) {
 		"禁止對玩家說「做完了」",
 		"某一系 -50%",
 		"level < 90",
+		"skippedDueToBudget",
+		"passivesRemaining",
+		"那不是天賦預算已滿",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("pre-finish self-check missing %q", want)

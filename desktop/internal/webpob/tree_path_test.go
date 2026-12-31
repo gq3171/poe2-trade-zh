@@ -1,6 +1,7 @@
 package webpob
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -814,5 +815,117 @@ func TestEditPassivesReportsSkippedDueToBudget(t *testing.T) {
 	}
 	if !strings.Contains(asString(out["hint"]), "預算") {
 		t.Fatalf("hint must mention the budget skip, got %#v", out)
+	}
+	if remaining := displayedPassiveBudget(1) - displayedPassiveCount(sess.live()); remaining != 0 {
+		t.Fatalf("lv1 remaining must be 0 so 天賦預算已滿 is accurate, remaining=%d", remaining)
+	}
+	if !strings.Contains(asString(out["hint"]), "天賦預算已滿") {
+		t.Fatalf("remaining 0 must say 天賦預算已滿, got %#v", out)
+	}
+	if _, ok := out["frontier"]; ok {
+		t.Fatalf("remaining 0 must not attach an in-budget frontier, got %#v", out)
+	}
+}
+
+func firstNotableBeyondSteps(snap Snapshot, minSteps int) (id, steps int) {
+	ensureTreeIndex()
+	cands := connectablePassiveCandidates(snap, 80)
+	for _, row := range cands {
+		s := asInt(row["steps"])
+		if s > minSteps && asInt(row["nodeId"]) > 0 {
+			return asInt(row["nodeId"]), s
+		}
+	}
+	ok := regularTreeEdgeOK(snap.Ascendancy)
+	dist := distancesFromAllocated(snap, ok)
+	treeIdxMu.Lock()
+	defer treeIdxMu.Unlock()
+	if treeByID == nil {
+		return 0, 0
+	}
+	bestID, bestSteps := 0, 0
+	for nid, n := range treeByID {
+		if n.asc != "" || !nodeIsConnectableHighlight(n) {
+			continue
+		}
+		d, reach := dist[nid]
+		if !reach || d <= minSteps {
+			continue
+		}
+		if bestID == 0 || d < bestSteps {
+			bestID, bestSteps = nid, d
+		}
+	}
+	return bestID, bestSteps
+}
+
+func TestEditPassivesPathExceedingRemainingDoesNotSayBudgetFull(t *testing.T) {
+	if err := LoadDescribedCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	live := Snapshot{
+		Name:       "流亡估價師配裝",
+		Level:      12,
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Nodes:      classStart("Mercenary"),
+	}
+	sess.setSnap(live)
+	budget := displayedPassiveBudget(12)
+	used := displayedPassiveCount(sess.live())
+	remaining := budget - used
+	if remaining <= 0 {
+		t.Fatalf("lv12 fixture must have remaining points, used=%d budget=%d", used, budget)
+	}
+	target, need := firstNotableBeyondSteps(sess.live(), remaining)
+	if target == 0 || need <= remaining {
+		t.Fatalf("need a notable whose path exceeds remaining %d, got id=%d steps=%d", remaining, target, need)
+	}
+	out := sess.toolEditPassives(map[string]any{"add": []int{target}})
+	if hasNode(sess.live(), target) {
+		t.Fatalf("must not allocate a %d-step notable on remaining %d, nodes=%v", need, remaining, sess.live().Nodes)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("path-over-remaining is a skip, not a refuse, got %#v", out)
+	}
+	skipped := asInts(out["skippedDueToBudget"])
+	if !hasInt(skipped, target) {
+		t.Fatalf("skippedDueToBudget must list %d, got %#v", target, out)
+	}
+	hint := asString(out["hint"])
+	if strings.Contains(hint, "天賦預算已滿") {
+		t.Fatalf("remaining %d must never say 天賦預算已滿, got %q", remaining, hint)
+	}
+	want := fmt.Sprintf("目前 %d/%d，還剩 %d 點，目標最短路徑超出剩餘點數", used, budget, remaining)
+	if !strings.Contains(hint, want) {
+		t.Fatalf("hint must state remaining vs path cost, want %q got %q", want, hint)
+	}
+	if asInt(out["passivesRemaining"]) != remaining {
+		t.Fatalf("passivesRemaining=%v want %d, got %#v", out["passivesRemaining"], remaining, out)
+	}
+	frontier := candidateMaps(out["frontier"])
+	if len(frontier) == 0 {
+		frontier = candidateMaps(out["connectableCandidates"])
+	}
+	if len(frontier) == 0 {
+		t.Fatalf("must attach in-budget frontier candidates, got %#v", out)
+	}
+	for i, row := range frontier {
+		id := asInt(row["nodeId"])
+		steps := asInt(row["steps"])
+		if id == 0 || id == target {
+			t.Fatalf("frontier[%d] must be a reachable in-budget node, got %#v", i, row)
+		}
+		if steps <= 0 || steps > remaining {
+			t.Fatalf("frontier[%d] steps=%d must be 1..%d, got %#v", i, steps, remaining, row)
+		}
+		if strings.TrimSpace(asString(row["zhTw"])) == "" {
+			t.Fatalf("frontier[%d] missing zh-TW name: %#v", i, row)
+		}
+		if strings.TrimSpace(asString(row["stats"])) == "" {
+			t.Fatalf("frontier[%d] missing short stats: %#v", i, row)
+		}
 	}
 }
