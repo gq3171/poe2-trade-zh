@@ -27,34 +27,36 @@ const ChatTurnTimeout = 3 * time.Minute
 
 // Settings holds the effective LLM connection parameters for a single call.
 type Settings struct {
-	Provider      string `json:"provider"`
-	BaseURL       string `json:"baseURL"`
-	APIKey        string `json:"apiKey"`
-	Model         string `json:"model"`
-	AccessKey     string `json:"accessKey,omitempty"`
-	SecretKey     string `json:"secretKey,omitempty"`
-	SessionToken  string `json:"sessionToken,omitempty"`
-	Region        string `json:"region,omitempty"`
-	APIVersion    string `json:"apiVersion,omitempty"`
-	VertexProject string `json:"vertexProject,omitempty"`
-	VertexRegion  string `json:"vertexRegion,omitempty"`
-	VertexJSON    string `json:"vertexJSON,omitempty"`
+	Provider        string `json:"provider"`
+	BaseURL         string `json:"baseURL"`
+	APIKey          string `json:"apiKey"`
+	Model           string `json:"model"`
+	AccessKey       string `json:"accessKey,omitempty"`
+	SecretKey       string `json:"secretKey,omitempty"`
+	SessionToken    string `json:"sessionToken,omitempty"`
+	Region          string `json:"region,omitempty"`
+	APIVersion      string `json:"apiVersion,omitempty"`
+	VertexProject   string `json:"vertexProject,omitempty"`
+	VertexRegion    string `json:"vertexRegion,omitempty"`
+	VertexJSON      string `json:"vertexJSON,omitempty"`
+	ReasoningEffort string `json:"reasoningEffort,omitempty"`
 }
 
 func FromConfig(c config.Config) Settings {
 	return Settings{
-		Provider:      c.AIProvider,
-		BaseURL:       c.AIBaseURL,
-		APIKey:        c.AIAPIKey,
-		Model:         c.AIModel,
-		AccessKey:     c.AIAccessKey,
-		SecretKey:     c.AISecretKey,
-		SessionToken:  c.AISessionToken,
-		Region:        c.AIRegion,
-		APIVersion:    c.AIAPIVersion,
-		VertexProject: c.AIVertexProject,
-		VertexRegion:  c.AIVertexRegion,
-		VertexJSON:    c.AIVertexJSON,
+		Provider:        c.AIProvider,
+		BaseURL:         c.AIBaseURL,
+		APIKey:          c.AIAPIKey,
+		Model:           c.AIModel,
+		AccessKey:       c.AIAccessKey,
+		SecretKey:       c.AISecretKey,
+		SessionToken:    c.AISessionToken,
+		Region:          c.AIRegion,
+		APIVersion:      c.AIAPIVersion,
+		VertexProject:   c.AIVertexProject,
+		VertexRegion:    c.AIVertexRegion,
+		VertexJSON:      c.AIVertexJSON,
+		ReasoningEffort: config.NormalizeReasoningEffort(c.AIReasoningEffort),
 	}
 }
 

@@ -70,6 +70,7 @@
     aiAPIKeyMasked: '',
     aiAPIKeyConfigured: false,
     aiModel: 'deepseek-chat',
+    aiReasoningEffort: '',
     aiConfigured: false,
     aiAccessKeyMasked: '',
     aiAccessKeyConfigured: false,
@@ -456,6 +457,8 @@
         : 'sk-...';
     }
     if (mod) mod.value = state.aiModel || '';
+    const effort = document.getElementById('setting-ai-reasoning-effort');
+    if (effort) effort.value = state.aiReasoningEffort || '';
     const access = document.getElementById('setting-ai-access-key');
     const secret = document.getElementById('setting-ai-secret-key');
     const session = document.getElementById('setting-ai-session-token');
@@ -606,6 +609,7 @@
         state.aiAPIKeyMasked = data.aiAPIKeyMasked || '';
         state.aiAPIKeyConfigured = !!data.aiAPIKeyConfigured;
         state.aiModel = data.aiModel || '';
+        if (typeof data.aiReasoningEffort === 'string') state.aiReasoningEffort = data.aiReasoningEffort;
         state.aiConfigured = !!data.aiConfigured;
         state.aiAccessKeyMasked = data.aiAccessKeyMasked || '';
         state.aiAccessKeyConfigured = !!data.aiAccessKeyConfigured;
@@ -2552,6 +2556,7 @@
     const baseInp = document.getElementById('setting-ai-baseurl');
     const keyInp = document.getElementById('setting-ai-key');
     const modInp = document.getElementById('setting-ai-model');
+    const effortSel = document.getElementById('setting-ai-reasoning-effort');
 
     provSel?.addEventListener('change', () => {
       const preset = AI_PRESETS[provSel.value];
@@ -2594,6 +2599,7 @@
             apiKey: keyInp ? keyInp.value.trim() : '',
             hasKeyOverride: !!(keyInp && keyInp.value.trim()),
             model: modInp ? modInp.value.trim() : '',
+            reasoningEffort: effortSel ? effortSel.value.trim() : '',
             accessKey: document.getElementById('setting-ai-access-key') ? document.getElementById('setting-ai-access-key').value.trim() : '',
             secretKey: document.getElementById('setting-ai-secret-key') ? document.getElementById('setting-ai-secret-key').value.trim() : '',
             sessionToken: document.getElementById('setting-ai-session-token') ? document.getElementById('setting-ai-session-token').value.trim() : '',
@@ -2634,6 +2640,7 @@
           aiBaseURL: baseInp ? baseInp.value.trim() : '',
           aiAPIKey: keyInp ? keyInp.value.trim() : '',
           aiModel: modInp ? modInp.value.trim() : '',
+          aiReasoningEffort: effortSel ? effortSel.value.trim() : '',
           aiAccessKey: document.getElementById('setting-ai-access-key') ? document.getElementById('setting-ai-access-key').value.trim() : '',
           aiSecretKey: document.getElementById('setting-ai-secret-key') ? document.getElementById('setting-ai-secret-key').value.trim() : '',
           aiSessionToken: document.getElementById('setting-ai-session-token') ? document.getElementById('setting-ai-session-token').value.trim() : '',
@@ -2666,6 +2673,7 @@
             : 'sk-...';
         }
         state.aiModel = data.aiModel || '';
+        if (typeof data.aiReasoningEffort === 'string') state.aiReasoningEffort = data.aiReasoningEffort;
         state.aiConfigured = !!data.aiConfigured;
         state.aiAccessKeyMasked = data.aiAccessKeyMasked || '';
         state.aiAccessKeyConfigured = !!data.aiAccessKeyConfigured;

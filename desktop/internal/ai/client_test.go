@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"poe2-price-checker/internal/config"
 )
 
 func TestEvaluateCleanJSON(t *testing.T) {
@@ -557,5 +559,16 @@ func TestTailscaleHTTPDoesNotRequireAPIKey(t *testing.T) {
 	}
 	if !isLocalEndpoint("openai", "http://100.80.0.8:8080/v1") {
 		t.Fatal("100.80.0.8 must count as a local/private endpoint")
+	}
+}
+
+func TestFromConfigMapsReasoningEffort(t *testing.T) {
+	s := FromConfig(config.Config{AIReasoningEffort: " HIGH "})
+	if s.ReasoningEffort != "high" {
+		t.Fatalf("FromConfig ReasoningEffort=%q want high", s.ReasoningEffort)
+	}
+	empty := FromConfig(config.Config{})
+	if empty.ReasoningEffort != "" {
+		t.Fatalf("empty config must omit ReasoningEffort, got %q", empty.ReasoningEffort)
 	}
 }

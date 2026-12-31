@@ -172,6 +172,18 @@
             <span>Model</span>
             <input id="setting-ai-model" type="text" class="input-ctrl" placeholder="deepseek-chat" autocomplete="off" />
           </label>
+          <label class="field-group">
+            <span>Reasoning Effort（選填，OpenAI 相容）</span>
+            <select id="setting-ai-reasoning-effort" class="input-ctrl">
+              <option value="">省略（預設）</option>
+              <option value="none">none</option>
+              <option value="minimal">minimal</option>
+              <option value="low">low</option>
+              <option value="medium">medium</option>
+              <option value="high">high</option>
+              <option value="xhigh">xhigh</option>
+            </select>
+          </label>
 
           <div class="drawer-actions">
             <button id="btn-ai-test" class="btn" type="button">🔌 測試連線</button>

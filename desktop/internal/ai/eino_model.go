@@ -19,6 +19,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 	"github.com/eino-contrib/jsonschema"
 
+	"poe2-price-checker/internal/config"
 	"poe2-price-checker/internal/meta"
 )
 
@@ -29,7 +30,7 @@ type modelCallOpts struct {
 	temperature float32
 }
 
-func (c *Client) httpForEino(apiKey string) *http.Client {
+func (c *Client) httpForEino(s Settings) *http.Client {
 	base := c.HTTPClient
 	if base == nil {
 		base = &http.Client{
@@ -51,9 +52,10 @@ func (c *Client) httpForEino(apiKey string) *http.Client {
 	return &http.Client{
 		Timeout: timeout,
 		Transport: &einoTransport{
-			base:      rt,
-			stripAuth: strings.TrimSpace(apiKey) == "",
-			extra:     c.extra,
+			base:            rt,
+			stripAuth:       strings.TrimSpace(s.APIKey) == "",
+			extra:           c.extra,
+			reasoningEffort: config.NormalizeReasoningEffort(s.ReasoningEffort),
 		},
 	}
 }
@@ -85,7 +87,7 @@ func (c *Client) NewChatModel(ctx context.Context, s Settings, call modelCallOpt
 		maxTok = 4096
 	}
 	temp := call.temperature
-	hc := c.httpForEino(s.APIKey)
+	hc := c.httpForEino(s)
 	prov := strings.ToLower(strings.TrimSpace(s.Provider))
 	switch prov {
 	case "deepseek":

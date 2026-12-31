@@ -42,6 +42,7 @@ type Config struct {
 	AIVertexProject   string   `json:"aiVertexProject,omitempty"`
 	AIVertexRegion    string   `json:"aiVertexRegion,omitempty"`
 	AIVertexJSON      string   `json:"aiVertexJSON,omitempty"`
+	AIReasoningEffort string   `json:"aiReasoningEffort,omitempty"`
 	AIAutoSelectMods  *bool    `json:"aiAutoSelectMods,omitempty"`
 	PoeLogPath        string   `json:"poeLogPath,omitempty"`
 }
@@ -140,8 +141,20 @@ func Normalize(c Config) Config {
 	c.AIVertexProject = strings.TrimSpace(c.AIVertexProject)
 	c.AIVertexRegion = strings.TrimSpace(c.AIVertexRegion)
 	c.AIVertexJSON = strings.TrimSpace(c.AIVertexJSON)
+	c.AIReasoningEffort = NormalizeReasoningEffort(c.AIReasoningEffort)
 	c.PoeLogPath = strings.TrimSpace(c.PoeLogPath)
 	return c
+}
+
+// NormalizeReasoningEffort keeps OpenAI-compatible reasoning_effort values.
+// Empty means omit the field so default users are unchanged.
+func NormalizeReasoningEffort(s string) string {
+	switch v := strings.ToLower(strings.TrimSpace(s)); v {
+	case "", "none", "minimal", "low", "medium", "high", "xhigh":
+		return v
+	default:
+		return ""
+	}
 }
 
 // IsAIConfigured reports whether the config has enough info to invoke an LLM.

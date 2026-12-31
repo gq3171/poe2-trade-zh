@@ -51,9 +51,15 @@ func (s *extraStore) get(id string) json.RawMessage {
 // empty-Authorization stripping for Ollama, extra_content echo, and flattening
 // of array message content into a string so OpenAI-compatible replies stay readable.
 type einoTransport struct {
-	base      http.RoundTripper
-	stripAuth bool
-	extra     *extraStore
+	base            http.RoundTripper
+	stripAuth       bool
+	extra           *extraStore
+	reasoningEffort string
+}
+
+type injectOutgoingOpts struct {
+	flattenContentArrays bool
+	reasoningEffort      string
 }
 
 func (t *einoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -72,7 +78,7 @@ func (t *einoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		raw, err := io.ReadAll(req.Body)
 		_ = req.Body.Close()
 		if err == nil {
-			raw = injectExtraContent(raw, t.extra)
+			raw = injectOutgoingJSON(raw, t.extra, outgoingOptsFor(req, t.reasoningEffort))
 			req.Body = io.NopCloser(bytes.NewReader(raw))
 			req.ContentLength = int64(len(raw))
 			req.GetBody = func() (io.ReadCloser, error) {
@@ -84,7 +90,7 @@ func (t *einoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		if err == nil && rc != nil {
 			raw, _ := io.ReadAll(rc)
 			_ = rc.Close()
-			raw = injectExtraContent(raw, t.extra)
+			raw = injectOutgoingJSON(raw, t.extra, outgoingOptsFor(req, t.reasoningEffort))
 			req.Body = io.NopCloser(bytes.NewReader(raw))
 			req.ContentLength = int64(len(raw))
 			req.GetBody = func() (io.ReadCloser, error) {
@@ -106,13 +112,49 @@ func (t *einoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if readErr != nil {
 		return resp, readErr
 	}
-	body = captureExtraAndFlattenContent(body, t.extra)
+	if !isAnthropicMessagesRequest(req) {
+		body = captureExtraAndFlattenContent(body, t.extra)
+	}
 	resp.Body = io.NopCloser(bytes.NewReader(body))
 	resp.ContentLength = int64(len(body))
 	return resp, nil
 }
 
+func isAnthropicMessagesRequest(req *http.Request) bool {
+	if req == nil {
+		return false
+	}
+	if strings.TrimSpace(req.Header.Get("anthropic-version")) != "" {
+		return true
+	}
+	path := ""
+	if req.URL != nil {
+		path = req.URL.Path
+	}
+	if strings.Contains(path, "/messages") {
+		return true
+	}
+	if strings.TrimSpace(req.Header.Get("x-api-key")) != "" && strings.Contains(path, "messages") {
+		return true
+	}
+	return false
+}
+
+func outgoingOptsFor(req *http.Request, effort string) injectOutgoingOpts {
+	if isAnthropicMessagesRequest(req) {
+		return injectOutgoingOpts{flattenContentArrays: false}
+	}
+	return injectOutgoingOpts{
+		flattenContentArrays: true,
+		reasoningEffort:      strings.TrimSpace(effort),
+	}
+}
+
 func injectExtraContent(raw []byte, store *extraStore) []byte {
+	return injectOutgoingJSON(raw, store, injectOutgoingOpts{flattenContentArrays: true})
+}
+
+func injectOutgoingJSON(raw []byte, store *extraStore, opts injectOutgoingOpts) []byte {
 	if len(bytes.TrimSpace(raw)) == 0 || raw[0] != '{' {
 		return raw
 	}
@@ -127,8 +169,10 @@ func injectExtraContent(raw []byte, store *extraStore) []byte {
 		if m == nil {
 			continue
 		}
-		if coerceMessageContent(m) {
-			changed = true
+		if opts.flattenContentArrays {
+			if coerceMessageContent(m) {
+				changed = true
+			}
 		}
 		calls, _ := m["tool_calls"].([]any)
 		for _, c := range calls {
@@ -136,8 +180,13 @@ func injectExtraContent(raw []byte, store *extraStore) []byte {
 			if tc == nil {
 				continue
 			}
-			if coerceToolCallArguments(tc) {
-				changed = true
+			if opts.flattenContentArrays {
+				if coerceToolCallArguments(tc) {
+					changed = true
+				}
+			}
+			if !opts.flattenContentArrays {
+				continue
 			}
 			id, _ := tc["id"].(string)
 			if extra := store.get(id); len(extra) > 0 {
@@ -146,6 +195,14 @@ func injectExtraContent(raw []byte, store *extraStore) []byte {
 					tc["extra_content"] = v
 					changed = true
 				}
+			}
+		}
+	}
+	if effort := strings.TrimSpace(opts.reasoningEffort); effort != "" && opts.flattenContentArrays {
+		if _, ok := root["messages"]; ok {
+			if cur, _ := root["reasoning_effort"].(string); cur != effort {
+				root["reasoning_effort"] = effort
+				changed = true
 			}
 		}
 	}

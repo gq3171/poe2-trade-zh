@@ -200,3 +200,32 @@ func TestArbCapitalPersistAndUnknown(t *testing.T) {
 		t.Fatalf("negative capital should sanitize to unknown, got %v", *got.ArbCapitalDivine)
 	}
 }
+
+func TestNormalizeReasoningEffort(t *testing.T) {
+	if got := NormalizeReasoningEffort(" HIGH "); got != "high" {
+		t.Fatalf("got %q", got)
+	}
+	if got := NormalizeReasoningEffort("xhigh"); got != "xhigh" {
+		t.Fatalf("got %q", got)
+	}
+	if got := NormalizeReasoningEffort(""); got != "" {
+		t.Fatalf("empty must stay empty, got %q", got)
+	}
+	if got := NormalizeReasoningEffort("bogus"); got != "" {
+		t.Fatalf("unknown effort must omit, got %q", got)
+	}
+}
+
+func TestAIReasoningEffortPersists(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("POE2_CONFIG_DIR", dir)
+	cfg := Default()
+	cfg.AIReasoningEffort = "xhigh"
+	if err := SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	got := LoadConfig()
+	if got.AIReasoningEffort != "xhigh" {
+		t.Fatalf("AIReasoningEffort=%q want xhigh", got.AIReasoningEffort)
+	}
+}

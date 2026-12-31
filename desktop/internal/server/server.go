@@ -459,12 +459,12 @@ func applyArbCapital(snap *arbitrage.SnapshotResponse) {
 
 func configResponseMap(cfg config.Config, includeVersion bool) map[string]any {
 	m := map[string]any{
-		"ok":                     true,
-		"hotkey":                 cfg.Hotkey,
-		"opacity":                cfg.Opacity,
-		"aiProvider":             cfg.AIProvider,
-		"aiBaseURL":              cfg.AIBaseURL,
-		"aiAPIKey":               "",
+		"ok":                       true,
+		"hotkey":                   cfg.Hotkey,
+		"opacity":                  cfg.Opacity,
+		"aiProvider":               cfg.AIProvider,
+		"aiBaseURL":                cfg.AIBaseURL,
+		"aiAPIKey":                 "",
 		"aiAPIKeyMasked":           maskAPIKey(cfg.AIAPIKey),
 		"aiAPIKeyConfigured":       strings.TrimSpace(cfg.AIAPIKey) != "",
 		"aiModel":                  cfg.AIModel,
@@ -478,15 +478,16 @@ func configResponseMap(cfg config.Config, includeVersion bool) map[string]any {
 		"aiVertexProject":          cfg.AIVertexProject,
 		"aiVertexRegion":           cfg.AIVertexRegion,
 		"aiVertexJSONConfigured":   strings.TrimSpace(cfg.AIVertexJSON) != "",
-		"aiAutoSelectMods":       cfg.AutoSelectModsEnabled(),
-		"arbWatchMinutes":        config.ClampArbWatchMinutes(cfg.ArbWatchMinutes),
-		"arbWatchMinMinutes":     config.MinArbWatchMinutes,
-		"arbWatchDefaultMinutes": config.DefaultArbWatchMinutes,
-		"arbCapitalExalted":      cfg.ArbCapitalExalted,
-		"arbCapitalChaos":        cfg.ArbCapitalChaos,
-		"arbCapitalDivine":       cfg.ArbCapitalDivine,
-		"poeLogPath":             cfg.PoeLogPath,
-		"presets":                config.Presets,
+		"aiReasoningEffort":        cfg.AIReasoningEffort,
+		"aiAutoSelectMods":         cfg.AutoSelectModsEnabled(),
+		"arbWatchMinutes":          config.ClampArbWatchMinutes(cfg.ArbWatchMinutes),
+		"arbWatchMinMinutes":       config.MinArbWatchMinutes,
+		"arbWatchDefaultMinutes":   config.DefaultArbWatchMinutes,
+		"arbCapitalExalted":        cfg.ArbCapitalExalted,
+		"arbCapitalChaos":          cfg.ArbCapitalChaos,
+		"arbCapitalDivine":         cfg.ArbCapitalDivine,
+		"poeLogPath":               cfg.PoeLogPath,
+		"presets":                  config.Presets,
 	}
 	if includeVersion {
 		m["version"] = version.AppVersion
@@ -523,6 +524,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		AIVertexProject   *string         `json:"aiVertexProject"`
 		AIVertexRegion    *string         `json:"aiVertexRegion"`
 		AIVertexJSON      *string         `json:"aiVertexJSON"`
+		AIReasoningEffort *string         `json:"aiReasoningEffort"`
 		AIAutoSelectMods  *bool           `json:"aiAutoSelectMods"`
 		ArbWatchMinutes   *int            `json:"arbWatchMinutes"`
 		PoeLogPath        *string         `json:"poeLogPath"`
@@ -587,6 +589,9 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		cur.AIVertexRegion = strings.TrimSpace(*payload.AIVertexRegion)
 	}
 	cur.AIVertexJSON = keepOrSetSecret(cur.AIVertexJSON, payload.AIVertexJSON)
+	if payload.AIReasoningEffort != nil {
+		cur.AIReasoningEffort = strings.TrimSpace(*payload.AIReasoningEffort)
+	}
 	if payload.AIAutoSelectMods != nil {
 		v := *payload.AIAutoSelectMods
 		cur.AIAutoSelectMods = &v
@@ -652,23 +657,24 @@ func (s *Server) handleAITest(w http.ResponseWriter, r *http.Request) {
 	settings := ai.FromConfig(config.LoadConfig())
 	savedBaseURL := settings.BaseURL
 	var override struct {
-		Provider      string `json:"provider"`
-		BaseURL       string `json:"baseURL"`
-		APIKey        string `json:"apiKey"`
-		Model         string `json:"model"`
-		HasKey        bool   `json:"hasKeyOverride"`
-		AccessKey     string `json:"accessKey"`
-		SecretKey     string `json:"secretKey"`
-		SessionToken  string `json:"sessionToken"`
-		Region        string `json:"region"`
-		APIVersion    string `json:"apiVersion"`
-		VertexProject string `json:"vertexProject"`
-		VertexRegion  string `json:"vertexRegion"`
-		VertexJSON    string `json:"vertexJSON"`
-		HasAccessKey  bool   `json:"hasAccessKeyOverride"`
-		HasSecretKey  bool   `json:"hasSecretKeyOverride"`
-		HasSession    bool   `json:"hasSessionTokenOverride"`
-		HasVertexJSON bool   `json:"hasVertexJSONOverride"`
+		Provider        string `json:"provider"`
+		BaseURL         string `json:"baseURL"`
+		APIKey          string `json:"apiKey"`
+		Model           string `json:"model"`
+		HasKey          bool   `json:"hasKeyOverride"`
+		AccessKey       string `json:"accessKey"`
+		SecretKey       string `json:"secretKey"`
+		SessionToken    string `json:"sessionToken"`
+		Region          string `json:"region"`
+		APIVersion      string `json:"apiVersion"`
+		VertexProject   string `json:"vertexProject"`
+		VertexRegion    string `json:"vertexRegion"`
+		VertexJSON      string `json:"vertexJSON"`
+		ReasoningEffort string `json:"reasoningEffort"`
+		HasAccessKey    bool   `json:"hasAccessKeyOverride"`
+		HasSecretKey    bool   `json:"hasSecretKeyOverride"`
+		HasSession      bool   `json:"hasSessionTokenOverride"`
+		HasVertexJSON   bool   `json:"hasVertexJSONOverride"`
 	}
 	if r.Body != nil {
 		body, _ := io.ReadAll(io.LimitReader(r.Body, 64<<10))
@@ -713,6 +719,9 @@ func (s *Server) handleAITest(w http.ResponseWriter, r *http.Request) {
 			}
 			if override.VertexJSON != "" || override.HasVertexJSON {
 				settings.VertexJSON = override.VertexJSON
+			}
+			if override.ReasoningEffort != "" {
+				settings.ReasoningEffort = override.ReasoningEffort
 			}
 		}
 	}

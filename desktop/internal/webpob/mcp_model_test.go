@@ -11,6 +11,27 @@ import (
 	"poe2-price-checker/internal/ai"
 )
 
+func TestAgentPreFinishSelfCheckPrompt(t *testing.T) {
+	for _, want := range []string{
+		"最新一次 webpob_apply",
+		"compliant=false 就還不能結束",
+		"unmeasuredRouteStages 必須是空的",
+		"appliedNoncompliantLevels",
+		"不要對玩家說這套已經完成",
+		"Lv.1–99 已就緒",
+		"webpob_edit_level 回到 Lv.99",
+		"沒有固定 DPS 數字",
+		"這是你自己的檢查",
+	} {
+		if !strings.Contains(modelSystemPrompt, want) {
+			t.Errorf("pre-finish self-check missing %q", want)
+		}
+	}
+	if !strings.Contains(modelSystemPrompt, "禁止使用：藏身处战神、藏身處戰神、Hideout Warrior") {
+		t.Error("prompt must keep the 藏身處戰神 / Hideout Warrior ban")
+	}
+}
+
 func testAISettings() ai.Settings {
 	return ai.Settings{
 		Provider: "custom",

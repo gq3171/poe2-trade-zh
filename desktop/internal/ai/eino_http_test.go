@@ -144,4 +144,147 @@ func TestEinoOpenAIChatModelSendsReasoningContent(t *testing.T) {
 	if !found {
 		t.Fatalf("Eino OpenAI ChatModel must send reasoning_content on preserved assistant turns, got %s", gotBody)
 	}
+	if _, ok := req["reasoning_effort"]; ok {
+		t.Fatalf("empty ReasoningEffort must omit reasoning_effort, got %s", gotBody)
+	}
+}
+
+func TestReasoningEffortInjectedWhenSetAndOmittedWhenEmpty(t *testing.T) {
+	openaiPayload := []byte(`{"model":"qwen4-35b-a3b-iq4r","messages":[{"role":"user","content":"幫我配裝"}]}`)
+	got := injectOutgoingJSON(openaiPayload, newExtraStore(), injectOutgoingOpts{
+		flattenContentArrays: true,
+		reasoningEffort:      "high",
+	})
+	var with map[string]any
+	if err := json.Unmarshal(got, &with); err != nil {
+		t.Fatal(err)
+	}
+	if with["reasoning_effort"] != "high" {
+		t.Fatalf("set effort must inject reasoning_effort, got %#v", with["reasoning_effort"])
+	}
+
+	empty := injectOutgoingJSON(openaiPayload, newExtraStore(), injectOutgoingOpts{
+		flattenContentArrays: true,
+		reasoningEffort:      "",
+	})
+	var omitted map[string]any
+	if err := json.Unmarshal(empty, &omitted); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := omitted["reasoning_effort"]; ok {
+		t.Fatalf("empty effort must omit reasoning_effort, got %s", empty)
+	}
+
+	var captured []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		captured, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":      "chatcmpl-test",
+			"choices": []map[string]any{{"message": map[string]any{"role": "assistant", "content": "ok"}}},
+		})
+	}))
+	defer srv.Close()
+	c := NewClient()
+	cm, err := c.NewChatModel(context.Background(), Settings{
+		Provider:        "openai",
+		BaseURL:         srv.URL + "/v1",
+		APIKey:          "k",
+		Model:           "qwen4-35b-a3b-iq4r",
+		ReasoningEffort: "xhigh",
+	}, modelCallOpts{maxTokens: 64, temperature: 0.3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cm.Generate(context.Background(), []*schema.Message{schema.UserMessage("幫我配裝")}); err != nil {
+		t.Fatal(err)
+	}
+	var live map[string]any
+	if err := json.Unmarshal(captured, &live); err != nil {
+		t.Fatalf("live request json: %v body=%s", err, captured)
+	}
+	if live["reasoning_effort"] != "xhigh" {
+		t.Fatalf("OpenAI /chat/completions must send reasoning_effort=xhigh, got %s", captured)
+	}
+}
+
+func TestInjectPreservesAnthropicMessageContentBlocks(t *testing.T) {
+	payload := []byte(`{"model":"claude-sonnet-4-5","messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"plan the build"},{"type":"tool_use","id":"toolu_1","name":"webpob_read_build","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}]}]}`)
+	req, err := http.NewRequest(http.MethodPost, "https://api.anthropic.com/v1/messages", strings.NewReader(string(payload)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("anthropic-version", "2023-06-01")
+	req.Header.Set("x-api-key", "k")
+	req.Header.Set("Content-Type", "application/json")
+
+	cap := &captureRoundTripper{}
+	tr := &einoTransport{base: cap, extra: newExtraStore(), reasoningEffort: "high"}
+	resp, err := tr.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	var got map[string]any
+	if err := json.Unmarshal(cap.body, &got); err != nil {
+		t.Fatalf("anthropic body: %v %s", err, cap.body)
+	}
+	if _, ok := got["reasoning_effort"]; ok {
+		t.Fatalf("Anthropic /v1/messages must not get reasoning_effort, got %s", cap.body)
+	}
+	msgs, _ := got["messages"].([]any)
+	if len(msgs) != 2 {
+		t.Fatalf("messages=%d want 2, body=%s", len(msgs), cap.body)
+	}
+	asst, _ := msgs[0].(map[string]any)
+	content, ok := asst["content"].([]any)
+	if !ok || len(content) != 2 {
+		t.Fatalf("assistant content must stay a block array, got %T %#v", asst["content"], asst["content"])
+	}
+	think, _ := content[0].(map[string]any)
+	if think["type"] != "thinking" || think["thinking"] != "plan the build" {
+		t.Fatalf("thinking block corrupted: %#v", think)
+	}
+	use, _ := content[1].(map[string]any)
+	if use["type"] != "tool_use" || use["name"] != "webpob_read_build" {
+		t.Fatalf("tool_use block corrupted: %#v", use)
+	}
+	user, _ := msgs[1].(map[string]any)
+	uc, ok := user["content"].([]any)
+	if !ok || len(uc) != 1 {
+		t.Fatalf("tool_result content must stay a block array, got %T %#v", user["content"], user["content"])
+	}
+	trBlock, _ := uc[0].(map[string]any)
+	if trBlock["type"] != "tool_result" {
+		t.Fatalf("tool_result block corrupted: %#v", trBlock)
+	}
+
+	openaiArr := []byte(`{"model":"m","messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}]}`)
+	flat := injectOutgoingJSON(openaiArr, newExtraStore(), injectOutgoingOpts{flattenContentArrays: true})
+	var oai map[string]any
+	if err := json.Unmarshal(flat, &oai); err != nil {
+		t.Fatal(err)
+	}
+	om, _ := oai["messages"].([]any)[0].(map[string]any)
+	if om["content"] != "hi" {
+		t.Fatalf("OpenAI array content must still flatten to string, got %#v", om["content"])
+	}
+}
+
+type captureRoundTripper struct {
+	body []byte
+}
+
+func (c *captureRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req != nil && req.Body != nil {
+		c.body, _ = io.ReadAll(req.Body)
+		_ = req.Body.Close()
+	}
+	return &http.Response{
+		StatusCode: 200,
+		Header:     make(http.Header),
+		Body:       io.NopCloser(strings.NewReader(`{"id":"msg_1","type":"message","role":"assistant","content":[]}`)),
+	}, nil
 }
