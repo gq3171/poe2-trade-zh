@@ -1865,7 +1865,7 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 			low = append(low, label)
 		}
 		if len(low) > 0 {
-			add("lowAffixTier", "裝備請同時看物品等級、底材可穿戴／需求等級與詞綴 T 階層（T1 最高）："+strings.Join(low, "、")+" 目前 T 低於這件物品等級能骰的最高 T。高物等底材配低 T 不一定比較強；可穿底材裡較高等級通常更強，但仍要對每條詞綴看 T。這是診斷，不是完成門檻，也不要用 75% 抗性當完成條件。")
+			add("lowAffixTier", "裝備請同時看物品等級、底材可穿戴／需求等級與詞綴 T 階層（T1 最高）："+strings.Join(low, "、")+" 目前 T 低於這件物品等級能骰的最高 T。高物等底材配低 T 不一定比較強；可穿底材裡較高等級通常更強，但仍要對每條詞綴看 T。這是診斷，不要用 75% 抗性當完成條件。")
 		}
 	}
 	if hitChanceLow(calc) {
@@ -1942,7 +1942,7 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 		out = append(out, w)
 	}
 	if unset := unsetAttributeChoiceNodeIDs(snap); len(unset) > 0 {
-		add("unsetAttributeChoice", "樹上有 "+strconv.Itoa(len(unset))+" 個屬性旅行節點尚未覆蓋："+joinInts(unset, "、")+"。請一次 webpob_edit_attribute 傳 nodeIds（可一次 10–20 個）設成 str 或 dex，不要對已覆蓋的節點再寫。")
+		add("unsetAttributeChoice", "樹上有 "+strconv.Itoa(len(unset))+" 個屬性旅行節點尚未覆蓋："+joinInts(unset, "、")+"。請一次 webpob_edit_attribute 把尚未覆蓋的全部 nodeIds 傳進去設成 str 或 dex，不要拆成多輪、也不要對已覆蓋的節點再寫。")
 	}
 	return out
 }
@@ -1951,7 +1951,11 @@ func resistHeadroomLine(snap Snapshot, calc LiveCalc) string {
 	if !calc.Available {
 		return ""
 	}
-	return fmt.Sprintf("目前抗性 火 %.0f%%、冰 %.0f%%、電 %.0f%%、混沌 %.0f%%。抗性按這套能做到的上限來配，不必追求固定 75%%，不到 75%% 也不算沒做完。不要對玩家說四抗拉滿。", calc.FireRes, calc.ColdRes, calc.LightningRes, calc.ChaosRes)
+	nums := fmt.Sprintf("目前抗性 火 %.0f%%、冰 %.0f%%、電 %.0f%%、混沌 %.0f%%。", calc.FireRes, calc.ColdRes, calc.LightningRes, calc.ChaosRes)
+	if snap.Level < 90 {
+		return nums + "戰役抗性會依章節懲罰下降，按這套能做到的上限來配，不必追求固定 75%，不到 75% 也不算沒做完。不要對玩家說四抗拉滿。"
+	}
+	return nums + "Lv.90+ 終局要把火／冰／電抗實際配出來；某一系明顯缺口（例如電抗 -50%）是嚴重防禦缺口，請用 Fire／Cold／Lightning Resistance 後綴補齊，不要把戰役負抗說明套用到終局。"
 }
 
 func resistHeadroomHint(snap Snapshot, calc LiveCalc, gaps map[string]float64) string {
@@ -1959,7 +1963,10 @@ func resistHeadroomHint(snap Snapshot, calc LiveCalc, gaps map[string]float64) s
 	if len(gaps) == 0 {
 		return line
 	}
-	return line + " resGaps 只是距離 75% 上限還有多少空間，不是完成條件，不要只因為抗性低於 75% 就停在戰役或改橫幅。"
+	if snap.Level < 90 {
+		return line + " resGaps 只是距離 75% 上限還有多少空間，不要只因為抗性低於 75% 就停在戰役或改橫幅。"
+	}
+	return line
 }
 
 func campaignCombatGaps(snap Snapshot, calc LiveCalc) []string {
@@ -3480,13 +3487,13 @@ func leftoverSpirit(snap Snapshot, calc LiveCalc) bool {
 
 func unusedSpiritDetail(calc LiveCalc) string {
 	if calc.Spirit > 0 && calc.UnreservedSpirit >= calc.Spirit-0.5 {
-		return fmt.Sprintf("精魂剩餘 %.0f/%.0f，完全沒用。持續精魂技能／之捷／Herald／防禦增益是免費的輸出與防禦層。這是視窗現在的精魂事實，不是完成門檻。", calc.UnreservedSpirit, calc.Spirit)
+		return fmt.Sprintf("精魂剩餘 %.0f/%.0f，完全沒用。持續精魂技能／之捷／Herald／防禦增益是免費的輸出與防禦層。", calc.UnreservedSpirit, calc.Spirit)
 	}
-	return fmt.Sprintf("精魂剩餘 %.0f/%.0f，計算上還沒花掉。持續精魂技能／之捷／Herald／防禦增益是免費的輸出與防禦層。這是視窗現在的精魂事實，不是完成門檻。", calc.UnreservedSpirit, calc.Spirit)
+	return fmt.Sprintf("精魂剩餘 %.0f/%.0f，計算上還沒花掉。持續精魂技能／之捷／Herald／防禦增益是免費的輸出與防禦層。", calc.UnreservedSpirit, calc.Spirit)
 }
 
 func leftoverSpiritDetail(calc LiveCalc) string {
-	msg := fmt.Sprintf("精魂剩餘 %.0f/%.0f。持續精魂技能／之捷／Herald／防禦增益是免費的輸出與防禦層。這是視窗現在的精魂事實，不是完成門檻。", calc.UnreservedSpirit, calc.Spirit)
+	msg := fmt.Sprintf("精魂剩餘 %.0f/%.0f。持續精魂技能／之捷／Herald／防禦增益是免費的輸出與防禦層。", calc.UnreservedSpirit, calc.Spirit)
 	if calc.UnreservedSpirit >= 30 {
 		msg += fmt.Sprintf("精魂還剩 %.0f 沒用（>=30），這是缺少的終局層。", calc.UnreservedSpirit)
 	}
@@ -3541,7 +3548,7 @@ func openMainSupportSlotsWarning(snap Snapshot) map[string]any {
 		"mainSupportCount": used,
 		"mainSupportLimit": limit,
 		"openSupportSlots": open,
-		"detailTw":         fmt.Sprintf("%s 目前掛了 %d/%d 輔助，還有 %d 個插槽空著。這是視窗現在的連線事實，不是完成門檻。", label, used, limit, open),
+		"detailTw":         fmt.Sprintf("%s 目前掛了 %d/%d 輔助，還有 %d 個插槽空著。", label, used, limit, open),
 	}
 }
 
@@ -3853,7 +3860,7 @@ func missingEndgameLayerLine(snap Snapshot, calc LiveCalc) string {
 	if len(layers) == 0 {
 		return ""
 	}
-	return strings.Join(layers, ", ") + "。這些是缺少的終局層，不是完成門檻。"
+	return strings.Join(layers, ", ") + "。這些是缺少的終局層。"
 }
 
 var resistPercentRe = regexp.MustCompile(`([+-]?\d+(?:\.\d+)?)\s*%`)
@@ -3947,7 +3954,7 @@ func severelyOvercappedResLine(snap Snapshot, calc LiveCalc) string {
 	if len(parts) == 0 {
 		return ""
 	}
-	return strings.Join(parts, ", ") + fmt.Sprintf("，多餘約 %.0f%%，可換成生命／混沌抗／傷害。這是視窗現在的抗性事實，不是完成門檻。", waste)
+	return strings.Join(parts, ", ") + fmt.Sprintf("，多餘約 %.0f%%，可換成生命／混沌抗／傷害。", waste)
 }
 
 func equipmentSlotEN(slot string) string {
@@ -4137,7 +4144,7 @@ func endgameHeadroomLines(snap Snapshot, calc LiveCalc) []map[string]any {
 		}
 	}
 	if len(affixParts) > 0 {
-		detail := strings.Join(affixCompact, ", ") + "。" + strings.Join(affixParts, "，") + "。終局稀有請一次寫滿 5–6 詞綴（武器 3 前綴+3 後綴），不要停在骨架。詞綴還沒滿 6 的欄不要說全部滿詞綴。這是視窗現在的詞綴事實，不是完成門檻。"
+		detail := strings.Join(affixCompact, ", ") + "。" + strings.Join(affixParts, "，") + "。終局稀有請一次寫滿 5–6 詞綴（武器 3 前綴+3 後綴），不要停在骨架。詞綴還沒滿 6 的欄不要說全部滿詞綴。"
 		add("openAffixSlots", detail)
 	}
 	if over := severelyOvercappedResLine(snap, calc); over != "" {
@@ -4925,12 +4932,12 @@ func (s *MCPSession) measuredCompletenessFacts() string {
 		}
 	}
 	if s.missingMilestone90() {
-		parts = append(parts, "Lv.90 尚未寫入升級路線，也尚未量測。這是事實，不是完成門檻，也不會擋住收尾。")
+		parts = append(parts, "Lv.90 尚未寫入升級路線，也尚未量測。")
 	}
 	live := s.live()
 	calc := sessionCalc(s)
 	if live.Level >= 90 && calcLooksLive(calc) && calc.Spirit > 0 && calc.UnreservedSpirit >= 30 {
-		parts = append(parts, fmt.Sprintf("Lv.%d 精魂還剩 %.0f/%.0f，可以再掛一層持續精魂技能（風魔舞者／Herald 等）。這是視窗現在的精魂事實，不是完成門檻。", live.Level, calc.UnreservedSpirit, calc.Spirit))
+		parts = append(parts, fmt.Sprintf("Lv.%d 精魂還剩 %.0f/%.0f，可以再掛一層持續精魂技能（風魔舞者／Herald 等）。", live.Level, calc.UnreservedSpirit, calc.Spirit))
 	}
 	return strings.Join(parts, " ")
 }

@@ -76,7 +76,7 @@ func TestAscendancyBudgetFollowsLevelAndReportsUnspentEarly(t *testing.T) {
 
 func TestLiveFeedbackHintUsesActualWarningNotDPSZero(t *testing.T) {
 	cwarns := []map[string]any{
-		{"reason": "unusedSpirit", "detailTw": "精魂剩餘 40/100，計算上還沒花掉。這是視窗現在的精魂事實，不是完成門檻。"},
+		{"reason": "unusedSpirit", "detailTw": "精魂剩餘 40/100，計算上還沒花掉。持續精魂技能／之捷／Herald／防禦增益是免費的輸出與防禦層。"},
 		{"reason": "timedFuseNoDetonator", "detailTw": "輔助「計妥引線」掛上但配裝沒有引爆技能。"},
 		{"reason": "endgameApsLow", "detailTw": "主技能每秒攻擊／施放偏低。"},
 	}

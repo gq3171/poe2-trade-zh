@@ -4967,3 +4967,68 @@ func TestEndgameHeadroomFlagsMissingJewelsCharmsAndSpirit(t *testing.T) {
 		t.Fatalf("must not invent overcap on this fixture, got %s", blob)
 	}
 }
+
+func TestResistHeadroomLineScopesSeventyFiveToCampaign(t *testing.T) {
+	calc := LiveCalc{Available: true, FireRes: 314, ColdRes: 208, LightningRes: -50, ChaosRes: -30}
+	camp := resistHeadroomLine(Snapshot{Level: 60}, calc)
+	if !strings.Contains(camp, "不必追求固定 75%") {
+		t.Fatalf("campaign (level < 90) must keep the 75%% note, got %q", camp)
+	}
+	if !strings.Contains(camp, "章節懲罰") {
+		t.Fatalf("campaign must mention act penalties, got %q", camp)
+	}
+	end := resistHeadroomLine(Snapshot{Level: 99}, calc)
+	if strings.Contains(end, "不必追求固定 75%") || strings.Contains(end, "不到 75%") {
+		t.Fatalf("endgame must not tell the agent 75%% is optional, got %q", end)
+	}
+	if !strings.Contains(end, "電 -50%") {
+		t.Fatalf("endgame must report Lightning Res, got %q", end)
+	}
+	if !strings.Contains(end, "嚴重防禦缺口") {
+		t.Fatalf("endgame must call a missing elemental resist a severe gap, got %q", end)
+	}
+	hint := resistHeadroomHint(Snapshot{Level: 99}, calc, map[string]float64{"lightning": 125})
+	if strings.Contains(hint, "不是完成條件") || strings.Contains(hint, "不會擋住") {
+		t.Fatalf("endgame resGaps hint must not disclaim finishing, got %q", hint)
+	}
+}
+
+func TestFinishingDisclaimersDroppedFromActionableFacts(t *testing.T) {
+	unused := unusedSpiritDetail(LiveCalc{Spirit: 100, UnreservedSpirit: 70})
+	leftover := leftoverSpiritDetail(LiveCalc{Spirit: 100, UnreservedSpirit: 70})
+	layers := missingEndgameLayerLine(Snapshot{Level: 99}, LiveCalc{Available: true, UnreservedSpirit: 70})
+	over := severelyOvercappedResLine(Snapshot{Level: 99}, LiveCalc{Available: true, FireRes: 314, ColdRes: 208, LightningRes: -50})
+	for _, got := range []string{unused, leftover, layers, over} {
+		if strings.Contains(got, "不是完成門檻") || strings.Contains(got, "不會擋住收尾") {
+			t.Fatalf("actionable fact must not talk the agent into ignoring it, got %q", got)
+		}
+	}
+	if !strings.Contains(unused, "精魂剩餘 70/100") {
+		t.Fatalf("unused spirit must stay factual, got %q", unused)
+	}
+}
+
+func TestMeasuredCompletenessFactsDropFinishingDisclaimer(t *testing.T) {
+	h := NewHub()
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	snap.Level = 99
+	sess.setSnap(snap)
+	sess.toolSetRoute(map[string]any{
+		"stages": []any{
+			map[string]any{"level": 1, "plan": "開局"},
+			map[string]any{"level": 12, "plan": "戰役"},
+			map[string]any{"level": 30, "plan": "中期"},
+			map[string]any{"level": 60, "plan": "後期"},
+			map[string]any{"level": 99, "plan": "終局"},
+		},
+	})
+	sess.measuredLevels = []int{1, 12, 30, 60, 99}
+	got := sess.measuredCompletenessFacts()
+	if !strings.Contains(got, "Lv.90 尚未寫入") {
+		t.Fatalf("must still report missing Lv.90, got %q", got)
+	}
+	if strings.Contains(got, "不是完成門檻") || strings.Contains(got, "不會擋住收尾") {
+		t.Fatalf("missing Lv.90 must not be labelled optional / non-blocking, got %q", got)
+	}
+}

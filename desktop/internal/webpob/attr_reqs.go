@@ -226,7 +226,7 @@ func attributeChoiceFlipNote(snap Snapshot, which string) (string, []int) {
 	if target == "" {
 		target = "dex"
 	}
-	return "尚未覆蓋的屬性旅行節點：" + joinInts(unset, "、") + "。請一次 webpob_edit_attribute 傳 nodeIds 把這些改成 " + target + "（可一次 10–20 個），不要對已覆蓋的節點再寫一次，也不要拿掉抗性詞綴。", unset
+	return "尚未覆蓋的屬性旅行節點：" + joinInts(unset, "、") + "。請一次 webpob_edit_attribute 把尚未覆蓋的全部 nodeIds 傳進去改成 " + target + "，不要拆成多輪、不要對已覆蓋的節點再寫一次，也不要拿掉抗性詞綴。", unset
 }
 
 func unmetAttributeWarnings(snap Snapshot, calc LiveCalc) []map[string]any {

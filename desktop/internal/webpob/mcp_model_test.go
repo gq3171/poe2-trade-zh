@@ -42,6 +42,13 @@ func TestAgentPreFinishSelfCheckPrompt(t *testing.T) {
 		"嚴重超額元素抗",
 		"大量沒用精魂",
 		"1 詞綴骨架",
+		"對話歷史會自動壓縮",
+		"空間不夠",
+		"平行呼叫多次 webpob_edit_equipment",
+		"buildNotes 是空的",
+		"禁止對玩家說「做完了」",
+		"某一系 -50%",
+		"level < 90",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("pre-finish self-check missing %q", want)

@@ -388,8 +388,14 @@ func TestTwoPhasePromptPacesLevels(t *testing.T) {
 	if strings.Contains(modelSystemPrompt, "沒有工具呼叫就不能結束這一輪") {
 		t.Fatalf("prompt must let the Agent stop without a tool call")
 	}
-	if !strings.Contains(modelSystemPrompt, "抗性按這套能做到的最高來配") {
-		t.Fatalf("phase 1 must configure resists as high as the build can reach, not a fixed 75%%")
+	if !strings.Contains(modelSystemPrompt, "Lv.90+／Lv.99 終局要把火／冰／電抗實際配出來") {
+		t.Fatalf("phase 1 must actually configure endgame Fire/Cold/Lightning resists")
+	}
+	if !strings.Contains(modelSystemPrompt, "戰役階段（level < 90）抗性會依章節懲罰下降") {
+		t.Fatalf("75%% optional note must be scoped to campaign levels, not Lv.99")
+	}
+	if !strings.Contains(modelSystemPrompt, "不必追求固定 75%") {
+		t.Fatalf("campaign may still skip a fixed 75%% resist target")
 	}
 	if strings.Contains(modelSystemPrompt, "混沌抗 75%") {
 		t.Fatalf("phase 1 must not require Chaos res 75%% as a completion gate")

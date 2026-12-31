@@ -319,9 +319,9 @@ func (s *MCPSession) toolEditAttribute(args map[string]any) map[string]any {
 		if len(jobs) == 1 {
 			label = attributeWantLabel(jobs[0].want)
 		}
-		detail := "這些 nodeId 已經是" + label + "，沒有寫入。請改 unsetAttributeChoiceNodes 裡尚未覆蓋的節點（可一次傳 nodeIds 10–20 個），或去 webpob_calc／webpob_apply／戰役階段。"
+		detail := "這些 nodeId 已經是" + label + "，沒有寫入。請改 unsetAttributeChoiceNodes 裡尚未覆蓋的節點（一次 webpob_edit_attribute 可把全部 nodeIds 傳進去），或去 webpob_calc／webpob_apply／戰役階段。"
 		if len(jobs) == 1 {
-			detail = "nodeId " + strconv.Itoa(jobs[0].nodeID) + " 已經是" + label + "，沒有寫入。請改 unsetAttributeChoiceNodes 裡尚未覆蓋的節點（可一次傳 nodeIds 10–20 個），或去 webpob_calc／webpob_apply／戰役階段。"
+			detail = "nodeId " + strconv.Itoa(jobs[0].nodeID) + " 已經是" + label + "，沒有寫入。請改 unsetAttributeChoiceNodes 裡尚未覆蓋的節點（一次 webpob_edit_attribute 可把全部 nodeIds 傳進去），或去 webpob_calc／webpob_apply／戰役階段。"
 		}
 		out := attributeNodeRefuse("noOp", detail, allocated)
 		out["noop"] = true

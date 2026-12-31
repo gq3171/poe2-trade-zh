@@ -685,12 +685,109 @@ func legalRolledPrefixesOnBaseAtLevel(base *ItemBase, refusedLine string, limit,
 	return legalRolledAffixesOnBaseAtLevelKind(base, refusedLine, limit, charLevel, "P")
 }
 
+func affixResistKind(rolled string) string {
+	t := affixTemplate(rolled)
+	switch {
+	case strings.Contains(t, "lightningresistance"):
+		return "lightning"
+	case strings.Contains(t, "fireresistance"):
+		return "fire"
+	case strings.Contains(t, "coldresistance"):
+		return "cold"
+	case strings.Contains(t, "chaosresistance"):
+		return "chaos"
+	default:
+		return ""
+	}
+}
+
+func catalogSuffixResistExamples(base *ItemBase, charLevel int) map[string]string {
+	if base == nil {
+		return nil
+	}
+	ensureItemModCatalog()
+	tags := itemSpawnTags(base)
+	type hit struct {
+		line string
+		lvl  int
+		mag  float64
+	}
+	best := map[string]hit{}
+	itemModMu.Lock()
+	mods := itemModCatalog
+	itemModMu.Unlock()
+	for _, m := range mods {
+		if m == nil || strings.ToUpper(strings.TrimSpace(m.Kind)) != "S" {
+			continue
+		}
+		if charLevel > 0 && m.Level > charLevel {
+			continue
+		}
+		if !modSpawnsOn(m, tags) {
+			continue
+		}
+		stat := ""
+		for _, s := range m.Stats {
+			if strings.TrimSpace(s) != "" {
+				stat = s
+				break
+			}
+		}
+		if stat == "" {
+			continue
+		}
+		rolled := rollCatalogStat(stat)
+		if rolled == "" || affixLineIsCatalogRange(rolled) {
+			continue
+		}
+		k := affixResistKind(rolled)
+		if k == "" {
+			continue
+		}
+		mag := 0.0
+		for _, r := range extractAffixRanges(stat) {
+			mag += r[1]
+		}
+		prev, ok := best[k]
+		if !ok || m.Level > prev.lvl || (m.Level == prev.lvl && mag > prev.mag) {
+			best[k] = hit{line: rolled, lvl: m.Level, mag: mag}
+		}
+	}
+	out := make(map[string]string, len(best))
+	for k, h := range best {
+		out[k] = h.line
+	}
+	return out
+}
+
+func legalSuffixExamplesCoveringResists(base *ItemBase, charLevel int) []string {
+	const limit = 7
+	ranked := legalRolledSuffixesOnBaseAtLevel(base, "", 16, charLevel)
+	resists := catalogSuffixResistExamples(base, charLevel)
+	out := make([]string, 0, limit)
+	seen := map[string]bool{}
+	add := func(s string) {
+		if s == "" || seen[s] || len(out) >= limit {
+			return
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	for _, k := range []string{"fire", "cold", "lightning", "chaos"} {
+		add(resists[k])
+	}
+	for _, s := range ranked {
+		add(s)
+	}
+	return out
+}
+
 func attachLegalAffixExamples(row map[string]any, base *ItemBase, charLevel int) {
 	if row == nil || base == nil {
 		return
 	}
 	prefs := legalRolledPrefixesOnBaseAtLevel(base, "", 4, charLevel)
-	sfx := legalRolledSuffixesOnBaseAtLevel(base, "", 4, charLevel)
+	sfx := legalSuffixExamplesCoveringResists(base, charLevel)
 	if len(prefs) > 0 {
 		row["legalPrefixes"] = append([]string(nil), prefs...)
 	}
@@ -848,6 +945,7 @@ func legalRolledAffixesOnBaseAtLevelKind(base *ItemBase, refusedLine string, lim
 	// Never lead with niche Minion mods for a non-minion request.
 	for _, want := range []string{"defense", "resist", "attributes", "damage"} {
 		n := 0
+		seenResist := map[string]bool{}
 		for _, h := range rows {
 			if h.kind != want {
 				continue
@@ -855,10 +953,26 @@ func legalRolledAffixesOnBaseAtLevelKind(base *ItemBase, refusedLine string, lim
 			if h.kind == "minion" && !refusedMinion {
 				continue
 			}
+			rk := ""
+			if want == "resist" {
+				rk = affixResistKind(h.rolled)
+				if rk != "" && seenResist[rk] {
+					continue
+				}
+			}
 			before := len(out)
 			addHit(h)
 			if len(out) > before {
 				n++
+				if rk != "" {
+					seenResist[rk] = true
+				}
+			}
+			if want == "resist" {
+				if len(seenResist) >= 4 {
+					break
+				}
+				continue
 			}
 			if n >= 2 {
 				break

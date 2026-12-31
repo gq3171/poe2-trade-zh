@@ -629,8 +629,8 @@ func TestAmuletUnobtainableAffixReturnsLegalPrefixAndSuffixExamples(t *testing.T
 	if len(prefs) < 3 || len(prefs) > 4 {
 		t.Fatalf("legalPrefixes want 3–4 rolled examples, got %d %#v", len(prefs), prefs)
 	}
-	if len(sfx) < 3 || len(sfx) > 4 {
-		t.Fatalf("legalSuffixes want 3–4 rolled examples, got %d %#v", len(sfx), sfx)
+	if len(sfx) < 3 || len(sfx) > 8 {
+		t.Fatalf("legalSuffixes want 3–8 rolled examples covering resists, got %d %#v", len(sfx), sfx)
 	}
 	hint := asString(out["hint"]) + asString(out["detailTw"])
 	if !strings.Contains(hint, "前綴") || !strings.Contains(hint, "後綴") {
@@ -893,5 +893,40 @@ func TestLegalRolledRanksByStatFamilyNotMinion(t *testing.T) {
 	}
 	if strings.Contains(rolled, "minion") {
 		t.Fatalf("ring legalRolled must not poison with Minion mods, got %s", rolled)
+	}
+}
+
+func TestLegalSuffixExamplesCoverFireColdAndLightning(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	bases := []string{"Gold Amulet", "Ruby Ring", "Gold Ring", "Rawhide Belt", "Gladiatorial Helm", "Vaal Cuirass"}
+	checked := 0
+	for _, name := range bases {
+		base := LookupItemBase(name)
+		if base == nil {
+			continue
+		}
+		pool := catalogSuffixResistExamples(base, 99)
+		if pool["fire"] == "" || pool["cold"] == "" || pool["lightning"] == "" {
+			t.Fatalf("%s legal suffix pool missing Fire/Cold/Lightning: %#v", name, pool)
+		}
+		row := map[string]any{}
+		attachLegalAffixExamples(row, base, 99)
+		sfx, _ := row["legalSuffixes"].([]string)
+		blob := strings.Join(sfx, "\n")
+		for _, want := range []string{"Fire Resistance", "Cold Resistance", "Lightning Resistance"} {
+			if !strings.Contains(blob, want) {
+				t.Errorf("%s legalSuffixes missing %s (pool has it): %#v", name, want, sfx)
+			}
+		}
+		if pool["chaos"] != "" && !strings.Contains(blob, "Chaos Resistance") {
+			t.Errorf("%s legal suffix pool has Chaos Resistance but examples omit it: %#v", name, sfx)
+		}
+		checked++
+	}
+	if checked == 0 {
+		t.Fatal("need at least one armour/jewellery base with a legal suffix pool")
 	}
 }
