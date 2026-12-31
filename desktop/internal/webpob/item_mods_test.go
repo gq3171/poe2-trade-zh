@@ -773,6 +773,18 @@ func TestMidLowTierRaresListedInEndgameHeadroom(t *testing.T) {
 	if !strings.Contains(blob, "全 T1 詞綴") {
 		t.Fatalf("headroom must tell the agent not to claim 全 T1 詞綴, got %v", lines)
 	}
+	if !strings.Contains(blob, "T1 可到") && !strings.Contains(blob, "→ T1") {
+		t.Fatalf("lowTierRares must include concrete T1 upgrade lines, got %v", lines)
+	}
+	if !strings.Contains(blob, "increased Physical Damage") {
+		t.Fatalf("weapon T1 upgrade must name a legal physical roll, got %v", lines)
+	}
+	if !strings.Contains(blob, "maximum Life") {
+		t.Fatalf("ring T1 upgrade must name a legal life roll, got %v", lines)
+	}
+	if !strings.Contains(blob, "平行 webpob_edit_equipment") {
+		t.Fatalf("lowTierRares must tell the agent to batch-upgrade, got %v", lines)
+	}
 	probs := stageSetupProblems(snap)
 	for _, p := range probs {
 		if strings.Contains(p, "中低階") || strings.Contains(p, "T4") || strings.Contains(p, "全 T1") {

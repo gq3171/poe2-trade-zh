@@ -4160,7 +4160,12 @@ func endgameHeadroomLines(snap Snapshot, calc LiveCalc) []map[string]any {
 		add("openAffixSlots", detail)
 	}
 	if lowSlots := midLowTierRareSlots(snap); len(lowSlots) > 0 {
-		add("lowTierRares", strings.Join(lowSlots, " / ")+" 含中低階詞綴。終局稀有請改成該物品等級能骰的 T1／T2，不要對玩家或 buildNotes 說「全 T1 詞綴」。")
+		detail := strings.Join(lowSlots, " / ") + " 含中低階詞綴。"
+		if ups := midLowTierRareUpgradeLines(snap); len(ups) > 0 {
+			detail += strings.Join(ups, "；") + "。"
+		}
+		detail += "請平行 webpob_edit_equipment 一次改成這些 T1 成品，不要對玩家或 buildNotes 說「全 T1 詞綴」。"
+		add("lowTierRares", detail)
 	}
 	if over := severelyOvercappedResLine(snap, calc); over != "" {
 		add("overcappedElementalRes", over)

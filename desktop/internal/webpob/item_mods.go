@@ -1625,44 +1625,148 @@ func gearTierAffixRows(row map[string]any) []map[string]any {
 // rareSlotHasMidLowTiers is true when a high-ilvl rare still has T4 or worse
 // rolls while that item level could legally roll a better tier (typically T1/T2).
 func rareSlotHasMidLowTiers(it Item, charLevel int) bool {
+	return midLowTierAffixOnItem(it, charLevel) != nil
+}
+
+func midLowTierAffixOnItem(it Item, charLevel int) map[string]any {
 	if itemRarityKind(it.Lines) != "rare" {
-		return false
+		return nil
 	}
 	row := itemGearTierReport(it, charLevel)
 	if row == nil {
-		return false
+		return nil
 	}
+	var bestAffix map[string]any
+	bestGap := 0
 	for _, a := range gearTierAffixRows(row) {
 		tier := asInt(a["tier"])
 		best := asInt(a["bestLegalTier"])
-		if tier >= 4 && best > 0 && tier > best {
-			return true
+		if tier < 4 || best < 1 || tier <= best {
+			continue
+		}
+		gap := tier - best
+		if gap > bestGap {
+			bestGap = gap
+			bestAffix = a
 		}
 	}
-	return false
+	return bestAffix
+}
+
+func affixFamilyLabelTW(line string) string {
+	low := strings.ToLower(line)
+	switch {
+	case strings.Contains(low, "armour and evasion") || strings.Contains(low, "armor and evasion"):
+		return "護甲閃避"
+	case strings.Contains(low, "armour and energy shield") || strings.Contains(low, "armor and energy shield"):
+		return "護甲能量護盾"
+	case strings.Contains(low, "evasion and energy shield"):
+		return "閃避能量護盾"
+	case strings.Contains(low, "physical damage"):
+		return "物理傷害"
+	case strings.Contains(low, "increased armour") || strings.Contains(low, "increased armor"):
+		return "護甲"
+	case strings.Contains(low, "increased evasion"):
+		return "閃避"
+	case strings.Contains(low, "energy shield"):
+		return "能量護盾"
+	case strings.Contains(low, "maximum life"):
+		return "生命"
+	case strings.Contains(low, "maximum mana"):
+		return "魔力"
+	case strings.Contains(low, "attack speed"):
+		return "攻速"
+	case strings.Contains(low, "critical"):
+		return "暴擊"
+	case strings.Contains(low, "lightning resistance"):
+		return "電抗"
+	case strings.Contains(low, "fire resistance"):
+		return "火抗"
+	case strings.Contains(low, "cold resistance"):
+		return "冰抗"
+	case strings.Contains(low, "chaos resistance"):
+		return "混沌抗"
+	default:
+		return "詞綴"
+	}
 }
 
 func midLowTierRareSlots(snap Snapshot) []string {
+	var slots []string
+	for _, up := range midLowTierRareUpgrades(snap) {
+		slots = append(slots, up.slot)
+	}
+	return slots
+}
+
+type lowTierRareUpgrade struct {
+	slot        string
+	family      string
+	currentTier int
+	topTier     int
+	rolled      string
+}
+
+const maxLowTierRareUpgradeHints = 3
+
+func midLowTierRareUpgrades(snap Snapshot) []lowTierRareUpgrade {
 	if snap.Level < 90 {
 		return nil
 	}
-	var slots []string
+	var out []lowTierRareUpgrade
 	seen := map[string]bool{}
 	for _, it := range snap.Items {
+		if len(out) >= maxLowTierRareUpgradeHints {
+			break
+		}
 		slot := normalizeEquipmentSlot(it.Slot)
-		if slot == "" || skipAffixSlot(slot) || !itemSlotFilled(it) || !isHeadroomRareGearSlot(slot) {
+		if slot == "" || skipAffixSlot(slot) || !itemSlotFilled(it) || !isHeadroomRareGearSlot(slot) || seen[slot] {
 			continue
 		}
-		if !rareSlotHasMidLowTiers(it, snap.Level) {
+		a := midLowTierAffixOnItem(it, snap.Level)
+		if a == nil {
 			continue
 		}
-		if seen[slot] {
+		base := itemBaseOf(it)
+		var tags []string
+		if base != nil {
+			tags = itemSpawnTags(base)
+		}
+		cap := itemLevelCapForAffixes(it, snap.Level)
+		line := asString(a["line"])
+		_, rolled, _, legalTier := affixHighestLegalAtCap(line, tags, cap)
+		if rolled == "" {
 			continue
+		}
+		top := legalTier
+		if top < 1 {
+			top = asInt(a["bestLegalTier"])
+		}
+		if top < 1 {
+			top = 1
 		}
 		seen[slot] = true
-		slots = append(slots, slot)
+		out = append(out, lowTierRareUpgrade{
+			slot:        slot,
+			family:      affixFamilyLabelTW(line),
+			currentTier: asInt(a["tier"]),
+			topTier:     top,
+			rolled:      rolled,
+		})
 	}
-	return slots
+	return out
+}
+
+func midLowTierRareUpgradeLines(snap Snapshot) []string {
+	ups := midLowTierRareUpgrades(snap)
+	if len(ups) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(ups))
+	for _, up := range ups {
+		out = append(out, fmt.Sprintf("%s 的%s為 T%d → T%d 可到 %s", up.slot, up.family, up.currentTier, up.topTier, up.rolled))
+	}
+	return out
 }
 
 func snapshotGearTiers(snap Snapshot) []map[string]any {

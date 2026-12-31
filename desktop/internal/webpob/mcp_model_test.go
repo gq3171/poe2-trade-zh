@@ -56,6 +56,11 @@ func TestAgentPreFinishSelfCheckPrompt(t *testing.T) {
 		"11/33",
 		"含中低階詞綴",
 		"全 T1 詞綴",
+		"lowTierRares",
+		"WebPoB 真的算不到",
+		"改寫「合規」",
+		"火藥疾行",
+		"計妥引線",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("pre-finish self-check missing %q", want)
