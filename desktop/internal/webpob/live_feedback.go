@@ -1423,6 +1423,22 @@ func dedupeHintText(s string) string {
 	return strings.Join(out, "。") + "。"
 }
 
+func appendWorkHint(out map[string]any, extra string) {
+	extra = strings.TrimSpace(extra)
+	if out == nil || extra == "" {
+		return
+	}
+	prev := strings.TrimSpace(asString(out["hint"]))
+	if prev == "" {
+		out["hint"] = extra
+		return
+	}
+	if strings.Contains(prev, extra) {
+		return
+	}
+	out["hint"] = prev + " " + extra
+}
+
 func liveFeedbackHint(empty []string, warns []map[string]any, snap Snapshot, calc LiveCalc, cwarns []map[string]any, unknown []map[string]any) string {
 	var parts []string
 	if len(empty) > 0 {
@@ -2344,6 +2360,32 @@ func jewelleryLegalAtEndgame(it Item, b *ItemBase) bool {
 	return best >= 40
 }
 
+func jewelleryEquippedLevel(it Item, b *ItemBase) int {
+	n := 0
+	if b != nil {
+		n = b.Level
+	}
+	if req := itemRequiredLevel(it); req > n {
+		n = req
+	}
+	return n
+}
+
+// jewelleryNearSlotCeiling is true when the equipped jewellery base is already
+// at/near the highest catalog req available for that slot up to the character
+// level. PoE2 rings/amulets/belts cap around req 40–52, so Gold Ring 40 at
+// Lv.60 must not be flagged as an underleveled leftover.
+const jewelleryTopMargin = 8
+
+func jewelleryNearSlotCeiling(slot string, charLevel int, it Item, b *ItemBase) bool {
+	maxSlot := maxCatalogBaseLevelForSlot(slot, charLevel)
+	if maxSlot <= 0 {
+		return false
+	}
+	equipped := jewelleryEquippedLevel(it, b)
+	return equipped >= maxSlot-jewelleryTopMargin
+}
+
 func campaignLeftoverItem(snap Snapshot, it Item) (bool, *ItemBase) {
 	if !itemSlotFilled(it) || itemRarityIsUnique(it.Lines) {
 		return false, nil
@@ -2367,10 +2409,18 @@ func campaignLeftoverItem(snap Snapshot, it Item) (bool, *ItemBase) {
 		if snap.Level >= 90 && jewelleryLegalAtEndgame(it, b) {
 			return false, nil
 		}
+		if jewelleryNearSlotCeiling(slot, snap.Level, it, b) {
+			return false, nil
+		}
 		if snap.Level >= 60 && baseLv <= 16 {
 			return true, b
 		}
-		if snap.Level >= 60 && snap.Level < 90 && baseLv > 0 && baseLv <= snap.Level-20 {
+		maxSlot := maxCatalogBaseLevelForSlot(slot, snap.Level)
+		equipped := jewelleryEquippedLevel(it, b)
+		if snap.Level >= 60 && snap.Level < 90 && maxSlot > 0 && equipped > 0 && equipped <= maxSlot-20 {
+			return true, b
+		}
+		if snap.Level >= 60 && snap.Level < 90 && maxSlot == 0 && baseLv > 0 && baseLv <= snap.Level-20 {
 			return true, b
 		}
 		return false, nil
@@ -2842,6 +2892,9 @@ func (s *MCPSession) inspectWorkHint() string {
 		if unmeasured := s.unmeasuredRouteStages(); len(unmeasured) > 0 {
 			parts = append(parts, "尚未列入 measuredLevels："+joinInts(unmeasured, "／")+"。")
 		}
+		if extra := s.appliedNoncompliantWorkNote(); extra != "" {
+			parts = append(parts, extra)
+		}
 		if extra := s.parkedOffEndgameNote(); extra != "" {
 			parts = append(parts, extra)
 		}
@@ -2878,6 +2931,18 @@ func (s *MCPSession) inspectWorkHint() string {
 	}
 	if extra := s.unmeasuredCurrentStageNote(); extra != "" {
 		parts = append(parts, extra)
+	}
+	if extra := s.appliedNoncompliantWorkNote(); extra != "" {
+		found := false
+		for _, p := range parts {
+			if strings.Contains(p, extra) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			parts = append(parts, extra)
+		}
 	}
 	return dedupeHintText(strings.Join(parts, " "))
 }
@@ -4206,6 +4271,12 @@ func (s *MCPSession) closingWindowSpeakNote() string {
 	if stages := s.wrapUpStageSnapshotsNote(); stages != "" {
 		b.WriteString(stages)
 	}
+	if extra := s.measuredStageTruthNote(); extra != "" {
+		b.WriteString(extra)
+	}
+	if extra := s.measuredCompletenessFacts(); extra != "" {
+		b.WriteString(extra)
+	}
 	if extra := s.stageEHPWorkHint(); extra != "" {
 		b.WriteString(extra)
 	}
@@ -4217,8 +4288,8 @@ func (s *MCPSession) closingWindowSpeakNote() string {
 	} else {
 		b.WriteString("已抽查戰役階段：無。")
 	}
-	if non := s.appliedNoncompliantList(); len(non) > 0 {
-		b.WriteString("已套用但不合規、未列入抽查：" + joinInts(non, "、") + "。")
+	if extra := s.appliedNoncompliantWorkNote(); extra != "" {
+		b.WriteString(extra)
 	}
 	if !s.hasLevelingRoute() {
 		b.WriteString("1–99 路線尚未寫入，也尚未抽查。")
@@ -4375,7 +4446,7 @@ func formatStageSpeakLine(lv int, snap Snapshot, calc LiveCalc) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Lv.%d：", lv)
 	if calcLooksLive(calc) {
-		fmt.Fprintf(&b, "DPS %.0f、生命 %.0f、有效生命 %.0f、護甲 %.0f、抗性 火%.0f%%/冰%.0f%%/電%.0f%%", calc.DPS, calc.Life, calc.EffectiveHP, calc.Armour, calc.FireRes, calc.ColdRes, calc.LightningRes)
+		fmt.Fprintf(&b, "DPS %.0f、生命 %.0f、有效生命 %.0f、護甲 %.0f、抗性 火%.0f%%/冰%.0f%%/電%.0f%%/混沌%.0f%%", calc.DPS, calc.Life, calc.EffectiveHP, calc.Armour, calc.FireRes, calc.ColdRes, calc.LightningRes, calc.ChaosRes)
 		if calc.Str != 0 || calc.Dex != 0 || calc.Int != 0 {
 			fmt.Fprintf(&b, "、屬性 力%d/敏%d/智%d", calc.Str, calc.Dex, calc.Int)
 		}
@@ -4403,6 +4474,187 @@ func formatStageSpeakLine(lv int, snap Snapshot, calc LiveCalc) string {
 		b.WriteString("（可穿欄位以這行已裝備為準，不要說只有武器和藥劑能穿，除非未裝備欄位列出的就是沒裝的護甲／飾品）")
 	}
 	return b.String()
+}
+
+func (s *MCPSession) attachMeasuredWorkNotes(out map[string]any, includeTruth bool) {
+	if s == nil || out == nil {
+		return
+	}
+	if rows := s.measuredStageTruthRows(); len(rows) > 0 {
+		out["measuredStageFacts"] = rows
+	}
+	if non := s.appliedNoncompliantList(); len(non) > 0 {
+		out["appliedNoncompliantLevels"] = non
+	}
+	appendWorkHint(out, s.appliedNoncompliantWorkNote())
+	if includeTruth {
+		appendWorkHint(out, s.measuredStageTruthNote())
+		appendWorkHint(out, s.measuredCompletenessFacts())
+	}
+}
+
+func (s *MCPSession) appliedNoncompliantWorkNote() string {
+	non := s.appliedNoncompliantList()
+	if len(non) == 0 {
+		return ""
+	}
+	var parts []string
+	for _, lv := range non {
+		reason := s.noncompliantReasonFor(lv)
+		if reason != "" {
+			parts = append(parts, fmt.Sprintf("Lv.%d 仍是 compliant=false（%s）", lv, reason))
+		} else {
+			parts = append(parts, fmt.Sprintf("Lv.%d 仍是 compliant=false", lv))
+		}
+	}
+	return "已套用但不合規、未列入抽查：" + strings.Join(parts, "；") + "。已量測等級不能把這些等級講成抽查通過。"
+}
+
+func (s *MCPSession) noncompliantReasonFor(lv int) string {
+	if s == nil || lv <= 0 {
+		return ""
+	}
+	snap, ok := s.loadStageSnap(lv)
+	if !ok {
+		return ""
+	}
+	probs := stageSetupProblems(snap)
+	if len(probs) == 0 {
+		return ""
+	}
+	if len(probs) > 2 {
+		probs = probs[:2]
+	}
+	return strings.Join(probs, "；")
+}
+
+func (s *MCPSession) measuredStageTruthRows() []map[string]any {
+	if s == nil {
+		return nil
+	}
+	non := map[int]bool{}
+	for _, lv := range s.appliedNoncompliantList() {
+		non[lv] = true
+	}
+	seen := map[int]bool{}
+	var levels []int
+	for _, lv := range s.measuredLevelList() {
+		if lv > 0 && !seen[lv] {
+			seen[lv] = true
+			levels = append(levels, lv)
+		}
+	}
+	for _, lv := range s.appliedNoncompliantList() {
+		if lv > 0 && !seen[lv] {
+			seen[lv] = true
+			levels = append(levels, lv)
+		}
+	}
+	if len(levels) == 0 {
+		return nil
+	}
+	sort.Ints(levels)
+	var rows []map[string]any
+	for _, lv := range levels {
+		snap, ok := s.loadStageSnap(lv)
+		calc, _ := s.loadStageCalc(lv)
+		if !ok {
+			snap = Snapshot{Level: lv}
+		}
+		row := map[string]any{
+			"level":          lv,
+			"compliant":      !non[lv],
+			"passivesUsed":   displayedPassiveCount(snap),
+			"passivesBudget": displayedPassiveBudget(lv),
+			"skills":         skillGroupsSpeakLabels(snap),
+		}
+		if calcLooksLive(calc) {
+			row["dps"] = calc.DPS
+			row["ehp"] = calc.EffectiveHP
+			row["fireRes"] = calc.FireRes
+			row["coldRes"] = calc.ColdRes
+			row["lightningRes"] = calc.LightningRes
+			row["chaosRes"] = calc.ChaosRes
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+func (s *MCPSession) measuredStageTruthNote() string {
+	rows := s.measuredStageTruthRows()
+	if len(rows) == 0 {
+		return ""
+	}
+	var parts []string
+	for _, row := range rows {
+		lv := asInt(row["level"])
+		flag := "compliant=true"
+		if !asBool(row["compliant"]) {
+			flag = "compliant=false"
+		}
+		var b strings.Builder
+		fmt.Fprintf(&b, "Lv.%d %s", lv, flag)
+		skills := asStrings(row["skills"])
+		if len(skills) > 0 {
+			b.WriteString(" 技能：")
+			b.WriteString(strings.Join(skills, "、"))
+		} else {
+			b.WriteString(" 技能：無")
+		}
+		fmt.Fprintf(&b, " 天賦 %d/%d", asInt(row["passivesUsed"]), asInt(row["passivesBudget"]))
+		if _, ok := row["dps"]; ok {
+			fmt.Fprintf(&b, " 抗性 火%.0f%%/冰%.0f%%/電%.0f%%/混沌%.0f%% DPS %.0f eHP %.0f",
+				asFloat(row["fireRes"]), asFloat(row["coldRes"]), asFloat(row["lightningRes"]), asFloat(row["chaosRes"]),
+				asFloat(row["dps"]), asFloat(row["ehp"]))
+		}
+		parts = append(parts, b.String())
+	}
+	return "已量測階段核對（請用這些實際技能／抗性／DPS 寫升級路線，不要抄更早的計劃）：" + strings.Join(parts, "；") + "。"
+}
+
+func (s *MCPSession) missingMilestone90() bool {
+	if s == nil || !s.hasLevelingRoute() {
+		return false
+	}
+	for _, lv := range s.routeLevelList() {
+		if lv == 90 {
+			return false
+		}
+	}
+	for _, lv := range s.measuredLevelList() {
+		if lv == 90 {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *MCPSession) measuredCompletenessFacts() string {
+	if s == nil {
+		return ""
+	}
+	var parts []string
+	for _, row := range s.measuredStageTruthRows() {
+		lv := asInt(row["level"])
+		if lv < 12 || lv >= 90 {
+			continue
+		}
+		used := asInt(row["passivesUsed"])
+		budget := asInt(row["passivesBudget"])
+		if budget >= 5 && used*3 < budget {
+			parts = append(parts, fmt.Sprintf("Lv.%d 天賦 %d/%d，大多數點還沒花。", lv, used, budget))
+		}
+	}
+	if s.missingMilestone90() {
+		parts = append(parts, "Lv.90 尚未寫入升級路線，也尚未量測。這是事實，不是完成門檻，也不會擋住收尾。")
+	}
+	live := s.live()
+	calc := sessionCalc(s)
+	if live.Level >= 90 && calcLooksLive(calc) && calc.Spirit > 0 && calc.UnreservedSpirit >= 30 {
+		parts = append(parts, fmt.Sprintf("Lv.%d 精魂還剩 %.0f/%.0f，可以再掛一層持續精魂技能（風魔舞者／Herald 等）。這是視窗現在的精魂事實，不是完成門檻。", live.Level, calc.UnreservedSpirit, calc.Spirit))
+	}
+	return strings.Join(parts, " ")
 }
 
 func stageEquippedSlotSummary(snap Snapshot) string {
@@ -4976,6 +5228,9 @@ func (s *MCPSession) attachSessionProgress(out map[string]any) {
 	if non := s.appliedNoncompliantList(); len(non) > 0 {
 		out["appliedNoncompliantLevels"] = non
 	}
+	if rows := s.measuredStageTruthRows(); len(rows) > 0 {
+		out["measuredStageFacts"] = rows
+	}
 	s.attachParkedOffEndgame(out)
 	s.attachStageDPSFacts(out)
 	if work := s.inspectWorkHint(); work != "" {
@@ -5040,11 +5295,25 @@ func (s *MCPSession) afterCapWorkNote() string {
 		if unmeasured := s.unmeasuredRouteStages(); len(unmeasured) > 0 {
 			parts = append(parts, "尚未列入 measuredLevels："+joinInts(unmeasured, "／")+"。")
 		}
+		if extra := s.appliedNoncompliantWorkNote(); extra != "" {
+			parts = append(parts, extra)
+		}
+		if live.Level >= 90 {
+			if extra := s.measuredStageTruthNote(); extra != "" {
+				parts = append(parts, extra)
+			}
+			if extra := s.measuredCompletenessFacts(); extra != "" {
+				parts = append(parts, extra)
+			}
+		}
 		if extra := s.missingLevel1RouteNote(); extra != "" {
 			parts = append(parts, extra)
 		}
 	} else {
 		parts = append(parts, "1–99 路線尚未寫入。")
+		if extra := s.appliedNoncompliantWorkNote(); extra != "" {
+			parts = append(parts, extra)
+		}
 	}
 	if hint := campaignGearHint(live); hint != "" {
 		parts = append(parts, hint)

@@ -1900,6 +1900,7 @@ func (s *MCPSession) toolEditLevel(args map[string]any) map[string]any {
 			out["hint"] = leave
 		}
 	}
+	s.attachMeasuredWorkNotes(out, n >= 90)
 	return out
 }
 
@@ -2454,6 +2455,7 @@ func (s *MCPSession) applyLiveWindow(waitCalc bool) map[string]any {
 		}
 	}
 	attachGearTiers(out, live)
+	s.attachMeasuredWorkNotes(out, live.Level >= 90 || len(s.measuredLevelList()) > 0)
 	return out
 }
 

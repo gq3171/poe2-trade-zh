@@ -712,6 +712,35 @@ func suggestWearableBases(hint baseHint, limit int) []map[string]any {
 	return out
 }
 
+// maxCatalogBaseLevelForSlot is the highest wearable catalog base req for this
+// slot at or below charLevel. PoE2 jewellery tops out far below armour/weapons
+// (Gold Ring req 40 is already at/near the ring table ceiling).
+func maxCatalogBaseLevelForSlot(slot string, charLevel int) int {
+	ensureBaseCatalog()
+	wantType := wantedItemType(baseHint{Slot: slot, Level: charLevel})
+	if wantType == "" {
+		return 0
+	}
+	maxLv := 0
+	baseMu.Lock()
+	for _, b := range baseCatalog {
+		if b == nil || !strings.EqualFold(b.Type, wantType) {
+			continue
+		}
+		if hasBaseTag(b, "runeforged") || hasBaseTag(b, "cannon") {
+			continue
+		}
+		if charLevel > 0 && b.Level > charLevel {
+			continue
+		}
+		if b.Level > maxLv {
+			maxLv = b.Level
+		}
+	}
+	baseMu.Unlock()
+	return maxLv
+}
+
 func suggestedBaseNames(rows []map[string]any) string {
 	names := make([]string, 0, len(rows))
 	for _, row := range rows {

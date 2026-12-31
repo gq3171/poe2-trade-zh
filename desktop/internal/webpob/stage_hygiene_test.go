@@ -1410,3 +1410,61 @@ func TestUnusedSpiritNeedsLiveCalc(t *testing.T) {
 		t.Fatal("100/100 unreserved with no spirit skill must count as unused")
 	}
 }
+
+func TestLv60GoldRingIsNotUnderleveledJewellery(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	gold := LookupItemBase("Gold Ring")
+	if gold == nil {
+		t.Fatal("need Gold Ring in catalog")
+	}
+	maxRing := maxCatalogBaseLevelForSlot("Ring 1", 60)
+	if maxRing <= 0 {
+		t.Fatal("ring catalog at lv60 must have a max req")
+	}
+	goldLines := func(mod string) []string {
+		return assembleItemLines("RARE", "金戒指", "Gold Ring", []string{"Requires Level 40", mod})
+	}
+	snap := Snapshot{
+		ClassName:  "Mercenary",
+		Ascendancy: "Gemling Legionnaire",
+		Level:      60,
+		Items: []Item{
+			{Slot: "Ring 1", Lines: goldLines("+24% to Fire Resistance")},
+			{Slot: "Ring 2", Lines: goldLines("+24% to Lightning Resistance")},
+		},
+	}
+	if leftover, b := campaignLeftoverItem(snap, slotItem(snap, "Ring 1")); leftover {
+		t.Fatalf("Gold Ring req %d at lv60 must not be leftover (slot max %d), base=%v", gold.Level, maxRing, b)
+	}
+	if leftover, b := campaignLeftoverItem(snap, slotItem(snap, "Ring 2")); leftover {
+		t.Fatalf("Gold Ring req %d on Ring 2 at lv60 must not be leftover, base=%v", gold.Level, b)
+	}
+	for _, lv := range []int{90, 99} {
+		end := snap
+		end.Level = lv
+		if leftover, b := campaignLeftoverItem(end, slotItem(end, "Ring 1")); leftover {
+			t.Fatalf("Gold Ring at lv%d must not be leftover, base=%v", lv, b)
+		}
+	}
+	probs := stageSetupProblems(snap)
+	joined := strings.Join(probs, " ")
+	if strings.Contains(joined, "Gold Ring") || strings.Contains(joined, "金戒指") {
+		t.Fatalf("Gold Ring must not appear in stage problems, got %v", probs)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	out := map[string]any{}
+	sess.attachStageFitCalc(out, snap, LiveCalc{Available: true, DPS: 400, Life: 1200, FireRes: 20, ColdRes: 10, LightningRes: -17})
+	for _, p := range asStrings(out["complianceProblems"]) {
+		if strings.Contains(p, "Gold Ring") || strings.Contains(p, "金戒指") || strings.Contains(p, "較低等級底材") {
+			t.Fatalf("Gold Ring at lv60 must not set compliant=false via leftover jewellery, got %#v", out)
+		}
+	}
+	amber := snap
+	amber.Items = append(amber.Items, Item{Slot: "Amulet", Lines: assembleItemLines("RARE", "琥珀護身符", "Amber Amulet", []string{"+10 to maximum Life"})})
+	if leftover, b := campaignLeftoverItem(amber, slotItem(amber, "Amulet")); !leftover {
+		t.Fatalf("Amber Amulet at lv60 must still be leftover, base=%v", b)
+	}
+}
