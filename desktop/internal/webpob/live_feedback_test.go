@@ -3319,6 +3319,58 @@ func TestOilGrenadeAtTwentyIsOverTierStageProblem(t *testing.T) {
 	}
 }
 
+func TestCampaignStageReturnsUnusableSkillRequirementsWithoutSwap(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	snap := Snapshot{
+		ClassName: "Mercenary",
+		Level:     12,
+		Skills: []SkillGroup{{Gems: []Gem{
+			{SkillID: "OilGrenadePlayer", NameSpec: "Oil Grenade", Level: 5},
+		}}},
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(snap)
+	out := map[string]any{}
+	sess.attachStageFit(out, snap)
+	if asBool(out["stageFitsLevel"]) {
+		t.Fatalf("lv12 with Fuel Grenade must not fit, got %#v", out)
+	}
+	skills, _ := out["cannotUseSkills"].([]map[string]any)
+	if len(skills) == 0 {
+		t.Fatalf("must name the unusable skill, got %#v", out)
+	}
+	found := false
+	for _, row := range skills {
+		if asInt(row["unlockLevel"]) >= 33 && asInt(row["characterLevel"]) == 12 {
+			found = true
+		}
+		if asString(row["hint"]) == "" || !strings.Contains(asString(row["hint"]), "host 不會幫你換") {
+			t.Fatalf("requirement hint must tell the Agent to replace, got %#v", row)
+		}
+	}
+	if !found {
+		t.Fatalf("cannotUseSkills must include unlockLevel ~33 at character 12, got %#v", skills)
+	}
+	live := sess.live()
+	still := false
+	for _, grp := range live.Skills {
+		for _, g := range grp.Gems {
+			if strings.Contains(strings.ToLower(g.SkillID), "oilgrenade") || strings.Contains(g.NameSpec, "Oil Grenade") {
+				still = true
+			}
+		}
+	}
+	if !still {
+		t.Fatal("host must not silently swap the over-tier skill")
+	}
+}
+
 func TestSevenStageRouteWarnsButDoesNotRefuse(t *testing.T) {
 	h := NewHub()
 	sess := h.ensureMCP()

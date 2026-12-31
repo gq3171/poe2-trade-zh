@@ -1583,16 +1583,22 @@ func itemAffixWarningsForLevel(it Item, charLevel int) []map[string]any {
 	}
 	splitTW := "前綴 " + formatAffixBucketTW(nP, maxP, prefixLines) + "，後綴 " + formatAffixBucketTW(nS, maxS, suffixLines)
 	if nP > maxP {
+		keepP := append([]string(nil), prefixLines[:maxP]...)
+		illegalP := append([]string(nil), prefixLines[maxP:]...)
 		row := map[string]any{
-			"slot":        slot,
-			"base":        base.Name,
-			"reason":      "tooManyPrefixes",
-			"count":       nP,
-			"limit":       maxP,
-			"legalRange":  legalCount,
-			"prefixLines": append([]string(nil), prefixLines...),
-			"suffixLines": append([]string(nil), suffixLines...),
-			"detailTw":    rarityTW + "裝備最多 " + strconv.Itoa(maxP) + " 個前綴與 " + strconv.Itoa(maxS) + " 個後綴（除非底材資料另有規定）。" + splitTW + "。請拿掉多餘前綴，不要原封不動再送一次。合法範圍：" + legalCount + "。",
+			"slot":            slot,
+			"base":            base.Name,
+			"reason":          "tooManyPrefixes",
+			"count":           nP,
+			"limit":           maxP,
+			"legalCount":      maxP,
+			"legalRange":      legalCount,
+			"prefixLines":     append([]string(nil), prefixLines...),
+			"suffixLines":     append([]string(nil), suffixLines...),
+			"keepPrefixes":    keepP,
+			"illegalPrefixes": illegalP,
+			"illegalLines":    illegalP,
+			"detailTw":        rarityTW + "裝備最多 " + strconv.Itoa(maxP) + " 個前綴與 " + strconv.Itoa(maxS) + " 個後綴（除非底材資料另有規定）。" + splitTW + "。不合法的多餘前綴：" + strings.Join(illegalP, "、") + "。請刪掉這 " + strconv.Itoa(len(illegalP)) + " 條前綴再送；合法是最多 " + strconv.Itoa(maxP) + " 前綴／" + strconv.Itoa(maxS) + " 後綴。host 不會幫你選裝。",
 		}
 		attachLegalAffixExamples(row, base, charLevel)
 		prefs, _ := row["legalPrefixes"].([]string)
@@ -1603,16 +1609,22 @@ func itemAffixWarningsForLevel(it Item, charLevel int) []map[string]any {
 		out = append(out, row)
 	}
 	if nS > maxS {
+		keepS := append([]string(nil), suffixLines[:maxS]...)
+		illegalS := append([]string(nil), suffixLines[maxS:]...)
 		row := map[string]any{
-			"slot":        slot,
-			"base":        base.Name,
-			"reason":      "tooManySuffixes",
-			"count":       nS,
-			"limit":       maxS,
-			"legalRange":  legalCount,
-			"prefixLines": append([]string(nil), prefixLines...),
-			"suffixLines": append([]string(nil), suffixLines...),
-			"detailTw":    rarityTW + "裝備最多 " + strconv.Itoa(maxP) + " 個前綴與 " + strconv.Itoa(maxS) + " 個後綴（除非底材資料另有規定）。" + splitTW + "。請拿掉多餘後綴，不要原封不動再送一次。合法範圍：" + legalCount + "。",
+			"slot":            slot,
+			"base":            base.Name,
+			"reason":          "tooManySuffixes",
+			"count":           nS,
+			"limit":           maxS,
+			"legalCount":      maxS,
+			"legalRange":      legalCount,
+			"prefixLines":     append([]string(nil), prefixLines...),
+			"suffixLines":     append([]string(nil), suffixLines...),
+			"keepSuffixes":    keepS,
+			"illegalSuffixes": illegalS,
+			"illegalLines":    illegalS,
+			"detailTw":        rarityTW + "裝備最多 " + strconv.Itoa(maxP) + " 個前綴與 " + strconv.Itoa(maxS) + " 個後綴（除非底材資料另有規定）。" + splitTW + "。不合法的多餘後綴：" + strings.Join(illegalS, "、") + "。請刪掉這 " + strconv.Itoa(len(illegalS)) + " 條後綴再送；合法是最多 " + strconv.Itoa(maxP) + " 前綴／" + strconv.Itoa(maxS) + " 後綴。host 不會幫你選裝。",
 		}
 		attachLegalAffixExamples(row, base, charLevel)
 		prefs, _ := row["legalPrefixes"].([]string)

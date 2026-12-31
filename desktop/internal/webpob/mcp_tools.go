@@ -1223,6 +1223,30 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 		if lines := pick["suffixLines"]; lines != nil {
 			out["suffixLines"] = lines
 		}
+		if lines := pick["illegalLines"]; lines != nil {
+			out["illegalLines"] = lines
+		}
+		if lines := pick["illegalPrefixes"]; lines != nil {
+			out["illegalPrefixes"] = lines
+		}
+		if lines := pick["illegalSuffixes"]; lines != nil {
+			out["illegalSuffixes"] = lines
+		}
+		if lines := pick["keepPrefixes"]; lines != nil {
+			out["keepPrefixes"] = lines
+		}
+		if lines := pick["keepSuffixes"]; lines != nil {
+			out["keepSuffixes"] = lines
+		}
+		if n := pick["legalCount"]; n != nil {
+			out["legalCount"] = n
+		}
+		if n := pick["count"]; n != nil {
+			out["count"] = n
+		}
+		if n := pick["limit"]; n != nil {
+			out["limit"] = n
+		}
 		if tag := asString(pick["spawnTag"]); tag != "" {
 			out["spawnTag"] = tag
 			out["spawnWeight"] = pick["spawnWeight"]
@@ -1263,10 +1287,16 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 			if hint == "" {
 				hint = "前綴／後綴數量超過稀有上限，沒有寫入。"
 			}
+			if illegal := asStrings(out["illegalLines"]); len(illegal) > 0 {
+				lead := "不合法：" + strings.Join(illegal, "、") + "。"
+				if !strings.Contains(hint, lead) {
+					hint = lead + hint
+				}
+			}
 			if extra := legalPrefixSuffixHintTW(asStrings(out["legalPrefixes"]), asStrings(out["legalSuffixes"])); extra != "" && !strings.Contains(hint, "此欄可寫前綴") && !strings.Contains(hint, "此欄可寫後綴") {
 				hint += extra
 			}
-			hint += " 立刻拿掉多餘那一側、改用 legalPrefixes／legalSuffixes 成品再送一次，不要對同一護符／戒指／腰帶重寫幾十次。"
+			hint += " 立刻刪掉 illegalLines／illegalSuffixes／illegalPrefixes 列出的那幾條，留下 keepPrefixes／keepSuffixes，再用 legalPrefixes／legalSuffixes 的成品一次寫入。host 不會幫你選裝。不要對同一護符／戒指／腰帶重寫幾十次。"
 			out["hint"] = hint
 		} else if asString(out["reason"]) == "unknownUnique" {
 			hint := asString(out["detailTw"])

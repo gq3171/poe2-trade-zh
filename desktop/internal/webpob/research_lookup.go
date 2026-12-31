@@ -110,11 +110,13 @@ func affixQueryNeedles(query string) []string {
 	if strings.Contains(low, "projectile") || strings.Contains(query, "投射") {
 		add("projectile")
 	}
-	if strings.Contains(low, "area") || strings.Contains(query, "範圍") || strings.Contains(query, "范围") {
+	if queryAsksArea(query) {
 		add("area")
-		add("grenade")
 		add("area damage")
 		add("area of effect")
+	}
+	if strings.Contains(low, "grenade") || strings.Contains(query, "擲彈") {
+		add("grenade")
 	}
 	for _, tok := range strings.Fields(low) {
 		tok = strings.Trim(tok, ",.;:()[]")
@@ -275,8 +277,8 @@ func researchAffixTiers(query string) []map[string]any {
 	lowQ := strings.ToLower(query)
 	wantLife := strings.Contains(lowQ, "maximum life") || strings.Contains(query, "最大生命") ||
 		(strings.Contains(query, "生命") && !strings.Contains(query, "魔力"))
-	wantArea := strings.Contains(lowQ, "area") || strings.Contains(query, "範圍") || strings.Contains(query, "范围") ||
-		strings.Contains(lowQ, "grenade") || strings.Contains(query, "擲彈")
+	wantArea := queryAsksArea(query)
+	wantGrenade := strings.Contains(lowQ, "grenade") || strings.Contains(query, "擲彈")
 	if wantLife {
 		var keep []fam
 		for _, f := range fams {
@@ -290,7 +292,7 @@ func researchAffixTiers(query string) []map[string]any {
 			fams = keep
 		}
 	}
-	if wantArea {
+	if wantArea || wantGrenade {
 		var keep []fam
 		for _, f := range fams {
 			st := strings.ToLower(f.rows[0].stat)
@@ -303,8 +305,43 @@ func researchAffixTiers(query string) []map[string]any {
 			fams = keep
 		}
 	}
-	if len(fams) > 3 {
-		fams = fams[:3]
+	if wantArea {
+		hasArea := false
+		for _, f := range fams {
+			if familyIsAreaDamage(f.rows[0].stat) {
+				hasArea = true
+				break
+			}
+		}
+		if !hasArea {
+			wantProj := strings.Contains(lowQ, "projectile") || strings.Contains(query, "投射")
+			var keep []fam
+			for _, f := range fams {
+				st := strings.ToLower(f.rows[0].stat)
+				if familyIsAreaDamage(st) {
+					keep = append(keep, f)
+					continue
+				}
+				if wantProj && strings.Contains(st, "projectile") {
+					keep = append(keep, f)
+				}
+			}
+			note := fam{
+				group: "catalog",
+				hits:  1000,
+				rows: []row{{
+					group: "catalog",
+					kind:  "N",
+					stat:  base.Name + " has no area-damage affix family in embedded mods",
+					statW: base.Name + "（嵌入詞綴目錄沒有範圍傷害家族）",
+					hits:  1000,
+				}},
+			}
+			fams = append([]fam{note}, keep...)
+		}
+	}
+	if len(fams) > 4 {
+		fams = fams[:4]
 	}
 	out := make([]map[string]any, 0, len(fams))
 	for _, f := range fams {
@@ -341,12 +378,33 @@ func researchAffixTiers(query string) []map[string]any {
 			"affix":  f.rows[0].kind,
 			"tiers":  tiers,
 		}
+		if f.group == "catalog" {
+			item["catalogNote"] = f.rows[0].stat
+			if f.rows[0].statW != "" {
+				item["catalogNoteTw"] = f.rows[0].statW
+			}
+			delete(item, "tiers")
+			delete(item, "affix")
+		}
 		if tw := strings.TrimSpace(base.ZhTw); tw != "" {
 			item["zhTw"] = tw
 		}
 		out = append(out, item)
 	}
 	return out
+}
+
+func queryAsksArea(q string) bool {
+	low := strings.ToLower(q)
+	return strings.Contains(low, "area") || strings.Contains(q, "範圍") || strings.Contains(q, "范围")
+}
+
+func familyIsAreaDamage(stat string) bool {
+	low := strings.ToLower(stat)
+	if strings.Contains(low, "cooldown") {
+		return false
+	}
+	return strings.Contains(low, "area damage") || strings.Contains(low, "area of effect")
 }
 
 func researchLooksLikeDesecratedQuery(q string) bool {
@@ -384,8 +442,8 @@ func affixFamilyScore(query string, needles []string, blob, stat string, m *Item
 	lowQ := strings.ToLower(query)
 	wantLife := strings.Contains(lowQ, "maximum life") || strings.Contains(query, "最大生命") ||
 		(strings.Contains(query, "生命") && !strings.Contains(query, "魔力"))
-	wantArea := strings.Contains(lowQ, "area") || strings.Contains(query, "範圍") || strings.Contains(query, "范围") ||
-		strings.Contains(lowQ, "grenade") || strings.Contains(query, "擲彈")
+	wantArea := queryAsksArea(query)
+	wantGrenade := strings.Contains(lowQ, "grenade") || strings.Contains(query, "擲彈")
 	wantProj := strings.Contains(lowQ, "projectile") || strings.Contains(query, "投射")
 	for _, n := range needles {
 		if n == "life" && wantLife {
@@ -424,18 +482,21 @@ func affixFamilyScore(query string, needles []string, blob, stat string, m *Item
 		if strings.Contains(low, "cooldown") || strings.Contains(low, "cooldown use") ||
 			(strings.Contains(low, "grenade") && strings.Contains(low, "uses")) {
 			score -= 8
-		} else if strings.Contains(low, "grenade") {
-			score += 6
 		}
 		if strings.Contains(low, "increased physical damage") ||
 			strings.Contains(low, "elemental damage with attacks") {
-			score += 5
+			score -= 4
 		}
-		if strings.Contains(low, "level of all projectile") ||
-			(strings.Contains(low, "projectile") && strings.Contains(low, "chance")) {
-			score -= 2
+	}
+	if wantGrenade && !wantArea {
+		if strings.Contains(low, "cooldown") || strings.Contains(low, "cooldown use") ||
+			(strings.Contains(low, "grenade") && strings.Contains(low, "uses")) {
+			score -= 8
+		} else if strings.Contains(low, "grenade") {
+			score += 6
 		}
-	} else if wantProj && strings.Contains(low, "projectile") {
+	}
+	if wantProj && strings.Contains(low, "projectile") {
 		score += 3
 		if strings.Contains(low, "level of all projectile") {
 			score += 2
@@ -493,17 +554,102 @@ func excerptHead(s string, n int) string {
 	return string(r[:n])
 }
 
+func looksLikeShockUniqueException(s string) bool {
+	low := strings.ToLower(s)
+	return strings.Contains(low, "instead of shock") ||
+		strings.Contains(low, "freeze buildup") ||
+		strings.Contains(low, "the three dragons")
+}
+
+func shockRuleWindow(s string, at int) string {
+	if at < 0 {
+		at = 0
+	}
+	if at >= len(s) {
+		return ""
+	}
+	end := at + 140
+	if end > len(s) {
+		end = len(s)
+	}
+	return s[at:end]
+}
+
+func looksLikeShockRuleText(s string) bool {
+	low := strings.ToLower(s)
+	if strings.Contains(low, "shock is an ailment") {
+		return true
+	}
+	if strings.Contains(low, "contributes to chance to shock") {
+		return true
+	}
+	at := 0
+	needle := "lightning damage from hits contributes"
+	for {
+		i := strings.Index(low[at:], needle)
+		if i < 0 {
+			return false
+		}
+		i += at
+		w := shockRuleWindow(low, i)
+		if !strings.Contains(w, "instead of") && !strings.Contains(w, "freeze buildup") &&
+			strings.Contains(w, "shock") {
+			return true
+		}
+		at = i + len(needle)
+	}
+}
+
+func indexShockRule(s string) int {
+	low := strings.ToLower(s)
+	best := -1
+	consider := func(i int) {
+		if i < 0 {
+			return
+		}
+		w := shockRuleWindow(low, i)
+		if strings.Contains(w, "instead of") || strings.Contains(w, "freeze buildup") {
+			return
+		}
+		if best < 0 || i < best {
+			best = i
+		}
+	}
+	consider(strings.Index(low, "shock is an ailment"))
+	consider(strings.Index(low, "contributes to chance to shock"))
+	at := 0
+	needle := "lightning damage from hits contributes"
+	for {
+		i := strings.Index(low[at:], needle)
+		if i < 0 {
+			break
+		}
+		i += at
+		w := shockRuleWindow(low, i)
+		if !strings.Contains(w, "instead of") && !strings.Contains(w, "freeze buildup") {
+			consider(i)
+		}
+		at = i + len(needle)
+	}
+	return best
+}
+
 func looksLikeUniqueItemDump(s string) bool {
 	head := strings.ToLower(excerptHead(s, 480))
-	if strings.Contains(head, "is an ailment") ||
+	if looksLikeShockUniqueException(head) {
+		return true
+	}
+	if strings.Contains(head, "shock is an ailment") ||
 		strings.Contains(head, "elemental resistance penalties") ||
-		strings.Contains(head, "lightning damage from hits contributes") ||
 		strings.Contains(head, "contributes to chance to shock") ||
 		strings.Contains(head, "characters receive a") {
 		return false
 	}
-	if strings.Contains(head, "the three dragons") {
-		return true
+	if i := strings.Index(head, "lightning damage from hits contributes"); i >= 0 {
+		w := shockRuleWindow(head, i)
+		if !strings.Contains(w, "instead of") && !strings.Contains(w, "freeze buildup") {
+			return false
+		}
 	}
 	if strings.Contains(head, "related unique") || strings.Contains(head, "unique items") {
 		return true
@@ -536,12 +682,15 @@ func researchExcerptScore(window, query string) int {
 	if looksLikeUniqueItemDump(window) {
 		score -= 90
 	}
+	if looksLikeShockUniqueException(window) && !looksLikeShockRuleText(window) {
+		score -= 80
+	}
+	if looksLikeShockRuleText(window) {
+		score += 40
+	}
 	for _, a := range []string{
-		"lightning damage from hits contributes",
 		"contributes to chance to shock",
-		"is an ailment",
-		"cannot inflict",
-		"cannot shock",
+		"shock is an ailment",
 		"elemental resistance penalties",
 		"point of progression",
 		"after the first",
@@ -550,6 +699,10 @@ func researchExcerptScore(window, query string) int {
 		if strings.Contains(low, a) {
 			score += 40
 		}
+	}
+	if researchLooksLikeShockQuery(query) && strings.Contains(low, "cannot inflict") &&
+		!looksLikeShockRuleText(window) {
+		score -= 20
 	}
 	for _, a := range []string{
 		"contributes to", "resistance penalty", "elemental resistance",
@@ -615,18 +768,21 @@ func bestRuleExcerpt(s, query string) string {
 	}
 	add(0)
 	low := strings.ToLower(s)
-	for _, a := range []string{
-		"lightning damage from hits contributes",
-		"contributes to chance to shock",
-		"shock is an ailment",
+	needles := []string{
 		"elemental resistance penalties",
 		"point of progression",
 		"after the first",
-		"cannot inflict",
-		"is an ailment",
 		"act 2",
 		"-10%", "-20%", "-30%", "-40%", "-50%", "-60%",
-	} {
+	}
+	if researchLooksLikeShockQuery(query) {
+		needles = append([]string{
+			"shock is an ailment",
+			"contributes to chance to shock",
+			"lightning damage from hits contributes",
+		}, needles...)
+	}
+	for _, a := range needles {
 		at := 0
 		al := a
 		for {
@@ -634,8 +790,16 @@ func bestRuleExcerpt(s, query string) string {
 			if i < 0 {
 				break
 			}
-			add(at + i)
-			at += i + len(al)
+			pos := at + i
+			if researchLooksLikeShockQuery(query) {
+				w := shockRuleWindow(low, pos)
+				if strings.Contains(w, "instead of") || strings.Contains(w, "freeze buildup") {
+					at = pos + len(al)
+					continue
+				}
+			}
+			add(pos)
+			at = pos + len(al)
 			if len(cs) > 24 {
 				break
 			}

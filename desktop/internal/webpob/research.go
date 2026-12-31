@@ -338,11 +338,11 @@ func skipUniqueDumpPreamble(s, query string) string {
 	if s == "" || !looksLikeUniqueItemDump(s) {
 		return s
 	}
+	if i := indexShockRule(s); i >= 0 {
+		return strings.TrimSpace(s[i:])
+	}
 	low := strings.ToLower(s)
 	for _, m := range []string{
-		"lightning damage from hits contributes",
-		"contributes to chance to shock",
-		"shock is an ailment",
 		"elemental resistance penalties",
 		"point of progression",
 	} {
@@ -1124,7 +1124,7 @@ func (s *MCPSession) toolResearch(args map[string]any) map[string]any {
 	out := map[string]any{
 		"ok":        true,
 		"operation": OpInspect,
-		"note":      "webpob_research 不會改配裝、也不阻擋寫入。拿不準就查；查證後可 keep=true 連來源一起留下。若新查原文和記憶對不上，以新查為準，不要死記。",
+		"note":      "webpob_research 不會改配裝、也不阻擋寫入。拿不準就可以查（不是必查清單）。看 excerpt 裡的原文；查證後可 keep=true 連來源一起留下，之後回合沿用你查到的。若新查原文和記憶對不上，以新查為準，不要死記。",
 	}
 	if query == "" {
 		var remembered []map[string]any
@@ -1266,6 +1266,15 @@ func researchAffixCombinedExcerpt(embedded []map[string]any) string {
 		if !strings.EqualFold(asString(h["kind"]), "affix") {
 			continue
 		}
+		if note := strings.TrimSpace(asString(h["catalogNote"])); note != "" {
+			b.WriteString(note)
+			if tw := strings.TrimSpace(asString(h["catalogNoteTw"])); tw != "" {
+				b.WriteByte('\n')
+				b.WriteString(tw)
+			}
+			b.WriteByte('\n')
+			continue
+		}
 		if base := strings.TrimSpace(asString(h["base"])); base != "" {
 			b.WriteString(base)
 			b.WriteByte(' ')
@@ -1290,9 +1299,60 @@ func researchAffixCombinedExcerpt(embedded []map[string]any) string {
 	return strings.TrimSpace(b.String())
 }
 
+func namedEmbeddedSkillExcerpt(query string, embedded []map[string]any) string {
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return ""
+	}
+	for _, h := range embedded {
+		kind := strings.ToLower(asString(h["kind"]))
+		if kind == "unique" || kind == "passive" || kind == "affix" || kind == "support" || kind == "node" {
+			continue
+		}
+		en := asString(h["en"])
+		tw := asString(h["zhTw"])
+		id := asString(h["id"])
+		if !(strings.EqualFold(en, q) || tw == q || strings.EqualFold(id, q)) {
+			continue
+		}
+		desc := strings.TrimSpace(asString(h["descZhTw"]))
+		if desc == "" {
+			desc = strings.TrimSpace(asString(h["desc"]))
+		}
+		if desc == "" {
+			continue
+		}
+		var b strings.Builder
+		b.WriteString(desc)
+		if stats, ok := h["statLines"].([]string); ok {
+			var extra []string
+			seen := map[string]bool{desc: true}
+			for _, st := range stats {
+				st = strings.TrimSpace(st)
+				if st == "" || seen[st] || strings.Contains(desc, st) {
+					continue
+				}
+				seen[st] = true
+				extra = append(extra, st)
+			}
+			if len(extra) > 0 {
+				b.WriteByte('\n')
+				b.WriteString(strings.Join(extra, " "))
+			}
+		}
+		return strings.TrimSpace(b.String())
+	}
+	return ""
+}
+
 func researchCombinedExcerpt(query string, embedded, pages []map[string]any) string {
 	if affix := researchAffixCombinedExcerpt(embedded); affix != "" && findItemBaseInQuery(query) != nil {
 		return affix
+	}
+	if named := namedEmbeddedSkillExcerpt(query, embedded); named != "" &&
+		!researchLooksLikeShockQuery(query) && !researchLooksLikeAffixQuery(query) &&
+		!researchLooksLikePenaltyQuery(query) {
+		return named
 	}
 	type part struct {
 		text  string
@@ -1316,11 +1376,10 @@ func researchCombinedExcerpt(query string, embedded, pages []map[string]any) str
 			return
 		}
 		if researchLooksLikeShockQuery(query) {
-			low := strings.ToLower(s)
-			if !strings.Contains(low, "lightning damage from hits contributes") &&
-				!strings.Contains(low, "contributes to chance to shock") &&
-				!strings.Contains(low, "is an ailment") &&
-				!strings.Contains(low, "cannot inflict") {
+			if looksLikeShockUniqueException(s) && !looksLikeShockRuleText(s) {
+				return
+			}
+			if !looksLikeShockRuleText(s) {
 				return
 			}
 		}

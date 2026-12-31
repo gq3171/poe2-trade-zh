@@ -223,9 +223,6 @@ func TestPassiveOscillationLeavesBudgetForRoute(t *testing.T) {
 	if leftoverUnfinishedAgents < 1 || leftoverUnfinishedAgents > 8 {
 		t.Fatalf("leftover unfinished agents must stay leftover MaxIterations, got %d", leftoverUnfinishedAgents)
 	}
-	if repeatedDeadWriteRetries != 2 {
-		t.Fatalf("same-turn Generate retries must cap at 2, got %d", repeatedDeadWriteRetries)
-	}
 
 	h := NewHub()
 	h.UseHonestWindow()
@@ -634,8 +631,15 @@ func TestEquipmentOscillationLeavesBudgetForRoute(t *testing.T) {
 		if len(tools) == 0 {
 			return ai.TurnResult{Content: explained}, nil
 		}
-		blob := messageBlob(messages)
-		if strings.Contains(blob, `"oscillating":true`) || strings.Contains(blob, `"repeated":true`) {
+		nEquip := 0
+		for _, m := range messages {
+			for _, c := range m.ToolCalls {
+				if c.Name == ToolEditEquipment {
+					nEquip++
+				}
+			}
+		}
+		if nEquip >= 4 {
 			return callTool(ToolSetRoute, livePromptRouteArgs()), nil
 		}
 		flip++
@@ -661,8 +665,8 @@ func TestEquipmentOscillationLeavesBudgetForRoute(t *testing.T) {
 			sawRoute = true
 		}
 	}
-	if nEquip > 3 {
-		t.Fatalf("ring ABAB oscillation must not consume the ReAct loop, edit_equipment=%d calls=%v", nEquip, sess.Calls())
+	if nEquip < 4 {
+		t.Fatalf("ABAB ring writes must all execute (no Generate skip), edit_equipment=%d calls=%v", nEquip, sess.Calls())
 	}
 	if !sawRoute {
 		t.Fatalf("after oscillating rings the model must still set_route, calls=%v", sess.Calls())
@@ -2116,7 +2120,7 @@ func TestRepeatedFailedSupportLeavesBudgetForRoute(t *testing.T) {
 			return ai.TurnResult{Content: explained}, nil
 		}
 		blob := messageBlob(messages)
-		if strings.Contains(blob, `"repeated":true`) || strings.Contains(blob, "compatibleSupports") && strings.Contains(blob, "不要再送同一個失敗呼叫") {
+		if strings.Contains(blob, `"ok":false`) || strings.Contains(blob, `"repeated":true`) || strings.Contains(blob, "compatibleSupports") {
 			return callTool(ToolSetRoute, livePromptRouteArgs()), nil
 		}
 		flip++
@@ -2171,7 +2175,7 @@ func TestConsecutiveFailedReadDescLeavesBudgetForBuild(t *testing.T) {
 			return ai.TurnResult{Content: explained}, nil
 		}
 		blob := messageBlob(messages)
-		if strings.Contains(blob, `"repeated":true`) || strings.Contains(blob, "consecutiveFailedTool") {
+		if strings.Contains(blob, `"ok":false`) || strings.Contains(blob, `"repeated":true`) {
 			return callTool(ToolNewBuild, map[string]any{
 				"class": "Mercenary",
 				"skill": "Explosive Grenade",
@@ -2202,11 +2206,11 @@ func TestConsecutiveFailedReadDescLeavesBudgetForBuild(t *testing.T) {
 			sawBuild = true
 		}
 	}
-	if nRead > consecutiveFailedToolLimit+1 {
-		t.Fatalf("consecutive failed read_description must not enumerate roman numerals, read_description=%d calls=%v", nRead, sess.Calls())
+	if nRead < 1 {
+		t.Fatalf("failed read_description must still execute the real tool, read_description=%d calls=%v", nRead, sess.Calls())
 	}
 	if !sawBuild {
-		t.Fatalf("after 3 consecutive failed read_description the model must still new_build, calls=%v", sess.Calls())
+		t.Fatalf("after a real failed read_description the model must still new_build, calls=%v", sess.Calls())
 	}
 }
 
@@ -2233,7 +2237,7 @@ func TestConsecutiveFailedEditSupportLeavesBudgetForApply(t *testing.T) {
 			return ai.TurnResult{Content: explained}, nil
 		}
 		blob := messageBlob(messages)
-		if strings.Contains(blob, `"repeated":true`) || strings.Contains(blob, "consecutiveFailedTool") {
+		if strings.Contains(blob, `"ok":false`) || strings.Contains(blob, `"repeated":true`) {
 			return callTool(ToolApply, map[string]any{}), nil
 		}
 		q := guesses[0]
@@ -2260,11 +2264,11 @@ func TestConsecutiveFailedEditSupportLeavesBudgetForApply(t *testing.T) {
 			sawApply = true
 		}
 	}
-	if nSupport > consecutiveFailedToolLimit+1 {
-		t.Fatalf("consecutive failed edit_support must not enumerate roman numerals, edit_support=%d calls=%v", nSupport, sess.Calls())
+	if nSupport < 1 {
+		t.Fatalf("failed edit_support must still execute the real tool, edit_support=%d calls=%v", nSupport, sess.Calls())
 	}
 	if !sawApply {
-		t.Fatalf("after 3 consecutive failed edit_support the model must still apply, calls=%v", sess.Calls())
+		t.Fatalf("after a real failed edit_support the model must still apply, calls=%v", sess.Calls())
 	}
 }
 
@@ -2291,7 +2295,7 @@ func TestFailedSupportStreakSurvivesEquipmentEdits(t *testing.T) {
 			return ai.TurnResult{Content: explained}, nil
 		}
 		blob := messageBlob(messages)
-		if strings.Contains(blob, `"repeated":true`) || strings.Contains(blob, "consecutiveFailedTool") {
+		if strings.Contains(blob, `"ok":false`) || strings.Contains(blob, `"repeated":true`) {
 			return callTool(ToolApply, map[string]any{}), nil
 		}
 		if strings.Contains(blob, ToolEditSupport) && nQuery%2 == 1 {
@@ -2326,11 +2330,11 @@ func TestFailedSupportStreakSurvivesEquipmentEdits(t *testing.T) {
 			sawApply = true
 		}
 	}
-	if nSupport > consecutiveFailedToolLimit+2 {
-		t.Fatalf("failed edit_support interleaved with equipment must still stop and apply, edit_support=%d calls=%v", nSupport, sess.Calls())
+	if nSupport < 1 {
+		t.Fatalf("failed edit_support must still execute the real tool, edit_support=%d calls=%v", nSupport, sess.Calls())
 	}
 	if !sawApply {
-		t.Fatalf("after repeated failed edit_support the model must still apply, calls=%v", sess.Calls())
+		t.Fatalf("after a real failed edit_support the model must still apply, calls=%v", sess.Calls())
 	}
 }
 
@@ -2391,10 +2395,7 @@ func TestConsecutiveFailedEditAttributeLeavesBudgetForCalc(t *testing.T) {
 			return ai.TurnResult{Content: explained}, nil
 		}
 		blob := messageBlob(messages)
-		if strings.Contains(blob, `"repeated":true`) || strings.Contains(blob, "consecutiveFailedTool") {
-			if !strings.Contains(blob, "allocatedAttributeChoiceNodes") && !strings.Contains(blob, "1207") {
-				t.Fatalf("consecutive attribute failures must list allocated Attribute Choice ids, blob=%s", blob)
-			}
+		if strings.Contains(blob, `"ok":false`) || strings.Contains(blob, `"repeated":true`) {
 			return callTool(ToolCalc, map[string]any{}), nil
 		}
 		id := guesses[0]
@@ -2421,8 +2422,8 @@ func TestConsecutiveFailedEditAttributeLeavesBudgetForCalc(t *testing.T) {
 			sawCalc = true
 		}
 	}
-	if nAttr > consecutiveFailedToolLimit+1 {
-		t.Fatalf("consecutive failed edit_attribute must not enumerate invented Dex ids, edit_attribute=%d calls=%v", nAttr, sess.Calls())
+	if nAttr < 1 {
+		t.Fatalf("failed edit_attribute must still execute the real tool, edit_attribute=%d calls=%v", nAttr, sess.Calls())
 	}
 	if !sawCalc {
 		t.Fatalf("after 3 consecutive failed edit_attribute the model must still calc, calls=%v", sess.Calls())
@@ -2612,15 +2613,12 @@ func sixPrefixWeaponArgs() map[string]any {
 	}
 }
 
-func TestSameTurnDeadWriteRetriesCapAtTwo(t *testing.T) {
+func TestGenerateDoesNotSkipDeadWriteToolCall(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)
 	}
 	if err := LoadBaseCatalogFromDisk(); err != nil {
 		t.Fatalf("load bases: %v", err)
-	}
-	if repeatedDeadWriteRetries != 2 {
-		t.Fatalf("same-turn Generate retries must cap at 2, got %d", repeatedDeadWriteRetries)
 	}
 	h := NewHub()
 	sess := h.ensureMCP()
@@ -2650,14 +2648,14 @@ func TestSameTurnDeadWriteRetriesCapAtTwo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if inner.n != 1+repeatedDeadWriteRetries {
-		t.Fatalf("same-turn Generate count=%d want 1 initial + %d retries, not an unbounded loop", inner.n, repeatedDeadWriteRetries)
+	if inner.n != 1 {
+		t.Fatalf("Generate must not skip or retry the Agent tool call, count=%d", inner.n)
 	}
 	if got == nil || len(got.ToolCalls) != 1 {
-		t.Fatalf("after 2 retries the original tool call must execute, got %#v", got)
+		t.Fatalf("the original tool call must execute, got %#v", got)
 	}
 	if got.ToolCalls[0].Function.Name != ToolEditEquipment {
-		t.Fatalf("must return edit_equipment so ADK executes ok=false, got %#v", got.ToolCalls)
+		t.Fatalf("must return edit_equipment so ADK executes the real result, got %#v", got.ToolCalls)
 	}
 }
 

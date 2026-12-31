@@ -55,6 +55,16 @@ func TestResearchFindsEmbeddedHeraldWithoutFetch(t *testing.T) {
 	if !strings.Contains(blob, "shock") && !strings.Contains(formatAny(out["embedded"]), "感電") {
 		t.Fatalf("embedded Herald text must mention shock, got %s", formatAny(out["embedded"]))
 	}
+	ex := asString(out["excerpt"])
+	if ex == "" {
+		ex = formatAny(out)
+	}
+	if !strings.Contains(ex, "啟動時，以非捷光環攻擊擊中並擊殺感電敵人會使後續的攻擊擊中釋放雷擊，對周圍所有敵人造成攻擊傷害。") {
+		t.Fatalf("閃電之捷 combined excerpt must keep the trigger sentence from descZhTw, got %q", ex)
+	}
+	if !strings.Contains(ex, "Cannot inflict Shock") {
+		t.Fatalf("閃電之捷 combined excerpt must keep Cannot inflict Shock, got %q", ex)
+	}
 }
 
 func TestResearchFetchesPublicWhenUnsettledAndKeepsFinding(t *testing.T) {
@@ -620,7 +630,6 @@ func TestResearchAffixQueryReturnsItemModTiersNotGenericPages(t *testing.T) {
 		strings.Contains(crossBlob, "Kurgal") || strings.Contains(crossBlob, "Ulaman") {
 		t.Fatalf("ordinary Siege Crossbow affix query must not return desecrated close-range mods, got %s", crossBlob)
 	}
-	lowCross := strings.ToLower(crossBlob)
 	crossEx := asString(cross["excerpt"])
 	if crossEx == "" {
 		crossEx = crossBlob
@@ -629,14 +638,15 @@ func TestResearchAffixQueryReturnsItemModTiersNotGenericPages(t *testing.T) {
 	if strings.Contains(lowEx, "cooldown use") || strings.Contains(lowEx, "cooldown uses") {
 		t.Fatalf("Siege Crossbow excerpt must not be grenade cooldown uses, got %q", crossEx)
 	}
-	if !strings.Contains(lowEx, "area damage") && !strings.Contains(lowEx, "area of effect") &&
-		!strings.Contains(lowEx, "increased physical damage") && !strings.Contains(lowEx, "elemental damage with attacks") &&
-		!strings.Contains(lowEx, "additional projectile") {
-		t.Fatalf("Siege Crossbow projectile/area excerpt must be a damage / area family, got %q blob=%s", crossEx, crossBlob)
+	if !strings.Contains(lowEx, "no area-damage") && !strings.Contains(crossEx, "沒有範圍傷害") {
+		t.Fatalf("Siege Crossbow area query must say the catalog has no area-damage family, got %q blob=%s", crossEx, crossBlob)
 	}
-	if !strings.Contains(lowCross, "grenade") && !strings.Contains(lowCross, "area damage") && !strings.Contains(lowCross, "area of effect") &&
-		!strings.Contains(lowCross, "physical damage") {
-		t.Fatalf("Siege Crossbow projectile/area query must return grenade or area-damage families, got %s", crossBlob)
+	if strings.Contains(lowEx, "increased area damage") || strings.Contains(lowEx, "% increased area") {
+		t.Fatalf("must not invent an area-damage affix, got %q", crossEx)
+	}
+	if strings.HasPrefix(strings.TrimSpace(lowEx), "grenade skills fire") ||
+		(strings.Contains(lowEx, "additional projectile") && !strings.Contains(lowEx, "no area-damage") && !strings.Contains(crossEx, "沒有範圍傷害")) {
+		t.Fatalf("must not substitute implicit grenade projectile for area damage, got %q", crossEx)
 	}
 }
 
@@ -659,7 +669,7 @@ func TestResearchShockExcerptSkipsThreeDragonsAndCJKPatchNotes(t *testing.T) {
 			pad := strings.Repeat("Mechanics discussion of ailment magnitude. ", 180)
 			return 200, []byte(`<html><body>
 <h2>Related unique items</h2>
-<p>The Three Dragons: All Damage from Hits contributes to Shock, Freeze and Ignite chance. Inventory icon unique dump.</p>
+<p>The Three Dragons: Lightning Damage from Hits Contributes to Freeze Buildup instead of Shock Chance. Inventory icon unique dump.</p>
 <p>` + pad + `</p>
 <h1>Shock</h1>
 <p>Shock is an ailment. Lightning damage from hits contributes to Shock chance.</p>
@@ -693,14 +703,18 @@ func TestResearchShockExcerptSkipsThreeDragonsAndCJKPatchNotes(t *testing.T) {
 		headRunes = headRunes[:120]
 	}
 	head := string(headRunes)
-	if strings.Contains(head, "The Three Dragons") || strings.Contains(strings.ToLower(head), "related unique") {
+	if strings.Contains(head, "The Three Dragons") || strings.Contains(strings.ToLower(head), "related unique") ||
+		strings.Contains(strings.ToLower(head), "freeze buildup") || strings.Contains(strings.ToLower(head), "instead of shock") {
 		t.Fatalf("combined excerpt must not start on The Three Dragons unique dump, got %q", head)
 	}
 	if strings.Contains(ex, "現已") || strings.Contains(ex, "版本歷史") {
 		t.Fatalf("combined excerpt must not start on CJK patch notes, got %q", ex)
 	}
-	if !strings.Contains(strings.ToLower(ex), "lightning damage from hits contributes") {
-		t.Fatalf("excerpt must keep the shock rule from the source page, got %q public=%s", ex, formatAny(out["public"]))
+	lowExRule := strings.ToLower(ex)
+	if !strings.Contains(lowExRule, "shock is an ailment") &&
+		!strings.Contains(lowExRule, "contributes to chance to shock") &&
+		!(strings.Contains(lowExRule, "lightning damage from hits contributes") && strings.Contains(lowExRule, "shock chance") && !strings.Contains(lowExRule, "instead of")) {
+		t.Fatalf("excerpt must keep the public shock rule from the source page, got %q public=%s", ex, formatAny(out["public"]))
 	}
 	gan, err := sess.Call(ToolResearch, map[string]any{"query": "感電", "fetch": true})
 	if err != nil {
@@ -731,14 +745,15 @@ func TestResearchShockExcerptSkipsThreeDragonsAndCJKPatchNotes(t *testing.T) {
 			headRunes = headRunes[:80]
 		}
 		head := string(headRunes)
-		if strings.Contains(head, "The Three Dragons") || strings.Contains(strings.ToLower(head), "related unique") {
+		if strings.Contains(head, "The Three Dragons") || strings.Contains(strings.ToLower(head), "related unique") ||
+			strings.Contains(strings.ToLower(head), "freeze buildup") || strings.Contains(strings.ToLower(head), "instead of shock") {
 			t.Fatalf("%q excerpt must not start on The Three Dragons, got %q", q, head)
 		}
 		low := strings.ToLower(ex)
-		if !strings.Contains(low, "lightning damage from hits contributes") &&
+		if !strings.Contains(low, "shock is an ailment") &&
 			!strings.Contains(low, "contributes to chance to shock") &&
-			!strings.Contains(low, "is an ailment") {
-			t.Fatalf("%q excerpt must state the shock rule, got %q", q, ex)
+			!(strings.Contains(low, "lightning damage from hits contributes") && strings.Contains(low, "shock chance") && !strings.Contains(low, "instead of")) {
+			t.Fatalf("%q excerpt must state the public shock rule, got %q", q, ex)
 		}
 	}
 }

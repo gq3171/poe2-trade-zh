@@ -723,3 +723,57 @@ func TestAffixAboveDeclaredItemLevelRefused(t *testing.T) {
 		t.Fatalf("reason=%q out=%#v", asString(out["reason"]), out)
 	}
 }
+
+func TestTooManySuffixesNamesIllegalAndLegalWithoutChoosingItem(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	out, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot":   "Amulet",
+		"base":   "Gold Amulet",
+		"rarity": "Rare",
+		"lines": []any{
+			"+12% to Fire Resistance",
+			"+12% to Cold Resistance",
+			"+12% to Lightning Resistance",
+			"+12% to Chaos Resistance",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("4 suffixes must be refused, got %#v", out)
+	}
+	if asString(out["reason"]) != "tooManySuffixes" {
+		t.Fatalf("reason=%q want tooManySuffixes, got %#v", asString(out["reason"]), out)
+	}
+	illegal := asStrings(out["illegalSuffixes"])
+	if len(illegal) == 0 {
+		illegal = asStrings(out["illegalLines"])
+	}
+	if len(illegal) == 0 {
+		t.Fatalf("must name the extra illegal suffix, got %#v", out)
+	}
+	detail := asString(out["detailTw"]) + " " + asString(out["hint"])
+	if !strings.Contains(detail, illegal[0]) {
+		t.Fatalf("failure must quote the illegal suffix %q, got %s", illegal[0], detail)
+	}
+	if !strings.Contains(detail, "合法") && asInt(out["limit"]) != 3 && asInt(out["legalCount"]) != 3 {
+		t.Fatalf("must say what would be legal (3 suffixes), got %#v", out)
+	}
+	if asString(out["chosenItem"]) != "" || asString(out["writeThis"]) != "" {
+		t.Fatalf("host must not choose the item, got %#v", out)
+	}
+	legal := asStrings(out["legalSuffixes"])
+	if len(legal) == 0 {
+		t.Fatalf("must list legalSuffixes examples, got %#v", out)
+	}
+}

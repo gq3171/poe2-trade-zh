@@ -38,19 +38,6 @@ const closingNoToolsSpeak = "這一輪工具已關閉，不能再呼叫任何工
 
 const wrapUpSpeakGuard = "結尾禁止問「要我繼續」或請玩家再說一次。禁止簡體字（寶石不要寫成宝石、珠寶不要寫成珠宝、藥劑不要寫成药剂、等於不要寫成等于）。數值比較請用「等於」。禁止夾雜英文詞如 hammer。裝備名稱必須逐字抄自視窗標籤（例如 烏鋼鎧靴、重革腰帶），不要自己翻譯。"
 
-// repeatedDeadWriteRetries is how many extra Generate calls may follow a
-// repeated webpob_edit_passives noop, identical refused equipment write,
-// equipment no-op, A→B→A→B slot flip, any repeated identical failed tool
-// call (including edit_support ABAB), or a lookup tool (read_description /
-// search) failing 3+ times in a row with different arguments in the same
-// ReAct turn. Cap is 2 so a stubborn identical write cannot loop inside one
-// Generate (those retries do not increment chatRound and are not compacted).
-// After 2 retries the original tool call is returned so ADK executes it
-// (real ok=false, chatRound++, next iteration compacted). Write tools are
-// not intercepted for 3+ consecutive failures with new arguments. It is not
-// a raise of einoMaxIterations and does not refuse the first write.
-const repeatedDeadWriteRetries = 2
-
 // speakOnceMaxAttempts is how many ChatTurns wrap-up will ask the model to
 // speak after the ReAct budget is gone. It is not a raise of
 // einoMaxIterations. Tools stay off so this turn cannot eat the explanation.
@@ -441,10 +428,6 @@ func (m *unfinishedSpeechModel) Generate(ctx context.Context, input []*schema.Me
 	if ctx != nil && ctx.Err() != nil {
 		return m.stripInvokeContent(msg), err
 	}
-	msg, err = m.retryRepeatedDeadWrites(ctx, input, msg, opts...)
-	if err != nil || msg == nil {
-		return msg, err
-	}
 	msg = stripDegenerateSpeech(msg)
 	if len(msg.ToolCalls) > 0 {
 		return msg, err
@@ -456,10 +439,6 @@ func (m *unfinishedSpeechModel) Generate(ctx context.Context, input []*schema.Me
 	first := msg
 	for i := 0; i < leftoverUnfinishedAgents; i++ {
 		retry, rerr := m.inner.Generate(ctx, next, opts...)
-		if rerr != nil || retry == nil {
-			return m.stripInvokeContent(first), err
-		}
-		retry, rerr = m.retryRepeatedDeadWrites(ctx, next, retry, opts...)
 		if rerr != nil || retry == nil {
 			return m.stripInvokeContent(first), err
 		}
@@ -481,108 +460,6 @@ func leftoverContinueNote(msg *schema.Message) string {
 		return leftoverMarkupSpeechNote
 	}
 	return ai.AssistantTurnSeparator
-}
-
-func parseSchemaToolArgs(tc schema.ToolCall) map[string]any {
-	args := map[string]any{}
-	raw := strings.TrimSpace(tc.Function.Arguments)
-	if raw != "" && raw != "null" {
-		_ = json.Unmarshal([]byte(raw), &args)
-	}
-	return args
-}
-
-func (m *unfinishedSpeechModel) deadWriteToolCall(tc schema.ToolCall) bool {
-	if m == nil || m.sess == nil {
-		return false
-	}
-	name := strings.TrimSpace(tc.Function.Name)
-	args := parseSchemaToolArgs(tc)
-	switch name {
-	case ToolEditPassives:
-		if m.sess.repeatingPassiveNoopArgs(args) {
-			return true
-		}
-	case ToolEditEquipment:
-		if m.sess.repeatingDeadEquipmentArgs(args) {
-			return true
-		}
-	}
-	return m.sess.repeatingFailedToolArgs(name, args)
-}
-
-func (m *unfinishedSpeechModel) onlyRepeatingDeadWrites(msg *schema.Message) bool {
-	if msg == nil || len(msg.ToolCalls) == 0 {
-		return false
-	}
-	for _, tc := range msg.ToolCalls {
-		if !m.deadWriteToolCall(tc) {
-			return false
-		}
-	}
-	return true
-}
-
-func (m *unfinishedSpeechModel) retryRepeatedDeadWrites(ctx context.Context, input []*schema.Message, msg *schema.Message, opts ...model.Option) (*schema.Message, error) {
-	if !m.onlyRepeatingDeadWrites(msg) {
-		return msg, nil
-	}
-	next := append(append([]*schema.Message{}, input...), m.withDeadWriteResults(msg)...)
-	for i := 0; i < repeatedDeadWriteRetries; i++ {
-		if ctx != nil && ctx.Err() != nil {
-			return msg, nil
-		}
-		retry, rerr := m.inner.Generate(ctx, next, opts...)
-		if rerr != nil || retry == nil {
-			return msg, nil
-		}
-		if !m.onlyRepeatingDeadWrites(retry) {
-			return retry, nil
-		}
-		next = append(next, m.withDeadWriteResults(retry)...)
-		msg = retry
-	}
-	return msg, nil
-}
-
-func (m *unfinishedSpeechModel) withDeadWriteResults(msg *schema.Message) []*schema.Message {
-	if msg == nil {
-		return nil
-	}
-	out := []*schema.Message{msg}
-	for _, tc := range msg.ToolCalls {
-		id := strings.TrimSpace(tc.ID)
-		if id == "" {
-			id = "call_dead"
-		}
-		body := `{"ok":false,"noop":true,"progress":false,"repeated":true,"reason":"noop"}`
-		name := strings.TrimSpace(tc.Function.Name)
-		args := parseSchemaToolArgs(tc)
-		if stored := m.sess.lastFailedToolJSON(name, args); stored != "" {
-			body = stored
-		} else if consecutiveRetryTool(name) {
-			if stored := m.sess.lastFailedToolJSONByName(name); stored != "" {
-				body = stored
-			}
-		} else if name == ToolEditEquipment {
-			switch m.sess.deadEquipmentKind(args) {
-			case "unobtainableAffix":
-				body = `{"ok":false,"progress":false,"repeated":true,"reason":"unobtainableAffix"}`
-			case "uniqueOnlyMod", "uniqueNameOnRare":
-				body = `{"ok":false,"progress":false,"repeated":true,"reason":"uniqueOnlyMod"}`
-			case "oscillating":
-				body = `{"ok":false,"progress":false,"repeated":true,"oscillating":true,"reason":"oscillating"}`
-			default:
-				body = `{"ok":false,"noop":true,"progress":false,"repeated":true,"reason":"noop"}`
-			}
-		} else if name == ToolEditPassives {
-			body = `{"ok":false,"noop":true,"progress":false,"repeated":true,"reason":"noop","hint":"天賦沒有變。請立刻 webpob_apply 再 webpob_calc、點昇華或改裝備，不要再對已配置節點送 add。"}`
-		} else {
-			body = `{"ok":false,"progress":false,"repeated":true,"reason":"repeatedFailedCall","hint":"這次呼叫與稍早失敗的相同，沒有寫入。請改做其他有效動作，不要再送同一個失敗呼叫。"}`
-		}
-		out = append(out, schema.ToolMessage(body, id, schema.WithToolName(tc.Function.Name)))
-	}
-	return out
 }
 
 func (m *unfinishedSpeechModel) stripInvokeContent(msg *schema.Message) *schema.Message {

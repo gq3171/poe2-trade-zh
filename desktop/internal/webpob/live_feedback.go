@@ -397,7 +397,113 @@ func stageProblemsHintFor(probs []string) string {
 	if len(probs) == 0 {
 		return ""
 	}
-	return "這次不算 1–99 抽查：" + strings.Join(probs, "；") + "。不要只再 edit_level／apply 終局裝。請立刻 webpob_edit_passives 把這階段天賦與昇華點到接近 passiveBudget、webpob_edit_gem 把寶石降到該角色能裝備的等級（最高 20，不能把寶石等級設成角色等級）、把裝備換成接近該等級的真實底材與該階段能骰的詞綴（只改天賦不算重建），再 apply。終局裝、20 等寶石、滿昇華、ilvl 65 詞綴、泛稱 Ring 留在 lv12／30／60 不是過渡配裝；上一階段那一套裝備留在更高戰役等級也不算重建。"
+	return "這次不算 1–99 抽查：" + strings.Join(probs, "；") + "。不要只再 edit_level／apply 終局裝。host 不會幫你換成該等級能用的技能或能穿的裝備；看 cannotUseSkills／cannotWearItems 的 unlockLevel／requiredLevel／need／have，立刻 webpob_edit_skill／edit_active／edit_equipment 自己換。請立刻 webpob_edit_passives 把這階段天賦與昇華點到接近 passiveBudget、webpob_edit_gem 把寶石降到該角色能裝備的等級（最高 20，不能把寶石等級設成角色等級）、把裝備換成接近該等級的真實底材與該階段能骰的詞綴（只改天賦不算重建），再 apply。終局裝、20 等寶石、滿昇華、ilvl 65 詞綴、泛稱 Ring 留在 lv12／30／60 不是過渡配裝；上一階段那一套裝備留在更高戰役等級也不算重建。"
+}
+
+func stageCannotUseSkills(snap Snapshot) []map[string]any {
+	lv := snap.Level
+	if lv < 1 {
+		lv = 1
+	}
+	var out []map[string]any
+	seen := map[string]bool{}
+	for _, grp := range snap.Skills {
+		for _, g := range grp.Gems {
+			if isSupportGem(g) || g.Disabled {
+				continue
+			}
+			info := lookupSkillGem(g)
+			if !skillGemUnlockTooHigh(info, lv) {
+				continue
+			}
+			label := gemNameTW(g)
+			if label == "" && info != nil {
+				label = strings.TrimSpace(info.ZhTw)
+			}
+			if label == "" {
+				label = strings.TrimSpace(g.NameSpec)
+			}
+			if label == "" {
+				label = strings.TrimSpace(g.SkillID)
+			}
+			id := ""
+			tier := 0
+			if info != nil {
+				id = info.ID
+				tier = info.Tier
+			}
+			need := gemUnlockCharacterLevel(info.Tier)
+			key := id + "|" + label + "|" + strconv.Itoa(need)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, map[string]any{
+				"skill":          id,
+				"skillTw":        label,
+				"gemTier":        tier,
+				"unlockLevel":    need,
+				"characterLevel": lv,
+				"reason":         "gemTierTooHigh",
+				"hint":           fmt.Sprintf("技能「%s」約需角色等級 %d，目前只有 %d。請立刻換成解鎖等級 ≤ %d 的技能。host 不會幫你換。", label, need, lv, lv),
+			})
+		}
+	}
+	return out
+}
+
+func stageCannotWearItems(snap Snapshot) []map[string]any {
+	lv := snap.Level
+	if lv < 1 {
+		lv = 1
+	}
+	haveStr, haveDex, haveInt := characterAttributes(snap, LiveCalc{})
+	var out []map[string]any
+	for _, it := range snap.Items {
+		if !itemSlotFilled(it) {
+			continue
+		}
+		slot := normalizeEquipmentSlot(it.Slot)
+		if slot == "" {
+			slot = it.Slot
+		}
+		req := itemRequiredLevel(it)
+		if req > lv {
+			out = append(out, map[string]any{
+				"slot":           slot,
+				"reason":         "itemReqLevelTooHigh",
+				"requiredLevel":  req,
+				"characterLevel": lv,
+				"hint":           fmt.Sprintf("%s 需求等級 %d，角色只有 %d。請立刻換成這個等級能穿的底材。host 不會幫你換。", slot, req, lv),
+			})
+		}
+		label, needStr, needDex, needInt := itemAttributeNeedOnBuild(snap, it)
+		if label == "" {
+			continue
+		}
+		if needStr > haveStr {
+			out = append(out, map[string]any{
+				"slot": slot, "reason": "unmetStrength", "need": needStr, "have": haveStr,
+				"attr": "str", "characterLevel": lv,
+				"hint": fmt.Sprintf("%s 需要 %d 力量，目前只有 %d。請換底材／詞綴或補屬性。host 不會幫你換。", slot, needStr, haveStr),
+			})
+		}
+		if needDex > haveDex {
+			out = append(out, map[string]any{
+				"slot": slot, "reason": "unmetDexterity", "need": needDex, "have": haveDex,
+				"attr": "dex", "characterLevel": lv,
+				"hint": fmt.Sprintf("%s 需要 %d 敏捷，目前只有 %d。請換底材／詞綴或補屬性。host 不會幫你換。", slot, needDex, haveDex),
+			})
+		}
+		if needInt > haveInt {
+			out = append(out, map[string]any{
+				"slot": slot, "reason": "unmetIntelligence", "need": needInt, "have": haveInt,
+				"attr": "int", "characterLevel": lv,
+				"hint": fmt.Sprintf("%s 需要 %d 智慧，目前只有 %d。請換底材／詞綴或補屬性。host 不會幫你換。", slot, needInt, haveInt),
+			})
+		}
+	}
+	return out
 }
 
 func itemSlotFingerprint(it Item) string {
@@ -713,6 +819,14 @@ func (s *MCPSession) attachStageFit(out map[string]any, snap Snapshot) {
 	out["stageFitsLevel"] = len(probs) == 0
 	if len(probs) > 0 {
 		out["stageProblems"] = probs
+	}
+	if skills := stageCannotUseSkills(snap); len(skills) > 0 {
+		out["cannotUseSkills"] = skills
+		out["replaceThese"] = true
+	}
+	if items := stageCannotWearItems(snap); len(items) > 0 {
+		out["cannotWearItems"] = items
+		out["replaceThese"] = true
 	}
 	if from := s.gearUnchangedFromLevel(snap); from > 0 {
 		out["gearUnchangedFromStage"] = from
