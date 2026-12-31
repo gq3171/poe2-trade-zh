@@ -2196,6 +2196,7 @@ func (s *MCPSession) toolCalc() map[string]any {
 	}
 	if warns := calcWarnings(live, calc); len(warns) > 0 {
 		out["calcWarnings"] = warns
+		attachMissingSkillResearchHint(out, warns)
 	}
 	attachAttributeChoiceFlip(out, live, calc)
 	attachSupportLimitFix(out, live, calc)
@@ -2263,6 +2264,7 @@ func (s *MCPSession) toolApply() map[string]any {
 	s.attachStageFit(out, live)
 	if warns := calcWarnings(live, calc); len(warns) > 0 {
 		out["calcWarnings"] = warns
+		attachMissingSkillResearchHint(out, warns)
 	}
 	attachAttributeChoiceFlip(out, live, calc)
 	attachSupportLimitFix(out, live, calc)

@@ -310,6 +310,7 @@ func htmlToVisibleText(raw []byte) string {
 	s = reHTMLCellEnd.ReplaceAllString(s, " | ")
 	s = reHTMLTag.ReplaceAllString(s, " ")
 	s = html.UnescapeString(s)
+	s = normalizeResearchDashes(s)
 	s = reHTMLHSpace.ReplaceAllString(s, " ")
 	s = reHTMLNewlines.ReplaceAllString(s, "\n")
 	s = strings.ReplaceAll(s, "\n\n\n", "\n\n")
@@ -389,9 +390,17 @@ func indexNonPatchQuery(s, query string) int {
 }
 
 func skipPatchNotesPreamble(s string) string {
-	s = strings.TrimSpace(s)
+	s = strings.TrimSpace(normalizeResearchDashes(s))
 	if s == "" {
 		return s
+	}
+	lines := strings.Split(s, "\n")
+	li := 0
+	for li < len(lines) && looksLikePatchNote(lines[li]) {
+		li++
+	}
+	if li > 0 && li < len(lines) {
+		s = strings.TrimSpace(strings.Join(lines[li:], "\n"))
 	}
 	parts := splitResearchSentences(s)
 	start := 0
@@ -441,13 +450,24 @@ func looksLikePatchNote(s string) bool {
 	if low == "" {
 		return false
 	}
-	if rePatchVersion.MatchString(low) {
+	if strings.Contains(s, "版本歷史") || strings.Contains(s, "版本历史") ||
+		strings.Contains(s, "更新說明") || strings.Contains(s, "更新说明") ||
+		strings.Contains(s, "熱修") || strings.Contains(s, "热修") {
 		return true
 	}
 	if strings.Contains(low, "patch notes") || strings.Contains(low, "hotfix") {
 		return true
 	}
+	ver := rePatchVersion.MatchString(low)
+	if ver && (strings.HasPrefix(low, "0.") || len([]rune(low)) < 48) {
+		return true
+	}
 	if strings.HasPrefix(low, "now ") || strings.Contains(low, " has been ") {
+		return true
+	}
+	if ver && (strings.Contains(s, "現已") || strings.Contains(s, "現在改為") ||
+		strings.Contains(s, "调整为") || strings.Contains(s, "調整為") ||
+		strings.Contains(s, "改為") || strings.Contains(s, "改为")) {
 		return true
 	}
 	return false
@@ -769,6 +789,9 @@ func researchCandidateURLs(query string, hits []map[string]any) []string {
 	}
 	if !researchLooksLikePenaltyQuery(query) && !researchLooksLikeAffixQuery(query) {
 		for _, h := range hits {
+			if strings.EqualFold(asString(h["kind"]), "unique") && researchLooksLikeQuestion(query) {
+				continue
+			}
 			en := asString(h["en"])
 			tw := asString(h["zhTw"])
 			if researchNameClose(query, en, tw) {
@@ -949,8 +972,18 @@ func fetchPublicResearch(ctx context.Context, query string, hits []map[string]an
 		}
 	}
 	var pages []map[string]any
+	attempts := 0
 	for _, rawURL := range urls {
-		if len(pages) >= researchMaxPages {
+		if attempts >= 8 {
+			break
+		}
+		good := 0
+		for _, p := range pages {
+			if asInt(p["score"]) >= 20 {
+				good++
+			}
+		}
+		if good >= researchMaxPages {
 			break
 		}
 		researchMu.Lock()
@@ -959,7 +992,7 @@ func fetchPublicResearch(ctx context.Context, query string, hits []map[string]an
 		if wait > 0 {
 			select {
 			case <-ctx.Done():
-				return pages
+				return rankedResearchPages(pages)
 			case <-time.After(wait):
 			}
 		}
@@ -967,6 +1000,7 @@ func fetchPublicResearch(ctx context.Context, query string, hits []map[string]an
 		researchLastFetch = time.Now()
 		fn := researchLiveFetch
 		researchMu.Unlock()
+		attempts++
 		status, body, err := fn(ctx, rawURL)
 		if err != nil || status < 200 || status >= 300 || len(body) == 0 {
 			continue
@@ -979,12 +1013,33 @@ func fetchPublicResearch(ctx context.Context, query string, hits []map[string]an
 		if strings.TrimSpace(excerpt) == "" {
 			continue
 		}
+		score := researchExcerptScore(excerpt, query)
+		if looksLikeUniqueItemDump(excerpt) && score < 20 {
+			continue
+		}
+		if looksLikePatchNote(excerpt) && score < 0 {
+			continue
+		}
 		pages = append(pages, map[string]any{
 			"source":  "public",
 			"url":     rawURL,
 			"excerpt": excerpt,
 			"status":  status,
+			"score":   score,
 		})
+	}
+	return rankedResearchPages(pages)
+}
+
+func rankedResearchPages(pages []map[string]any) []map[string]any {
+	sort.SliceStable(pages, func(i, j int) bool {
+		return asInt(pages[i]["score"]) > asInt(pages[j]["score"])
+	})
+	if len(pages) > researchMaxPages {
+		pages = pages[:researchMaxPages]
+	}
+	for i := range pages {
+		delete(pages[i], "score")
 	}
 	return pages
 }
@@ -1024,9 +1079,6 @@ func (s *MCPSession) toolResearch(args map[string]any) map[string]any {
 	out["query"] = query
 
 	embedded := searchEmbeddedResearch(query)
-	if p := researchPenaltyRule(query); p != nil {
-		embedded = append([]map[string]any{p}, embedded...)
-	}
 	if affix := researchAffixTiers(query); len(affix) > 0 {
 		embedded = append(affix, embedded...)
 	}
@@ -1144,28 +1196,72 @@ func researchConflict(prev ResearchFinding, newFinding, freshExcerpt string) boo
 }
 
 func researchCombinedExcerpt(query string, embedded, pages []map[string]any) string {
-	var parts []string
+	type part struct {
+		text  string
+		score int
+	}
+	var parts []part
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			return
+		}
+		score := researchExcerptScore(s, query)
+		if looksLikeUniqueItemDump(s) && score < 20 {
+			return
+		}
+		if looksLikePatchNote(s) && score < 0 {
+			return
+		}
+		parts = append(parts, part{text: s, score: score})
+	}
+	for _, p := range pages {
+		add(asString(p["excerpt"]))
+	}
 	for _, h := range embedded {
+		if strings.EqualFold(asString(h["kind"]), "unique") && researchLooksLikeQuestion(query) {
+			continue
+		}
 		d := strings.TrimSpace(asString(h["descZhTw"]))
 		if d == "" {
 			d = strings.TrimSpace(asString(h["desc"]))
 		}
-		if d != "" {
-			parts = append(parts, d)
-		}
+		add(d)
 		if stats, ok := h["statLines"].([]string); ok {
-			parts = append(parts, strings.Join(stats, " "))
+			add(strings.Join(stats, " "))
 		}
 		if tiers, ok := h["tiers"].([]map[string]any); ok {
+			var b strings.Builder
 			for _, row := range tiers {
-				parts = append(parts, asString(row["tierLabel"])+" "+asString(row["range"])+" ilvl "+asString(row["requiredItemLevel"]))
+				b.WriteString(asString(row["tierLabel"]))
+				b.WriteByte(' ')
+				b.WriteString(asString(row["range"]))
+				b.WriteString(" ilvl ")
+				b.WriteString(asString(row["requiredItemLevel"]))
+				b.WriteByte('\n')
 			}
+			add(b.String())
 		}
 	}
-	for _, p := range pages {
-		if ex := strings.TrimSpace(asString(p["excerpt"])); ex != "" {
-			parts = append(parts, ex)
+	if len(parts) == 0 {
+		return ""
+	}
+	sort.SliceStable(parts, func(i, j int) bool {
+		return parts[i].score > parts[j].score
+	})
+	var joined []string
+	best := parts[0].score
+	for _, p := range parts {
+		if p.score < 0 && best >= 20 {
+			continue
+		}
+		if best-p.score > 40 && len(joined) > 0 {
+			continue
+		}
+		joined = append(joined, p.text)
+		if len(joined) >= 3 {
+			break
 		}
 	}
-	return clipExcerpt(strings.Join(parts, "\n"), query)
+	return clipExcerpt(strings.Join(joined, "\n"), query)
 }

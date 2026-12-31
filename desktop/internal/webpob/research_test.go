@@ -233,9 +233,28 @@ func TestResearchChapterPenaltyUsesEnglishResistanceURL(t *testing.T) {
 	var fetched []string
 	researchLiveFetch = func(ctx context.Context, rawURL string) (int, []byte, error) {
 		fetched = append(fetched, rawURL)
-		if strings.Contains(rawURL, "Resistance") {
-			html := `<html><body><h1>Resistance</h1><p>Elemental resistance is reduced by a penalty based on the area's chapter, not character level alone.</p></body></html>`
+		if strings.Contains(rawURL, "poe2wiki.net") && strings.Contains(rawURL, "Resistance") {
+			html := `<html><body><h1>Resistance</h1>
+<h2>Elemental resistance penalties</h2>
+<p>Characters receive a −10% penalty to their elemental resistances at the start of each new act after the first. By endgame, the cumulative penalty is −60%.</p>
+<table>
+<tr><th>Point of progression</th><th>Penalty</th></tr>
+<tr><td>Act 2</td><td>−10%</td></tr>
+<tr><td>Act 3</td><td>−20%</td></tr>
+<tr><td>Act 4</td><td>−30%</td></tr>
+<tr><td>Act 5</td><td>−40%</td></tr>
+<tr><td>Act 6</td><td>−50%</td></tr>
+<tr><td>Endgame</td><td>−60%</td></tr>
+</table>
+<h2>Unique items</h2>
+<p>The Three Dragons related unique items with resistance affixes.</p>
+</body></html>`
 			return 200, []byte(html), nil
+		}
+		if strings.Contains(rawURL, "Resistance") {
+			return 200, []byte(`<html><body><h1>Resistance</h1>
+<p>Inventory icon unique items. +12% to Fire Resistance. +18% to Cold Resistance. Unique helmet dump.</p>
+</body></html>`), nil
 		}
 		return 404, []byte("not found"), nil
 	}
@@ -254,13 +273,26 @@ func TestResearchChapterPenaltyUsesEnglishResistanceURL(t *testing.T) {
 		t.Fatalf("chapter penalty must not settle from a same-named node, got %#v", out)
 	}
 	pub := formatAny(out["public"])
-	if !strings.Contains(pub, "https://") || !strings.Contains(pub, "chapter") && !strings.Contains(pub, "penalty") && !strings.Contains(pub, "Resistance") {
-		t.Fatalf("must return public rule text plus URL, got %s fetched=%v", pub, fetched)
+	if !strings.Contains(pub, "https://www.poe2wiki.net/wiki/Resistance") {
+		t.Fatalf("must return the wiki Resistance page URL, got %s fetched=%v", pub, fetched)
+	}
+	if strings.Contains(formatAny(out), "embedded-calc") || strings.Contains(formatAny(out), "Lv 1–15") || strings.Contains(formatAny(out), "Lv 1-15") {
+		t.Fatalf("must not inject a hardcoded penalty table, got %s", formatAny(out))
 	}
 	blob = formatAny(out)
+	ex := asString(out["excerpt"])
+	if ex == "" {
+		ex = pub
+	}
+	if !strings.Contains(ex, "after the first") {
+		t.Fatalf("excerpt must keep Act 1 implied by after the first, got %q", ex)
+	}
+	if strings.HasPrefix(strings.TrimSpace(ex), "-10") || strings.HasPrefix(strings.TrimSpace(ex), "Lv 16") {
+		t.Fatalf("excerpt must not start mid-table at Act 2, got %q", ex)
+	}
 	for _, want := range []string{"-10", "-20", "-30", "-40", "-50", "-60"} {
 		if !strings.Contains(blob, want) {
-			t.Fatalf("chapter penalty lookup must include the per-act amounts, missing %s in %s", want, blob)
+			t.Fatalf("chapter penalty lookup must include the per-act amounts from the source page, missing %s in %s", want, blob)
 		}
 	}
 }
@@ -561,6 +593,105 @@ func TestResearchAffixQueryReturnsItemModTiersNotGenericPages(t *testing.T) {
 	urls := researchCandidateURLs("Thane Mail maximum life affix tiers PoE2 rolled value", nil)
 	if len(urls) != 0 {
 		t.Fatalf("named-base affix query must not build public URLs, got %v", urls)
+	}
+	if strings.Contains(crossBlob, "CloseRange") || strings.Contains(crossBlob, "AbyssMod") ||
+		strings.Contains(crossBlob, "Kurgal") || strings.Contains(crossBlob, "Ulaman") {
+		t.Fatalf("ordinary Siege Crossbow affix query must not return desecrated close-range mods, got %s", crossBlob)
+	}
+	if !strings.Contains(strings.ToLower(crossBlob), "projectile skill") &&
+		!strings.Contains(strings.ToLower(crossBlob), "physical damage") &&
+		!strings.Contains(strings.ToLower(crossBlob), "grenade") {
+		t.Fatalf("must return ordinary projectile/phys/grenade families, got %s", crossBlob)
+	}
+}
+
+func TestResearchShockExcerptSkipsThreeDragonsAndCJKPatchNotes(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadDescribedCatalogFromDisk(); err != nil {
+		t.Fatalf("load catalog: %v", err)
+	}
+	prevGap := researchMinGap
+	researchMinGap = 0
+	defer func() { researchMinGap = prevGap }()
+	prev := researchLiveFetch
+	researchLiveFetch = func(ctx context.Context, rawURL string) (int, []byte, error) {
+		if strings.Contains(rawURL, "poe2wiki.net") && strings.Contains(rawURL, "Shock") {
+			pad := strings.Repeat("Mechanics discussion of ailment magnitude. ", 180)
+			return 200, []byte(`<html><body>
+<h1>Shock</h1>
+<p>Shock is an ailment. Lightning damage from hits contributes to Shock chance.</p>
+<p>` + pad + `</p>
+<h2>Related unique items</h2>
+<p>The Three Dragons: All Damage from Hits contributes to Shock, Freeze and Ignite chance. Inventory icon unique dump.</p>
+</body></html>`), nil
+		}
+		if strings.Contains(rawURL, "poe2db.tw/us/") && strings.Contains(rawURL, "Shock") {
+			return 200, []byte(`<html><body>Lightning damage from hits contributes to Shock chance. Herald of Thunder Cannot inflict Shock.</body></html>`), nil
+		}
+		if strings.Contains(rawURL, "poe2db.tw/tw/") {
+			return 200, []byte(`<html><body>版本歷史 0.3.0 熱修：感電現已改為較低幅度。0.2.1 更新說明。</body></html>`), nil
+		}
+		return 404, nil, nil
+	}
+	defer func() { researchLiveFetch = prev }()
+	dir := t.TempDir()
+	prevStore := UseResearchStore(OpenResearchStore(filepath.Join(dir, "research.json")))
+	defer UseResearchStore(prevStore)
+	h := NewHub()
+	sess := h.ensureMCP()
+	out, err := sess.Call(ToolResearch, map[string]any{"query": "shock chance", "fetch": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob := formatAny(out)
+	ex := asString(out["excerpt"])
+	if ex == "" {
+		ex = blob
+	}
+	headRunes := []rune(strings.TrimSpace(ex))
+	if len(headRunes) > 120 {
+		headRunes = headRunes[:120]
+	}
+	head := string(headRunes)
+	if strings.Contains(head, "The Three Dragons") || strings.Contains(strings.ToLower(head), "related unique") {
+		t.Fatalf("combined excerpt must not start on The Three Dragons unique dump, got %q", head)
+	}
+	if strings.Contains(ex, "現已") || strings.Contains(ex, "版本歷史") {
+		t.Fatalf("combined excerpt must not start on CJK patch notes, got %q", ex)
+	}
+	if !strings.Contains(strings.ToLower(ex), "lightning damage from hits contributes") {
+		t.Fatalf("excerpt must keep the shock rule from the source page, got %q public=%s", ex, formatAny(out["public"]))
+	}
+}
+
+func TestResearchUnicodeMinusPenaltyTableIsLookedUp(t *testing.T) {
+	raw := []byte(`<html><body>
+<h2>Elemental resistance penalties</h2>
+<p>Characters receive a −10% penalty to their elemental resistances at the start of each new act after the first. By endgame, the cumulative penalty is −60%.</p>
+<table><tr><th>Point of progression</th><th>Penalty</th></tr>
+<tr><td>Act 2</td><td>−10%</td></tr>
+<tr><td>Act 3</td><td>−20%</td></tr>
+<tr><td>Act 4</td><td>−30%</td></tr>
+<tr><td>Act 5</td><td>−40%</td></tr>
+<tr><td>Act 6</td><td>−50%</td></tr>
+<tr><td>Endgame</td><td>−60%</td></tr>
+</table>
+<p>Unique items: The Three Dragons inventory icon.</p>
+</body></html>`)
+	got := htmlToVisibleText(raw)
+	if strings.Contains(got, "\u2212") {
+		t.Fatalf("unicode minus must normalize to ASCII hyphen, got %q", got)
+	}
+	ex := clipExcerpt(got, "章節抗性懲罰")
+	if !strings.Contains(ex, "after the first") || !strings.Contains(ex, "Elemental resistance penalties") {
+		t.Fatalf("excerpt must start at the penalty section, got %q", ex)
+	}
+	for _, want := range []string{"-10", "-20", "-30", "-40", "-50", "-60"} {
+		if !strings.Contains(ex, want) {
+			t.Fatalf("source excerpt must include %s, got %q", want, ex)
+		}
 	}
 }
 

@@ -3996,6 +3996,60 @@ func TestEditNotesDoesNotClaimUnmeasuredStages(t *testing.T) {
 	}
 }
 
+func TestRebuiltJewelleryWithDifferentAffixesIsNotEarlierStageLeftover(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	lv12 := Snapshot{
+		ClassName: "Mercenary",
+		Level:     12,
+		Items: []Item{
+			{Slot: "Amulet", Lines: assembleItemLines("RARE", "琥珀護身符", "Amber Amulet", []string{"+10 to maximum Life"})},
+			{Slot: "Ring 1", Lines: assembleItemLines("RARE", "紅寶石戒指", "Ruby Ring", []string{"+12% to Fire Resistance"})},
+		},
+	}
+	sess.saveStageSnap(12, lv12)
+	live := Snapshot{
+		ClassName: "Mercenary",
+		Level:     30,
+		Items: []Item{
+			{Slot: "Amulet", Lines: assembleItemLines("RARE", "琥珀護身符", "Amber Amulet", []string{"+45 to maximum Life", "+18% to Lightning Resistance"})},
+			{Slot: "Ring 1", Lines: assembleItemLines("RARE", "紅寶石戒指", "Ruby Ring", []string{"+30% to Fire Resistance", "+20 to maximum Life"})},
+		},
+	}
+	probs := sess.stageSetupProblemsHere(live)
+	joined := strings.Join(probs, "；")
+	if strings.Contains(joined, "仍是 12 級的") {
+		t.Fatalf("rebuilt Amber/Ruby with different affixes must not be labeled leftover, got %v", probs)
+	}
+}
+
+func TestEndgameNotLabeledAsLv12SetWhenSnapshotUnwearable(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	endgame := []Item{
+		{Slot: "Weapon 1", Lines: assembleItemLines("RARE", "圍城十字弓", "Siege Crossbow", []string{"Requires Level 79", "100% increased Physical Damage"})},
+		{Slot: "Amulet", Lines: assembleItemLines("RARE", "琥珀護身符", "Amber Amulet", []string{"+80 to maximum Life"})},
+		{Slot: "Ring 1", Lines: assembleItemLines("RARE", "紅寶石戒指", "Ruby Ring", []string{"+40% to Fire Resistance"})},
+	}
+	lv12 := Snapshot{ClassName: "Mercenary", Level: 12, Items: endgame}
+	sess.saveStageSnap(12, lv12)
+	live := Snapshot{ClassName: "Mercenary", Level: 99, Items: endgame}
+	probs := sess.stageSetupProblemsHere(live)
+	joined := strings.Join(probs, "；")
+	if strings.Contains(joined, "仍是 12 級那一套") {
+		t.Fatalf("99 gear saved unwearable at lv12 must not be called the lv12 set, got %v", probs)
+	}
+	if strings.Contains(joined, "仍是 12 級的") {
+		t.Fatalf("unwearable lv12 snapshot must not label Amber/Ruby as lv12 leftovers, got %v", probs)
+	}
+}
+
 func TestHighRequirementBaseIsNotLabeledAsEarlierStageLeftover(t *testing.T) {
 	if err := LoadBaseCatalogFromDisk(); err != nil {
 		t.Fatalf("load bases: %v", err)

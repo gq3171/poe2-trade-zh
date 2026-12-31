@@ -411,7 +411,43 @@ func itemSlotFingerprint(it Item) string {
 	if base == "" {
 		base = itemRareName(it.Lines)
 	}
-	return strings.ToLower(strings.TrimSpace(base))
+	base = strings.ToLower(strings.TrimSpace(base))
+	var aff []string
+	for _, line := range itemExplicitModLines(it.Lines) {
+		tpl := affixTemplate(line)
+		if tpl == "" {
+			continue
+		}
+		aff = append(aff, tpl)
+	}
+	sort.Strings(aff)
+	if len(aff) == 0 {
+		return base
+	}
+	return base + "|" + strings.Join(aff, ";")
+}
+
+func snapshotItemsWearableAt(snap Snapshot, lv int) bool {
+	if lv <= 0 {
+		return true
+	}
+	for _, it := range snap.Items {
+		if !itemSlotFilled(it) {
+			continue
+		}
+		slot := normalizeEquipmentSlot(it.Slot)
+		if !isEquipmentFingerprintSlot(slot) {
+			continue
+		}
+		req := itemRequiredLevel(it)
+		if b := itemBaseOf(it); b != nil && b.Level > req {
+			req = b.Level
+		}
+		if req > lv {
+			return false
+		}
+	}
+	return true
 }
 
 func isEquipmentFingerprintSlot(slot string) bool {
@@ -462,6 +498,9 @@ func (s *MCPSession) slotsUnchangedFromEarlierStage(snap Snapshot) []map[string]
 		}
 		for lv, prev := range s.stageSnaps {
 			if lv >= snap.Level {
+				continue
+			}
+			if !snapshotItemsWearableAt(prev, lv) {
 				continue
 			}
 			prevFP := itemSlotFingerprint(slotItem(prev, slot))
@@ -539,6 +578,9 @@ func (s *MCPSession) gearUnchangedFromLevel(snap Snapshot) int {
 	from := 0
 	for lv, prev := range s.stageSnaps {
 		if lv >= snap.Level {
+			continue
+		}
+		if !snapshotItemsWearableAt(prev, lv) {
 			continue
 		}
 		if equipmentSetFingerprint(prev) == fp && lv > from {
@@ -1677,6 +1719,21 @@ func calcWarningHas(warns []map[string]any, reason string) bool {
 		}
 	}
 	return false
+}
+
+func attachMissingSkillResearchHint(out map[string]any, warns []map[string]any) {
+	if out == nil || !calcWarningHas(warns, "missingSkillCondition") {
+		return
+	}
+	extra := "技能觸發條件拿不準時，請 webpob_research 查該技能公開原文（含 URL），不要只把「沒有凍結來源」寫進筆記。"
+	prev := strings.TrimSpace(asString(out["hint"]))
+	if prev == "" {
+		out["hint"] = extra
+		return
+	}
+	if !strings.Contains(prev, "webpob_research") {
+		out["hint"] = prev + " " + extra
+	}
 }
 
 func offenceLooksBroken(snap Snapshot, calc LiveCalc) bool {

@@ -31,25 +31,12 @@ func researchLooksLikeAffixQuery(q string) bool {
 		strings.Contains(q, "骰")
 }
 
-func campaignPenaltyTableText() string {
-	return "戰役章節元素抗性懲罰（混沌無戰役懲罰），依地區／章節而非角色等級單獨計算：" +
-		"Act 1（Lv 1–15）0；Act 2（Lv 16–30）-10；Act 3（Lv 31–44）-20；Act 4（Lv 45–53）-30；" +
-		"Act 5（Lv 54–59）-40；Act 5/6（Lv 60–64）-50；地圖／終局（Lv 65+）-60。"
-}
-
-func researchPenaltyRule(query string) map[string]any {
-	if !researchLooksLikePenaltyQuery(query) {
-		return nil
-	}
-	text := campaignPenaltyTableText()
-	return map[string]any{
-		"source":   "embedded-calc",
-		"kind":     "rule",
-		"en":       "Campaign resistance penalty",
-		"zhTw":     "章節抗性懲罰",
-		"desc":     text,
-		"descZhTw": text,
-	}
+func normalizeResearchDashes(s string) string {
+	s = strings.ReplaceAll(s, "\u2212", "-")
+	s = strings.ReplaceAll(s, "\u2013", "-")
+	s = strings.ReplaceAll(s, "\u2014", "-")
+	s = strings.ReplaceAll(s, "－", "-")
+	return s
 }
 
 func findItemBaseInQuery(query string) *ItemBase {
@@ -167,14 +154,12 @@ func researchAffixTiers(query string) []map[string]any {
 		if stat == "" {
 			continue
 		}
-		blob := strings.ToLower(stat + " " + statW)
-		hits := 0
-		for _, n := range needles {
-			if strings.Contains(blob, n) {
-				hits++
-			}
+		if modIsDesecratedOrAbyss(m) && !researchLooksLikeDesecratedQuery(query) {
+			continue
 		}
-		if hits == 0 && len(needles) > 0 {
+		blob := strings.ToLower(stat + " " + statW)
+		hits := affixFamilyScore(query, needles, blob, stat, m)
+		if hits <= 0 && len(needles) > 0 {
 			continue
 		}
 		g := strings.TrimSpace(m.Group)
@@ -197,6 +182,9 @@ func researchAffixTiers(query string) []map[string]any {
 				continue
 			}
 			if !modSpawnsOn(m, tags) {
+				continue
+			}
+			if modIsDesecratedOrAbyss(m) && !researchLooksLikeDesecratedQuery(query) {
 				continue
 			}
 			stat := ""
@@ -224,30 +212,33 @@ func researchAffixTiers(query string) []map[string]any {
 	if len(matched) == 0 {
 		return nil
 	}
-	bestHits := 0
-	for _, r := range matched {
-		if r.hits > bestHits {
-			bestHits = r.hits
-		}
-	}
 	byGroup := map[string][]row{}
 	for _, r := range matched {
-		if bestHits > 0 && r.hits < bestHits {
-			continue
-		}
 		byGroup[r.group] = append(byGroup[r.group], r)
 	}
 	type fam struct {
 		group string
 		rows  []row
 		top   int
+		hits  int
 	}
 	var fams []fam
 	for g, rows := range byGroup {
 		sort.SliceStable(rows, func(i, j int) bool { return rows[i].lv > rows[j].lv })
-		fams = append(fams, fam{group: g, rows: rows, top: rows[0].lv})
+		h := 0
+		for _, r := range rows {
+			if r.hits > h {
+				h = r.hits
+			}
+		}
+		fams = append(fams, fam{group: g, rows: rows, top: rows[0].lv, hits: h})
 	}
-	sort.SliceStable(fams, func(i, j int) bool { return fams[i].top > fams[j].top })
+	sort.SliceStable(fams, func(i, j int) bool {
+		if fams[i].hits != fams[j].hits {
+			return fams[i].hits > fams[j].hits
+		}
+		return fams[i].top > fams[j].top
+	})
 	if len(fams) > 3 {
 		fams = fams[:3]
 	}
@@ -294,6 +285,63 @@ func researchAffixTiers(query string) []map[string]any {
 	return out
 }
 
+func researchLooksLikeDesecratedQuery(q string) bool {
+	low := strings.ToLower(q)
+	return strings.Contains(low, "desecrat") || strings.Contains(q, "褻瀆") ||
+		strings.Contains(q, "深淵") || strings.Contains(low, "abyss") ||
+		strings.Contains(low, "unveiled")
+}
+
+func modIsDesecratedOrAbyss(m *ItemMod) bool {
+	if m == nil {
+		return false
+	}
+	id := strings.ToLower(m.ID)
+	if strings.Contains(id, "abyss") || strings.Contains(id, "desecr") || strings.Contains(id, "unveiled") {
+		return true
+	}
+	blob := strings.ToLower(m.Affix + " " + m.Group)
+	if strings.Contains(blob, "amanamu") || strings.Contains(blob, "ulaman") ||
+		strings.Contains(blob, "kurgal") || strings.Contains(blob, "lightless") {
+		return true
+	}
+	for _, wk := range m.WeightKeys {
+		t := strings.ToLower(wk.Tag)
+		if strings.Contains(t, "amanamu") || strings.Contains(t, "ulaman") ||
+			strings.Contains(t, "kurgal") || strings.Contains(t, "unveiled") {
+			return true
+		}
+	}
+	return false
+}
+
+func affixFamilyScore(query string, needles []string, blob, stat string, m *ItemMod) int {
+	score := 0
+	for _, n := range needles {
+		if strings.Contains(blob, n) {
+			score++
+		}
+	}
+	low := strings.ToLower(stat)
+	if strings.Contains(low, "projectile") && (strings.Contains(strings.ToLower(query), "projectile") || strings.Contains(query, "投射")) {
+		score += 3
+	}
+	if strings.Contains(low, "level of all projectile") {
+		score += 2
+	}
+	if (strings.Contains(low, "area of effect") || strings.Contains(low, "area damage") || strings.Contains(low, "grenade")) &&
+		(strings.Contains(strings.ToLower(query), "area") || strings.Contains(query, "範圍") || strings.Contains(query, "grenade") || strings.Contains(query, "擲彈")) {
+		score += 3
+	}
+	if strings.Contains(low, "increased physical damage") && strings.Contains(strings.ToLower(query), "damage") {
+		score += 2
+	}
+	if modIsDesecratedOrAbyss(m) {
+		score -= 6
+	}
+	return score
+}
+
 func researchGenericStatSlug(s string) bool {
 	s = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(s), "_", " "))
 	parts := strings.Fields(s)
@@ -323,8 +371,36 @@ func looksLikeAffixCatalog(s string) bool {
 		strings.Count(low, "to maximum ") + strings.Count(low, "+")
 	ruleN := strings.Count(low, "contributes") + strings.Count(low, "ailment") +
 		strings.Count(low, "penalty") + strings.Count(low, "cannot inflict") +
-		strings.Count(low, "chapter") + strings.Count(low, "act ")
+		strings.Count(low, "chapter") + strings.Count(low, "act ") +
+		strings.Count(low, "elemental resistance penalties")
 	return affixN >= 8 && ruleN == 0
+}
+
+func looksLikeUniqueItemDump(s string) bool {
+	low := strings.ToLower(s)
+	if strings.Contains(low, "is an ailment") ||
+		strings.Contains(low, "elemental resistance penalties") ||
+		strings.Contains(low, "lightning damage from hits contributes") ||
+		strings.Contains(low, "characters receive a") {
+		return false
+	}
+	if strings.Contains(low, "the three dragons") {
+		return true
+	}
+	if strings.Contains(low, "related unique") || strings.Contains(low, "unique items") {
+		return true
+	}
+	return strings.Contains(low, "inventory icon") && strings.Contains(low, "unique")
+}
+
+func penaltyAmountHits(s string) int {
+	n := 0
+	for _, a := range []string{"-10", "-20", "-30", "-40", "-50", "-60"} {
+		if strings.Contains(s, a) {
+			n++
+		}
+	}
+	return n
 }
 
 func researchExcerptScore(window, query string) int {
@@ -334,22 +410,43 @@ func researchExcerptScore(window, query string) int {
 	low := strings.ToLower(window)
 	score := 0
 	if looksLikePatchNote(window) {
-		score -= 60
+		score -= 80
 	}
 	if looksLikeAffixCatalog(window) {
-		score -= 50
+		score -= 70
+	}
+	if looksLikeUniqueItemDump(window) {
+		score -= 90
 	}
 	for _, a := range []string{
-		"contributes to", "is an ailment", "cannot inflict", "cannot shock",
-		"resistance penalty", "elemental resistance", "chapter", "act ",
+		"lightning damage from hits contributes",
+		"is an ailment",
+		"cannot inflict",
+		"cannot shock",
+		"elemental resistance penalties",
+		"point of progression",
+		"after the first",
+		"each new act",
 	} {
 		if strings.Contains(low, a) {
-			score += 25
+			score += 40
 		}
 	}
-	for _, n := range []string{"-10", "-20", "-30", "-40", "-50", "-60", "+0"} {
-		if strings.Contains(window, n) {
-			score += 15
+	for _, a := range []string{
+		"contributes to", "resistance penalty", "elemental resistance",
+		"chapter", "act 2", "act 3",
+	} {
+		if strings.Contains(low, a) {
+			score += 12
+		}
+	}
+	if n := penaltyAmountHits(window); n >= 3 {
+		score += 50 + n*5
+	} else {
+		for _, amt := range []string{"-10", "-20", "-30", "-40", "-50", "-60"} {
+			if strings.Contains(window, amt+"%") {
+				score += 8
+			}
 		}
 	}
 	qhits := 0
@@ -389,10 +486,7 @@ func bestRuleExcerpt(s, query string) string {
 		if byteAt >= len(s) {
 			return
 		}
-		start := byteAt - 40
-		if start < 0 {
-			start = 0
-		}
+		start := pullBackToSection(s, byteAt)
 		window := s[start:]
 		wr := []rune(window)
 		if len(wr) > researchExcerptRunes {
@@ -403,9 +497,14 @@ func bestRuleExcerpt(s, query string) string {
 	add(0)
 	low := strings.ToLower(s)
 	for _, a := range []string{
-		"contributes to", "is an ailment", "cannot inflict", "cannot shock",
-		"resistance penalty", "elemental resistance", "act 1", "act 2",
-		"-10", "-20", "-30", "-40", "-50", "-60",
+		"lightning damage from hits contributes",
+		"elemental resistance penalties",
+		"point of progression",
+		"after the first",
+		"cannot inflict",
+		"is an ailment",
+		"act 2",
+		"-10%", "-20%", "-30%", "-40%", "-50%", "-60%",
 	} {
 		at := 0
 		al := a
@@ -426,6 +525,15 @@ func bestRuleExcerpt(s, query string) string {
 	}
 	best := cs[0]
 	for _, c := range cs[1:] {
+		dump := looksLikeUniqueItemDump(windowAround(s, c.start, 240))
+		bestDump := looksLikeUniqueItemDump(windowAround(s, best.start, 240))
+		if dump && !bestDump {
+			continue
+		}
+		if !dump && bestDump {
+			best = c
+			continue
+		}
 		if c.score > best.score {
 			best = c
 		}
@@ -443,6 +551,40 @@ func bestRuleExcerpt(s, query string) string {
 		return ""
 	}
 	return strings.TrimSpace(window)
+}
+
+func pullBackToSection(s string, at int) int {
+	if at <= 0 {
+		return 0
+	}
+	if at > len(s) {
+		at = len(s)
+	}
+	look := at - 900
+	if look < 0 {
+		look = 0
+	}
+	low := strings.ToLower(s)
+	region := low[look:at]
+	for _, m := range []string{
+		"elemental resistance penalties",
+		"characters receive a",
+		"lightning damage from hits contributes",
+		"shock is an ailment",
+		"shock is a non-damaging",
+	} {
+		i := strings.LastIndex(region, m)
+		if i >= 0 {
+			return look + i
+		}
+	}
+	if i := strings.LastIndex(s[look:at], "\n\n"); i >= 0 {
+		return look + i + 2
+	}
+	if i := strings.LastIndex(s[look:at], "\n"); i >= 0 {
+		return look + i + 1
+	}
+	return at
 }
 
 func findingContradictsExcerpt(finding, excerpt string) bool {

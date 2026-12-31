@@ -48,7 +48,7 @@ func skillGearSynergyWarnings(snap Snapshot) []map[string]any {
 			skillTw := displayNameTW(sk.info)
 			detail := "技能「" + skillTw + "」的敘述需要" + label + "才能觸發或放大，但目前裝備、珠寶、天賦與其他已啟用技能都沒有能在擊中當下提供" + label + "的來源。"
 			detail += usualAilmentHint(tok)
-			detail += "請補上真正條件，不要從技能名的傷害類型猜。這是診斷，不是完成門檻。"
+			detail += "請補上真正條件，不要從技能名的傷害類型猜。拿不準就 webpob_research 查該技能公開原文（含 URL），不要只把「沒有來源」寫進筆記。這是診斷，不是完成門檻。"
 			add("missingSkillCondition", skillTw, string(tok), detail)
 		}
 		for want, q := range need.NeedPartner {
