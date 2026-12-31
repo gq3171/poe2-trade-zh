@@ -828,6 +828,16 @@ func (s *MCPSession) attachStageFit(out map[string]any, snap Snapshot) {
 		out["cannotWearItems"] = items
 		out["replaceThese"] = true
 	}
+	out["compliant"] = len(probs) == 0
+	if len(probs) > 0 {
+		out["complianceProblems"] = append([]string(nil), probs...)
+		extra := "這次檢查不合規：" + strings.Join(probs, "；") + "。離開這階段或對玩家說做完之前，先自己換成這個等級能用的技能／能穿的裝備，再 webpob_calc 或 webpob_audit_build 核對。host 不會幫你換，也不會擋住 webpob_edit_level。"
+		if prev := asString(out["hint"]); prev == "" {
+			out["hint"] = extra
+		} else if !strings.Contains(prev, "這次檢查不合規") {
+			out["hint"] = prev + " " + extra
+		}
+	}
 	if from := s.gearUnchangedFromLevel(snap); from > 0 {
 		out["gearUnchangedFromStage"] = from
 	}
@@ -1010,18 +1020,8 @@ func windowResGaps(snap Snapshot, c LiveCalc) map[string]float64 {
 	return gaps
 }
 
-func endgameDPSFloor(level int) float64 {
-	if level < 90 {
-		return 0
-	}
-	return float64(level) * 100
-}
-
 func endgameOutputLow(snap Snapshot, calc LiveCalc) bool {
-	if snap.Level < 90 || !calc.Available || calc.DPS <= 0 {
-		return false
-	}
-	return calc.DPS < endgameDPSFloor(snap.Level)
+	return false
 }
 
 func endgameChaosOpen(snap Snapshot, calc LiveCalc) bool {
@@ -1043,32 +1043,7 @@ func endgameDefenseLayers(calc LiveCalc) map[string]any {
 }
 
 func endgameDefenseThin(snap Snapshot, calc LiveCalc) bool {
-	if snap.Level < 90 || !calc.Available {
-		return false
-	}
-	layers := 0
-	if calc.EnergyShield >= 1 {
-		layers++
-	}
-	if calc.Block >= 1 {
-		layers++
-	}
-	if calc.Armour >= 1500 {
-		layers++
-	}
-	if calc.Evasion >= 1500 {
-		layers++
-	}
-	if calc.Life >= 3500 {
-		layers++
-	}
-	if layers == 0 {
-		return true
-	}
-	if calc.EffectiveHP >= 8000 && (calc.Armour+calc.Evasion >= 4000 || layers >= 2) {
-		return false
-	}
-	return calc.Life+calc.EnergyShield < 3000
+	return false
 }
 
 func liveCalcJSON(c LiveCalc) map[string]any {
@@ -1657,12 +1632,6 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 	if calc.Available && calc.DPS > 0 && calc.DPS < 100 && snap.Level >= 90 {
 		add("dpsTooLow", fmt.Sprintf("角色已是 %d 級但主技能 DPS 只有 %.0f（兩位數）。這套還沒完成，不要停。", snap.Level, calc.DPS))
 	}
-	if endgameOutputLow(snap, calc) {
-		add("endgameOutputLow", fmt.Sprintf("目前 %d 級主技能 DPS %.2f。這是視窗現在的輸出事實，不是做完的定義。請繼續改裝備／天賦／輔助把輸出和防禦層一起拉上去，不要因為高於更弱的戰役階段就停。", snap.Level, calc.DPS))
-	}
-	if endgameDefenseThin(snap, calc) {
-		add("endgameDefenseThin", fmt.Sprintf("目前 %d 級防禦層偏薄：生命 %.0f、能量護盾 %.0f、護甲 %.0f、閃避 %.0f、格擋 %.0f、有效生命 %.0f。DPS 達不達角色等級×100 不是完成定義；能量護盾／格擋／護甲／閃避／生命也要拉。", snap.Level, calc.Life, calc.EnergyShield, calc.Armour, calc.Evasion, calc.Block, calc.EffectiveHP))
-	}
 	if snap.Level >= 90 && calc.Available {
 		if hint := resistHeadroomLine(snap, calc); hint != "" {
 			add("resistHeadroom", hint)
@@ -1855,7 +1824,7 @@ func offenceLooksBroken(snap Snapshot, calc LiveCalc) bool {
 	liveAttrs := liveAttributesReported(calc)
 	for _, w := range calcWarnings(snap, calc) {
 		switch asString(w["reason"]) {
-		case "rateCollapsed", "cooldownSupport", "dpsTooLow", "dpsZero", "endgameOutputLow", "hitChanceLow", "unusedSpirit", "supportStrLimit", "supportDexLimit", "supportIntLimit", "weaponTypeMismatch", "spiritKeystoneConflict", "spiritZeroConflict", "timedFuseNoDetonator", "giantsBloodReq":
+		case "rateCollapsed", "cooldownSupport", "dpsTooLow", "dpsZero", "hitChanceLow", "unusedSpirit", "supportStrLimit", "supportDexLimit", "supportIntLimit", "weaponTypeMismatch", "spiritKeystoneConflict", "spiritZeroConflict", "timedFuseNoDetonator", "giantsBloodReq":
 			return true
 		case "unmetStrength", "unmetDexterity", "unmetIntelligence":
 			if liveAttrs {
@@ -2391,12 +2360,6 @@ func liveBuildIncomplete(s *MCPSession) bool {
 	if s.endgameWeakerThanMeasuredStage() {
 		return true
 	}
-	if endgameOutputLow(snap, calc) {
-		return true
-	}
-	if endgameDefenseThin(snap, calc) {
-		return true
-	}
 	if unusedSpirit(snap, calc) {
 		return true
 	}
@@ -2645,6 +2608,9 @@ func (s *MCPSession) inspectWorkHint() string {
 	}
 	if extra := unfinishedWindowWorkHint(s.live(), sessionCalc(s)); extra != "" {
 		parts = append(parts, extra)
+	}
+	if live := s.live(); len(s.stageSetupProblemsHere(live)) > 0 {
+		parts = append(parts, "目前階段不合規（compliant=false／stageFitsLevel=false）。看 cannotUseSkills／cannotWearItems／complianceProblems，先換成這個等級能用的再離開。可選 webpob_audit_build，不會自動跑，也不會擋住 webpob_edit_level。")
 	}
 	return strings.Join(parts, " ")
 }
@@ -3489,11 +3455,6 @@ func endgameHeadroomLines(snap Snapshot, calc LiveCalc) []map[string]any {
 			add("wastedSpellAffixOnAttack", "這是攻擊／擲彈／十字弓構築，但 "+strings.Join(slots, "、")+" 寫了法術專用進攻詞綴（例如 increased Critical Hit Chance for Spells）。請改成攻擊暴擊／攻速／投射物技能等級，再 calc。")
 		}
 	}
-	if snap.Level >= 90 && calc.Available && calc.DPS > 0 && calc.DPS < 5000 {
-		if it := slotItem(snap, "Weapon 1"); weaponLooksFullyAffixed(it) {
-			add("endgameDpsHeadroom", fmt.Sprintf("目前主技能 DPS 只有 %.0f，主手已是 6 詞綴武器。這不是終局天花板：請用 calculate 比較可連射的弩彈藥／真實引爆連段／+投射物技能等級／攻速／傳奇，不要停在 0.33/s 的爆炸擲彈一千 DPS。", calc.DPS))
-		}
-	}
 	return out
 }
 
@@ -3681,8 +3642,8 @@ func unfinishedWindowWorkHint(snap Snapshot, calc LiveCalc) string {
 			parts = append(parts, fmt.Sprintf("昇華天賦還有 %d 點未分配。請 webpob_edit_passives 把昇華點完。", n))
 		}
 	}
-	if snap.Level >= 90 && calc.Available && (endgameDefenseThin(snap, calc) || calc.Life+calc.EnergyShield < 3000) {
-		parts = append(parts, "視窗橫幅是「配裝尚未完成」時不要對玩家說配裝已完成；先把生命／能量護盾／有效生命與防禦層拉起來。")
+	if snap.Level >= 90 && calc.Available && calc.Life+calc.EnergyShield < 1 {
+		parts = append(parts, "視窗橫幅是「配裝尚未完成」時不要對玩家說配裝已完成。")
 	}
 	for _, w := range unmetAttributeWarnings(snap, calc) {
 		if d := asString(w["detailTw"]); d != "" {

@@ -396,7 +396,7 @@ func TestTwoPhasePromptPacesLevels(t *testing.T) {
 		t.Fatalf("prompt must not tell the Agent to cap resists at 75%%")
 	}
 	if !strings.Contains(modelSystemPrompt, "單顆彈丸") {
-		t.Fatalf("phase 1 must warn against settling on ~500 single-pellet DPS")
+		t.Fatalf("phase 1 must warn against settling on unfinished single-pellet output")
 	}
 	if !strings.Contains(modelSystemPrompt, "Lv.30 大約 12 輪") || !strings.Contains(modelSystemPrompt, "Lv.60 大約 12 輪") {
 		t.Fatalf("phase 2 must spend ~12 rounds each on 30 and 60")
@@ -445,7 +445,7 @@ func TestSpiritOverReservedIgnoresDisabledHerald(t *testing.T) {
 	}
 }
 
-func TestEditActiveRepeatedToggleRefusedOnThirdAdd(t *testing.T) {
+func TestEditActiveRepeatedToggleStillWrites(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load gems: %v", err)
 	}
@@ -472,18 +472,14 @@ func TestEditActiveRepeatedToggleRefusedOnThirdAdd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if asBool(out["ok"]) {
-		t.Fatalf("third add after two add/remove cycles must be refused, got %#v", out)
+	if !asBool(out["ok"]) {
+		t.Fatalf("third add after two add/remove cycles must still write, got %#v", out)
 	}
-	if asString(out["reason"]) != "repeatedActiveToggle" {
-		t.Fatalf("reason=%q want repeatedActiveToggle, got %#v", asString(out["reason"]), out)
+	if asString(out["reason"]) == "repeatedActiveToggle" {
+		t.Fatalf("must not refuse with repeatedActiveToggle, got %#v", out)
 	}
-	if hasSkill(sess.live(), gemIDFromQuery("閃電之捷")) {
-		t.Fatal("third add must not write 閃電之捷 back onto the build")
-	}
-	hint := asString(out["detailTw"]) + asString(out["hint"])
-	if !strings.Contains(hint, "閃電之捷") || !strings.Contains(hint, "兩次") {
-		t.Fatalf("must explain the refused add in Traditional Chinese, got %s", hint)
+	if !hasSkill(sess.live(), gemIDFromQuery("閃電之捷")) {
+		t.Fatal("third add must write 閃電之捷 back onto the build")
 	}
 }
 

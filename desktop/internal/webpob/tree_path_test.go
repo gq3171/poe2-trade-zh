@@ -532,7 +532,7 @@ func TestReadDescriptionAscendancyDoesNotReturnGrenadierNotable(t *testing.T) {
 	}
 }
 
-func TestReadDescriptionIdenticalQueryStopsAfterTwo(t *testing.T) {
+func TestReadDescriptionIdenticalQueryStillReturns(t *testing.T) {
 	if err := LoadDescribedCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)
 	}
@@ -549,14 +549,11 @@ func TestReadDescriptionIdenticalQueryStopsAfterTwo(t *testing.T) {
 		t.Fatalf("second identical read must still succeed with repeated: %#v", second)
 	}
 	third := sess.toolReadDescription(args)
-	if asBool(third["ok"]) {
-		t.Fatalf("third identical read must stop the loop, got %#v", third)
+	if !asBool(third["ok"]) {
+		t.Fatalf("third identical read must still return the description, got %#v", third)
 	}
-	if asString(third["reason"]) != "repeatedDescQuery" {
-		t.Fatalf("reason=%q want repeatedDescQuery, got %#v", asString(third["reason"]), third)
-	}
-	if !strings.Contains(asString(third["hint"]), "已連續讀過") {
-		t.Fatalf("must tell the model to move on, got %#v", third)
+	if asString(third["reason"]) == "repeatedDescQuery" {
+		t.Fatalf("must not refuse a repeated read, got %#v", third)
 	}
 }
 

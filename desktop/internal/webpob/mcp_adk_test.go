@@ -220,10 +220,6 @@ func TestPassiveOscillationLeavesBudgetForRoute(t *testing.T) {
 	if einoMaxIterations != maxMCPTotalTurns {
 		t.Fatalf("must not raise MaxIterations, got %d want %d", einoMaxIterations, maxMCPTotalTurns)
 	}
-	if leftoverUnfinishedAgents < 1 || leftoverUnfinishedAgents > 8 {
-		t.Fatalf("leftover unfinished agents must stay leftover MaxIterations, got %d", leftoverUnfinishedAgents)
-	}
-
 	h := NewHub()
 	h.UseHonestWindow()
 	sess := h.ensureMCP()
@@ -2505,7 +2501,7 @@ func TestCorrectiveEquipmentWriteNotBlockedByLookupConsecutiveRetry(t *testing.T
 	}
 }
 
-func TestLeftoverContinuationNeverSendsConsecutiveAssistants(t *testing.T) {
+func TestUnfinishedSpeechDoesNotRetryGenerate(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)
 	}
@@ -2515,7 +2511,7 @@ func TestLeftoverContinuationNeverSendsConsecutiveAssistants(t *testing.T) {
 	sess.setSnap(mercenaryGrenadeSnap())
 	sess.markWrotePage()
 	if !liveBuildIncomplete(sess) {
-		t.Fatal("fixture must stay unfinished so leftover continuation runs")
+		t.Fatal("fixture must stay unfinished so a leftover retry would have fired before")
 	}
 	rec := &recordAllChatModel{}
 	cm := wrapUnfinishedSpeech(wrapCompactPrompt(rec), sess)
@@ -2525,11 +2521,8 @@ func TestLeftoverContinuationNeverSendsConsecutiveAssistants(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if len(rec.inputs) < 2 {
-		t.Fatalf("leftover continuation must Generate again, got %d", len(rec.inputs))
-	}
-	for i, in := range rec.inputs {
-		assertNoConsecutiveAssistants(t, i, in)
+	if len(rec.inputs) != 1 {
+		t.Fatalf("unfinished speech must not retry Generate, got %d", len(rec.inputs))
 	}
 }
 

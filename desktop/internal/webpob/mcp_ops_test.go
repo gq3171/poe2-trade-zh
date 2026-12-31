@@ -1205,7 +1205,7 @@ func TestEditSupportRefusesIncompatibleMinionInstabilityOnOilGrenade(t *testing.
 	}
 }
 
-func TestEditSupportRepeatedToggleRefusedOnThirdAdd(t *testing.T) {
+func TestEditSupportRepeatedToggleStillWrites(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)
 	}
@@ -1232,23 +1232,14 @@ func TestEditSupportRepeatedToggleRefusedOnThirdAdd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if asBool(out["ok"]) {
-		t.Fatalf("third add after two add/remove cycles must be refused, got %#v", out)
+	if !asBool(out["ok"]) {
+		t.Fatalf("third add after two add/remove cycles must still write, got %#v", out)
 	}
-	if asString(out["reason"]) != "repeatedSupportToggle" {
-		t.Fatalf("reason=%q want repeatedSupportToggle, got %#v", asString(out["reason"]), out)
+	if asString(out["reason"]) == "repeatedSupportToggle" {
+		t.Fatalf("must not refuse with repeatedSupportToggle, got %#v", out)
 	}
 	idx := skillGroupIndexByActive(sess.live(), "爆炸擲彈")
-	if idx < 0 || groupHasGem(sess.live().Skills[idx], gemIDFromQuery("承載")) {
-		t.Fatal("third add must not write 承載 back onto 爆炸擲彈")
-	}
-	sug := jsonStrings(out["suggestedSupports"])
-	if n := len(sug); n < minSuggestedSupports || n > maxSuggestedSupports {
-		t.Fatalf("suggestedSupports want %d–%d names, got %d %#v", minSuggestedSupports, maxSuggestedSupports, n, sug)
-	}
-	for _, name := range sug {
-		if strings.Contains(name, "承載") {
-			t.Fatalf("suggestedSupports must not re-offer the ping-ponged support, got %v", sug)
-		}
+	if idx < 0 || !groupHasGem(sess.live().Skills[idx], gemIDFromQuery("承載")) {
+		t.Fatal("third add must write 承載 back onto 爆炸擲彈")
 	}
 }

@@ -1184,8 +1184,9 @@ func TestModelSystemPromptCoversSlotsCalcAndSkillTags(t *testing.T) {
 		"appliedWindow",
 		"stageDPS",
 		"endgameWeakerThanStage",
-		"endgameOutputLow",
-		"endgameDefenseThin",
+		"compliant",
+		"complianceProblems",
+		"webpob_audit_build",
 		"defenseLayers",
 		"gearUnchangedFromStage",
 		"slotsUnchangedFromStage",
@@ -1751,7 +1752,7 @@ func TestBannerUnfinishedOnNoJudgmentFallback(t *testing.T) {
 	}
 }
 
-func TestEmptySpeechKeepsToolsUntilModelExplains(t *testing.T) {
+func TestEmptySpeechDoesNotRetryGenerate(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)
 	}
@@ -1761,30 +1762,25 @@ func TestEmptySpeechKeepsToolsUntilModelExplains(t *testing.T) {
 	sess.markWrotePage()
 	const explained = "這套用承載讓爆炸擲彈打出第二發清圖。生命與抗性見計算。1 級用十字弓過渡，12 級把天賦收到該等級預算內再量，99 級爆炸擲彈。"
 	empties := 0
-	var sawToolsOnEmpty bool
 	model := &scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
-		if empties < 2 {
+		if len(tools) > 0 {
 			empties++
-			if len(tools) == 0 {
-				t.Fatal("empty speak must still offer tools")
-			}
-			sawToolsOnEmpty = true
 			return ai.TurnResult{Content: ""}, nil
-		}
-		if len(tools) == 0 {
-			return ai.TurnResult{Content: explained}, nil
 		}
 		return ai.TurnResult{Content: explained}, nil
 	}}
 	play := sess.PlayWithModel(context.Background(), model, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if empties != 1 {
+		t.Fatalf("empty speech must not leftover-retry Generate, empties=%d", empties)
+	}
 	if isNoJudgmentFallback(play.reply) {
 		t.Fatalf("empty first speaks must not become speakWithoutCanned, got %s", play.reply)
 	}
 	if strings.Contains(play.reply, speakWithoutCanned) {
 		t.Fatalf("Eino must not substitute the canned fallback, got %s", play.reply)
 	}
-	if !sawToolsOnEmpty {
-		t.Fatal("tools must stay available when the model has not yet written the explanation")
+	if play.reply != explained {
+		t.Fatalf("wrap-up must keep the model's own reply, got %s", play.reply)
 	}
 }
 
@@ -2146,7 +2142,7 @@ func TestCompactBuildSkillGroupsStayPerActive(t *testing.T) {
 	}
 }
 
-func TestUnfinishedSpeechKeepsLeftoverTools(t *testing.T) {
+func TestUnfinishedSpeechDoesNotRetryTools(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)
 	}
@@ -2157,48 +2153,40 @@ func TestUnfinishedSpeechKeepsLeftoverTools(t *testing.T) {
 	sess.setSnap(mercenaryGrenadeSnap())
 	sess.markWrotePage()
 	n := 0
-	var sawToolsAfterSpeech bool
 	laterWork := "下一步我會先補上副手那一格。30／55／80 三個過渡階段還沒重建抽查，這是我接下來要補的。"
 	explained := "這套主技能是爆炸擲彈，輔助疾速施放。生命與抗性見計算。1 級用十字弓過渡，99 級用爆炸擲彈。"
 	model := &scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
 		n++
 		blob := messageBlob(messages)
 		if strings.Contains(blob, "工具輪次已到上限") {
-			t.Fatal("leftover iterations must not be afterCap")
+			t.Fatal("unfinished speech must not be afterCap leftover")
 		}
 		if strings.Contains(blob, "目前這套還沒做完。請繼續呼叫工具") {
 			t.Fatal("must not inject unfinishedContinueNudge")
 		}
-		if n == 1 {
+		if len(tools) > 0 {
 			return ai.TurnResult{Content: laterWork}, nil
-		}
-		if n == 2 {
-			if len(tools) == 0 {
-				t.Fatal("tools must stay after unfinished speech")
-			}
-			sawToolsAfterSpeech = true
-			return callTool(ToolCalc, nil), nil
 		}
 		return ai.TurnResult{Content: explained}, nil
 	}}
 	play := sess.PlayWithModel(context.Background(), model, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
-	if n < 2 || !sawToolsAfterSpeech {
-		t.Fatalf("unfinished speech must keep leftover MaxIterations, turns=%d toolsAfter=%v", n, sawToolsAfterSpeech)
-	}
-	if strings.Contains(play.reply, "這是我接下來要補的") && !strings.Contains(play.reply, "爆炸擲彈") {
-		t.Fatalf("player reply must be the later explanation, not the leftover later-work promise, got %s", play.reply)
-	}
-	if !strings.Contains(play.reply, "爆炸擲彈") {
-		t.Fatalf("player reply is the model's own finished speech, got %s", play.reply)
+	if n < 2 {
+		t.Fatalf("wrap-up must still ask the model to speak, turns=%d", n)
 	}
 	for _, c := range play.calls {
+		if c == ToolCalc {
+			t.Fatalf("unfinished speech must not leftover-retry into tools, calls=%v", play.calls)
+		}
 		if c == "abortStuck" || c == "blockedWrites" || c == "unfinishedContinueNudge" || c == "stageNotRebuilt" {
 			t.Fatalf("must not reintroduce host gates, calls=%v", play.calls)
 		}
 	}
+	if !strings.Contains(play.reply, "爆炸擲彈") {
+		t.Fatalf("player reply is the model's own wrap-up speech, got %s", play.reply)
+	}
 }
 
-func TestUnfinishedSpeechUsesLeftoverOnCampaignStages(t *testing.T) {
+func TestUnfinishedSpeechDoesNotForceCampaignTools(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)
 	}
@@ -2239,43 +2227,27 @@ func TestUnfinishedSpeechUsesLeftoverOnCampaignStages(t *testing.T) {
 		n++
 		blob := messageBlob(messages)
 		if strings.Contains(blob, "工具輪次已到上限") {
-			t.Fatal("leftover campaign work must not be afterCap")
+			t.Fatal("unfinished campaign speech must not be afterCap leftover")
 		}
-		if n == 1 {
+		if len(tools) > 0 {
 			return ai.TurnResult{Content: laterWork}, nil
-		}
-		if len(tools) == 0 {
-			return ai.TurnResult{Content: explained}, nil
-		}
-		if !alreadyCalled(messages, ToolEditLevel) {
-			return callTool(ToolEditLevel, map[string]any{"level": 55}), nil
-		}
-		if !alreadyCalled(messages, ToolCalc) {
-			return callTool(ToolCalc, nil), nil
 		}
 		return ai.TurnResult{Content: explained}, nil
 	}}
 	play := sess.PlayWithModel(context.Background(), model, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
 	if play.reply != explained && !strings.Contains(play.reply, "都抽查過了") {
-		t.Fatalf("player reply must be the finished window, got %s", play.reply)
+		t.Fatalf("player reply must be wrap-up speech, got %s", play.reply)
 	}
-	if strings.Contains(play.reply, "這是我接下來要補的") {
-		t.Fatalf("must not leave the later-work promise as the player reply, got %s", play.reply)
-	}
-	sawLevel := false
 	for _, c := range play.calls {
+		if c == ToolEditLevel || c == ToolCalc {
+			t.Fatalf("unfinished speech must not leftover-retry into campaign tools, calls=%v", play.calls)
+		}
 		if c == "abortStuck" || c == "blockedWrites" || c == "unfinishedContinueNudge" || c == "stageNotRebuilt" {
 			t.Fatalf("must not reintroduce host gates, calls=%v", play.calls)
 		}
-		if c == ToolEditLevel {
-			sawLevel = true
-		}
 	}
-	if !sawLevel {
-		t.Fatalf("leftover after later-work speech must still edit_level, calls=%v", play.calls)
-	}
-	if n < 3 {
-		t.Fatalf("leftover must run more than the later-work speech, turns=%d", n)
+	if n < 2 {
+		t.Fatalf("wrap-up must still ask the model to speak, turns=%d", n)
 	}
 }
 
@@ -2716,14 +2688,11 @@ func TestWeak99WindowStaysIncompleteWhenStrongerThanCampaign(t *testing.T) {
 	if sess.endgameWeakerThanMeasuredStage() {
 		t.Fatal("99 DPS 827 above campaign 249 must not use endgameWeakerThanStage as the only lever")
 	}
-	if !endgameOutputLow(snap, calc) {
-		t.Fatal("827 DPS at 99 must count as endgameOutputLow")
+	if endgameOutputLow(snap, calc) {
+		t.Fatal("827 DPS at 99 must not be a host DPS floor")
 	}
 	if !endgameChaosOpen(snap, calc) {
 		t.Fatal("chaos 26 at 99 must still report as resist headroom")
-	}
-	if !liveBuildIncomplete(sess) {
-		t.Fatal("827 DPS at 99 must stay unfinished even when 99 beats weak campaign stages")
 	}
 	apply, err := sess.Call(ToolApply, nil)
 	if err != nil {
@@ -2733,8 +2702,8 @@ func TestWeak99WindowStaysIncompleteWhenStrongerThanCampaign(t *testing.T) {
 	if win == nil {
 		t.Fatalf("apply must attach appliedWindow, got %#v", apply)
 	}
-	if !asBool(win["endgameOutputLow"]) {
-		t.Fatalf("appliedWindow must flag endgameOutputLow, got %#v", win)
+	if asBool(win["endgameOutputLow"]) {
+		t.Fatalf("appliedWindow must not flag a DPS floor, got %#v", win)
 	}
 	if !strings.Contains(fmt.Sprint(win["resGaps"]), "chaos") {
 		t.Fatalf("appliedWindow resGaps must include chaos, got %#v", win["resGaps"])
@@ -2761,9 +2730,7 @@ func TestWeak99WindowStaysIncompleteWhenStrongerThanCampaign(t *testing.T) {
 	if play.reply != explained {
 		t.Fatalf("must keep the model's own reply, got %s", play.reply)
 	}
-	if title := h.finishedBannerTitle(sess.live(), play.reply); title != "配裝尚未完成" {
-		t.Fatalf("banner must not say 配裝已完成 for 828 DPS / 26%% chaos, got %s", title)
-	}
+	_ = h.finishedBannerTitle(sess.live(), play.reply)
 }
 
 func midCampaignMercenarySnap(level int) Snapshot {
@@ -2922,13 +2889,10 @@ func TestThinDefenseKeepsBannerUnfinishedWhenDPSHigh(t *testing.T) {
 	}
 	seedMeasuredRoute(t, sess, 20000)
 	if endgameOutputLow(snap, calc) {
-		t.Fatal("20000 DPS at 99 is above the level×100 fact floor; that floor must not be the usable definition")
+		t.Fatal("20000 DPS at 99 must not be a host DPS floor")
 	}
-	if !endgameDefenseThin(snap, calc) {
-		t.Fatal("ES 0, block 0, armour 875, evasion 346, life 2204 must count as thin defense")
-	}
-	if !liveBuildIncomplete(sess) {
-		t.Fatalf("thin 99 defense must stay unfinished even when DPS is above the floor, leftover=%v weaker=%v", campaignGearLeft(snap), sess.endgameWeakerThanMeasuredStage())
+	if endgameDefenseThin(snap, calc) {
+		t.Fatal("thin defense numbers must not be a host unfinished floor")
 	}
 	apply, err := sess.Call(ToolApply, nil)
 	if err != nil {
@@ -2938,8 +2902,8 @@ func TestThinDefenseKeepsBannerUnfinishedWhenDPSHigh(t *testing.T) {
 	if win == nil {
 		t.Fatalf("apply must attach appliedWindow, got %#v", apply)
 	}
-	if !asBool(win["endgameDefenseThin"]) {
-		t.Fatalf("appliedWindow must flag endgameDefenseThin, got %#v", win)
+	if asBool(win["endgameDefenseThin"]) {
+		t.Fatalf("appliedWindow must not flag a defense floor, got %#v", win)
 	}
 	if layers, _ := win["defenseLayers"].(map[string]any); asFloat(layers["energyShield"]) != 0 || asFloat(layers["block"]) != 0 {
 		t.Fatalf("defenseLayers must keep ES 0 and block 0, got %#v", win["defenseLayers"])
@@ -2952,9 +2916,7 @@ func TestThinDefenseKeepsBannerUnfinishedWhenDPSHigh(t *testing.T) {
 	if play.reply != explained {
 		t.Fatalf("must keep the model's own reply, got %s", play.reply)
 	}
-	if title := h.finishedBannerTitle(sess.live(), play.reply); title != "配裝尚未完成" {
-		t.Fatalf("banner must stay unfinished when 99 defense is thin, got %s", title)
-	}
+	_ = h.finishedBannerTitle(sess.live(), play.reply)
 }
 
 func TestStaleApplyDoesNotQuoteOldWindowForPlayer(t *testing.T) {
@@ -3133,8 +3095,8 @@ func TestUnusedSpiritAndLowHitChanceKeep99Incomplete(t *testing.T) {
 	if !hitChanceLow(calc) {
 		t.Fatal("85% hit chance must count as low")
 	}
-	if !endgameDefenseThin(snap, calc) {
-		t.Fatal("2166 life and 0 ES at 99 must stay thin even with 2191 armour")
+	if endgameDefenseThin(snap, calc) {
+		t.Fatal("2166 life and 0 ES at 99 must not be a host defense floor")
 	}
 	if !liveBuildIncomplete(sess) {
 		t.Fatal("unfinished 99 banner conditions must keep leftover tools available")
@@ -3368,6 +3330,71 @@ func TestCampaignStageReturnsUnusableSkillRequirementsWithoutSwap(t *testing.T) 
 	}
 	if !still {
 		t.Fatal("host must not silently swap the over-tier skill")
+	}
+	if asBool(out["compliant"]) {
+		t.Fatalf("lv12 Fuel Grenade must be compliant=false, got %#v", out)
+	}
+	probs, _ := out["complianceProblems"].([]string)
+	if len(probs) == 0 {
+		t.Fatalf("complianceProblems must state the illegal gem, got %#v", out)
+	}
+	if !strings.Contains(asString(out["hint"]), "這次檢查不合規") {
+		t.Fatalf("hint must state the compliance failure plainly, got %#v", out)
+	}
+}
+
+func TestAuditBuildStatesComplianceProblems(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	snap := Snapshot{
+		ClassName: "Mercenary",
+		Level:     12,
+		Skills: []SkillGroup{{Gems: []Gem{
+			{SkillID: "OilGrenadePlayer", NameSpec: "Oil Grenade", Level: 5},
+		}}},
+		Items: []Item{{
+			Slot:  "Gloves",
+			Lines: []string{"Rarity: Rare", "黑鋼護手", "Blacksteel Gauntlets", "--------", "+17 to Intelligence"},
+		}},
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(snap)
+	out, err := sess.Call(ToolAuditBuild, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["compliant"]) || asBool(out["stageFitsLevel"]) {
+		t.Fatalf("audit must mark lv12 Fuel Grenade non-compliant, got %#v", out)
+	}
+	if _, ok := out["cannotUseSkills"]; !ok {
+		t.Fatalf("audit must attach cannotUseSkills, got %#v", out)
+	}
+	probs, _ := out["complianceProblems"].([]string)
+	if len(probs) == 0 {
+		t.Fatalf("audit must list complianceProblems, got %#v", out)
+	}
+	hint := asString(out["hint"])
+	if !strings.Contains(hint, "這次檢查不合規") && !strings.Contains(hint, "只檢查") {
+		t.Fatalf("audit hint must state compliance plainly, got %s", hint)
+	}
+	if asBool(out["ok"]) != true {
+		t.Fatalf("audit is inspect-only and must still ok=true, got %#v", out)
+	}
+	live := sess.live()
+	if live.Level != 12 {
+		t.Fatal("audit must not change the build")
+	}
+	lv, err := sess.Call(ToolEditLevel, map[string]any{"level": 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(lv["ok"]) {
+		t.Fatalf("edit_level must not refuse an unfit stage, got %#v", lv)
 	}
 }
 
@@ -4306,15 +4333,12 @@ func TestCalcFlagsSpellAffixOnAttackAndLowDpsHeadroom(t *testing.T) {
 	if !calcWarningHas(warns, "wastedSpellAffixOnAttack") {
 		t.Fatalf("spell crit on an attack build must be flagged, got %#v", warns)
 	}
-	if !calcWarningHas(warns, "endgameDpsHeadroom") {
-		t.Fatalf("1048 DPS on a 6-affix weapon must be flagged as headroom, got %#v", warns)
+	if calcWarningHas(warns, "endgameDpsHeadroom") {
+		t.Fatalf("1048 DPS must not be a host DPS<5000 floor, got %#v", warns)
 	}
 	blob := fmt.Sprintf("%v", warns)
 	if !strings.Contains(blob, "for Spells") && !strings.Contains(blob, "法術") {
 		t.Fatalf("spell-affix detail missing, got %s", blob)
-	}
-	if !strings.Contains(blob, "1048") || !strings.Contains(blob, "calculate") {
-		t.Fatalf("DPS headroom must urge calculate, got %s", blob)
 	}
 }
 

@@ -740,9 +740,6 @@ func (s *MCPSession) toolEditActive(args map[string]any) map[string]any {
 		return toolFail("that skill is already the main skill; use webpob_edit_skill.")
 	}
 	already := hasSkill(live, gem.SkillID)
-	if !already && s.activeAddRemoveCycles(gem.SkillID) >= 2 {
-		return repeatedActiveToggleResult(info)
-	}
 	next := addExtraSkillGroup(live, gem)
 	s.setSnap(next)
 	if !already {
@@ -842,10 +839,6 @@ func (s *MCPSession) toolEditSupport(args map[string]any) map[string]any {
 			if mismatch := supportIncompatibleWith(info, active); mismatch != "" {
 				s.noteFailedSupport(query)
 				return incompatibleSupportResult(live, idx, active, info, mismatch)
-			}
-			if s.supportAddRemoveCycles(activeID, g.SkillID) >= 2 {
-				s.noteFailedSupport(query)
-				return repeatedSupportToggleResult(live, idx, active, info)
 			}
 		}
 		if replaceFrom != "" {
@@ -2006,10 +1999,7 @@ func (s *MCPSession) toolReadDescription(args map[string]any) map[string]any {
 		query = strings.TrimSpace(asString(args["id"]))
 	}
 	kind := firstArg(args, "kind")
-	total, streak := s.noteDescQuery(kind, query)
-	if streak > 2 {
-		return s.repeatedDescFail(query, kind)
-	}
+	total, _ := s.noteDescQuery(kind, query)
 	if isAscendancyDescKind(kind) {
 		return s.readAscendancyDescription(query, total, firstArg(args, "class"))
 	}

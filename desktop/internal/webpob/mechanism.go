@@ -331,7 +331,7 @@ func (s *MCPSession) toolAuditBuild() map[string]any {
 		out["routeMeasured"] = s.routeStagesMeasured()
 		out["calcStale"] = s.calcNeedsRefresh()
 	}
-	out["hint"] = "核對空欄、詞綴／技能警告、抗性缺口、改裝後是否已 calc、以及 1–99 階段是否已 edit_level 加 calc。數字以 webpob_calc 為準；自己判斷輸出與防禦還要不要再拉，一次改一件再量。"
+	out["hint"] = "webpob_audit_build 只檢查、不改配裝。看 compliant、complianceProblems、cannotUseSkills、cannotWearItems、stageFitsLevel、未滿足屬性與 calc 的 DPS／防禦。不合規就先自己修，再離開這階段或對玩家說做完。不會自動呼叫，也不會擋住 webpob_edit_level。"
 	return out
 }
 

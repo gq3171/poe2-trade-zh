@@ -24,14 +24,6 @@ var einoMaxIterations = maxMCPTotalTurns
 // of einoMaxIterations.
 var afterCapMaxIterations = 12
 
-// leftoverUnfinishedAgents is how many extra Generate calls may follow
-// unfinished speech-without-tools in the same ReAct turn. Tool calls from a
-// retry keep leftover MaxIterations in this graph. It is not a raise of
-// einoMaxIterations or afterCap. Continuation inserts a structural user
-// separator so the HTTP request never has two consecutive assistant
-// messages; that separator is not a canned continue nudge.
-const leftoverUnfinishedAgents = 2
-
 const leftoverMarkupSpeechNote = "上一則助手訊息只有 <invoke> / <tool_call> 標記，沒有真正的 function call。若還要改配裝請用 function call；若這輪要對玩家說明，請寫官方繁中，不要再輸出 <invoke>、<tool_call> 或 webpob_ 標記。"
 
 const closingNoToolsSpeak = "這一輪工具已關閉，不能再呼叫任何工具。禁止輸出 <invoke>、<tool_call>、<function_call> 或 webpob_ 標記。必須用官方繁中寫一段根據目前視窗實際狀態的說明（裝備用 items 標籤含稀有名、天賦／昇華用已配置數字、數字用 calc／appliedWindow），不要套固定模板。"
@@ -400,11 +392,9 @@ func (s *MCPSession) playWithEinoADK(ctx context.Context, model ai.ChatModel, se
 	return s.runEinoAgent(ctx, model, settings, history, message, einoMaxIterations, false)
 }
 
-// unfinishedSpeechModel retries Generate in the same ReAct turn when the model
-// speaks without tools while the live window is still unfinished. A retry that
-// returns tools keeps leftover MaxIterations; a retry that only speaks again
-// keeps the first speech. Continuation places a user separator between
-// assistant turns so the request never has two consecutive assistants.
+// unfinishedSpeechModel strips leaked <invoke> markup from speech-without-tools.
+// It does not retry Generate, insert leftover user notes, or skip the Agent's
+// next tool call.
 type unfinishedSpeechModel struct {
 	inner model.ToolCallingChatModel
 	sess  *MCPSession
@@ -422,44 +412,11 @@ func (m *unfinishedSpeechModel) Generate(ctx context.Context, input []*schema.Me
 	if err != nil || msg == nil {
 		return msg, err
 	}
-	if m == nil || m.sess == nil {
-		return m.stripInvokeContent(msg), err
-	}
-	if ctx != nil && ctx.Err() != nil {
-		return m.stripInvokeContent(msg), err
-	}
 	msg = stripDegenerateSpeech(msg)
 	if len(msg.ToolCalls) > 0 {
 		return msg, err
 	}
-	if !liveBuildIncomplete(m.sess) {
-		return m.stripInvokeContent(msg), err
-	}
-	next := append(append([]*schema.Message{}, input...), msg, schema.UserMessage(leftoverContinueNote(msg)))
-	first := msg
-	for i := 0; i < leftoverUnfinishedAgents; i++ {
-		retry, rerr := m.inner.Generate(ctx, next, opts...)
-		if rerr != nil || retry == nil {
-			return m.stripInvokeContent(first), err
-		}
-		retry = stripDegenerateSpeech(retry)
-		if len(retry.ToolCalls) > 0 {
-			return retry, nil
-		}
-		next = append(next, retry, schema.UserMessage(leftoverContinueNote(retry)))
-		if spokenText(schemaAssistantText(first)) == "" && spokenText(schemaAssistantText(retry)) != "" {
-			first = retry
-		}
-	}
-	return m.stripInvokeContent(first), err
-}
-
-func leftoverContinueNote(msg *schema.Message) string {
-	text := schemaAssistantText(msg)
-	if spokenText(text) == "" && containsToolMarkup(text) {
-		return leftoverMarkupSpeechNote
-	}
-	return ai.AssistantTurnSeparator
+	return m.stripInvokeContent(msg), err
 }
 
 func (m *unfinishedSpeechModel) stripInvokeContent(msg *schema.Message) *schema.Message {
