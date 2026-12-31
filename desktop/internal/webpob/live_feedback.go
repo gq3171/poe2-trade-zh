@@ -871,11 +871,25 @@ func (s *MCPSession) attachStageFitCalc(out map[string]any, snap Snapshot, calc 
 	out["compliant"] = len(probs) == 0 && len(skills) == 0 && len(items) == 0
 	if len(probs) > 0 {
 		out["complianceProblems"] = append([]string(nil), probs...)
-		extra := "這次檢查不合規：" + strings.Join(probs, "；") + "。離開這階段或對玩家說做完之前，先自己換成這個等級能用的技能／能穿的裝備，再 webpob_calc 或 webpob_audit_build 核對。host 不會幫你換，也不會擋住 webpob_edit_level。"
-		if prev := asString(out["hint"]); prev == "" {
-			out["hint"] = extra
-		} else if !strings.Contains(prev, "這次檢查不合規") {
-			out["hint"] = prev + " " + extra
+		const stageNoncompliantTail = "離開這階段或對玩家說做完之前，先自己換成這個等級能用的技能／能穿的裝備，再 webpob_calc 或 webpob_audit_build 核對。host 不會幫你換，也不會擋住 webpob_edit_level。"
+		prev := asString(out["hint"])
+		var fresh []string
+		for _, p := range probs {
+			p = strings.TrimSpace(p)
+			if p == "" || strings.Contains(prev, p) {
+				continue
+			}
+			fresh = append(fresh, p)
+		}
+		if len(fresh) > 0 {
+			extra := "這次檢查不合規：" + strings.Join(fresh, "；") + "。" + stageNoncompliantTail
+			if prev == "" {
+				out["hint"] = extra
+			} else {
+				out["hint"] = prev + " " + extra
+			}
+		} else if prev != "" && !strings.Contains(prev, "這次檢查不合規") && !strings.Contains(prev, stageNoncompliantTail) {
+			out["hint"] = prev + " " + stageNoncompliantTail
 		}
 	}
 	if note := s.unmeasuredCurrentStageNoteFor(snap); note != "" {
@@ -1323,7 +1337,64 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 		}
 	}
 	attachSupportLimitFix(out, snap, calc)
+	if h := asString(out["hint"]); h != "" {
+		out["hint"] = dedupeHintText(h)
+	}
 	return out
+}
+
+func normalizeHintClause(s string) string {
+	s = strings.TrimSpace(s)
+	s = strings.Trim(s, "。；;,. ")
+	s = strings.Join(strings.Fields(s), " ")
+	for _, prefix := range []string{"這次檢查不合規：", "這次不算 1–99 抽查："} {
+		if rest, ok := strings.CutPrefix(s, prefix); ok {
+			s = strings.TrimSpace(rest)
+			break
+		}
+	}
+	return s
+}
+
+func dedupeHintText(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	var parts []string
+	var buf strings.Builder
+	flush := func() {
+		part := strings.TrimSpace(buf.String())
+		buf.Reset()
+		if part != "" {
+			parts = append(parts, part)
+		}
+	}
+	for _, r := range s {
+		if r == '。' || r == '；' || r == '\n' {
+			flush()
+			continue
+		}
+		buf.WriteRune(r)
+	}
+	flush()
+	if len(parts) == 0 {
+		return s
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		norm := normalizeHintClause(part)
+		if norm == "" || seen[norm] {
+			continue
+		}
+		seen[norm] = true
+		out = append(out, part)
+	}
+	if len(out) == 0 {
+		return s
+	}
+	return strings.Join(out, "。") + "。"
 }
 
 func liveFeedbackHint(empty []string, warns []map[string]any, snap Snapshot, calc LiveCalc, cwarns []map[string]any, unknown []map[string]any) string {
@@ -2752,7 +2823,7 @@ func (s *MCPSession) inspectWorkHint() string {
 	if extra := s.unmeasuredCurrentStageNote(); extra != "" {
 		parts = append(parts, extra)
 	}
-	return strings.Join(parts, " ")
+	return dedupeHintText(strings.Join(parts, " "))
 }
 
 func endgameWindowWorkHint(snap Snapshot, calc LiveCalc) string {
@@ -3796,11 +3867,6 @@ func unfinishedWindowWorkHint(snap Snapshot, calc LiveCalc) string {
 	if snap.Level >= 90 && calc.Available && calc.Life+calc.EnergyShield < 1 {
 		parts = append(parts, "視窗橫幅只陳述目前視窗事實，不是完成門檻。")
 	}
-	for _, w := range unmetAttributeWarnings(snap, calc) {
-		if d := asString(w["detailTw"]); d != "" {
-			parts = append(parts, d)
-		}
-	}
 	return strings.Join(parts, " ")
 }
 
@@ -4743,6 +4809,9 @@ func (s *MCPSession) attachSessionProgress(out map[string]any) {
 		} else if !strings.Contains(prev, work) {
 			out["hint"] = prev + " " + work
 		}
+	}
+	if h := asString(out["hint"]); h != "" {
+		out["hint"] = dedupeHintText(h)
 	}
 }
 

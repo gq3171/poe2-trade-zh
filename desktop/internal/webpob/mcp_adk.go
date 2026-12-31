@@ -180,7 +180,224 @@ func compactAgentMessages(msgs []*schema.Message) []*schema.Message {
 		}
 		out = append(out, &cp)
 	}
+	out = collapseIdenticalFailingToolCalls(out)
 	return ai.SeparateConsecutiveAssistantMessages(out)
+}
+
+func parseJSONObject(content string) map[string]any {
+	raw := strings.TrimSpace(content)
+	i := strings.Index(raw, "{")
+	if i < 0 {
+		return nil
+	}
+	obj := map[string]any{}
+	dec := json.NewDecoder(strings.NewReader(raw[i:]))
+	if err := dec.Decode(&obj); err != nil || obj == nil {
+		return nil
+	}
+	return obj
+}
+
+func parseToolArgsJSON(s string) map[string]any {
+	args := map[string]any{}
+	raw := strings.TrimSpace(s)
+	if raw == "" || raw == "null" {
+		return args
+	}
+	if err := json.Unmarshal([]byte(raw), &args); err != nil || args == nil {
+		return map[string]any{}
+	}
+	return args
+}
+
+func assistantToolCallFingerprints(m *schema.Message) []string {
+	if m == nil || m.Role != schema.Assistant || len(m.ToolCalls) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(m.ToolCalls))
+	for _, tc := range m.ToolCalls {
+		name := strings.TrimSpace(tc.Function.Name)
+		if name == "" {
+			continue
+		}
+		fp := toolCallFingerprint(name, parseToolArgsJSON(tc.Function.Arguments))
+		if fp != "" {
+			out = append(out, fp)
+		}
+	}
+	return out
+}
+
+func failingToolCallIdentity(m *schema.Message, callFP map[string]string) (string, bool) {
+	if m == nil || m.Role != schema.Tool {
+		return "", false
+	}
+	obj := parseJSONObject(m.Content)
+	if obj != nil && asBool(obj["ok"]) {
+		return "", false
+	}
+	if id := strings.TrimSpace(m.ToolCallID); id != "" {
+		if fp := callFP[id]; fp != "" {
+			return fp, true
+		}
+	}
+	name := strings.TrimSpace(m.ToolName)
+	if obj != nil {
+		if name == "" {
+			name = asString(obj["tool"])
+		}
+		args := map[string]any{}
+		for _, k := range []string{"slot", "skill", "support", "base", "name", "nodeId", "replace", "remove"} {
+			if v := asString(obj[k]); v != "" {
+				args[k] = v
+			}
+		}
+		if lines := asStrings(obj["prefixLines"]); len(lines) > 0 {
+			args["prefixLines"] = lines
+		}
+		if lines := asStrings(obj["suffixLines"]); len(lines) > 0 {
+			args["suffixLines"] = lines
+		}
+		if lines := asStrings(obj["illegalLines"]); len(lines) > 0 {
+			args["illegalLines"] = lines
+		}
+		if line := asString(obj["illegalLine"]); line != "" {
+			args["illegalLine"] = line
+		}
+		if name == "" {
+			return "", false
+		}
+		if fp := toolCallFingerprint(name, args); fp != "" {
+			return fp, true
+		}
+		return name + "|ok=false|" + asString(obj["reason"]), true
+	}
+	if name == "" {
+		return "", false
+	}
+	if !strings.Contains(m.Content, "ok=false") && !strings.Contains(m.Content, " rejected") {
+		return "", false
+	}
+	line := strings.TrimSpace(strings.ReplaceAll(m.Content, "（較早一次結果已精簡）", ""))
+	return name + "|" + line, true
+}
+
+func assistantMatchesFailKey(m *schema.Message, key string) bool {
+	fps := assistantToolCallFingerprints(m)
+	if len(fps) == 0 {
+		return false
+	}
+	for _, fp := range fps {
+		if fp != key {
+			return false
+		}
+	}
+	return true
+}
+
+func annotateFailRepeat(m *schema.Message, n int) *schema.Message {
+	if m == nil || n < 2 {
+		return m
+	}
+	cp := *m
+	note := fmt.Sprintf("同一呼叫已連續失敗 %d 次，較早 %d 次相同失敗已從上下文摺疊。", n, n-1)
+	obj := parseJSONObject(m.Content)
+	if obj != nil {
+		obj["repeatCount"] = n
+		raw, _ := json.Marshal(obj)
+		cp.Content = note + "\n" + string(raw)
+		return &cp
+	}
+	cp.Content = note + "\n" + m.Content
+	return &cp
+}
+
+func collapseIdenticalFailingToolCalls(msgs []*schema.Message) []*schema.Message {
+	n := len(msgs)
+	if n < 2 {
+		return msgs
+	}
+	callFP := map[string]string{}
+	for _, m := range msgs {
+		if m == nil || m.Role != schema.Assistant {
+			continue
+		}
+		for _, tc := range m.ToolCalls {
+			name := strings.TrimSpace(tc.Function.Name)
+			if name == "" {
+				continue
+			}
+			id := strings.TrimSpace(tc.ID)
+			if id == "" {
+				continue
+			}
+			if fp := toolCallFingerprint(name, parseToolArgsJSON(tc.Function.Arguments)); fp != "" {
+				callFP[id] = fp
+			}
+		}
+	}
+	ids := make([]string, n)
+	isFail := make([]bool, n)
+	for i, m := range msgs {
+		if key, ok := failingToolCallIdentity(m, callFP); ok {
+			ids[i] = key
+			isFail[i] = true
+		}
+	}
+	drop := make([]bool, n)
+	for i := 0; i < n; {
+		if !isFail[i] {
+			i++
+			continue
+		}
+		key := ids[i]
+		toolIdxs := []int{i}
+		j := i + 1
+		for j < n {
+			if isFail[j] && ids[j] == key {
+				toolIdxs = append(toolIdxs, j)
+				j++
+				continue
+			}
+			if msgs[j] != nil && msgs[j].Role == schema.Assistant && assistantMatchesFailKey(msgs[j], key) {
+				j++
+				continue
+			}
+			break
+		}
+		if len(toolIdxs) > 1 {
+			last := toolIdxs[len(toolIdxs)-1]
+			for _, ti := range toolIdxs[:len(toolIdxs)-1] {
+				drop[ti] = true
+			}
+			keepAsst := -1
+			if last > 0 && msgs[last-1] != nil && msgs[last-1].Role == schema.Assistant && assistantMatchesFailKey(msgs[last-1], key) {
+				keepAsst = last - 1
+			}
+			start := i
+			if i > 0 && msgs[i-1] != nil && msgs[i-1].Role == schema.Assistant && assistantMatchesFailKey(msgs[i-1], key) {
+				start = i - 1
+			}
+			for k := start; k < last; k++ {
+				if k == keepAsst {
+					continue
+				}
+				if msgs[k] != nil && msgs[k].Role == schema.Assistant && assistantMatchesFailKey(msgs[k], key) {
+					drop[k] = true
+				}
+			}
+			msgs[last] = annotateFailRepeat(msgs[last], len(toolIdxs))
+		}
+		i = j
+	}
+	out := make([]*schema.Message, 0, n)
+	for i, m := range msgs {
+		if m == nil || drop[i] {
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 func summarizeToolResult(name, content string) string {
@@ -332,14 +549,26 @@ func (s *MCPSession) runMCPTool(name string, args map[string]any, userMessage st
 		raw, _ := json.Marshal(slimToolOut(out))
 		text = string(raw)
 	}
-	if out != nil {
+	rejectedWrite := callErr == nil && out != nil && !asBool(out["ok"]) && toolDirtiesCalc(name)
+	if out != nil && !rejectedWrite {
 		if _, has := out["compliant"]; has && !asBool(out["compliant"]) {
 			head := "compliant=false。ok=true 只代表這次寫入沒被擋住，不是合規，也不是這一階段做完。"
 			if probs := asStrings(out["complianceProblems"]); len(probs) > 0 {
-				if len(probs) > 4 {
-					probs = probs[:4]
+				hint := asString(out["hint"])
+				var fresh []string
+				for _, p := range probs {
+					p = strings.TrimSpace(p)
+					if p == "" || strings.Contains(hint, p) || strings.Contains(text, p) {
+						continue
+					}
+					fresh = append(fresh, p)
 				}
-				head += " " + strings.Join(probs, "；") + "。"
+				if len(fresh) > 4 {
+					fresh = fresh[:4]
+				}
+				if len(fresh) > 0 {
+					head += " " + strings.Join(fresh, "；") + "。"
+				}
 			}
 			head += " 先自己換成這個等級能用的技能／裝備，再核對。不要把不合規的階段當成已抽查，也不要對玩家說做完。"
 			text = head + "\n" + text
@@ -351,11 +580,13 @@ func (s *MCPSession) runMCPTool(name string, args map[string]any, userMessage st
 			text = extra + "\n" + text
 		}
 	}
-	if hint := requestedLevelHint(userMessage, s.live()); hint != "" {
-		text = strings.TrimSpace(text + "\n" + hint)
-	}
-	if hint := campaignGearHint(s.live()); hint != "" {
-		text = strings.TrimSpace(text + "\n" + hint)
+	if !rejectedWrite {
+		if hint := requestedLevelHint(userMessage, s.live()); hint != "" {
+			text = strings.TrimSpace(text + "\n" + hint)
+		}
+		if hint := campaignGearHint(s.live()); hint != "" {
+			text = strings.TrimSpace(text + "\n" + hint)
+		}
 	}
 	if out != nil && asBool(out["noop"]) {
 		n := asInt(out["repeatCount"])
@@ -420,19 +651,21 @@ func (s *MCPSession) runMCPTool(name string, args map[string]any, userMessage st
 			text += "\n不要再送同一組被拒詞綴。請改成 legalRange 列出的某一層裡的單一骰值，或填 emptySlots 其他空欄、點昇華、webpob_calc。"
 		}
 	}
-	switch name {
-	case ToolReadDesc, ToolStudyBuilds, ToolResearch, ToolSetBlueprint, ToolCalc, ToolReadBuild, ToolAuditBuild:
-		if work := s.inspectWorkHint(); work != "" {
-			text = strings.TrimSpace(text + "\n" + work)
+	if !rejectedWrite {
+		switch name {
+		case ToolReadDesc, ToolStudyBuilds, ToolResearch, ToolSetBlueprint, ToolCalc, ToolReadBuild, ToolAuditBuild:
+			if work := s.inspectWorkHint(); work != "" {
+				text = strings.TrimSpace(text + "\n" + work)
+			}
 		}
-	}
-	if out != nil && toolDirtiesCalc(name) && s.calcNeedsRefresh() && !asBool(out["noop"]) {
-		text = strings.TrimSpace(text + "\ncalcStale=true 這次改動後的 DPS／平均擊中／投射物還不是視窗數字。對玩家說明前先 webpob_apply 再 webpob_calc，不要引用上一次 apply 的數字。")
-	}
-	switch name {
-	case ToolEditEquipment, ToolEditPassives, ToolEditGem, ToolNewBuild, ToolApply, ToolCalc:
-		if extra := s.missingRouteWorkNote(); extra != "" {
-			text = extra + "\n" + text
+		if out != nil && toolDirtiesCalc(name) && s.calcNeedsRefresh() && !asBool(out["noop"]) {
+			text = strings.TrimSpace(text + "\ncalcStale=true 這次改動後的 DPS／平均擊中／投射物還不是視窗數字。對玩家說明前先 webpob_apply 再 webpob_calc，不要引用上一次 apply 的數字。")
+		}
+		switch name {
+		case ToolEditEquipment, ToolEditPassives, ToolEditGem, ToolNewBuild, ToolApply, ToolCalc:
+			if extra := s.missingRouteWorkNote(); extra != "" {
+				text = extra + "\n" + text
+			}
 		}
 	}
 	failed := callErr != nil || (out != nil && !asBool(out["ok"]))

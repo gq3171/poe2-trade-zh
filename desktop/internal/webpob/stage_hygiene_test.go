@@ -368,10 +368,7 @@ func TestSupportIntLimitHintIsOneCallAttributeFix(t *testing.T) {
 	editSnap.Skills = []SkillGroup{{Gems: append([]Gem{main}, intSupports[:5]...)}}
 	sess.setSnap(editSnap)
 	sess.markCalcFresh()
-	out, err := sess.Call(ToolEditSupport, map[string]any{
-		"skill":   "Explosive Grenade",
-		"support": intSupports[5].SkillID,
-	})
+	out, err := sess.Call(ToolReadBuild, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +377,7 @@ func TestSupportIntLimitHintIsOneCallAttributeFix(t *testing.T) {
 		blob += asString(w["detailTw"])
 	}
 	if !strings.Contains(blob, "webpob_edit_attribute") && !strings.Contains(blob, "輔助上限超出") {
-		t.Fatalf("edit_support must surface the 1-call Int fix, got %#v", out)
+		t.Fatalf("read_build must surface the 1-call Int fix, got %#v", out)
 	}
 }
 

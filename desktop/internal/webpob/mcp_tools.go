@@ -1185,8 +1185,10 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 		}
 		if sb := pick["suggestedBases"]; sb != nil {
 			out["suggestedBases"] = sb
-		} else if suggest := suggestWearableBases(baseHint{Slot: it.Slot, Class: live.ClassName, Skill: LookupGem(mainSkillID(live)), Level: live.Level}, 8); len(suggest) > 0 {
-			out["suggestedBases"] = suggest
+		} else if r := asString(out["reason"]); r == "unknownBase" || r == "wrongSlot" {
+			if suggest := suggestWearableBases(baseHint{Slot: it.Slot, Class: live.ClassName, Skill: LookupGem(mainSkillID(live)), Level: live.Level}, 8); len(suggest) > 0 {
+				out["suggestedBases"] = suggest
+			}
 		}
 		if lr := asString(pick["legalRange"]); lr != "" {
 			out["legalRange"] = lr
@@ -1247,16 +1249,6 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 			out["uniqueSlot"] = pick["uniqueSlot"]
 		}
 		attachCurrentSlotFacts(out, live, it.Slot)
-		compact := compactBuild(live)
-		out["items"] = compact["items"]
-		out["emptySlots"] = emptyCoreSlots(live)
-		if left := campaignGearLeft(live); len(left) > 0 {
-			out["campaignGear"] = left
-		}
-		if row := itemGearTierReport(it, live.Level); row != nil {
-			out["writtenGearTier"] = row
-		}
-		attachGearTiers(out, live)
 		if asString(out["reason"]) == "unknownBase" {
 			out["error"] = "webpob_edit_equipment refused: this base is not in the WebPoB catalog (unknownBase). Use a suggestedBases English name wearable at this character level."
 			hint := "底材不在資料庫，沒有寫入。"

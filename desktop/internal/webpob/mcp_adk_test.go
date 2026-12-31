@@ -2033,6 +2033,87 @@ func TestCompactAgentMessagesSummarizesOldToolResults(t *testing.T) {
 	}
 }
 
+func TestCompactAgentMessagesCollapsesIdenticalFailingCalls(t *testing.T) {
+	payload := `{"ok":false,"tool":"webpob_edit_equipment","slot":"Amulet","reason":"tooManySuffixes","prefixLines":[],"suffixLines":["+12% to Fire Resistance","+12% to Cold Resistance","+12% to Lightning Resistance","+12% to Chaos Resistance"],"legalSuffixes":["+15% to Fire Resistance"],"hint":"前綴／後綴數量超過稀有上限"}`
+	args := `{"slot":"Amulet","base":"Gold Amulet","rarity":"Rare","lines":["+12% to Fire Resistance","+12% to Cold Resistance","+12% to Lightning Resistance","+12% to Chaos Resistance"]}`
+	msgs := []*schema.Message{schema.SystemMessage("sys")}
+	for i := 0; i < 8; i++ {
+		id := fmt.Sprintf("call_%d", i)
+		msgs = append(msgs, &schema.Message{
+			Role: schema.Assistant,
+			ToolCalls: []schema.ToolCall{{
+				ID:       id,
+				Function: schema.FunctionCall{Name: ToolEditEquipment, Arguments: args},
+			}},
+		})
+		msgs = append(msgs, &schema.Message{
+			Role:       schema.Tool,
+			ToolName:   ToolEditEquipment,
+			ToolCallID: id,
+			Content:    payload,
+		})
+	}
+	got := compactAgentMessages(msgs)
+	toolN, asstN := 0, 0
+	var lastTool *schema.Message
+	for _, m := range got {
+		switch m.Role {
+		case schema.Tool:
+			toolN++
+			lastTool = m
+		case schema.Assistant:
+			if len(m.ToolCalls) > 0 {
+				asstN++
+			}
+		}
+	}
+	if toolN != 1 {
+		t.Fatalf("identical failing tool results=%d want 1 collapsed copy, msgs=%d", toolN, len(got))
+	}
+	if asstN != 1 {
+		t.Fatalf("assistant tool-call messages=%d want 1 (latest only)", asstN)
+	}
+	if lastTool == nil {
+		t.Fatal("missing collapsed tool result")
+	}
+	if !strings.Contains(lastTool.Content, `"repeatCount":8`) {
+		t.Fatalf("latest copy must include repeatCount=8, got %s", lastTool.Content)
+	}
+	if !strings.Contains(lastTool.Content, "連續失敗 8 次") {
+		t.Fatalf("must state the exact call failed 8 times, got %s", lastTool.Content)
+	}
+	if !strings.Contains(lastTool.Content, "已從上下文摺疊") {
+		t.Fatalf("must note earlier duplicate attempts were collapsed, got %s", lastTool.Content)
+	}
+
+	other := append([]*schema.Message{}, msgs[:5]...)
+	other = append(other, &schema.Message{
+		Role:     schema.Tool,
+		ToolName: ToolEditSupport,
+		Content:  `{"ok":false,"reason":"unknownSupport","support":"Ballistae Support"}`,
+	})
+	other = append(other, msgs[5:]...)
+	split := compactAgentMessages(other)
+	failEq, failSup := 0, 0
+	for _, m := range split {
+		if m.Role != schema.Tool {
+			continue
+		}
+		switch m.ToolName {
+		case ToolEditEquipment:
+			failEq++
+		case ToolEditSupport:
+			failSup++
+		}
+	}
+	if failSup != 1 {
+		t.Fatalf("different failing tool must stay, support copies=%d", failSup)
+	}
+	if failEq < 1 {
+		t.Fatalf("equipment failures must still be present after a different call, eq=%d", failEq)
+	}
+}
+
 func TestSummarizeToolResultKeepsCompliantFalse(t *testing.T) {
 	raw := `{"ok":true,"compliant":false,"stageFitsLevel":false,"level":12,"complianceProblems":["寶石解鎖過高","頭盔穿不下"]}`
 	got := summarizeToolResult("webpob_edit_level", raw)

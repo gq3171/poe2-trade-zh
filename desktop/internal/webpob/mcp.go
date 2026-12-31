@@ -615,15 +615,20 @@ func (s *MCPSession) Call(name string, args map[string]any) (map[string]any, err
 			s.markBuildDirty()
 		}
 	}
-	if shouldDecorateLiveFeedback(name) {
+	rejectedWrite := !asBool(out["ok"]) && toolDirtiesCalc(name)
+	if shouldDecorateLiveFeedback(name) && !rejectedWrite {
 		live := s.live()
 		s.attachLiveFeedback(out, live)
 		if rb, ok := out["readBack"].(map[string]any); ok {
 			s.attachLiveFeedback(rb, live)
 		}
 	}
-	if shouldAttachInspectWork(name) {
+	if shouldAttachInspectWork(name) && !rejectedWrite {
 		s.attachInspectWork(out)
+	}
+	if rejectedWrite {
+		compactRejectedWrite(out)
+		s.attachParkedOffEndgame(out)
 	}
 	return out, nil
 }

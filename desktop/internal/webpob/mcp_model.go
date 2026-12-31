@@ -199,6 +199,118 @@ func slimToolOut(out map[string]any) map[string]any {
 	return slim
 }
 
+func compactRejectedWrite(out map[string]any) {
+	if out == nil {
+		return
+	}
+	for k := range out {
+		if !keepRejectedWriteKey(k) {
+			delete(out, k)
+		}
+	}
+	out["ok"] = false
+	if out["parseError"] == nil {
+		delete(out, "receivedKeys")
+		delete(out, "receivedEmpty")
+		delete(out, "receivedRaw")
+	}
+	if d := asString(out["detailTw"]); d != "" {
+		d = stripLegalExampleProse(d)
+		out["detailTw"] = strings.TrimRight(d, "。 ")
+		h := asString(out["hint"])
+		if dt := asString(out["detailTw"]); dt != "" {
+			if i := strings.Index(h, dt); i >= 0 {
+				h = strings.TrimSpace(h[:i] + h[i+len(dt):])
+			}
+		}
+		h = stripLegalExampleProse(h)
+		if h != "" {
+			out["hint"] = h
+		} else {
+			delete(out, "hint")
+		}
+	} else if h := asString(out["hint"]); h != "" {
+		out["hint"] = stripLegalExampleProse(h)
+	}
+	if h := asString(out["hint"]); h != "" {
+		out["hint"] = dedupeHintText(h)
+	}
+	if reason := asString(out["reason"]); reason != "" {
+		if e := asString(out["error"]); len(e) > 160 {
+			out["error"] = "webpob write refused: " + reason
+		}
+	}
+	for k, v := range out {
+		if rejectedValueEmpty(v) {
+			delete(out, k)
+		}
+	}
+}
+
+func stripLegalExampleProse(s string) string {
+	s = strings.TrimSpace(s)
+	i := strings.Index(s, "此欄可寫")
+	if i < 0 {
+		return s
+	}
+	j := strings.LastIndex(s, "幾十次")
+	if j > i {
+		if k := strings.Index(s[j:], "。"); k >= 0 {
+			return strings.TrimSpace(s[:i] + s[j+k+len("。"):])
+		}
+	}
+	return strings.TrimSpace(s[:i])
+}
+
+func rejectedValueEmpty(v any) bool {
+	if v == nil {
+		return true
+	}
+	switch t := v.(type) {
+	case string:
+		return strings.TrimSpace(t) == ""
+	case []string:
+		return len(t) == 0
+	case []any:
+		return len(t) == 0
+	default:
+		return false
+	}
+}
+
+func keepRejectedWriteKey(k string) bool {
+	switch k {
+	case "ok", "progress", "tool", "slot", "skill", "skillTw", "support", "supportTw",
+		"reason", "error", "hint", "detailTw", "mismatch",
+		"prefixLines", "suffixLines", "illegalLine", "illegalLines",
+		"illegalPrefixes", "illegalSuffixes", "keepPrefixes", "keepSuffixes",
+		"legalPrefixes", "legalSuffixes", "legalRolled", "legalRange", "legalCount",
+		"count", "limit", "base", "name", "rarity",
+		"suggestedSupports", "compatibleSupports", "suggestedBases",
+		"candidates", "closestMatches", "resolvedBases",
+		"currentItem", "currentEmpty", "currentBase", "currentZhTw", "currentName",
+		"receivedKeys", "receivedEmpty", "parseError", "receivedRaw",
+		"repeated", "repeatCount", "noop", "unchanged", "nodeId",
+		"spawnTag", "spawnWeight", "uniqueEn", "uniqueTw", "uniqueBase", "uniqueSlot",
+		"unlockLevel", "requiredLevel", "requiredCharacterLevel", "maxTier", "replace", "remove",
+		"allocatedJewelSockets", "allocatedAttributeChoiceNodes",
+		"allocatedTravelNodes", "unsetAttributeChoiceNodes", "overflowingSupports",
+		"liveLevel", "parkedOffEndgame", "returnToLevel", "attemptedBase",
+		"wearableMax", "gemLevel", "characterLevel", "operation", "kind", "part":
+		return true
+	}
+	low := strings.ToLower(k)
+	if strings.Contains(low, "geartier") || strings.Contains(low, "appliedwindow") {
+		return false
+	}
+	for _, p := range []string{"illegal", "legal", "suggested", "compatible", "closest", "candidate"} {
+		if strings.HasPrefix(low, p) {
+			return true
+		}
+	}
+	return false
+}
+
 func isCannedWindowHeld(reply string) bool {
 	return strings.HasPrefix(strings.TrimSpace(reply), "本機配裝視窗目前是")
 }

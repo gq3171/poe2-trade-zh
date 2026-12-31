@@ -294,3 +294,168 @@ func asBoolJSON(text string) bool {
 	}
 	return asBool(obj["ok"])
 }
+
+func rejectedWriteBoilerplate(out map[string]any) []string {
+	var hit []string
+	for _, k := range []string{"appliedWindow", "writtenGearTier", "summary", "gearTiers", "emptySlots", "campaignGear", "calc", "skillGroups"} {
+		if _, ok := out[k]; ok {
+			hit = append(hit, k)
+		}
+	}
+	blob := asString(out["hint"]) + " " + asString(out["error"])
+	for _, s := range []string{"珠寶插槽", "還沒點珠寶孔", "還沒配藥劑", "還沒試過任何傳奇", "emptyJewelSockets", "flasksMissing", "uniquesUnexplored"} {
+		if strings.Contains(blob, s) {
+			hit = append(hit, s)
+		}
+	}
+	return hit
+}
+
+func TestRejectedEquipmentTooManySuffixesIsCompact(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	out, err := sess.Call(ToolEditEquipment, map[string]any{
+		"slot":   "Amulet",
+		"base":   "Gold Amulet",
+		"rarity": "Rare",
+		"lines": []any{
+			"+12% to Fire Resistance",
+			"+12% to Cold Resistance",
+			"+12% to Lightning Resistance",
+			"+12% to Chaos Resistance",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("4 suffixes must be refused, got %#v", out)
+	}
+	if asString(out["reason"]) != "tooManySuffixes" {
+		t.Fatalf("reason=%q want tooManySuffixes, got %#v", asString(out["reason"]), out)
+	}
+	if len(asStrings(out["prefixLines"]))+len(asStrings(out["suffixLines"])) == 0 {
+		t.Fatalf("must keep prefixLines/suffixLines, got %#v", out)
+	}
+	if len(asStrings(out["legalSuffixes"]))+len(asStrings(out["legalPrefixes"])) == 0 {
+		t.Fatalf("must keep legal prefix/suffix candidates, got %#v", out)
+	}
+	if hit := rejectedWriteBoilerplate(out); len(hit) > 0 {
+		t.Fatalf("rejected write must not attach full-build boilerplate %v, got %#v", hit, out)
+	}
+	raw, _ := json.Marshal(out)
+	if len(raw) > 2048 {
+		t.Fatalf("rejected write payload %d bytes want ≤2048, got %s", len(raw), raw)
+	}
+}
+
+func TestRejectedSupportUnknownIsCompact(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	out, err := sess.Call(ToolEditSupport, map[string]any{
+		"skill":   "Explosive Grenade",
+		"support": "InventedSupportXYZ",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["ok"]) {
+		t.Fatalf("unknown support must fail, got %#v", out)
+	}
+	if asString(out["reason"]) != "unknownSupport" {
+		t.Fatalf("reason=%q want unknownSupport, got %#v", asString(out["reason"]), out)
+	}
+	if len(asStrings(out["suggestedSupports"]))+len(asStrings(out["compatibleSupports"])) == 0 {
+		t.Fatalf("must keep suggestedSupports, got %#v", out)
+	}
+	if hit := rejectedWriteBoilerplate(out); len(hit) > 0 {
+		t.Fatalf("rejected write must not attach full-build boilerplate %v, got %#v", hit, out)
+	}
+	raw, _ := json.Marshal(out)
+	if len(raw) > 2048 {
+		t.Fatalf("rejected write payload %d bytes want ≤2048, got %s", len(raw), raw)
+	}
+}
+
+func TestHintDoesNotDuplicateComplianceLines(t *testing.T) {
+	line := "力量不足（目前 11，需求 80）：Helmet 需要 80 力量。請點力量旅行節點或改詞綴／底材。"
+	got := dedupeHintText(line + " 這次檢查不合規：" + line + "；" + line)
+	if n := strings.Count(got, "力量不足（目前 11，需求 80）：Helmet 需要 80 力量"); n != 1 {
+		t.Fatalf("dedupeHintText kept %d copies, got %q", n, got)
+	}
+
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{
+		Available: true, DPS: 2000, Life: 3200, EffectiveHP: 9000,
+		Str: 11, Dex: 11, Int: 7,
+		FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 40,
+	})
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	snap.Items = []Item{
+		{Slot: "Weapon 1", Lines: []string{"Rarity: Rare", "破城弩", "Siege Crossbow"}},
+		{Slot: "Helmet", Lines: []string{"Rarity: Rare", "衛士之盔", "Gladiatorial Helm"}},
+		{Slot: "Body Armour", Lines: []string{"Rarity: Rare", "瓦爾胸甲", "Vaal Cuirass"}},
+		{Slot: "Gloves", Lines: []string{"Rarity: Rare", "瓦爾護手", "Vaal Gauntlets"}},
+		{Slot: "Boots", Lines: []string{"Rarity: Rare", "瓦爾脛甲", "Vaal Greaves"}},
+		{Slot: "Belt", Lines: []string{"Rarity: Rare", "重革腰帶", "Heavy Belt"}},
+	}
+	sess.setSnap(snap)
+	sess.markCalcFresh()
+	calc := sessionCalc(sess)
+	probs := sess.stageSetupProblemsWithCalc(snap, calc)
+	out := map[string]any{"ok": true, "hint": strings.Join(probs, "。") + "。"}
+	sess.attachStageFitCalc(out, snap, calc)
+	hint := dedupeHintText(asString(out["hint"]))
+	for _, p := range probs {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		if n := strings.Count(hint, p); n > 1 {
+			t.Fatalf("compliance line %q appears %d times in hint %q", p, n, hint)
+		}
+	}
+
+	read, err := sess.Call(ToolReadBuild, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(read["ok"]) {
+		t.Fatalf("read_build must succeed, got %#v", read)
+	}
+	liveHint := asString(read["hint"])
+	for _, p := range asStrings(read["complianceProblems"]) {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		if n := strings.Count(liveHint, p); n > 1 {
+			t.Fatalf("live hint duplicated %q (%d times): %q", p, n, liveHint)
+		}
+	}
+	if liveHint != "" {
+		if got := dedupeHintText(liveHint); strings.Count(got, "力量不足") < strings.Count(liveHint, "力量不足") {
+			t.Fatalf("live hint still has duplicate 力量不足 clauses: %q", liveHint)
+		}
+	}
+}
