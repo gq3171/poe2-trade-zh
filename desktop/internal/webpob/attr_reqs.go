@@ -2,6 +2,7 @@ package webpob
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -17,7 +18,7 @@ func supportAttributeCapacity(haveAttr int) int {
 	return haveAttr / 5
 }
 
-var reFlatAttribute = regexp.MustCompile(`(?i)^\+?(\d+)\s+to\s+(all\s+attributes|strength|dexterity|intelligence)\b`)
+var reFlatAttribute = regexp.MustCompile(`(?i)^\+?(\d+(?:\.\d+)?)\s+to\s+(all\s+attributes|strength|dexterity|intelligence)\b`)
 
 func classBaseAttributes(class string) (str, dex, intel int) {
 	switch strings.ToLower(strings.TrimSpace(class)) {
@@ -50,11 +51,14 @@ func characterAttributes(snap Snapshot, calc LiveCalc) (str, dex, intel int) {
 }
 
 func estimatedCharacterAttributes(snap Snapshot) (str, dex, intel int) {
-	str, dex, intel = classBaseAttributes(snap.ClassName)
+	baseStr, baseDex, baseInt := classBaseAttributes(snap.ClassName)
+	fStr := float64(baseStr)
+	fDex := float64(baseDex)
+	fInt := float64(baseInt)
 	assigned := map[int]bool{}
-	str += 5 * len(snap.AttrStr)
-	dex += 5 * len(snap.AttrDex)
-	intel += 5 * len(snap.AttrInt)
+	fStr += 5 * float64(len(snap.AttrStr))
+	fDex += 5 * float64(len(snap.AttrDex))
+	fInt += 5 * float64(len(snap.AttrInt))
 	for _, id := range snap.AttrStr {
 		assigned[id] = true
 	}
@@ -69,9 +73,9 @@ func estimatedCharacterAttributes(snap Snapshot) (str, dex, intel int) {
 			continue
 		}
 		ds, dd, di := nodeDefaultAttributeBonus(id)
-		str += ds
-		dex += dd
-		intel += di
+		fStr += float64(ds)
+		fDex += float64(dd)
+		fInt += float64(di)
 	}
 	added := make([]bool, len(snap.Items))
 	progress := true
@@ -82,18 +86,18 @@ func estimatedCharacterAttributes(snap Snapshot) (str, dex, intel int) {
 				continue
 			}
 			_, needStr, needDex, needInt := itemAttributeNeedOnBuild(snap, it)
-			if needStr > str || needDex > dex || needInt > intel {
+			if float64(needStr) > fStr || float64(needDex) > fDex || float64(needInt) > fInt {
 				continue
 			}
-			s, d, n := itemFlatAttributes(it.Lines)
-			str += s
-			dex += d
-			intel += n
+			s, d, n := itemFlatAttributesFloat(it.Lines)
+			fStr += s
+			fDex += d
+			fInt += n
 			added[i] = true
 			progress = true
 		}
 	}
-	return str, dex, intel
+	return int(math.Floor(fStr)), int(math.Floor(fDex)), int(math.Floor(fInt))
 }
 
 func nodeDefaultAttributeBonus(id int) (str, dex, intel int) {
@@ -115,12 +119,20 @@ func nodeDefaultAttributeBonus(id int) (str, dex, intel int) {
 }
 
 func itemFlatAttributes(lines []string) (str, dex, intel int) {
+	s, d, n := itemFlatAttributesFloat(lines)
+	return int(math.Floor(s)), int(math.Floor(d)), int(math.Floor(n))
+}
+
+func itemFlatAttributesFloat(lines []string) (str, dex, intel float64) {
 	for _, line := range itemExplicitModLines(lines) {
 		m := reFlatAttribute.FindStringSubmatch(strings.TrimSpace(line))
 		if len(m) < 3 {
 			continue
 		}
-		n, _ := strconv.Atoi(m[1])
+		n, err := strconv.ParseFloat(m[1], 64)
+		if err != nil {
+			continue
+		}
 		switch strings.ToLower(m[2]) {
 		case "strength":
 			str += n

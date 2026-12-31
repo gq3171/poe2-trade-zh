@@ -50,6 +50,12 @@ const emptyLengthContinueNote = "上一則輸出在推理時用盡了 max_tokens
 // empty finish_reason=length truncation. It is not a whole-run turn cap.
 const emptyLengthRetryMax = 3
 
+// emptyLengthStepDownAttempt is the first empty-length retry that temporarily
+// sends reasoning_effort=low (retry #2). Retry #1 keeps the configured effort.
+const emptyLengthStepDownAttempt = 2
+
+const emptyLengthStepDownEffort = "low"
+
 const closingNoToolsSpeak = "這一輪工具已關閉，不能再呼叫任何工具。禁止輸出 <invoke>、<tool_call>、<function_call> 或 webpob_ 標記。必須用官方繁中寫一段根據目前視窗實際狀態的說明（裝備用 items 標籤含稀有名、天賦／昇華用已配置數字、數字用 calc／appliedWindow），不要套固定模板。"
 
 const wrapUpSpeakGuard = "結尾禁止問「要我繼續」或請玩家再說一次。禁止簡體字（寶石不要寫成宝石、珠寶不要寫成珠宝、藥劑不要寫成药剂、等於不要寫成等于）。數值比較請用「等於」。禁止夾雜英文詞如 hammer。裝備名稱必須逐字抄自視窗標籤（例如 烏鋼鎧靴、重革腰帶），不要自己翻譯。"
@@ -1152,7 +1158,12 @@ func (m *unfinishedSpeechModel) Generate(ctx context.Context, input []*schema.Me
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		msg, err := m.inner.Generate(ctx, cur, opts...)
+		genCtx := ctx
+		if attempt >= emptyLengthStepDownAttempt {
+			// One-shot on this HTTP/Generate only. Do not mutate saved settings.
+			genCtx = ai.WithReasoningEffortOverride(ctx, emptyLengthStepDownEffort)
+		}
+		msg, err := m.inner.Generate(genCtx, cur, opts...)
 		if err != nil || msg == nil {
 			return msg, err
 		}

@@ -410,6 +410,13 @@ func TestApplyReturnsFreshCalcAndDpsZeroWarning(t *testing.T) {
 	if !found {
 		t.Fatalf("dps==0 with a main skill must set calcWarnings: %#v", out["calcWarnings"])
 	}
+	if asBool(out["compliant"]) {
+		t.Fatalf("dpsZero with an active skill must be compliant=false, got %#v", out)
+	}
+	probs := fmt.Sprintf("%v", out["complianceProblems"])
+	if !strings.Contains(probs, "DPS 為 0") {
+		t.Fatalf("complianceProblems must name dpsZero, got %#v", out["complianceProblems"])
+	}
 	got, err := sess.Call(ToolCalc, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -3549,6 +3556,38 @@ func TestSupportAttributeLimitSurfaceInCalc(t *testing.T) {
 	blob := fmt.Sprintf("%v", out["calcWarnings"])
 	if !strings.Contains(blob, "敏捷輔助上限超出（5/3") {
 		t.Fatalf("must name dex support limit, got %s", blob)
+	}
+	if asBool(out["compliant"]) {
+		t.Fatalf("support-gem attribute cap overflow must be compliant=false, got %#v", out)
+	}
+	probs := fmt.Sprintf("%v", out["complianceProblems"])
+	if !strings.Contains(probs, "輔助上限超出") {
+		t.Fatalf("complianceProblems must name support cap overflow, got %#v", out["complianceProblems"])
+	}
+}
+
+func TestNegativeResistIsNotComplianceProblemWhenDPSLive(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{
+		Available: true, DPS: 80, Life: 400,
+		FireRes: -50, ColdRes: -50, LightningRes: -50, ChaosRes: -30,
+		Str: 40, Dex: 40, Int: 20,
+	})
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	snap.Level = 12
+	snap.Skills = []SkillGroup{{Gems: []Gem{
+		{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade", Level: 2},
+	}}}
+	sess.setSnap(snap)
+	out := sess.toolCalc()
+	probs := fmt.Sprintf("%v", out["complianceProblems"])
+	if strings.Contains(probs, "抗") && (strings.Contains(probs, "-50") || strings.Contains(probs, "負抗")) {
+		t.Fatalf("campaign negative resists must not be a compliance gate, got %#v", out["complianceProblems"])
 	}
 }
 

@@ -206,6 +206,29 @@ func TestReasoningEffortInjectedWhenSetAndOmittedWhenEmpty(t *testing.T) {
 	if live["reasoning_effort"] != "xhigh" {
 		t.Fatalf("OpenAI /chat/completions must send reasoning_effort=xhigh, got %s", captured)
 	}
+
+	captured = nil
+	lowCtx := WithReasoningEffortOverride(context.Background(), "low")
+	if _, err := cm.Generate(lowCtx, []*schema.Message{schema.UserMessage("幫我配裝")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(captured, &live); err != nil {
+		t.Fatalf("override request json: %v body=%s", err, captured)
+	}
+	if live["reasoning_effort"] != "low" {
+		t.Fatalf("context override must send reasoning_effort=low for this request only, got %s", captured)
+	}
+
+	captured = nil
+	if _, err := cm.Generate(context.Background(), []*schema.Message{schema.UserMessage("幫我配裝")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(captured, &live); err != nil {
+		t.Fatalf("follow-up request json: %v body=%s", err, captured)
+	}
+	if live["reasoning_effort"] != "xhigh" {
+		t.Fatalf("later turns must keep saved xhigh, got %s", captured)
+	}
 }
 
 func TestInjectPreservesAnthropicMessageContentBlocks(t *testing.T) {

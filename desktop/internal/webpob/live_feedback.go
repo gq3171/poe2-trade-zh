@@ -384,7 +384,8 @@ func stageSetupProblems(snap Snapshot) []string {
 	}
 	for _, w := range unmetAttributeWarnings(snap, LiveCalc{}) {
 		switch asString(w["reason"]) {
-		case "unmetStrength", "unmetDexterity", "unmetIntelligence":
+		case "unmetStrength", "unmetDexterity", "unmetIntelligence",
+			"supportStrLimit", "supportDexLimit", "supportIntLimit":
 			if d := strings.TrimSpace(asString(w["detailTw"])); d != "" {
 				problems = append(problems, d)
 			}
@@ -735,7 +736,20 @@ func (s *MCPSession) stageSetupProblemsWithCalc(snap Snapshot, calc LiveCalc) []
 		reserved := spiritReservedAmount(calc)
 		probs = append(probs, fmt.Sprintf("精魂超額保留：已保留 %.0f / 上限 %.0f（剩餘 %.0f）", reserved, calc.Spirit, calc.UnreservedSpirit))
 	}
+	if d := dpsZeroComplianceProblem(snap, calc); d != "" {
+		probs = append(probs, d)
+	}
 	return probs
+}
+
+func dpsZeroComplianceProblem(snap Snapshot, calc LiveCalc) string {
+	if mainSkillID(snap) == "" {
+		return ""
+	}
+	if !calc.Available || !calcLooksLive(calc) || calc.DPS != 0 {
+		return ""
+	}
+	return "主技能已設定但 DPS 為 0。請核對武器類型是否符合主技能、雙手武器是否重複寫進 Weapon 2、底材是否為真實 PoE2 物品，以及主動技能是否啟用。"
 }
 
 func jewelleryLeftoverProblemLine(p string) bool {
@@ -801,7 +815,8 @@ func appendUnmetAndGaps(probs []string, snap Snapshot, calc LiveCalc) []string {
 	}
 	for _, w := range unmetAttributeWarnings(snap, calc) {
 		switch asString(w["reason"]) {
-		case "unmetStrength", "unmetDexterity", "unmetIntelligence":
+		case "unmetStrength", "unmetDexterity", "unmetIntelligence",
+			"supportStrLimit", "supportDexLimit", "supportIntLimit":
 			d := strings.TrimSpace(asString(w["detailTw"]))
 			if d == "" || seen[d] {
 				continue

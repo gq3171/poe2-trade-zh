@@ -3167,6 +3167,25 @@ func TestEmptyLengthTruncationRetryIsBounded(t *testing.T) {
 	}
 }
 
+func TestEmptyLengthRetryStepsDownReasoningEffortAfterFirstRetry(t *testing.T) {
+	inner := &alwaysEmptyLengthModel{}
+	cm := wrapUnfinishedSpeech(inner, nil)
+	if _, err := cm.Generate(context.Background(), []*schema.Message{
+		schema.UserMessage("帮我做一个从lv1到99都强势的范围攻击佣兵的BD"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(inner.efforts) != 1+emptyLengthRetryMax {
+		t.Fatalf("effort captures=%d want %d", len(inner.efforts), 1+emptyLengthRetryMax)
+	}
+	if inner.efforts[0] != "" || inner.efforts[1] != "" {
+		t.Fatalf("initial Generate and retry #1 must keep configured effort, got %#v", inner.efforts)
+	}
+	if inner.efforts[2] != emptyLengthStepDownEffort || inner.efforts[3] != emptyLengthStepDownEffort {
+		t.Fatalf("retry #2 and #3 must step down to %q, got %#v", emptyLengthStepDownEffort, inner.efforts)
+	}
+}
+
 type emptyLengthThenToolModel struct {
 	n      int
 	inputs [][]*schema.Message
@@ -3210,11 +3229,13 @@ func (m *emptyLengthThenToolModel) WithTools(_ []*schema.ToolInfo) (model.ToolCa
 }
 
 type alwaysEmptyLengthModel struct {
-	n int
+	n       int
+	efforts []string
 }
 
-func (m *alwaysEmptyLengthModel) Generate(_ context.Context, _ []*schema.Message, _ ...model.Option) (*schema.Message, error) {
+func (m *alwaysEmptyLengthModel) Generate(ctx context.Context, _ []*schema.Message, _ ...model.Option) (*schema.Message, error) {
 	m.n++
+	m.efforts = append(m.efforts, ai.ReasoningEffortOverride(ctx))
 	return &schema.Message{
 		Role:             schema.Assistant,
 		Content:          "",

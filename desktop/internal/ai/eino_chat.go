@@ -369,7 +369,11 @@ func (m *chatTurnAdapter) Generate(ctx context.Context, input []*schema.Message,
 	if common.Tools != nil {
 		tools = common.Tools
 	}
-	turn, err := m.inner.ChatTurn(ctx, m.settings, schemaToTurnMessages(input), toolInfosToDefs(tools))
+	settings := m.settings
+	if over := ReasoningEffortOverride(ctx); over != "" {
+		settings.ReasoningEffort = over
+	}
+	turn, err := m.inner.ChatTurn(ctx, settings, schemaToTurnMessages(input), toolInfosToDefs(tools))
 	if err != nil {
 		if errors.Is(err, ErrEmptyTurn) {
 			return &schema.Message{Role: schema.Assistant}, nil

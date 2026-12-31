@@ -2,12 +2,37 @@ package ai
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
 	"sync"
 )
+
+type reasoningEffortOverrideKey struct{}
+
+// WithReasoningEffortOverride sets reasoning_effort on this request's HTTP
+// body only. It does not mutate saved Settings or later turns.
+func WithReasoningEffortOverride(ctx context.Context, effort string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	effort = strings.TrimSpace(effort)
+	if effort == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, reasoningEffortOverrideKey{}, effort)
+}
+
+// ReasoningEffortOverride is the one-shot effort from ctx, or empty.
+func ReasoningEffortOverride(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	s, _ := ctx.Value(reasoningEffortOverrideKey{}).(string)
+	return strings.TrimSpace(s)
+}
 
 // extraStore keeps Gemini-style tool_calls[].extra_content across Eino's
 // OpenAI-compatible client, which does not round-trip that field itself.
@@ -143,6 +168,11 @@ func isAnthropicMessagesRequest(req *http.Request) bool {
 func outgoingOptsFor(req *http.Request, effort string) injectOutgoingOpts {
 	if isAnthropicMessagesRequest(req) {
 		return injectOutgoingOpts{flattenContentArrays: false}
+	}
+	if req != nil {
+		if over := ReasoningEffortOverride(req.Context()); over != "" {
+			effort = over
+		}
 	}
 	return injectOutgoingOpts{
 		flattenContentArrays: true,
