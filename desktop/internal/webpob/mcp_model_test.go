@@ -16,6 +16,7 @@ func TestAgentPreFinishSelfCheckPrompt(t *testing.T) {
 		"最新一次 webpob_apply",
 		"compliant=false 就還不能結束",
 		"unmeasuredRouteStages 必須是空的",
+		"1–99 路線尚未寫入",
 		"appliedNoncompliantLevels",
 		"不要對玩家說這套已經完成",
 		"Lv.1–99 已就緒",

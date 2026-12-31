@@ -234,7 +234,7 @@ func MCPTools() []map[string]any {
 		}),
 		obj(ToolEditPassives, OpLocal, "Local operation: change only the passive tree. Use for 「天赋加点有点不对」 (指哪打哪). Pass target node ids (notables, keystones, ascendancy notables). Each target is allocated along the shortest path from the current tree — class start for regular passives, the current ascendancy start for ascendancy — like clicking a node in WebPoB. Nodes exclusive to another ascendancy are refused (wrongAscendancy); PoB ignores those ids, so do not spend points on them. Main-tree (123) and ascendancy (8) budgets are separate: nodes retargets the main tree from class start and keeps allocated ascendancy unless those ids are in remove or ascendancy changes; ascendancy-only nodes keep the main tree. A small nodes SET that would wipe more than half of an already-allocated main tree (including fake notable ids treated as ascendancy) is merged instead of replacing. Allocate ascendancy with add / add_nodes — never rewrite the 123-point tree to add 8 ascendancy points. Pass nodes and/or add and remove. Omitting the change returns an error. Skills, supports, equipment, and class stay.", map[string]any{
 			"nodes":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Main-tree target node ids you chose. Connected from class start along shortest paths. Existing ascendancy stays unless listed in remove."},
-			"add":    map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Allocate these target nodes along the shortest path from the current tree. Use this (or add_nodes) for ascendancy so the main tree is not replaced."},
+			"add":    map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Allocate these target nodes along the shortest path from the current tree. Use this (or add_nodes) for ascendancy so the main tree is not replaced. If the passive budget truncates the write, skippedDueToBudget lists the unallocated requested ids with passivesUsed/passivesBudget."},
 			"remove": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Unallocate these nodes. Use when allocated passives are wrong."},
 		}),
 		obj(ToolEditSkill, OpLocal, "Local operation: set the main skill to the skill you pass. You must pass skill. Omitting it returns an error. Other skill groups stay.", map[string]any{
@@ -252,11 +252,16 @@ func MCPTools() []map[string]any {
 			"replace": map[string]any{"type": "string", "description": "Existing support on that group to swap out."},
 		}),
 		obj(ToolEditEquipment, OpLocal, "Local operation: put the item you named into one slot, or remove the item in a slot. Put requires the item (slot plus base/name/lines). Generic type names (十字弓, Crossbow, 頭盔) map to a real base wearable at the current character level (resolvedBases). Exact jewellery generics (Ring, 戒指, Amulet, Belt) are refused as unknownBase with suggestedBases — do not write the word Ring; use a real catalog base such as Ruby Ring / Gold Ring. Exact flask generics (Life Flask, Mana Flask, Flask) are refused as unknownBase with suggestedBases of Lesser/Medium/Greater/Ultimate Life Flask and Mana Flask — write slot=Flask 1 / Flask 2 / Charm 1 with those real bases. Ranged local attack speed suffixes cap at 19%; 20%+ is spawn weight 0. Invented names (Driftwood Crossbow, Rusted Coif, Vaal Gauntlets, 精兵頭盔) are refused (unknownBase) with suggestedBases of real bases wearable at this character level (lv12 crossbows e.g. Makeshift/Tense/Sturdy; lv99 gloves e.g. Blacksteel Gauntlets/Vaal Wraps/Massive Mitts, not Stocky Mitts/Torn Gloves) — they are not replaced with Siege Crossbow / Gladiatorial Helm. An affix whose required item level is above the current character level (affixTooHighIlvl), or Item Level above the current character, is refused — campaign weapons at lv12/30/60 cannot take an ilvl-65 grenade-damage affix. A real catalog base that does not belong to that slot (Rough Greaves / Boots written to Helmet, Body Armour, Belt, Ring, or Amulet) is refused as wrongSlot with suggestedBases for that slot and is not written. The items list shows the calculated English base. Unique-only lines (Grants Skill, Sacrifice 300 Life to not consume the last bolt, unique names such as 臨終悲歌 / The Last Lament) on Rarity: RARE are refused (uniqueOnlyMod / uniqueNameOnRare) — equip the real Unique with rarity UNIQUE and the unique catalog name/base, never paste unique mods onto a Rare. When rarity is UNIQUE, the write always uses the unique catalog's canonical base and official Traditional Chinese name from poe2-metadata-index.json (臨終悲歌 on Desolate Crossbow / 蒼涼十字弓 — never The Last Lament on Siege Crossbow) and automatically fills that unique's real rolled official mods (275% increased Physical Damage, attack speed, reduced reload, etc.); custom rare-style lines are ignored so a Unique can never be empty or fake-rare. Affixes must be obtainable on that base in the embedded PoE2 mod data. Spawn checks use ordered wk (first matching tag wins, including 0): ranged weapons cannot roll 20%+ local attack speed; str_armour cannot roll Armour and Evasion %. Write rolled values (Adds 100 to 180 Fire Damage, +72 to maximum Life), not catalog ranges such as +(60-79) or Adds (93-119) to (142-182). If an affix cannot exist on that base, a value is outside the embedded tier range, the line is still a catalog (lo-hi) range (unrolledAffix), prefix/suffix count exceeds the rarity limit (rare: 3 prefixes and 3 suffixes unless the item data says otherwise), or two explicits share the same mod group (json g), the item is not written; the result returns the reason (unobtainableAffix / unrolledAffix / tooManyPrefixes / tooManySuffixes / duplicateModGroup), illegalLine, legalRange, legalRolled (rolled lines that can spawn on that base), currentItem / currentEmpty for the slot, and spawnTag when a zero weight excluded it. Repeated unobtainableAffix still Call; change the line to a legalRolled example, do not resend the excluded family. Writing the same item already in that slot returns ok=false, progress=false, noop=true, repeated=true — that write is not progress; do not rewrite it; change the tree, other slots, calc, or the 1–99 route. A Quiver or any off-hand in Weapon 2 is refused (crossbowNoQuiver / twoHandedOffhand) when Weapon 1 is a Crossbow or other two-handed weapon — Crossbows are two-handed in PoE2 and cannot equip a Quiver. tooManySuffixes / tooManyPrefixes / unobtainableAffix / affixTooHighIlvl / itemReqLevelTooHigh return a one-retry hint with legalPrefixes and legalSuffixes (3–4 rolled examples each for that exact slot, especially Amulet / Ring / Belt) so jewellery can be fixed in 1 retry — do not rewrite the same amulet 80 times. After any real equipment change, webpob_apply computes live facts and may record measuredLevels; webpob_calc and webpob_audit_build are optional read-only inspections of the same facts. remove=true requires slot. Omitting the target returns an error.", map[string]any{
-			"slot":   map[string]any{"type": "string"},
+			"slot": map[string]any{"type": "string"},
+			"rarity": map[string]any{
+				"type":        "string",
+				"enum":        []any{"NORMAL", "MAGIC", "RARE", "UNIQUE"},
+				"description": "Item rarity. UNIQUE resolves the official unique catalog name/base/mods. RARE is a crafted rare with rolled affixes. MAGIC/NORMAL for flasks and whites. Also accepted in item paste as `rarity: UNIQUE`.",
+			},
 			"base":   map[string]any{"type": "string"},
 			"name":   map[string]any{"type": "string"},
 			"lines":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-			"item":   map[string]any{"type": "string", "description": "Full item paste if you prefer one block."},
+			"item":   map[string]any{"type": "string", "description": "Full item paste if you prefer one block. Bare PoB lines or prefixed `rarity: UNIQUE` / `name: …` / `base: …` both work."},
 			"remove": map[string]any{"type": "boolean", "description": "Unequip the item in slot."},
 		}),
 		obj(ToolEditGem, OpLocal, "Local operation: update a gem (level, quality, enabled, count, stage, skillPart, statSet, minion/spectre). You must pass skill and at least one field to change. Pass group when the gem appears on more than one group. Other gems stay. Gem level cannot exceed 20 and cannot exceed what the current character level can equip (required character level ≈ 1+(N-1)*89/19; gem 20 needs ~90). Level <=0 is raised to the wearable max for this character (Lv.20 at 99), not left at 1. Do not set gem level to the character level (level 30 gem at character 30 is invalid). Campaign stages use a wearable gem level, then raise it when you return to 99. If reserved Spirit exceeds max Spirit, the result includes spiritOverReserved.", map[string]any{
@@ -392,13 +397,17 @@ func MCPTools() []map[string]any {
 			"stats":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 			"clear":       map[string]any{"type": "boolean"},
 		}),
-		obj(ToolSocketJewel, OpLocal, "Local operation: socket or unsocket a jewel on an allocated Jewel Socket node (socketJewel). You must pass nodeId of an allocated Jewel Socket (isJewelSocket); ordinary Attribute nodes are refused with allocatedJewelSockets. Jewel base must exist in the PoE2 catalog (Ruby / Emerald / Sapphire / Diamond / Time-Lost *); invented names like Vivid Crimson Jewel are unknownJewelBase. Rare jewels must have 2–4 valid jewel affixes — a 0-affix 稀有珠寶 is refused (emptyJewelAffixes) with legalRolled Ruby/Emerald/Sapphire examples. Jewel affixes are validated like equipment. Pass item lines/name to socket; remove=true unsockets.", map[string]any{
+		obj(ToolSocketJewel, OpLocal, "Local operation: socket or unsocket a jewel on an allocated Jewel Socket node (socketJewel). You must pass nodeId of an allocated Jewel Socket (isJewelSocket); an unallocated jewel socket is unallocatedJewelSocket (allocate a path with webpob_edit_passives first). Ordinary Attribute nodes are notJewelSocket. When no jewel sockets are allocated, nearestJewelSockets lists nearby connectable jewel sockets. Jewel base must be a catalog name (Ruby / Emerald / Sapphire / Diamond / Time-Lost Ruby / Time-Lost Emerald / Time-Lost Sapphire / Time-Lost Diamond) — write Ruby, not Ruby Jewel. Invented names like Vivid Crimson Jewel are unknownJewelBase. Rare jewels must have 2–4 valid jewel affixes — a 0-affix 稀有珠寶 is refused (emptyJewelAffixes) with legalRolled Ruby/Emerald/Sapphire examples. Jewel affixes are validated like equipment. Pass item lines/name to socket; remove=true unsockets.", map[string]any{
 			"nodeId": map[string]any{"type": "integer"},
 			"remove": map[string]any{"type": "boolean"},
-			"name":   map[string]any{"type": "string"},
-			"base":   map[string]any{"type": "string"},
-			"lines":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-			"item":   map[string]any{"type": "string"},
+			"name":   map[string]any{"type": "string", "description": "Jewel name or catalog base. Prefer base=Ruby (not Ruby Jewel)."},
+			"base": map[string]any{
+				"type":        "string",
+				"enum":        []any{"Ruby", "Emerald", "Sapphire", "Diamond", "Time-Lost Ruby", "Time-Lost Emerald", "Time-Lost Sapphire", "Time-Lost Diamond"},
+				"description": "Canonical PoE2 jewel base. Use Ruby, Emerald, Sapphire, Diamond, Time-Lost Ruby, Time-Lost Emerald, Time-Lost Sapphire, Time-Lost Diamond. Do not write Ruby Jewel — the catalog name is Ruby.",
+			},
+			"lines": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+			"item":  map[string]any{"type": "string"},
 		}),
 		obj(ToolEditTreeSpec, OpLocal, "Local operation: switch, add, delete, rename, or reorder passive tree specs (switchTreeSpec / addTreeSpec / deleteTreeSpec / renameTreeSpec / reorderTreeSpecs). You must pass action.", map[string]any{
 			"action": map[string]any{"type": "string", "description": "switch, add, delete, rename, or reorder."},
@@ -1725,6 +1734,24 @@ func asInt(v any) int {
 	default:
 		return 0
 	}
+}
+
+func subtractInts(ids, drop []int) []int {
+	if len(ids) == 0 || len(drop) == 0 {
+		return ids
+	}
+	skip := map[int]bool{}
+	for _, id := range drop {
+		skip[id] = true
+	}
+	var out []int
+	for _, id := range ids {
+		if skip[id] {
+			continue
+		}
+		out = append(out, id)
+	}
+	return out
 }
 
 func asInts(v any) []int {

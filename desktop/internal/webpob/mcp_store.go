@@ -422,8 +422,25 @@ func (s *MCPSession) toolSocketJewel(args map[string]any) map[string]any {
 	}
 	live := s.live()
 	sockets := allocatedJewelSocketIDs(live)
+	if nodeIsJewelSocket(nodeID) && !hasNode(live, nodeID) {
+		detail := "nodeId " + strconv.Itoa(nodeID) + " 是珠寶孔，但還沒點在天賦樹上，不能鑲嵌。請先 webpob_edit_passives add 連到這個珠寶孔，再用同一個 nodeId 呼叫 webpob_socket_jewel。"
+		if len(sockets) == 0 {
+			detail += " 目前天賦上沒有已配置的珠寶孔。"
+		} else {
+			detail += " 已配置珠寶孔：" + joinInts(sockets, "、") + "。"
+		}
+		out := toolFail("webpob_socket_jewel refused: " + detail)
+		out["reason"] = "unallocatedJewelSocket"
+		out["ok"] = false
+		out["nodeId"] = nodeID
+		out["allocatedJewelSockets"] = sockets
+		out["detailTw"] = detail
+		out["hint"] = detail
+		attachJewelSocketCandidates(out, live)
+		return out
+	}
 	if !nodeIsJewelSocket(nodeID) || !hasNode(live, nodeID) {
-		detail := "nodeId " + strconv.Itoa(nodeID) + " 不是已配置的珠寶孔（Jewel Socket），不能鑲嵌。不要把珠寶寫進普通屬性節點。"
+		detail := "nodeId " + strconv.Itoa(nodeID) + " 不是珠寶孔（Jewel Socket），不能鑲嵌。不要把珠寶寫進普通屬性節點。"
 		if len(sockets) == 0 {
 			detail += " 目前天賦上沒有已配置的珠寶孔。請先 webpob_edit_passives 點上珠寶孔，再用那個 nodeId。"
 		} else {
@@ -436,6 +453,9 @@ func (s *MCPSession) toolSocketJewel(args map[string]any) map[string]any {
 		out["allocatedJewelSockets"] = sockets
 		out["detailTw"] = detail
 		out["hint"] = detail
+		if len(sockets) == 0 {
+			attachJewelSocketCandidates(out, live)
+		}
 		return out
 	}
 	next := cloneSnap(live)
@@ -455,8 +475,10 @@ func (s *MCPSession) toolSocketJewel(args map[string]any) map[string]any {
 		}
 	}
 	if len(it.Lines) == 0 && firstArg(args, "name", "base") != "" {
-		name := firstArg(args, "name", "base")
+		name := normalizeJewelBaseName(firstArg(args, "name", "base"))
 		it.Lines = []string{"Rarity: RARE", name, "--------", "Jewel"}
+	} else if canon := normalizeJewelBaseName(itemCatalogBase(it)); canon != "" && canon != itemCatalogBase(it) {
+		it.Lines = replaceItemBase(it.Lines, canon)
 	}
 	if len(it.Lines) == 0 {
 		return toolFail("webpob_socket_jewel requires the jewel you chose (name/lines) or remove=true.")
@@ -499,17 +521,69 @@ func isJewelItemBase(b *ItemBase) bool {
 	return false
 }
 
+func attachJewelSocketCandidates(out map[string]any, live Snapshot) {
+	if out == nil {
+		return
+	}
+	rows := nearestReachableJewelSockets(live, 3)
+	if len(rows) == 0 {
+		return
+	}
+	out["nearestJewelSockets"] = rows
+	hint := asString(out["hint"])
+	extra := "nearestJewelSockets 列出目前天賦樹可連的珠寶孔（含 shortest-path add）。請先 webpob_edit_passives add 其中一條 path，再用那個 nodeId 鑲 Ruby／Emerald／Sapphire／Diamond。"
+	if hint == "" {
+		out["hint"] = extra
+	} else if !strings.Contains(hint, "nearestJewelSockets") {
+		out["hint"] = hint + " " + extra
+	}
+}
+
+func canonicalJewelBases() []string {
+	return []string{
+		"Ruby", "Emerald", "Sapphire", "Diamond",
+		"Time-Lost Ruby", "Time-Lost Emerald", "Time-Lost Sapphire", "Time-Lost Diamond",
+	}
+}
+
+func normalizeJewelBaseName(name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return ""
+	}
+	if b := LookupItemBase(name); b != nil && isJewelItemBase(b) {
+		return b.Name
+	}
+	low := strings.ToLower(name)
+	if strings.HasSuffix(low, " jewel") {
+		stripped := strings.TrimSpace(name[:len(name)-len(" jewel")])
+		if b := LookupItemBase(stripped); b != nil && isJewelItemBase(b) {
+			return b.Name
+		}
+	}
+	for _, suffix := range []string{"珠寶", "珠宝"} {
+		if strings.HasSuffix(name, suffix) {
+			stripped := strings.TrimSpace(strings.TrimSuffix(name, suffix))
+			if b := LookupItemBase(stripped); b != nil && isJewelItemBase(b) {
+				return b.Name
+			}
+		}
+	}
+	return name
+}
+
 func jewelSocketRefuse(it Item, charLevel int, sockets []int) map[string]any {
 	name := itemCatalogBase(it)
 	if name == "" {
 		name = firstNonEmptyLine(it.Lines)
 	}
+	name = normalizeJewelBaseName(name)
 	base := LookupItemBase(name)
 	if base == nil {
-		base = LookupItemBase(itemRareName(it.Lines))
+		base = LookupItemBase(normalizeJewelBaseName(itemRareName(it.Lines)))
 	}
 	if base == nil || !isJewelItemBase(base) {
-		detail := "珠寶底材「" + strings.TrimSpace(name) + "」不在 PoE2 目錄。請用 Ruby／Emerald／Sapphire／Diamond 或 Time-Lost Ruby／Emerald／Sapphire／Diamond，不要寫 Vivid Crimson Jewel 這種杜撰名稱。"
+		detail := "珠寶底材「" + strings.TrimSpace(name) + "」不在 PoE2 目錄。請用 " + strings.Join(canonicalJewelBases(), "／") + "（不要寫 Ruby Jewel），不要寫 Vivid Crimson Jewel 這種杜撰名稱。"
 		out := toolFail("webpob_socket_jewel refused: " + detail)
 		out["reason"] = "unknownJewelBase"
 		out["ok"] = false

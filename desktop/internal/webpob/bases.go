@@ -416,11 +416,14 @@ func resolveItemsForWrite(items []Item, hint baseHint) ([]Item, []map[string]any
 		if itemRarityIsUnique(it.Lines) {
 			g := uniqueCatalogIdentity(it)
 			if g == nil || len(officialUniqueModLines(g)) == 0 {
-				warns = append(warns, map[string]any{
+				example := uniqueWriteExampleJSON(it.Slot, nil)
+				w := map[string]any{
 					"slot":     normalizeEquipmentSlot(it.Slot),
 					"reason":   "unknownUnique",
-					"detailTw": "Rarity: UNIQUE 必須是傳奇目錄裡的真實傳奇，並寫入該傳奇的官方詞綴。請用 webpob_read_description 查傳奇名稱／底材（例如 臨終悲歌／The Last Lament、蒼涼十字弓／Desolate Crossbow），不要把自訂稀有詞綴或空白 lines 寫成 UNIQUE。",
-				})
+					"detailTw": "Rarity: UNIQUE 必須是傳奇目錄裡的真實傳奇，並寫入該傳奇的官方詞綴。請用 webpob_read_description 查傳奇名稱／底材（例如 臨終悲歌／The Last Lament、蒼涼十字弓／Desolate Crossbow），不要把自訂稀有詞綴或空白 lines 寫成 UNIQUE。可直接用 exampleArgs，例如 " + example + "。",
+				}
+				attachUniqueWriteExample(w, it, nil)
+				warns = append(warns, w)
 				continue
 			}
 		}

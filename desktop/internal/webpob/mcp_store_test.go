@@ -640,6 +640,66 @@ func TestSocketJewelRejectsAttributeNodeAndFakeBase(t *testing.T) {
 	}
 }
 
+func TestSocketJewelNormalizesJewelSuffixAndUnallocatedSocket(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	if err := LoadDescribedCatalogFromDisk(); err != nil {
+		t.Fatalf("load described: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	const jewelSocket = 28544
+	snap := sparkLiveSnap()
+	sess.setSnap(snap)
+
+	unalloc, err := sess.Call(ToolSocketJewel, map[string]any{
+		"nodeId": jewelSocket,
+		"base":   "Ruby Jewel",
+		"lines":  []any{"Rarity: RARE", "Ruby Jewel", "--------", "Jewel"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(unalloc["ok"]) {
+		t.Fatalf("unallocated jewel socket must be refused, got %#v", unalloc)
+	}
+	if asString(unalloc["reason"]) != "unallocatedJewelSocket" {
+		t.Fatalf("reason=%q want unallocatedJewelSocket, got %#v", asString(unalloc["reason"]), unalloc)
+	}
+	if unalloc["nearestJewelSockets"] == nil {
+		t.Fatalf("must return nearby jewel socket candidates, got %#v", unalloc)
+	}
+	hint := asString(unalloc["hint"]) + asString(unalloc["detailTw"])
+	if !strings.Contains(hint, "webpob_edit_passives") {
+		t.Fatalf("must tell the Agent to allocate the socket first, got %s", hint)
+	}
+
+	snap.Nodes = append(append([]int(nil), snap.Nodes...), jewelSocket)
+	sess.setSnap(snap)
+	rolls := legalRolledAffixesOnBaseAtLevel(LookupItemBase("Ruby"), "", 2, 99)
+	if len(rolls) < 2 {
+		t.Fatalf("need 2 legal Ruby jewel affixes, got %v", rolls)
+	}
+	okOut, err := sess.Call(ToolSocketJewel, map[string]any{
+		"nodeId": jewelSocket,
+		"base":   "Ruby Jewel",
+		"lines":  []any{"Rarity: RARE", "Ruby Jewel", "--------", rolls[0], rolls[1]},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(okOut["ok"]) {
+		t.Fatalf("Ruby Jewel must normalize to catalog Ruby and socket, got %#v", okOut)
+	}
+	if sess.live().Jewels[jewelSocket] == 0 {
+		t.Fatal("normalized Ruby jewel must be socketed")
+	}
+}
+
 func intList(v any) []int {
 	switch t := v.(type) {
 	case []int:

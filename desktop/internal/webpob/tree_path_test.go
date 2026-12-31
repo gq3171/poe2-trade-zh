@@ -699,3 +699,37 @@ func TestReadDescriptionJewelSocketReturnsNearestPath(t *testing.T) {
 		t.Fatalf("hint must tell the agent to allocate then socket, got %s", hint)
 	}
 }
+
+func TestEditPassivesReportsSkippedDueToBudget(t *testing.T) {
+	if err := LoadDescribedCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	live := Snapshot{
+		Name:       "流亡估價師配裝",
+		Level:      1,
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Nodes:      classStart("Mercenary"),
+	}
+	sess.setSnap(live)
+	const target = 44605 // Remorseless, 5 steps from Mercenary start
+	out := sess.toolEditPassives(map[string]any{"add": []int{target}})
+	if hasNode(sess.live(), target) {
+		t.Fatalf("lv1 budget must not allocate the extra notable, nodes=%v", sess.live().Nodes)
+	}
+	skipped := asInts(out["skippedDueToBudget"])
+	if !hasInt(skipped, target) {
+		t.Fatalf("skippedDueToBudget must list %d, got %#v", target, out)
+	}
+	if asInt(out["passivesUsed"]) != displayedPassiveCount(sess.live()) {
+		t.Fatalf("passivesUsed must match live tree, got %#v", out)
+	}
+	if asInt(out["passivesBudget"]) != displayedPassiveBudget(1) {
+		t.Fatalf("passivesBudget must be the lv1 budget, got %#v", out)
+	}
+	if !strings.Contains(asString(out["hint"]), "預算") {
+		t.Fatalf("hint must mention the budget skip, got %#v", out)
+	}
+}

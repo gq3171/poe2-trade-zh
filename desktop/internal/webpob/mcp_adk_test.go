@@ -3,7 +3,9 @@ package webpob
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -2182,6 +2184,65 @@ func TestCompactAgentMessagesCollapsesIdenticalFailingCalls(t *testing.T) {
 	}
 }
 
+func TestCompactAgentMessagesCollapsesShortFailingCycles(t *testing.T) {
+	uniqueFail := `{"ok":false,"tool":"webpob_edit_equipment","slot":"Weapon 1","reason":"unknownUnique","hint":"Rarity: UNIQUE 必須是傳奇目錄裡的真實傳奇"}`
+	rareFail := `{"ok":false,"tool":"webpob_edit_equipment","slot":"Weapon 1","reason":"uniqueNameOnRare","hint":"名稱是傳奇，不能當稀有物品名"}`
+	uniqueArgs := `{"slot":"Weapon 1","rarity":"UNIQUE","name":"The Last Lament","base":"Siege Crossbow"}`
+	rareArgs := `{"slot":"Weapon 1","rarity":"RARE","name":"The Last Lament","base":"Desolate Crossbow","lines":["15% increased Attack Speed"]}`
+	msgs := []*schema.Message{schema.SystemMessage("sys")}
+	for i := 0; i < 6; i++ {
+		idU := fmt.Sprintf("u_%d", i)
+		idR := fmt.Sprintf("r_%d", i)
+		msgs = append(msgs, &schema.Message{
+			Role: schema.Assistant,
+			ToolCalls: []schema.ToolCall{{
+				ID:       idU,
+				Function: schema.FunctionCall{Name: ToolEditEquipment, Arguments: uniqueArgs},
+			}},
+		})
+		msgs = append(msgs, &schema.Message{
+			Role:       schema.Tool,
+			ToolName:   ToolEditEquipment,
+			ToolCallID: idU,
+			Content:    uniqueFail,
+		})
+		msgs = append(msgs, &schema.Message{
+			Role: schema.Assistant,
+			ToolCalls: []schema.ToolCall{{
+				ID:       idR,
+				Function: schema.FunctionCall{Name: ToolEditEquipment, Arguments: rareArgs},
+			}},
+		})
+		msgs = append(msgs, &schema.Message{
+			Role:       schema.Tool,
+			ToolName:   ToolEditEquipment,
+			ToolCallID: idR,
+			Content:    rareFail,
+		})
+	}
+	got := compactAgentMessages(msgs)
+	toolN := 0
+	var lastTool *schema.Message
+	for _, m := range got {
+		if m.Role == schema.Tool && m.ToolName == ToolEditEquipment {
+			toolN++
+			lastTool = m
+		}
+	}
+	if toolN > 3 {
+		t.Fatalf("period-2 failing cycle must collapse, tool copies=%d msgs=%d", toolN, len(got))
+	}
+	if lastTool == nil {
+		t.Fatal("missing collapsed cycle tool result")
+	}
+	if !strings.Contains(lastTool.Content, "交替失敗") && !strings.Contains(lastTool.Content, "failCyclePeriod") {
+		t.Fatalf("must annotate the alternating cycle, got %s", lastTool.Content)
+	}
+	if !strings.Contains(lastTool.Content, "exampleArgs") && !strings.Contains(lastTool.Content, "改寫法") {
+		t.Fatalf("cycle notice must tell the Agent to inspect schema/error, got %s", lastTool.Content)
+	}
+}
+
 func TestSummarizeToolResultKeepsCompliantFalse(t *testing.T) {
 	raw := `{"ok":true,"compliant":false,"stageFitsLevel":false,"level":12,"complianceProblems":["寶石解鎖過高","頭盔穿不下"]}`
 	got := summarizeToolResult("webpob_edit_level", raw)
@@ -2271,6 +2332,81 @@ func (m *captureChatModel) Stream(ctx context.Context, input []*schema.Message, 
 }
 
 func (m *captureChatModel) WithTools(_ []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
+	return m, nil
+}
+
+func TestCompactPromptRetriesTransientEOF(t *testing.T) {
+	prev := transientModelBackoff
+	transientModelBackoff = []time.Duration{0, 0, 0}
+	t.Cleanup(func() { transientModelBackoff = prev })
+
+	inner := &eofThenOKModel{failN: 2}
+	cm := wrapCompactPrompt(inner)
+	got, err := cm.Generate(context.Background(), []*schema.Message{schema.UserMessage("bd")})
+	if err != nil {
+		t.Fatalf("transient EOF must retry, err=%v n=%d", err, inner.n)
+	}
+	if inner.n != 3 {
+		t.Fatalf("2 EOFs then success must take 3 Generate calls, got %d", inner.n)
+	}
+	if got == nil || got.Content != "ok" {
+		t.Fatalf("must return the recovered completion, got %#v", got)
+	}
+
+	fail := &eofThenOKModel{failN: 99, fail: io.EOF}
+	always := wrapCompactPrompt(fail)
+	if _, err := always.Generate(context.Background(), []*schema.Message{schema.UserMessage("bd")}); err == nil {
+		t.Fatal("exhausted EOF retries must surface the error")
+	}
+	if fail.n != 1+transientModelRetryMax {
+		t.Fatalf("retries=%d want %d", fail.n, 1+transientModelRetryMax)
+	}
+
+	perm := &eofThenOKModel{failN: 99, fail: errors.New("HTTP 400 bad request")}
+	if _, err := wrapCompactPrompt(perm).Generate(context.Background(), []*schema.Message{schema.UserMessage("bd")}); err == nil {
+		t.Fatal("4xx must not retry")
+	}
+	if perm.n != 1 {
+		t.Fatalf("non-transient 4xx retries=%d want 1", perm.n)
+	}
+
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	cancelModel := &eofThenOKModel{failN: 99, fail: io.EOF}
+	if _, err := wrapCompactPrompt(cancelModel).Generate(canceled, []*schema.Message{schema.UserMessage("bd")}); err == nil {
+		t.Fatal("canceled context must not retry")
+	}
+	if cancelModel.n != 0 {
+		t.Fatalf("canceled ctx must not call Generate, n=%d", cancelModel.n)
+	}
+}
+
+type eofThenOKModel struct {
+	n     int
+	failN int
+	fail  error
+}
+
+func (m *eofThenOKModel) Generate(_ context.Context, _ []*schema.Message, _ ...model.Option) (*schema.Message, error) {
+	m.n++
+	if m.n <= m.failN {
+		if m.fail != nil {
+			return nil, m.fail
+		}
+		return nil, io.EOF
+	}
+	return &schema.Message{Role: schema.Assistant, Content: "ok"}, nil
+}
+
+func (m *eofThenOKModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	msg, err := m.Generate(ctx, input, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return schema.StreamReaderFromArray([]*schema.Message{msg}), nil
+}
+
+func (m *eofThenOKModel) WithTools(_ []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
 	return m, nil
 }
 

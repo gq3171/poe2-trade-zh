@@ -1,6 +1,7 @@
 package webpob
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -113,11 +114,143 @@ func uniqueCatalogIdentity(it Item) *GemInfo {
 	}
 	_, headers, _ := itemHeaderParts(it.Lines)
 	for _, h := range headers {
+		if g := lookupUniqueByName(stripItemFieldPrefix(h)); g != nil {
+			return g
+		}
 		if g := lookupUniqueByName(h); g != nil {
 			return g
 		}
 	}
+	for _, line := range it.Lines {
+		key, val, ok := parsePrefixedItemLine(line)
+		if !ok {
+			continue
+		}
+		if key == "name" || key == "base" || key == "base type" || key == "basetype" {
+			if g := lookupUniqueByName(val); g != nil {
+				return g
+			}
+		}
+	}
 	return nil
+}
+
+func parsePrefixedItemLine(s string) (key, value string, ok bool) {
+	s = strings.TrimSpace(s)
+	i := strings.Index(s, ":")
+	if i <= 0 {
+		return "", "", false
+	}
+	key = strings.ToLower(strings.TrimSpace(s[:i]))
+	value = strings.TrimSpace(s[i+1:])
+	if value == "" {
+		return "", "", false
+	}
+	switch key {
+	case "rarity", "name", "base", "base type", "basetype", "item class":
+		return key, value, true
+	default:
+		return "", "", false
+	}
+}
+
+func stripItemFieldPrefix(s string) string {
+	if _, val, ok := parsePrefixedItemLine(s); ok {
+		return val
+	}
+	return strings.TrimSpace(s)
+}
+
+func peelPrefixedItemFields(lines []string) (rarity, name, base string, rest []string, prefixed bool) {
+	rest = make([]string, 0, len(lines))
+	var rarityLine string
+	for _, line := range lines {
+		key, val, ok := parsePrefixedItemLine(line)
+		if !ok {
+			rest = append(rest, line)
+			continue
+		}
+		switch key {
+		case "rarity":
+			rarity = val
+			rarityLine = line
+		case "name":
+			name = val
+			prefixed = true
+		case "base", "base type", "basetype":
+			base = val
+			prefixed = true
+		default:
+			rest = append(rest, line)
+		}
+	}
+	if !prefixed && rarityLine != "" {
+		rest = append([]string{rarityLine}, rest...)
+	}
+	return rarity, name, base, rest, prefixed
+}
+
+func rewritePrefixedItemLines(lines []string) []string {
+	if len(lines) == 0 {
+		return lines
+	}
+	rarity, name, base, rest, prefixed := peelPrefixedItemFields(lines)
+	if !prefixed {
+		return lines
+	}
+	return assembleItemLines(rarity, name, base, rest)
+}
+
+func itemSuppliesRareAffixes(it Item) bool {
+	return len(itemExplicitModLines(it.Lines)) > 0
+}
+
+func uniqueWriteExampleArgs(slot string, g *GemInfo) map[string]any {
+	slot = normalizeEquipmentSlot(slot)
+	if slot == "" {
+		slot = "Weapon 1"
+	}
+	if g != nil {
+		name := strings.TrimSpace(g.En)
+		if name == "" {
+			name = strings.TrimSpace(g.ZhTw)
+		}
+		base := strings.TrimSpace(g.Base)
+		return map[string]any{
+			"slot":   slot,
+			"rarity": "UNIQUE",
+			"name":   name,
+			"base":   base,
+		}
+	}
+	return map[string]any{
+		"slot":   slot,
+		"rarity": "UNIQUE",
+		"name":   "The Last Lament",
+		"base":   "Desolate Crossbow",
+	}
+}
+
+func uniqueWriteExampleJSON(slot string, g *GemInfo) string {
+	raw, err := json.Marshal(uniqueWriteExampleArgs(slot, g))
+	if err != nil {
+		return `{"slot":"Weapon 1","rarity":"UNIQUE","name":"The Last Lament","base":"Desolate Crossbow"}`
+	}
+	return string(raw)
+}
+
+func attachUniqueWriteExample(row map[string]any, it Item, g *GemInfo) {
+	if row == nil {
+		return
+	}
+	slot := asString(row["slot"])
+	if slot == "" {
+		slot = it.Slot
+	}
+	if g == nil {
+		g = uniqueCatalogIdentity(it)
+	}
+	row["exampleArgs"] = uniqueWriteExampleArgs(slot, g)
 }
 
 func officialUniqueModLines(g *GemInfo) []string {
@@ -186,11 +319,12 @@ func officialUniquePaste(g *GemInfo) []string {
 }
 
 func canonicalizeUniqueItem(it Item) Item {
-	if !itemRarityIsUnique(it.Lines) {
-		return it
-	}
+	it.Lines = rewritePrefixedItemLines(it.Lines)
 	g := uniqueCatalogIdentity(it)
 	if g == nil {
+		return it
+	}
+	if !itemRarityIsUnique(it.Lines) && itemSuppliesRareAffixes(it) {
 		return it
 	}
 	lines := officialUniquePaste(g)
@@ -292,10 +426,11 @@ func uniqueOnlyRow(it Item, line string, g *GemInfo, reason string) map[string]a
 		}
 		en := strings.TrimSpace(g.En)
 		ubase := strings.TrimSpace(g.Base)
+		example := uniqueWriteExampleJSON(slot, g)
 		if reason == "uniqueNameOnRare" {
-			detail = fmt.Sprintf("名稱「%s」是傳奇「%s」（%s），不能當稀有物品名。請改 rarity: \"UNIQUE\"、name: \"%s\"／%s、base: \"%s\" 裝備完整傳奇，或改用繁中稀有名加上能骰的稀有詞綴，不要把傳奇詞綴貼到稀有物品上。", line, tw, en, en, tw, ubase)
+			detail = fmt.Sprintf("名稱「%s」是傳奇「%s」（%s），不能當稀有物品名。請改 rarity: \"UNIQUE\"、name: \"%s\"／%s、base: \"%s\" 裝備完整傳奇，例如 %s，或改用繁中稀有名加上能骰的稀有詞綴，不要把傳奇詞綴貼到稀有物品上。", line, tw, en, en, tw, ubase, example)
 		} else {
-			detail = fmt.Sprintf("詞綴「%s」是傳奇「%s」（%s）專屬，不能寫在 Rarity: RARE 上。請用 rarity: \"UNIQUE\"、name: \"%s\"／%s、base: \"%s\" 裝備完整傳奇，不要把傳奇詞綴貼到稀有物品上。", line, tw, en, en, tw, ubase)
+			detail = fmt.Sprintf("詞綴「%s」是傳奇「%s」（%s）專屬，不能寫在 Rarity: RARE 上。請用 rarity: \"UNIQUE\"、name: \"%s\"／%s、base: \"%s\" 裝備完整傳奇，例如 %s，不要把傳奇詞綴貼到稀有物品上。", line, tw, en, en, tw, ubase, example)
 		}
 	}
 	row := map[string]any{
@@ -311,5 +446,6 @@ func uniqueOnlyRow(it Item, line string, g *GemInfo, reason string) map[string]a
 		row["uniqueBase"] = g.Base
 		row["uniqueSlot"] = g.Slot
 	}
+	attachUniqueWriteExample(row, it, g)
 	return row
 }

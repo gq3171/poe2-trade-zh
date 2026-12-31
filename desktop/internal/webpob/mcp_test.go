@@ -2,6 +2,7 @@ package webpob
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -200,6 +201,65 @@ func TestMCPRefreshDoesNotReplaceBuild(t *testing.T) {
 	}
 	if !sameNodeSet(before.Nodes, after.Nodes) {
 		t.Fatal("refresh must not rewrite the tree")
+	}
+}
+
+func TestEditEquipmentSchemaExposesRarity(t *testing.T) {
+	var found map[string]any
+	for _, tool := range MCPTools() {
+		if asString(tool["name"]) == ToolEditEquipment {
+			found = tool
+			break
+		}
+	}
+	if found == nil {
+		t.Fatal("missing webpob_edit_equipment")
+	}
+	schema, _ := found["inputSchema"].(map[string]any)
+	props, _ := schema["properties"].(map[string]any)
+	rarity, _ := props["rarity"].(map[string]any)
+	if rarity == nil {
+		t.Fatalf("rarity must be in the equipment schema, got %#v", props)
+	}
+	if asString(rarity["type"]) != "string" {
+		t.Fatalf("rarity type=%v", rarity["type"])
+	}
+	enum, _ := rarity["enum"].([]any)
+	got := strings.Join(func() []string {
+		out := make([]string, 0, len(enum))
+		for _, v := range enum {
+			out = append(out, fmt.Sprint(v))
+		}
+		return out
+	}(), ",")
+	for _, want := range []string{"NORMAL", "MAGIC", "RARE", "UNIQUE"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("rarity enum missing %s, got %v", want, enum)
+		}
+	}
+	if strings.TrimSpace(asString(rarity["description"])) == "" {
+		t.Fatal("rarity must have a description")
+	}
+	jewelFound := false
+	for _, tool := range MCPTools() {
+		if asString(tool["name"]) != ToolSocketJewel {
+			continue
+		}
+		jewelFound = true
+		js, _ := tool["inputSchema"].(map[string]any)
+		jp, _ := js["properties"].(map[string]any)
+		base, _ := jp["base"].(map[string]any)
+		if base == nil || !strings.Contains(asString(base["description"]), "Ruby") {
+			t.Fatalf("socket_jewel base must describe catalog jewel names, got %#v", base)
+		}
+		jenum, _ := base["enum"].([]any)
+		joined := fmt.Sprint(jenum)
+		if !strings.Contains(joined, "Ruby") || strings.Contains(joined, "Ruby Jewel") {
+			t.Fatalf("socket_jewel enum must use Ruby not Ruby Jewel, got %v", jenum)
+		}
+	}
+	if !jewelFound {
+		t.Fatal("missing webpob_socket_jewel")
 	}
 }
 

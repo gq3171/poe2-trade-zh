@@ -15,8 +15,13 @@ const maxPassiveMatches = 18
 // Ascendancy targets path from that ascendancy's start. Unknown or
 // other-ascendancy IDs are skipped (not inserted disconnected).
 func connectPassiveTargets(snap Snapshot, targets []int) Snapshot {
+	next, _ := connectPassiveTargetsReport(snap, targets)
+	return next
+}
+
+func connectPassiveTargetsReport(snap Snapshot, targets []int) (Snapshot, []int) {
 	if len(targets) == 0 {
-		return cloneSnap(snap)
+		return cloneSnap(snap), nil
 	}
 	ensureTreeIndex()
 	out := cloneSnap(snap)
@@ -32,6 +37,7 @@ func connectPassiveTargets(snap Snapshot, targets []int) Snapshot {
 	if remainingAsc < 0 {
 		remainingAsc = 0
 	}
+	var skipped []int
 	seenTarget := map[int]bool{}
 	for _, t := range targets {
 		if t == 0 || seenTarget[t] {
@@ -69,6 +75,7 @@ func connectPassiveTargets(snap Snapshot, targets []int) Snapshot {
 				}
 			}
 			if paid > remainingAsc {
+				skipped = append(skipped, t)
 				continue
 			}
 			out = withNodes(out, path)
@@ -101,12 +108,13 @@ func connectPassiveTargets(snap Snapshot, targets []int) Snapshot {
 			paid++
 		}
 		if paid > remainingReg {
+			skipped = append(skipped, t)
 			continue
 		}
 		out = withNodes(out, path)
 		remainingReg -= paid
 	}
-	return out
+	return out, skipped
 }
 
 func ascendancyStartID(asc string) int {

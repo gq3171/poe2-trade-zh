@@ -1377,7 +1377,7 @@ func dedupeHintText(s string) string {
 	}
 	flush()
 	if len(parts) == 0 {
-		return s
+		return ""
 	}
 	seen := map[string]bool{}
 	out := make([]string, 0, len(parts))
@@ -3643,9 +3643,9 @@ func endgameHeadroomLines(snap Snapshot, calc LiveCalc) []map[string]any {
 	}
 	emptyJewels := emptyJewelSocketCount(snap)
 	if emptyJewels > 0 {
-		add("emptyJewelSockets", fmt.Sprintf("珠寶插槽尚有 %d 個空位。請用 webpob_socket_jewel 鑲入真實珠寶（Ruby／Emerald／Sapphire／Diamond Jewel）後再 calc。", emptyJewels))
+		add("emptyJewelSockets", fmt.Sprintf("珠寶插槽尚有 %d 個空位。請用 webpob_socket_jewel 鑲入真實珠寶（Ruby／Emerald／Sapphire／Diamond）後再 calc。", emptyJewels))
 	} else if len(allocatedJewelSocketIDs(snap)) == 0 {
-		add("emptyJewelSockets", "還沒點珠寶孔、也沒鑲珠寶。請 webpob_read_description kind=passive query=Jewel Socket，把回傳的 nodeId 用 webpob_edit_passives add 點上，再用 webpob_socket_jewel 鑲 Ruby／Emerald／Sapphire／Diamond Jewel。")
+		add("emptyJewelSockets", "還沒點珠寶孔、也沒鑲珠寶。請 webpob_read_description kind=passive query=Jewel Socket，把回傳的 nodeId 用 webpob_edit_passives add 點上，再用 webpob_socket_jewel 鑲 Ruby／Emerald／Sapphire／Diamond。")
 	}
 	if equippedUniqueCount(snap) == 0 {
 		uniq := uniqueExamplesForWeapon(snap, 4)
@@ -4044,7 +4044,9 @@ func (s *MCPSession) closingWindowSpeakNote() string {
 	if non := s.appliedNoncompliantList(); len(non) > 0 {
 		b.WriteString("已套用但不合規、未列入抽查：" + joinInts(non, "、") + "。")
 	}
-	if len(missing) > 0 {
+	if !s.hasLevelingRoute() {
+		b.WriteString("1–99 路線尚未寫入，也尚未抽查。")
+	} else if len(missing) > 0 {
 		b.WriteString("尚未抽查：" + joinInts(missing, "、") + "。")
 	} else {
 		b.WriteString("尚未抽查：無。")

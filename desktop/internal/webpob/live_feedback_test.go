@@ -4050,6 +4050,22 @@ func TestStageSetupCatchesUnmetWeaponAttributes(t *testing.T) {
 	}
 }
 
+func TestWrapUpWithoutLevelingRouteDoesNotSayUnmeasuredNone(t *testing.T) {
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	if sess.hasLevelingRoute() {
+		t.Fatal("fixture must not have a leveling route")
+	}
+	note := sess.closingWindowSpeakNote()
+	if strings.Contains(note, "尚未抽查：無") {
+		t.Fatalf("no route must not report 尚未抽查：無, got %s", note)
+	}
+	if !strings.Contains(note, "1–99 路線尚未寫入") {
+		t.Fatalf("wrap-up must say the leveling route is not written yet, got %s", note)
+	}
+}
+
 func TestEditNotesDoesNotClaimUnmeasuredStages(t *testing.T) {
 	h := NewHub()
 	sess := h.ensureMCP()

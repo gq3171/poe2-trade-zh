@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cloudwego/eino/adk"
 	"github.com/cloudwego/eino/components/model"
@@ -129,13 +132,93 @@ func wrapCompactPrompt(inner model.ToolCallingChatModel) model.ToolCallingChatMo
 	return &compactingChatModel{inner: inner}
 }
 
+const transientModelRetryMax = 3
+
+var transientModelBackoff = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second}
+
+func isTransientModelErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr != nil {
+		if netErr.Timeout() {
+			return true
+		}
+		if netErr.Temporary() {
+			return true
+		}
+	}
+	if isTimeoutErr(err) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	if strings.Contains(msg, "connection reset") || strings.Contains(msg, "broken pipe") ||
+		strings.Contains(msg, "unexpected eof") || msg == "eof" || strings.Contains(msg, " eof") {
+		return true
+	}
+	for _, code := range []string{
+		"http 500", "http 502", "http 503", "http 504",
+		"status code: 500", "status code: 502", "status code: 503", "status code: 504",
+		"status 500", "status 502", "status 503", "status 504",
+	} {
+		if strings.Contains(msg, code) {
+			return true
+		}
+	}
+	return false
+}
+
+func isNonTransientClientErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	for _, code := range []string{
+		"http 400", "http 401", "http 403", "http 404", "http 409", "http 422",
+		"status code: 400", "status code: 401", "status code: 403", "status code: 404",
+		"status code: 409", "status code: 422",
+	} {
+		if strings.Contains(msg, code) {
+			return true
+		}
+	}
+	return false
+}
+
+func sleepModelRetry(ctx context.Context, d time.Duration) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if d <= 0 {
+		return nil
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
 func (m *compactingChatModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
 	if m == nil || m.inner == nil {
 		return nil, errors.New("no AI client")
 	}
 	compacted := compactAgentMessages(input)
 	var last error
-	for attempt := 0; attempt < 2; attempt++ {
+	for attempt := 0; attempt <= transientModelRetryMax; attempt++ {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -144,8 +227,18 @@ func (m *compactingChatModel) Generate(ctx context.Context, input []*schema.Mess
 			return out, nil
 		}
 		last = err
-		if !isTimeoutErr(err) || ctx.Err() != nil {
+		if isNonTransientClientErr(err) || !isTransientModelErr(err) || ctx.Err() != nil {
 			return nil, err
+		}
+		if attempt == transientModelRetryMax {
+			break
+		}
+		wait := time.Duration(0)
+		if attempt < len(transientModelBackoff) {
+			wait = transientModelBackoff[attempt]
+		}
+		if waitErr := sleepModelRetry(ctx, wait); waitErr != nil {
+			return nil, waitErr
 		}
 	}
 	return nil, last
@@ -216,6 +309,7 @@ func compactAgentMessages(msgs []*schema.Message) []*schema.Message {
 		out = append(out, &cp)
 	}
 	out = collapseIdenticalFailingToolCalls(out)
+	out = collapseShortFailingCycles(out)
 	return ai.SeparateConsecutiveAssistantMessages(out)
 }
 
@@ -437,6 +531,175 @@ func collapseIdenticalFailingToolCalls(msgs []*schema.Message) []*schema.Message
 		}
 		i = j
 	}
+	out := make([]*schema.Message, 0, n)
+	for i, m := range msgs {
+		if m == nil || drop[i] {
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+func failingCycleTargetKey(m *schema.Message, callFP map[string]string) string {
+	if m == nil || m.Role != schema.Tool {
+		return ""
+	}
+	obj := parseJSONObject(m.Content)
+	name := strings.TrimSpace(m.ToolName)
+	if name == "" && obj != nil {
+		name = asString(obj["tool"])
+	}
+	if name == "" {
+		return ""
+	}
+	target := ""
+	if obj != nil {
+		for _, k := range []string{"slot", "skill", "nodeId", "support"} {
+			if v := asString(obj[k]); v != "" {
+				target = k + "=" + strings.ToLower(strings.TrimSpace(v))
+				break
+			}
+		}
+	}
+	if target == "" {
+		if id := strings.TrimSpace(m.ToolCallID); id != "" {
+			if fp := callFP[id]; fp != "" {
+				if i := strings.Index(fp, "|"); i >= 0 {
+					args := parseToolArgsJSON(fp[i+1:])
+					for _, k := range []string{"slot", "skill", "nodeId", "support"} {
+						if v := asString(args[k]); v != "" {
+							target = k + "=" + strings.ToLower(strings.TrimSpace(v))
+							break
+						}
+					}
+				}
+			}
+		}
+	}
+	if target == "" {
+		target = "any"
+	}
+	return name + "|" + target
+}
+
+func detectFailCyclePeriod(ids []string) (period, cycles int) {
+	for p := 2; p <= 3; p++ {
+		if len(ids) < p*2 {
+			continue
+		}
+		k := len(ids) / p
+		suffix := ids[len(ids)-k*p:]
+		ok := true
+		for i := p; i < len(suffix); i++ {
+			if suffix[i] != suffix[i-p] {
+				ok = false
+				break
+			}
+		}
+		if !ok {
+			continue
+		}
+		same := true
+		for i := 1; i < p && i < len(suffix); i++ {
+			if suffix[i] != suffix[0] {
+				same = false
+				break
+			}
+		}
+		if same {
+			continue
+		}
+		return p, k
+	}
+	return 0, 0
+}
+
+func annotateFailCycle(m *schema.Message, period, n int) *schema.Message {
+	if m == nil || n < 4 || period < 2 {
+		return m
+	}
+	cp := *m
+	note := fmt.Sprintf("同一工具／同一欄正在短週期交替失敗（period %d，共 %d 次）。請讀 schema／error 與 exampleArgs，改寫法，不要再在失敗呼叫之間來回。", period, n)
+	obj := parseJSONObject(m.Content)
+	if obj != nil {
+		obj["failCyclePeriod"] = period
+		obj["failCycleCount"] = n
+		raw, _ := json.Marshal(obj)
+		cp.Content = note + "\n" + string(raw)
+		return &cp
+	}
+	cp.Content = note + "\n" + m.Content
+	return &cp
+}
+
+func collapseShortFailingCycles(msgs []*schema.Message) []*schema.Message {
+	n := len(msgs)
+	if n < 4 {
+		return msgs
+	}
+	callFP := map[string]string{}
+	for _, m := range msgs {
+		if m == nil || m.Role != schema.Assistant {
+			continue
+		}
+		for _, tc := range m.ToolCalls {
+			name := strings.TrimSpace(tc.Function.Name)
+			id := strings.TrimSpace(tc.ID)
+			if name == "" || id == "" {
+				continue
+			}
+			if fp := toolCallFingerprint(name, parseToolArgsJSON(tc.Function.Arguments)); fp != "" {
+				callFP[id] = fp
+			}
+		}
+	}
+	type failRef struct {
+		idx    int
+		id     string
+		target string
+	}
+	var fails []failRef
+	for i, m := range msgs {
+		key, ok := failingToolCallIdentity(m, callFP)
+		if !ok {
+			continue
+		}
+		fails = append(fails, failRef{idx: i, id: key, target: failingCycleTargetKey(m, callFP)})
+	}
+	if len(fails) < 4 {
+		return msgs
+	}
+	last := fails[len(fails)-1]
+	runStart := len(fails) - 1
+	for runStart > 0 && fails[runStart-1].target == last.target && last.target != "" {
+		runStart--
+	}
+	run := fails[runStart:]
+	if len(run) < 4 {
+		return msgs
+	}
+	ids := make([]string, len(run))
+	for i, r := range run {
+		ids[i] = r.id
+	}
+	period, cycles := detectFailCyclePeriod(ids)
+	if period < 2 || cycles < 2 {
+		return msgs
+	}
+	keepFrom := len(run) - period
+	if keepFrom < 0 {
+		keepFrom = 0
+	}
+	drop := make([]bool, n)
+	for _, r := range run[:keepFrom] {
+		drop[r.idx] = true
+		if r.idx > 0 && msgs[r.idx-1] != nil && msgs[r.idx-1].Role == schema.Assistant && assistantMatchesFailKey(msgs[r.idx-1], r.id) {
+			drop[r.idx-1] = true
+		}
+	}
+	lastTool := run[len(run)-1].idx
+	msgs[lastTool] = annotateFailCycle(msgs[lastTool], period, len(run))
 	out := make([]*schema.Message, 0, n)
 	for i, m := range msgs {
 		if m == nil || drop[i] {

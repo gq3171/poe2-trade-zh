@@ -401,17 +401,19 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 		return wrongAscendancyFail(live, foreign)
 	}
 	op := passiveOp{add: addNodes, remove: removeNodes, set: setNodes}
-	next, mergedMain := applyChosenPassivesDetail(live, setNodes, addNodes, removeNodes)
+	next, mergedMain, skippedBudget := applyChosenPassivesReport(live, setNodes, addNodes, removeNodes)
 	if over := overAscendancyCapFail(live, next, len(setNodes)+len(addNodes) > 0); over != nil {
 		return over
 	}
 	changed := !sameNodeSet(live.Nodes, next.Nodes)
 	if !changed && (len(setNodes)+len(addNodes)) > 0 {
 		unknown, disconnected := classifyRequestedPassiveIDs(live, append(append([]int(nil), setNodes...), addNodes...))
+		unknown = subtractInts(unknown, skippedBudget)
+		disconnected = subtractInts(disconnected, skippedBudget)
 		if len(unknown)+len(disconnected) > 0 {
 			return refusedUnknownPassives(live, unknown, disconnected)
 		}
-		if treeIsOnlyClassStart(next) {
+		if treeIsOnlyClassStart(next) && len(skippedBudget) == 0 {
 			return refusedUnknownPassives(live, unknown, disconnected)
 		}
 	}
@@ -438,8 +440,24 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 	}
 	oscillating := s.shrinkingPassiveOscillation(op, live, next)
 	s.recordPassiveOp(op)
-	if !changed {
+	if !changed && len(skippedBudget) == 0 {
 		return passiveRepeat("天賦沒有變（這些節點已經在樹上，或從目前樹連不過去）。再 add 其他已配置 notable 也不會寫入。", false)
+	}
+	if !changed && len(skippedBudget) > 0 {
+		out := compactBuild(live)
+		out["ok"] = true
+		out["operation"] = OpLocal
+		out["kind"] = string(ChangeLocal)
+		out["part"] = string(partTree)
+		out["changed"] = false
+		out["allocatedPassives"] = displayedPassiveCount(live)
+		out["passiveBudget"] = displayedPassiveBudget(live.Level)
+		out["ascendancyUsed"] = displayedAscendancyCount(live)
+		out["skippedDueToBudget"] = skippedBudget
+		out["passivesUsed"] = displayedPassiveCount(live)
+		out["passivesBudget"] = displayedPassiveBudget(live.Level)
+		out["hint"] = fmt.Sprintf("天賦預算已滿（%d/%d），這些 nodeId 沒有點上：%s。請先 remove 不需要的點，或等角色升級後再 add。", displayedPassiveCount(live), displayedPassiveBudget(live.Level), joinInts(skippedBudget, "、"))
+		return out
 	}
 	nextKey := nodeSetKey(next.Nodes)
 	s.rememberTreeKey(nodeSetKey(live.Nodes))
@@ -485,6 +503,18 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 		out["droppedForeignNodes"] = ids
 		out["hint"] = "已略過其他昇華專屬節點（" + label + "）。PoB 不會點上那些 id，請只點目前昇華可點的天賦。"
 	}
+	if len(skippedBudget) > 0 {
+		out["skippedDueToBudget"] = skippedBudget
+		out["passivesUsed"] = displayedPassiveCount(next)
+		out["passivesBudget"] = displayedPassiveBudget(next.Level)
+		note := fmt.Sprintf("天賦預算已滿（%d/%d），這些 nodeId 沒有點上：%s。請先 remove 不需要的點，或等角色升級後再 add。", displayedPassiveCount(next), displayedPassiveBudget(next.Level), joinInts(skippedBudget, "、"))
+		prev := asString(out["hint"])
+		if prev == "" {
+			out["hint"] = note
+		} else if !strings.Contains(prev, "skippedDueToBudget") && !strings.Contains(prev, "天賦預算已滿") {
+			out["hint"] = prev + " " + note
+		}
+	}
 	return out
 }
 
@@ -497,11 +527,16 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 // regular nodes never evicts allocated ascendancy nodes unless those ids
 // are in remove; replacing only ascendancy ids never wipes the main tree.
 func applyChosenPassives(live Snapshot, set, add, remove []int) Snapshot {
-	next, _ := applyChosenPassivesDetail(live, set, add, remove)
+	next, _, _ := applyChosenPassivesReport(live, set, add, remove)
 	return next
 }
 
 func applyChosenPassivesDetail(live Snapshot, set, add, remove []int) (Snapshot, bool) {
+	next, merged, _ := applyChosenPassivesReport(live, set, add, remove)
+	return next, merged
+}
+
+func applyChosenPassivesReport(live Snapshot, set, add, remove []int) (Snapshot, bool, []int) {
 	ensureTreeIndex()
 	out := cloneSnap(live)
 	if live.Ascendancy != "" {
@@ -521,6 +556,7 @@ func applyChosenPassivesDetail(live Snapshot, set, add, remove []int) (Snapshot,
 	keptReg := regularIDsExcept(live, drop)
 	replacedReg := false
 	mergedMain := false
+	var skipped []int
 	if len(set) > 0 {
 		setReg, setAsc := partitionTreeIDs(set)
 		setReg = knownRegularIDs(setReg)
@@ -532,16 +568,24 @@ func applyChosenPassivesDetail(live Snapshot, set, add, remove []int) (Snapshot,
 			replacedReg = true
 			out.Nodes = classStart(live.ClassName)
 			out = withNodes(out, keptAsc)
-			out = connectPassiveTargets(out, setReg)
+			var skip []int
+			out, skip = connectPassiveTargetsReport(out, setReg)
+			skipped = append(skipped, skip...)
 		} else if len(setReg) > 0 {
-			out = connectPassiveTargets(out, setReg)
+			var skip []int
+			out, skip = connectPassiveTargetsReport(out, setReg)
+			skipped = append(skipped, skip...)
 		}
 		if len(setAsc) > 0 {
-			out = connectPassiveTargets(out, setAsc)
+			var skip []int
+			out, skip = connectPassiveTargetsReport(out, setAsc)
+			skipped = append(skipped, skip...)
 		}
 	}
 	if len(add) > 0 {
-		out = connectPassiveTargets(out, add)
+		var skip []int
+		out, skip = connectPassiveTargetsReport(out, add)
+		skipped = append(skipped, skip...)
 	}
 	out = withoutNodes(out, remove)
 	keepStart := make([]int, 0, 1)
@@ -555,7 +599,19 @@ func applyChosenPassivesDetail(live Snapshot, set, add, remove []int) (Snapshot,
 	if !replacedReg {
 		out = withNodes(out, keptReg)
 	}
-	return out, mergedMain
+	if len(skipped) > 0 {
+		var still []int
+		seen := map[int]bool{}
+		for _, id := range skipped {
+			if id == 0 || seen[id] || hasNode(out, id) {
+				continue
+			}
+			seen[id] = true
+			still = append(still, id)
+		}
+		skipped = still
+	}
+	return out, mergedMain, skipped
 }
 
 func shouldKeepMainTreeOnSet(live Snapshot, setReg, setAsc []int) bool {
@@ -1277,6 +1333,11 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 			out["uniqueBase"] = pick["uniqueBase"]
 			out["uniqueSlot"] = pick["uniqueSlot"]
 		}
+		if pick["exampleArgs"] != nil {
+			out["exampleArgs"] = pick["exampleArgs"]
+		} else if r := asString(out["reason"]); r == "unknownUnique" || r == "uniqueNameOnRare" || r == "uniqueOnlyMod" {
+			attachUniqueWriteExample(out, it, nil)
+		}
 		attachCurrentSlotFacts(out, live, it.Slot)
 		if asString(out["reason"]) == "unknownBase" {
 			out["error"] = "webpob_edit_equipment refused: this base is not in the WebPoB catalog (unknownBase). Use a suggestedBases English name wearable at this character level."
@@ -1312,6 +1373,9 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 			hint := asString(out["detailTw"])
 			if hint == "" {
 				hint = "Rarity: UNIQUE 必須是傳奇目錄裡的真實傳奇，並寫入該傳奇的官方詞綴。"
+			}
+			if ex := uniqueWriteExampleJSON(it.Slot, nil); ex != "" && !strings.Contains(hint, ex) {
+				hint += " 可直接用 exampleArgs，例如 " + ex + "。"
 			}
 			out["hint"] = hint
 		} else if asString(out["reason"]) == "twoHandedOffhand" || asString(out["reason"]) == "crossbowNoQuiver" {
@@ -1962,7 +2026,7 @@ func (s *MCPSession) attachJewelSocketPaths(out map[string]any) {
 		return
 	}
 	out["nearestJewelSockets"] = rows
-	out["hint"] = "從目前天賦樹最近的珠寶孔已列出 nearestJewelSockets（含最短路徑 path／add）。請立刻 webpob_edit_passives add 其中一條 path，再用 webpob_socket_jewel 鑲 Ruby／Emerald／Sapphire／Diamond Jewel。不要再連查 Jewel Socket。"
+	out["hint"] = "從目前天賦樹最近的珠寶孔已列出 nearestJewelSockets（含最短路徑 path／add）。請立刻 webpob_edit_passives add 其中一條 path，再用 webpob_socket_jewel 鑲 Ruby／Emerald／Sapphire／Diamond。不要再連查 Jewel Socket。"
 	if recs, ok := out["matches"].([]map[string]any); ok {
 		seen := map[int]bool{}
 		for _, rec := range recs {
@@ -2788,7 +2852,7 @@ func malformedEquipmentArgs(args map[string]any) map[string]any {
 	}
 	out := toolFail("webpob_edit_equipment refused: unrecognized or missing required arguments (slot plus base/lines/item). Did not write a blank item.")
 	out["reason"] = "malformedArgs"
-	out["expectedKeys"] = []string{"slot", "base", "name", "lines", "item", "remove"}
+	out["expectedKeys"] = []string{"slot", "rarity", "base", "name", "lines", "item", "remove"}
 	if len(aliases) > 0 {
 		out["unrecognizedKeys"] = aliases
 	}
@@ -2818,14 +2882,14 @@ func itemFromModel(v any) Item {
 		if block == "" {
 			return Item{}
 		}
-		return Item{Slot: "Weapon 1", Lines: splitItemLines(block)}
+		return Item{Slot: "Weapon 1", Lines: rewritePrefixedItemLines(splitItemLines(block))}
 	case map[string]any:
 		slot := normalizeEquipmentSlot(asString(t["slot"]))
 		if raw := strings.TrimSpace(asString(t["item"])); raw != "" {
 			if slot == "" {
 				slot = "Weapon 1"
 			}
-			return Item{Slot: slot, Lines: splitItemLines(raw)}
+			return Item{Slot: slot, Lines: rewritePrefixedItemLines(splitItemLines(raw))}
 		}
 		name := strings.TrimSpace(asString(firstPresent(t, "name", "title")))
 		base := strings.TrimSpace(asString(firstPresent(t, "base", "baseType")))
@@ -3037,6 +3101,19 @@ func looksLikeGenericRareFlaskName(name string) bool {
 }
 
 func assembleItemLines(rarity, name, base string, given []string) []string {
+	extraRarity, extraName, extraBase, peeled, prefixed := peelPrefixedItemFields(given)
+	if prefixed {
+		if rarity == "" {
+			rarity = extraRarity
+		}
+		if name == "" {
+			name = extraName
+		}
+		if base == "" {
+			base = extraBase
+		}
+		given = peeled
+	}
 	mods := given
 	if len(mods) > 0 && isRarityLine(mods[0]) {
 		if rarity == "" {
