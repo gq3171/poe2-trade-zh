@@ -14,6 +14,9 @@ func TestMain(m *testing.M) {
 	}
 	os.Setenv("POE2_WEBPOB_LESSONS", filepath.Join(dir, "lessons.json"))
 	ResetLessonStore(filepath.Join(dir, "lessons.json"))
+	// Always-tools scripts rely on wrap-up after one extra batch. Production
+	// afterCapMaxBatches stays 0 so the Agent is not cut off by 128+12.
+	afterCapMaxBatches = 1
 	code := m.Run()
 	_ = os.RemoveAll(dir)
 	os.Exit(code)

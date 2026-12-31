@@ -2047,6 +2047,55 @@ func TestSummarizeToolResultKeepsCompliantFalse(t *testing.T) {
 	if !strings.Contains(got2, "頭盔穿不下") {
 		t.Fatalf("prefixed tool result must keep complianceProblems after compact, got %q", got2)
 	}
+	unmeasured := `{"ok":true,"compliant":true,"stageFitsLevel":true,"level":12,"unmeasuredCurrentStage":true}`
+	got3 := summarizeToolResult("webpob_edit_equipment", unmeasured)
+	if !strings.Contains(got3, "unmeasuredCurrentStage=true") {
+		t.Fatalf("compacted older result must keep unmeasuredCurrentStage, got %q", got3)
+	}
+	leave := `{"ok":true,"level":30,"unmeasuredLeaving":12}`
+	got4 := summarizeToolResult("webpob_edit_level", leave)
+	if !strings.Contains(got4, "unmeasuredLeaving=12") {
+		t.Fatalf("compacted older result must keep unmeasuredLeaving, got %q", got4)
+	}
+}
+
+func TestCompliantUnappliedCampaignStageTellsAgentToApply(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	snap.Level = 12
+	sess.setSnap(snap)
+	sess.markWrotePage()
+	sess.markBuildDirty()
+	text := sess.runMCPTool(ToolReadBuild, nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if !strings.Contains(text, "還沒 webpob_apply") || !strings.Contains(text, "不算 1–99 抽查") {
+		t.Fatalf("compliant unapplied lv12 must tell the Agent to apply+calc before leaving, got %s", text)
+	}
+	if strings.Contains(text, "請立刻 webpob_edit_level") {
+		t.Fatalf("must not yank the Agent to another level, got %s", text)
+	}
+	leave := sess.runMCPTool(ToolEditLevel, map[string]any{"level": 30}, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if !strings.Contains(leave, "離開 Lv.12 時還沒") {
+		t.Fatalf("leaving unapplied lv12 must say it was not measured, got %s", leave)
+	}
+	if !strings.Contains(leave, "這次等級切換沒有被擋住") {
+		t.Fatalf("edit_level must not be refused, got %s", leave)
+	}
+	if sess.live().Level != 30 {
+		t.Fatalf("edit_level must still switch to 30, got %d", sess.live().Level)
+	}
+	for _, lv := range sess.measuredLevelList() {
+		if lv == 12 {
+			t.Fatalf("unapplied lv12 must not enter measuredLevels, got %v", sess.measuredLevelList())
+		}
+	}
 }
 
 type captureChatModel struct {
@@ -2150,13 +2199,16 @@ func TestPlayWithModelSingleRequestTimeoutDoesNotEndChat(t *testing.T) {
 		if !alreadyCalled(messages, ToolReadBuild) {
 			return callTool(ToolReadBuild, map[string]any{}), nil
 		}
-		return callTool(ToolCalc, nil), nil
+		if !alreadyCalled(messages, ToolCalc) {
+			return callTool(ToolCalc, nil), nil
+		}
+		return ai.TurnResult{Content: "這套傭兵範圍攻擊還在做，主技能是爆炸擲彈。"}, nil
 	}}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	play := sess.PlayWithModel(ctx, model, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
-	if play.reply == webpobTimeoutReply {
-		t.Fatal("a single slow model call must not end the whole build with the 20-minute timeout sentence")
+	if strings.Contains(play.reply, "本次配裝執行逾時") {
+		t.Fatal("a single slow model call must not end the whole build with the timeout sentence")
 	}
 	if !strings.Contains(play.reply, "爆炸擲彈") {
 		t.Fatalf("run must continue after a request timeout, reply=%q n=%d err=%v", play.reply, n, play.err)
@@ -2182,13 +2234,89 @@ func TestPlayWithModelTimeoutIsErrorNotStaleReply(t *testing.T) {
 	defer cancel()
 	play := sess.PlayWithModel(ctx, model, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
 	if play.err == nil || !isTimeoutErr(play.err) {
-		t.Fatalf("timeout must be a real error, reply=%q err=%v", play.reply, play.err)
+		t.Fatalf("cancelled ctx must be a real error, reply=%q err=%v", play.reply, play.err)
 	}
-	if play.reply != webpobTimeoutReply {
-		t.Fatalf("timeout reply=%q want %q", play.reply, webpobTimeoutReply)
+	if strings.Contains(play.reply, "本次配裝執行逾時") {
+		t.Fatalf("must not replace the run with the timeout sentence, got %q", play.reply)
 	}
 	if strings.Contains(play.reply, "DPS 還是 0") || strings.Contains(play.reply, "重置天賦") {
-		t.Fatal("must not return stale intermediate assistant text on timeout")
+		t.Fatal("must not return stale intermediate assistant text on a cancelled ctx")
+	}
+}
+
+func TestStartChatDoesNotSetWholeRunDeadline(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	h.useModel(&scriptedModel{fnCtx: func(ctx context.Context, messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if d, ok := ctx.Deadline(); ok {
+			if remain := time.Until(d); remain > 5*time.Minute {
+				t.Errorf("StartChat must not set a whole-run deadline, remaining=%s", remain)
+			}
+		}
+		if len(tools) == 0 {
+			return ai.TurnResult{Content: "這套傭兵爆炸擲彈還在做。"}, nil
+		}
+		if !alreadyCalled(messages, ToolReadBuild) {
+			return callTool(ToolReadBuild, nil), nil
+		}
+		return ai.TurnResult{Content: "這套傭兵爆炸擲彈還在做。"}, nil
+	}})
+	res := h.StartChat("帮我做一个从lv1到99都强势的范围攻击佣兵的BD", "")
+	if strings.Contains(res.Reply, "本次配裝執行逾時") {
+		t.Fatalf("StartChat must not substitute the timeout sentence, got %s", res.Reply)
+	}
+	if !strings.Contains(res.Reply, "爆炸擲彈") {
+		t.Fatalf("Agent must give its own reply, got %s", res.Reply)
+	}
+}
+
+func TestAfterCapKeepsGoingUntilAgentFinishes(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	prev := einoMaxIterations
+	prevExtra := afterCapMaxIterations
+	prevBatches := afterCapMaxBatches
+	einoMaxIterations = 2
+	afterCapMaxIterations = 2
+	afterCapMaxBatches = 0
+	defer func() {
+		einoMaxIterations = prev
+		afterCapMaxIterations = prevExtra
+		afterCapMaxBatches = prevBatches
+	}()
+	n := 0
+	spokeWithTools := false
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	play := sess.PlayWithModel(context.Background(), &scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if len(tools) == 0 {
+			return ai.TurnResult{Content: "這是工具關閉後的說明，不該在 Agent 自己停之前出現。"}, nil
+		}
+		n++
+		if n >= 5 {
+			spokeWithTools = true
+			return ai.TurnResult{Content: "這套傭兵爆炸擲彈我自己看過了，先停在這裡。"}, nil
+		}
+		if !alreadyCalled(messages, ToolReadBuild) {
+			return callTool(ToolReadBuild, nil), nil
+		}
+		return callTool(ToolCalc, nil), nil
+	}}, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if !spokeWithTools {
+		t.Fatalf("128+12 must not wrap up before the Agent stops calling tools, n=%d reply=%s", n, play.reply)
+	}
+	if strings.Contains(play.reply, "工具關閉後") {
+		t.Fatalf("must not replace the Agent's own conclusion with wrap-up, got %s", play.reply)
+	}
+	if !strings.Contains(play.reply, "我自己看過了") {
+		t.Fatalf("must keep the Agent's own conclusion, got %s", play.reply)
+	}
+	if n < 5 {
+		t.Fatalf("must grant another afterCap batch until the Agent finishes, n=%d", n)
 	}
 }
 

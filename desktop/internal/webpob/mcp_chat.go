@@ -10,13 +10,14 @@ const extraNewBuildTreeRounds = 6
 const extraHighLevelTreeRounds = 24
 
 type mcpPlayResult struct {
-	kind   ChangeKind
-	part   pointedPart
-	titles []string
-	calls  []string
-	reply  string
-	model  bool
-	err    error
+	kind        ChangeKind
+	part        pointedPart
+	titles      []string
+	calls       []string
+	reply       string
+	model       bool
+	err         error
+	finalSpeech bool
 }
 
 // Play is the no-AI fallback. It routes by keywords only. Callers must not

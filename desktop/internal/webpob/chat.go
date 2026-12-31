@@ -22,15 +22,6 @@ const ChatNote = "配裝是在和專業的流亡黯道 2 BD 研究大師聊天�
 // Do not substitute a keyword recipe or canned judgment.
 const NeedAISupportReply = "這個功能需要 AI 支援。請先在設定中配置 AI。"
 
-// webpobChatTimeout covers a full local/reasoning ReAct build. 8 minutes
-// timed out mid-campaign on slower intranet models; this is not a raise of
-// MaxIterations.
-const webpobChatTimeout = 20 * time.Minute
-
-// webpobTimeoutReply is the player-facing error when the ReAct run hits
-// webpobChatTimeout. Do not substitute a stale intermediate assistant line.
-const webpobTimeoutReply = "本次配裝執行逾時。尚未完成，請再試一次。"
-
 var tradifier = strings.NewReplacer(
 	"女术者", "女術者",
 	"风暴编织者", "風暴編織者",
@@ -593,30 +584,7 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 		sess.setSnap(BlankStart())
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), webpobChatTimeout)
-	play := sess.PlayWithModel(ctx, model, settings, prev, message)
-	if play.err != nil && isTimeoutErr(play.err) {
-		cancel()
-		reply := webpobTimeoutReply
-		msgs := append(prev, ChatMessage{Role: "user", Text: message}, ChatMessage{Role: "agent", Text: reply})
-		h.mu.Lock()
-		h.chat = msgs
-		h.reply = reply
-		h.mu.Unlock()
-		return ChatResult{
-			OK:       false,
-			Action:   "open-webpob",
-			Agent:    true,
-			MCP:      true,
-			Chat:     true,
-			Reply:    reply,
-			Tools:    play.calls,
-			Messages: msgs,
-			NoteTw:   ChatNote,
-			Model:    play.model,
-			Error:    reply,
-		}
-	}
+	play := sess.PlayWithModel(context.Background(), model, settings, prev, message)
 	postCtx, postCancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer postCancel()
 	kind := play.kind
@@ -680,7 +648,6 @@ func (h *Hub) StartChat(message, importedXML string) ChatResult {
 			}
 		}
 	}
-	cancel()
 	reply = tidyBrokenReplyPunct(scrubForbidden(reply))
 	reply, _ = cleanSpeak(reply)
 	msgs := append(prev, ChatMessage{Role: "user", Text: message}, ChatMessage{Role: "agent", Text: reply})

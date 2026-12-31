@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -19,10 +20,18 @@ import (
 
 var einoMaxIterations = maxMCPTotalTurns
 
-// afterCapMaxIterations is a short follow-up budget when the main ReAct loop
-// hits MaxIterations with the live build still unfinished. It is not a raise
-// of einoMaxIterations.
+// afterCapMaxIterations is the size of one extra ReAct batch when the main
+// loop hits MaxIterations while the Agent is still calling tools. It is not
+// a raise of einoMaxIterations and not a whole-run end.
 var afterCapMaxIterations = 12
+
+// productionAfterCapMaxBatches is 0: keep granting afterCapMaxIterations
+// until the Agent stops calling tools and speaks. Tests set afterCapMaxBatches
+// to 1 so always-tools scripts can wrap up. This is not a host completeness
+// rule and not a whole-run wall clock.
+const productionAfterCapMaxBatches = 0
+
+var afterCapMaxBatches = productionAfterCapMaxBatches
 
 const leftoverMarkupSpeechNote = "上一則助手訊息只有 <invoke> / <tool_call> 標記，沒有真正的 function call。若還要改配裝請用 function call；若這輪要對玩家說明，請寫官方繁中，不要再輸出 <invoke>、<tool_call> 或 webpob_ 標記。"
 
@@ -207,6 +216,12 @@ func summarizeToolResult(name, content string) string {
 	if _, ok := obj["stageFitsLevel"]; ok {
 		parts = append(parts, "stageFitsLevel="+strconv.FormatBool(asBool(obj["stageFitsLevel"])))
 	}
+	if asBool(obj["unmeasuredCurrentStage"]) {
+		parts = append(parts, "unmeasuredCurrentStage=true")
+	}
+	if from := asInt(obj["unmeasuredLeaving"]); from > 0 {
+		parts = append(parts, "unmeasuredLeaving="+strconv.Itoa(from))
+	}
 	if lv := asInt(obj["level"]); lv > 0 {
 		parts = append(parts, "level="+strconv.Itoa(lv))
 	} else if lv := asInt(obj["liveLevel"]); lv > 0 {
@@ -306,6 +321,12 @@ func (s *MCPSession) runMCPTool(name string, args map[string]any, userMessage st
 			}
 			head += " 先自己換成這個等級能用的技能／裝備，再核對。不要把不合規的階段當成已抽查，也不要對玩家說做完。"
 			text = head + "\n" + text
+		}
+		if from := asInt(out["unmeasuredLeaving"]); from > 0 {
+			head := fmt.Sprintf("離開 Lv.%d 時還沒 webpob_apply＋webpob_calc，measuredLevels 不含 %d。這次等級切換沒有被擋住，但 %d 不算抽查。", from, from, from)
+			text = head + "\n" + text
+		} else if extra := s.unmeasuredCurrentStageNote(); extra != "" {
+			text = extra + "\n" + text
 		}
 	}
 	if hint := requestedLevelHint(userMessage, s.live()); hint != "" {
@@ -586,15 +607,19 @@ func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, setti
 			err = runErr
 		}
 		kind, part := kindFromCalls(s.Calls())
-		return mcpPlayResult{
-			kind:   kind,
-			part:   part,
-			titles: s.Titles(),
-			calls:  s.Calls(),
-			reply:  webpobTimeoutReply,
-			model:  true,
-			err:    err,
+		out := mcpPlayResult{
+			kind:        kind,
+			part:        part,
+			titles:      s.Titles(),
+			calls:       s.Calls(),
+			model:       true,
+			err:         err,
+			finalSpeech: hadFinalSpeech,
 		}
+		if hadFinalSpeech && spokenText(reply) != "" {
+			out.reply = tradify(stripInternalFlags(scrubForbidden(reply)))
+		}
+		return out
 	}
 	singleReqTimeout := isTimeoutErr(runErr)
 	if spokenText(reply) == "" && !isDegenerateLengthReply(lastSpoken, "") {
@@ -611,14 +636,33 @@ func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, setti
 		reply = lastSpoken
 	}
 	reply = stripInternalFlags(scrubForbidden(reply))
-	if isMaxIterationsErr(runErr) || singleReqTimeout {
-		if !afterCap && liveBuildIncomplete(s) && ctx.Err() == nil {
+	if !afterCap && ctx.Err() == nil {
+		batches := 0
+		for ctx.Err() == nil && (isMaxIterationsErr(runErr) || (singleReqTimeout && !hadFinalSpeech)) {
+			if afterCapMaxBatches > 0 && batches >= afterCapMaxBatches {
+				break
+			}
+			batches++
 			extra := s.runEinoAgent(ctx, model, settings, history, strings.TrimSpace(message+"\n"+s.afterCapWorkNote()), afterCapMaxIterations, true)
 			if spokenText(extra.reply) != "" {
 				reply = extra.reply
 			}
+			if extra.finalSpeech {
+				hadFinalSpeech = true
+				runErr = extra.err
+				break
+			}
+			runErr = extra.err
+			singleReqTimeout = isTimeoutErr(runErr)
+			if !isMaxIterationsErr(runErr) && !singleReqTimeout {
+				if spokenText(extra.reply) != "" {
+					hadFinalSpeech = true
+				}
+				break
+			}
 		}
-	} else if spokenText(reply) == "" && runErr != nil {
+	}
+	if spokenText(reply) == "" && runErr != nil && !isMaxIterationsErr(runErr) && !singleReqTimeout {
 		reply = "模型呼叫失敗：" + runErr.Error() + "。這不是本機規則配裝，也沒有假裝模型已經判斷。"
 	}
 	if !afterCap && ctx.Err() == nil && (runErr == nil || isMaxIterationsErr(runErr) || singleReqTimeout) {
@@ -630,14 +674,19 @@ func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, setti
 		}
 	}
 	kind, part := kindFromCalls(s.Calls())
-	return mcpPlayResult{
-		kind:   kind,
-		part:   part,
-		titles: s.Titles(),
-		calls:  s.Calls(),
-		reply:  tradify(stripInternalFlags(scrubForbidden(reply))),
-		model:  true,
+	out := mcpPlayResult{
+		kind:        kind,
+		part:        part,
+		titles:      s.Titles(),
+		calls:       s.Calls(),
+		reply:       tradify(stripInternalFlags(scrubForbidden(reply))),
+		model:       true,
+		finalSpeech: hadFinalSpeech,
 	}
+	if isMaxIterationsErr(runErr) || isTimeoutErr(runErr) {
+		out.err = runErr
+	}
+	return out
 }
 
 func (s *MCPSession) speakOnceAboutLiveWindow(ctx context.Context, model ai.ChatModel, settings ai.Settings, history []ChatMessage, message string) string {

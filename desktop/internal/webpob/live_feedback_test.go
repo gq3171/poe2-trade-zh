@@ -3202,9 +3202,15 @@ func TestLifeEightyIsWearableAtFortyFive(t *testing.T) {
 	}
 }
 
-func TestWebPoBChatTimeoutIsTwentyMinutes(t *testing.T) {
-	if webpobChatTimeout != 20*time.Minute {
-		t.Fatalf("webpobChatTimeout=%s want 20m", webpobChatTimeout)
+func TestWebPoBChatHasNoWholeRunDeadline(t *testing.T) {
+	if productionAfterCapMaxBatches != 0 {
+		t.Fatalf("production afterCap must keep going until the Agent stops, got %d", productionAfterCapMaxBatches)
+	}
+	if afterCapMaxIterations != 12 {
+		t.Fatalf("afterCapMaxIterations must stay 12, got %d", afterCapMaxIterations)
+	}
+	if einoMaxIterations != maxMCPTotalTurns {
+		t.Fatalf("must not raise MaxIterations, got %d want %d", einoMaxIterations, maxMCPTotalTurns)
 	}
 }
 
@@ -4104,6 +4110,47 @@ func TestRebuiltJewelleryWithDifferentAffixesIsNotEarlierStageLeftover(t *testin
 	joined := strings.Join(probs, "；")
 	if strings.Contains(joined, "仍是 12 級的") {
 		t.Fatalf("rebuilt Amber/Ruby with different affixes must not be labeled leftover, got %v", probs)
+	}
+}
+
+func TestRewrittenRingWithSameFamilyDifferentRollsIsNotLv12Leftover(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	lv12 := Snapshot{
+		ClassName: "Mercenary",
+		Level:     12,
+		Items: []Item{
+			{Slot: "Ring 1", Lines: assembleItemLines("RARE", "紅玉戒指", "Ruby Ring", []string{"+12% to Fire Resistance"})},
+			{Slot: "Ring 2", Lines: assembleItemLines("RARE", "藍玉戒指", "Sapphire Ring", []string{"+12% to Cold Resistance"})},
+		},
+	}
+	sess.saveStageSnap(12, lv12)
+	live := Snapshot{
+		ClassName: "Mercenary",
+		Level:     30,
+		Items: []Item{
+			{Slot: "Ring 1", Lines: assembleItemLines("RARE", "紅玉戒指", "Ruby Ring", []string{"+30% to Fire Resistance"})},
+			{Slot: "Ring 2", Lines: assembleItemLines("RARE", "藍玉戒指", "Sapphire Ring", []string{"+28% to Cold Resistance"})},
+		},
+	}
+	probs := sess.stageSetupProblemsHere(live)
+	joined := strings.Join(probs, "；")
+	if strings.Contains(joined, "仍是 12 級的") {
+		t.Fatalf("rewritten Ruby/Sapphire with the same families but new rolls must not be labeled lv12 leftover, got %v", probs)
+	}
+	same := Snapshot{
+		ClassName: "Mercenary",
+		Level:     30,
+		Items:     lv12.Items,
+	}
+	same.Items[0].Slot = "Ring 1"
+	same.Items[1].Slot = "Ring 2"
+	kept := sess.stageSetupProblemsHere(same)
+	if !strings.Contains(strings.Join(kept, "；"), "仍是 12 級的") {
+		t.Fatalf("identical lv12 rings kept at lv30 must still be leftover, got %v", kept)
 	}
 }
 

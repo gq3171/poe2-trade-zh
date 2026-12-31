@@ -21,7 +21,7 @@ const RequestTimeout = 35 * time.Second
 
 // ChatTurnTimeout is the HTTP client deadline for one Eino Generate used by
 // WebPoB ReAct. A 96k-token intranet call can exceed RequestTimeout; that
-// must not abort the 20-minute chat. Price-checker calls still use
+// must not abort the whole build. Price-checker calls still use
 // RequestTimeout via generateTurn when the caller did not set a deadline.
 const ChatTurnTimeout = 3 * time.Minute
 

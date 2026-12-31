@@ -540,19 +540,18 @@ func itemSlotFingerprint(it Item) string {
 		base = itemRareName(it.Lines)
 	}
 	base = strings.ToLower(strings.TrimSpace(base))
+	ilvl := itemDeclaredItemLevel(it)
 	var aff []string
 	for _, line := range itemExplicitModLines(it.Lines) {
-		tpl := affixTemplate(line)
-		if tpl == "" {
+		n := strings.ToLower(strings.TrimSpace(tradify(line)))
+		n = strings.ReplaceAll(n, "％", "%")
+		if n == "" {
 			continue
 		}
-		aff = append(aff, tpl)
+		aff = append(aff, n)
 	}
 	sort.Strings(aff)
-	if len(aff) == 0 {
-		return base
-	}
-	return base + "|" + strings.Join(aff, ";")
+	return fmt.Sprintf("%s|ilvl=%d|%s", base, ilvl, strings.Join(aff, ";"))
 }
 
 func snapshotItemsWearableAt(snap Snapshot, lv int) bool {
@@ -889,6 +888,15 @@ func (s *MCPSession) attachStageFitCalc(out map[string]any, snap Snapshot, calc 
 			out["hint"] = extra
 		} else if !strings.Contains(prev, "這次檢查不合規") {
 			out["hint"] = prev + " " + extra
+		}
+	}
+	if note := s.unmeasuredCurrentStageNoteFor(snap); note != "" {
+		out["unmeasuredCurrentStage"] = true
+		out["stageMeasured"] = false
+		if prev := asString(out["hint"]); prev == "" {
+			out["hint"] = note
+		} else if !strings.Contains(prev, "不算 1–99 抽查") {
+			out["hint"] = prev + " " + note
 		}
 	}
 	if from := s.gearUnchangedFromLevel(snap); from > 0 {
@@ -2318,6 +2326,25 @@ func campaignGearHint(snap Snapshot) string {
 	return "角色等級 " + strconv.Itoa(snap.Level) + " 仍穿更低等的底材（" + strings.Join(parts, "、") + "）。這個階段要把裝備換成接近該等級可穿的底材（suggestedBases），不要只改天賦、不要留上一階段那一套。這次不算重建抽查。"
 }
 
+func (s *MCPSession) unmeasuredCurrentStageNote() string {
+	if s == nil {
+		return ""
+	}
+	return s.unmeasuredCurrentStageNoteFor(s.live())
+}
+
+func (s *MCPSession) unmeasuredCurrentStageNoteFor(snap Snapshot) string {
+	if s == nil || snap.Level < 1 || snap.Level >= 90 {
+		return ""
+	}
+	for _, lv := range s.measuredLevelList() {
+		if lv == snap.Level {
+			return ""
+		}
+	}
+	return fmt.Sprintf("目前 lv%d 還沒 webpob_apply＋webpob_calc，這個等級不算 1–99 抽查。compliant=true／stageFitsLevel=true 只代表目前這套能穿能用，不是已經抽查過。先 apply 再 calc，不要 webpob_edit_level 去下一級。這次呼叫沒有被擋住。", snap.Level)
+}
+
 func (s *MCPSession) campaignBeforeEndgameNote() string {
 	if s == nil {
 		return ""
@@ -2667,6 +2694,9 @@ func (s *MCPSession) inspectWorkHint() string {
 	}
 	if live := s.live(); len(s.stageSetupProblemsHere(live)) > 0 {
 		parts = append(parts, "目前階段不合規（compliant=false／stageFitsLevel=false）。看 cannotUseSkills／cannotWearItems／complianceProblems，先換成這個等級能用的再離開。可選 webpob_audit_build，不會自動跑，也不會擋住 webpob_edit_level。")
+	}
+	if extra := s.unmeasuredCurrentStageNote(); extra != "" {
+		parts = append(parts, extra)
 	}
 	return strings.Join(parts, " ")
 }
