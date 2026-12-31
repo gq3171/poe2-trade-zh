@@ -775,6 +775,9 @@ func researchCandidateURLs(query string, hits []map[string]any) []string {
 	if researchLooksLikePenaltyQuery(query) {
 		slugs = []string{"Resistance", "Campaign"}
 	}
+	if researchLooksLikeShockQuery(query) && !researchLooksLikePenaltyQuery(query) {
+		slugs = []string{"Shock", "Shock_Chance"}
+	}
 	seen := map[string]bool{}
 	for _, s := range slugs {
 		seen[strings.ToLower(s)] = true
@@ -787,7 +790,7 @@ func researchCandidateURLs(query string, hits []map[string]any) []string {
 		seen[strings.ToLower(s)] = true
 		slugs = append(slugs, s)
 	}
-	if !researchLooksLikePenaltyQuery(query) && !researchLooksLikeAffixQuery(query) {
+	if !researchLooksLikePenaltyQuery(query) && !researchLooksLikeAffixQuery(query) && !researchLooksLikeShockQuery(query) {
 		for _, h := range hits {
 			if strings.EqualFold(asString(h["kind"]), "unique") && researchLooksLikeQuestion(query) {
 				continue
@@ -979,11 +982,15 @@ func fetchPublicResearch(ctx context.Context, query string, hits []map[string]an
 		}
 		good := 0
 		for _, p := range pages {
-			if asInt(p["score"]) >= 20 {
+			if researchPageSatisfiesQuery(query, asString(p["excerpt"]), asInt(p["score"])) {
 				good++
 			}
 		}
-		if good >= researchMaxPages {
+		if researchLooksLikePenaltyQuery(query) || researchLooksLikeShockQuery(query) {
+			if good >= 1 {
+				break
+			}
+		} else if good >= researchMaxPages {
 			break
 		}
 		researchMu.Lock()
@@ -1029,6 +1036,21 @@ func fetchPublicResearch(ctx context.Context, query string, hits []map[string]an
 		})
 	}
 	return rankedResearchPages(pages)
+}
+
+func researchPageSatisfiesQuery(query, excerpt string, score int) bool {
+	if strings.TrimSpace(excerpt) == "" {
+		return false
+	}
+	if researchLooksLikePenaltyQuery(query) {
+		return penaltyAmountHits(excerpt) >= 3
+	}
+	if researchLooksLikeShockQuery(query) {
+		low := strings.ToLower(excerpt)
+		return strings.Contains(low, "lightning damage from hits contributes") ||
+			strings.Contains(low, "is an ailment")
+	}
+	return score >= 20
 }
 
 func rankedResearchPages(pages []map[string]any) []map[string]any {
@@ -1207,11 +1229,19 @@ func researchCombinedExcerpt(query string, embedded, pages []map[string]any) str
 			return
 		}
 		score := researchExcerptScore(s, query)
-		if looksLikeUniqueItemDump(s) && score < 20 {
+		if looksLikeUniqueItemDump(s) {
 			return
 		}
 		if looksLikePatchNote(s) && score < 0 {
 			return
+		}
+		if researchLooksLikeShockQuery(query) {
+			low := strings.ToLower(s)
+			if !strings.Contains(low, "lightning damage from hits contributes") &&
+				!strings.Contains(low, "is an ailment") &&
+				!strings.Contains(low, "cannot inflict") {
+				return
+			}
 		}
 		parts = append(parts, part{text: s, score: score})
 	}

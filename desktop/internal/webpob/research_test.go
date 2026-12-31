@@ -234,9 +234,12 @@ func TestResearchChapterPenaltyUsesEnglishResistanceURL(t *testing.T) {
 	researchLiveFetch = func(ctx context.Context, rawURL string) (int, []byte, error) {
 		fetched = append(fetched, rawURL)
 		if strings.Contains(rawURL, "poe2wiki.net") && strings.Contains(rawURL, "Resistance") {
+			pad := strings.Repeat("Calculation example of uncapped fire resistance and exposure. ", 220)
 			html := `<html><body><h1>Resistance</h1>
+<p>Characters receive a −10% penalty to elemental resistance at the start of each new act after the first. By endgame, the cumulative penalty is −60% to all elemental resistances.</p>
+<p>` + pad + `</p>
 <h2>Elemental resistance penalties</h2>
-<p>Characters receive a −10% penalty to their elemental resistances at the start of each new act after the first. By endgame, the cumulative penalty is −60%.</p>
+<p>During the campaign, each subsequent act imposes a greater penalty.</p>
 <table>
 <tr><th>Point of progression</th><th>Penalty</th></tr>
 <tr><td>Act 2</td><td>−10%</td></tr>
@@ -284,17 +287,18 @@ func TestResearchChapterPenaltyUsesEnglishResistanceURL(t *testing.T) {
 	if ex == "" {
 		ex = pub
 	}
-	if !strings.Contains(ex, "after the first") {
-		t.Fatalf("excerpt must keep Act 1 implied by after the first, got %q", ex)
+	if !strings.Contains(ex, "Point of progression") && !strings.Contains(ex, "Act 2") {
+		t.Fatalf("excerpt must include the per-act table, not only the intro sentence, got %q", ex)
 	}
 	if strings.HasPrefix(strings.TrimSpace(ex), "-10") || strings.HasPrefix(strings.TrimSpace(ex), "Lv 16") {
 		t.Fatalf("excerpt must not start mid-table at Act 2, got %q", ex)
 	}
 	for _, want := range []string{"-10", "-20", "-30", "-40", "-50", "-60"} {
-		if !strings.Contains(blob, want) {
-			t.Fatalf("chapter penalty lookup must include the per-act amounts from the source page, missing %s in %s", want, blob)
+		if !strings.Contains(ex, want) {
+			t.Fatalf("chapter penalty lookup must include the per-act amounts from the source page, missing %s in %s", want, ex)
 		}
 	}
+	_ = blob
 }
 
 func TestResearchResistancePenaltyDoesNotFetchUnrelatedHits(t *testing.T) {
@@ -587,8 +591,14 @@ func TestResearchAffixQueryReturnsItemModTiersNotGenericPages(t *testing.T) {
 	if strings.Contains(mailBlob, "poe2db") && strings.Contains(mailBlob, "Maximum") && !strings.Contains(mailBlob, "maximum Life") {
 		t.Fatalf("must not return a Maximum title page, got %s", mailBlob)
 	}
-	if !strings.Contains(mailBlob, "Thane Mail") || !strings.Contains(strings.ToLower(mailBlob), "life") || !strings.Contains(mailBlob, "T1") {
+	if !strings.Contains(mailBlob, "Thane Mail") || !strings.Contains(mailBlob, "T1") {
 		t.Fatalf("must return Thane Mail life affix tiers, got %s", mailBlob)
+	}
+	if !strings.Contains(strings.ToLower(mailBlob), "to maximum life") {
+		t.Fatalf("Thane Mail maximum life query must return +maximum Life tiers, got %s", mailBlob)
+	}
+	if strings.Contains(strings.ToLower(mailBlob), "regenerate") && !strings.Contains(strings.ToLower(mailBlob), "to maximum life") {
+		t.Fatalf("must not regress to life regeneration instead of +maximum Life, got %s", mailBlob)
 	}
 	urls := researchCandidateURLs("Thane Mail maximum life affix tiers PoE2 rolled value", nil)
 	if len(urls) != 0 {
@@ -598,10 +608,9 @@ func TestResearchAffixQueryReturnsItemModTiersNotGenericPages(t *testing.T) {
 		strings.Contains(crossBlob, "Kurgal") || strings.Contains(crossBlob, "Ulaman") {
 		t.Fatalf("ordinary Siege Crossbow affix query must not return desecrated close-range mods, got %s", crossBlob)
 	}
-	if !strings.Contains(strings.ToLower(crossBlob), "projectile skill") &&
-		!strings.Contains(strings.ToLower(crossBlob), "physical damage") &&
-		!strings.Contains(strings.ToLower(crossBlob), "grenade") {
-		t.Fatalf("must return ordinary projectile/phys/grenade families, got %s", crossBlob)
+	lowCross := strings.ToLower(crossBlob)
+	if !strings.Contains(lowCross, "grenade") && !strings.Contains(lowCross, "area damage") && !strings.Contains(lowCross, "area of effect") {
+		t.Fatalf("Siege Crossbow projectile/area query must return grenade or area-damage families, got %s", crossBlob)
 	}
 }
 
@@ -617,14 +626,17 @@ func TestResearchShockExcerptSkipsThreeDragonsAndCJKPatchNotes(t *testing.T) {
 	defer func() { researchMinGap = prevGap }()
 	prev := researchLiveFetch
 	researchLiveFetch = func(ctx context.Context, rawURL string) (int, []byte, error) {
+		if strings.Contains(rawURL, "Limit") || strings.Contains(rawURL, "Blood") {
+			return 200, []byte(`<html><body><h1>Limit</h1><p>Blood Explosion kills can inflict shock in a radius. Unique dump.</p></body></html>`), nil
+		}
 		if strings.Contains(rawURL, "poe2wiki.net") && strings.Contains(rawURL, "Shock") {
 			pad := strings.Repeat("Mechanics discussion of ailment magnitude. ", 180)
 			return 200, []byte(`<html><body>
-<h1>Shock</h1>
-<p>Shock is an ailment. Lightning damage from hits contributes to Shock chance.</p>
-<p>` + pad + `</p>
 <h2>Related unique items</h2>
 <p>The Three Dragons: All Damage from Hits contributes to Shock, Freeze and Ignite chance. Inventory icon unique dump.</p>
+<p>` + pad + `</p>
+<h1>Shock</h1>
+<p>Shock is an ailment. Lightning damage from hits contributes to Shock chance.</p>
 </body></html>`), nil
 		}
 		if strings.Contains(rawURL, "poe2db.tw/us/") && strings.Contains(rawURL, "Shock") {
@@ -663,6 +675,21 @@ func TestResearchShockExcerptSkipsThreeDragonsAndCJKPatchNotes(t *testing.T) {
 	}
 	if !strings.Contains(strings.ToLower(ex), "lightning damage from hits contributes") {
 		t.Fatalf("excerpt must keep the shock rule from the source page, got %q public=%s", ex, formatAny(out["public"]))
+	}
+	gan, err := sess.Call(ToolResearch, map[string]any{"query": "感電", "fetch": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ganEx := asString(gan["excerpt"])
+	if ganEx == "" {
+		ganEx = formatAny(gan)
+	}
+	if strings.Contains(ganEx, "Blood Explosion") || strings.Contains(ganEx, "Limit") {
+		t.Fatalf("感電 excerpt must not land on Limit/Blood Explosion, got %q", ganEx)
+	}
+	if !strings.Contains(strings.ToLower(ganEx), "lightning damage from hits contributes") &&
+		!strings.Contains(strings.ToLower(ganEx), "is an ailment") {
+		t.Fatalf("感電 excerpt must be the shock rule, got %q", ganEx)
 	}
 }
 

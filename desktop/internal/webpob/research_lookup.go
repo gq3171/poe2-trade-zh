@@ -19,6 +19,15 @@ func researchLooksLikePenaltyQuery(q string) bool {
 		strings.Contains(low, "penalty") || (strings.Contains(low, "chapter") && strings.Contains(low, "resist"))
 }
 
+func researchLooksLikeShockQuery(q string) bool {
+	q = strings.TrimSpace(q)
+	if q == "" {
+		return false
+	}
+	low := strings.ToLower(q)
+	return strings.Contains(q, "感電") || strings.Contains(low, "shock")
+}
+
 func researchLooksLikeAffixQuery(q string) bool {
 	q = strings.TrimSpace(q)
 	if q == "" {
@@ -92,15 +101,20 @@ func affixQueryNeedles(query string) []string {
 		out = append(out, s)
 	}
 	low := strings.ToLower(query)
-	if strings.Contains(low, "maximum life") || strings.Contains(query, "最大生命") || strings.Contains(query, "生命") {
+	if strings.Contains(low, "maximum life") || strings.Contains(query, "最大生命") {
 		add("maximum life")
-		add("life")
+		add("to maximum life")
+	} else if strings.Contains(query, "生命") && !strings.Contains(query, "魔力") {
+		add("maximum life")
 	}
 	if strings.Contains(low, "projectile") || strings.Contains(query, "投射") {
 		add("projectile")
 	}
 	if strings.Contains(low, "area") || strings.Contains(query, "範圍") || strings.Contains(query, "范围") {
 		add("area")
+		add("grenade")
+		add("area damage")
+		add("area of effect")
 	}
 	for _, tok := range strings.Fields(low) {
 		tok = strings.Trim(tok, ",.;:()[]")
@@ -317,23 +331,51 @@ func modIsDesecratedOrAbyss(m *ItemMod) bool {
 
 func affixFamilyScore(query string, needles []string, blob, stat string, m *ItemMod) int {
 	score := 0
+	lowQ := strings.ToLower(query)
+	wantLife := strings.Contains(lowQ, "maximum life") || strings.Contains(query, "最大生命") ||
+		(strings.Contains(query, "生命") && !strings.Contains(query, "魔力"))
+	wantArea := strings.Contains(lowQ, "area") || strings.Contains(query, "範圍") || strings.Contains(query, "范围") ||
+		strings.Contains(lowQ, "grenade") || strings.Contains(query, "擲彈")
+	wantProj := strings.Contains(lowQ, "projectile") || strings.Contains(query, "投射")
 	for _, n := range needles {
+		if n == "life" && wantLife {
+			continue
+		}
 		if strings.Contains(blob, n) {
 			score++
 		}
 	}
 	low := strings.ToLower(stat)
-	if strings.Contains(low, "projectile") && (strings.Contains(strings.ToLower(query), "projectile") || strings.Contains(query, "投射")) {
+	if wantLife {
+		if strings.Contains(low, "to maximum life") &&
+			!strings.Contains(low, "regenerate") &&
+			!strings.Contains(low, "per second") &&
+			!strings.Contains(low, "energy shield") &&
+			!strings.Contains(low, "as extra") {
+			score += 8
+		}
+		if strings.Contains(low, "regenerate") || strings.Contains(low, "per second") {
+			score -= 5
+		}
+		if strings.Contains(low, "energy shield") {
+			score -= 4
+		}
+	}
+	if wantArea {
+		if strings.Contains(low, "grenade") || strings.Contains(low, "area of effect") || strings.Contains(low, "area damage") {
+			score += 6
+		}
+		if strings.Contains(low, "level of all projectile") ||
+			(strings.Contains(low, "projectile") && strings.Contains(low, "chance")) {
+			score -= 2
+		}
+	} else if wantProj && strings.Contains(low, "projectile") {
 		score += 3
+		if strings.Contains(low, "level of all projectile") {
+			score += 2
+		}
 	}
-	if strings.Contains(low, "level of all projectile") {
-		score += 2
-	}
-	if (strings.Contains(low, "area of effect") || strings.Contains(low, "area damage") || strings.Contains(low, "grenade")) &&
-		(strings.Contains(strings.ToLower(query), "area") || strings.Contains(query, "範圍") || strings.Contains(query, "grenade") || strings.Contains(query, "擲彈")) {
-		score += 3
-	}
-	if strings.Contains(low, "increased physical damage") && strings.Contains(strings.ToLower(query), "damage") {
+	if strings.Contains(low, "increased physical damage") && strings.Contains(lowQ, "damage") && !wantLife {
 		score += 2
 	}
 	if modIsDesecratedOrAbyss(m) {
@@ -441,7 +483,14 @@ func researchExcerptScore(window, query string) int {
 		}
 	}
 	if n := penaltyAmountHits(window); n >= 3 {
-		score += 50 + n*5
+		score += 80 + n*8
+	} else if researchLooksLikePenaltyQuery(query) {
+		score -= 40
+		for _, amt := range []string{"-10", "-20", "-30", "-40", "-50", "-60"} {
+			if strings.Contains(window, amt+"%") {
+				score += 8
+			}
+		}
 	} else {
 		for _, amt := range []string{"-10", "-20", "-30", "-40", "-50", "-60"} {
 			if strings.Contains(window, amt+"%") {
@@ -467,13 +516,6 @@ func bestRuleExcerpt(s, query string) string {
 	if s == "" {
 		return ""
 	}
-	runes := []rune(s)
-	if len(runes) <= researchExcerptRunes {
-		if researchExcerptScore(s, query) < 0 && looksLikeAffixCatalog(s) {
-			return ""
-		}
-		return s
-	}
 	type cand struct {
 		start int
 		score int
@@ -498,6 +540,7 @@ func bestRuleExcerpt(s, query string) string {
 	low := strings.ToLower(s)
 	for _, a := range []string{
 		"lightning damage from hits contributes",
+		"shock is an ailment",
 		"elemental resistance penalties",
 		"point of progression",
 		"after the first",
@@ -560,21 +603,40 @@ func pullBackToSection(s string, at int) int {
 	if at > len(s) {
 		at = len(s)
 	}
+	low := strings.ToLower(s)
+	for _, m := range []string{
+		"elemental resistance penalties",
+		"point of progression",
+		"lightning damage from hits contributes",
+		"shock is an ailment",
+	} {
+		if at+len(m) <= len(low) && low[at:at+len(m)] == m {
+			return at
+		}
+	}
 	look := at - 900
 	if look < 0 {
 		look = 0
 	}
-	low := strings.ToLower(s)
 	region := low[look:at]
 	for _, m := range []string{
 		"elemental resistance penalties",
-		"characters receive a",
+		"point of progression",
 		"lightning damage from hits contributes",
 		"shock is an ailment",
 		"shock is a non-damaging",
+		"characters receive a",
 	} {
 		i := strings.LastIndex(region, m)
 		if i >= 0 {
+			if m == "characters receive a" {
+				rest := s[look+i:]
+				if penaltyAmountHits(rest) < 3 && strings.Contains(strings.ToLower(rest), "elemental resistance penalties") {
+					if j := strings.Index(strings.ToLower(rest), "elemental resistance penalties"); j >= 0 {
+						return look + i + j
+					}
+				}
+			}
 			return look + i
 		}
 	}

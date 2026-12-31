@@ -288,6 +288,7 @@ func (s *MCPSession) toolNewBuild(args map[string]any) map[string]any {
 	s.goal.SkillID = skillID
 	s.mu.Unlock()
 	s.setSnap(next)
+	s.clearAppliedWindow()
 	s.markWrotePage()
 	s.noteTitle("新配裝：" + classTW + "／" + skillTW)
 	out := compactBuild(next)
@@ -296,10 +297,13 @@ func (s *MCPSession) toolNewBuild(args map[string]any) map[string]any {
 	out["kind"] = string(ChangeNewAttempt)
 	out["classTw"] = classTW
 	out["skillTw"] = skillTW
+	out["applied"] = false
 	attachResolvedBases(out, resolved, itemWarns)
+	hint := "這是工作階段草稿，本機視窗還沒套用（仍是上一頁）。配完終局後請立刻 webpob_apply 再 webpob_calc，不要只在草稿裡反覆 edit_support／edit_equipment。"
 	if len(itemWarns) > 0 {
-		out["hint"] = "有裝備因詞綴不合法沒有寫入，那些欄位仍是空的。不要把同一組被拒詞綴再送一次。請把數值改成 itemWarnings.legalRange 列出的某一層（每個數字必須落在同一層），或先填 emptySlots 裡其他空欄。"
+		hint = "有裝備因詞綴不合法沒有寫入，那些欄位仍是空的。不要把同一組被拒詞綴再送一次。請把數值改成 itemWarnings.legalRange 列出的某一層（每個數字必須落在同一層），或先填 emptySlots 裡其他空欄。 " + hint
 	}
+	out["hint"] = hint
 	return out
 }
 
@@ -2483,7 +2487,7 @@ func incompatibleSupportResult(live Snapshot, idx int, skill, sup *GemInfo, mism
 		out["support"] = sup.ID
 		out["supportTw"] = supTw
 	}
-	out["detailTw"] = "輔助「" + supTw + "」與主動技能「" + skillTw + "」不相容（" + mismatch + "）。這次沒有寫入。請立刻改用 suggestedSupports 裡的相容輔助，不要加了再拿掉。"
+	out["detailTw"] = "輔助「" + supTw + "」與主動技能「" + skillTw + "」不相容（" + mismatch + "）。這次沒有寫入。請立刻改用 suggestedSupports 裡的相容輔助，不要對同一顆再送。不要只改輔助：請 webpob_apply 把草稿套到視窗，再 webpob_calc／webpob_edit_passives。"
 	out["hint"] = asString(out["detailTw"])
 	attachCompatibleSupports(out, live, idx)
 	return out

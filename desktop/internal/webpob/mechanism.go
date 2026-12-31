@@ -629,6 +629,38 @@ func (s *MCPSession) noteAppliedWindow(snap Snapshot, calc LiveCalc) {
 	s.hasAppliedWindow = true
 }
 
+func (s *MCPSession) clearAppliedWindow() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.hasAppliedWindow = false
+	s.appliedSnap = Snapshot{}
+	s.appliedCalc = LiveCalc{}
+}
+
+func (s *MCPSession) attachUnappliedDraftHint(out map[string]any) {
+	if s == nil || out == nil || !s.wroteNewPage() {
+		return
+	}
+	s.mu.Lock()
+	applied := s.hasAppliedWindow
+	s.mu.Unlock()
+	if applied {
+		return
+	}
+	extra := "這份草稿還沒 webpob_apply，本機視窗仍是套用前那一頁。請套用後 webpob_calc，不要只在草稿裡反覆 edit_support。"
+	prev := strings.TrimSpace(asString(out["hint"]))
+	if prev == "" {
+		out["hint"] = extra
+		return
+	}
+	if !strings.Contains(prev, "webpob_apply") {
+		out["hint"] = prev + " " + extra
+	}
+}
+
 func (s *MCPSession) liveDiffersFromLastApplied() bool {
 	if s == nil {
 		return false

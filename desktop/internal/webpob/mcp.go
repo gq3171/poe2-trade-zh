@@ -592,7 +592,7 @@ func (s *MCPSession) Call(name string, args map[string]any) (map[string]any, err
 			out["parseError"] = rec["parseError"]
 			out["receivedRaw"] = rec["raw"]
 		}
-	} else {
+	} else if !s.keepSupportGuessStreak(name) {
 		s.clearFailedToolStreak()
 	}
 	if asBool(out["ok"]) {
@@ -997,6 +997,22 @@ func (s *MCPSession) clearFailedToolStreak() {
 	s.failedToolStreakName = ""
 	s.failedToolStreak = 0
 	s.failedToolLastReason = ""
+}
+
+func (s *MCPSession) keepSupportGuessStreak(okTool string) bool {
+	if s == nil {
+		return false
+	}
+	switch strings.TrimSpace(okTool) {
+	case ToolEditEquipment, ToolEditActive, ToolEditGem:
+	default:
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.failedToolStreakName == ToolEditSupport &&
+		s.failedToolStreak > 0 &&
+		supportGuessFailure(s.failedToolLastReason)
 }
 
 func (s *MCPSession) repeatingFailedToolArgs(name string, args map[string]any) bool {

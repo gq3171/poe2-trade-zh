@@ -488,6 +488,32 @@ func TestItemFromModelKeepsNameBaseWithLines(t *testing.T) {
 	}
 }
 
+func TestNewBuildDraftIsUnappliedUntilApply(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	out, err := sess.Call(ToolNewBuild, map[string]any{
+		"class":      "Mercenary",
+		"ascendancy": "Gemling Legionnaire",
+		"skill":      "Explosive Grenade",
+		"level":      99,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("new build: %#v", out)
+	}
+	if asBool(out["applied"]) {
+		t.Fatalf("new_build must not claim the window was applied, got %#v", out)
+	}
+	if !strings.Contains(asString(out["hint"]), "webpob_apply") {
+		t.Fatalf("new_build must say the draft is unapplied, got %#v", out)
+	}
+}
+
 func TestNewBuildOffhandWritesWeapon2XML(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)

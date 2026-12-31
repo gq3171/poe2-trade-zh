@@ -1064,6 +1064,7 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 	out["unspentAscendancy"] = unspentAscendancyCount(snap)
 	if s != nil {
 		s.attachSessionProgress(out)
+		s.attachUnappliedDraftHint(out)
 	}
 	if s != nil {
 		s.mu.Lock()

@@ -2177,6 +2177,72 @@ func TestConsecutiveFailedEditSupportLeavesBudgetForApply(t *testing.T) {
 	}
 }
 
+func TestFailedSupportStreakSurvivesEquipmentEdits(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	sess.markWrotePage()
+	explained := "輔助不相容，改 apply。"
+	guesses := []string{"Ballista Totem Support", "Ballista IV", "Ballista V", "Ballista VI", "Ballista VII"}
+	nQuery := 0
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if alreadyCalled(messages, ToolApply) {
+			return ai.TurnResult{Content: explained}, nil
+		}
+		if len(tools) == 0 {
+			return ai.TurnResult{Content: explained}, nil
+		}
+		blob := messageBlob(messages)
+		if strings.Contains(blob, `"repeated":true`) || strings.Contains(blob, "consecutiveFailedTool") {
+			return callTool(ToolApply, map[string]any{}), nil
+		}
+		if strings.Contains(blob, ToolEditSupport) && nQuery%2 == 1 {
+			nQuery++
+			return callTool(ToolEditEquipment, map[string]any{
+				"slot":  "Helmet",
+				"base":  "Leather Cap",
+				"lines": []any{"+25 to maximum Life"},
+			}), nil
+		}
+		q := guesses[0]
+		if nQuery/2 < len(guesses) {
+			q = guesses[nQuery/2]
+		}
+		nQuery++
+		return callTool(ToolEditSupport, map[string]any{"skill": "Explosive Grenade", "support": q}), nil
+	}})
+	play := sess.PlayWithModel(context.Background(), h.AI, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if strings.Contains(play.reply, speakWithoutCanned) {
+		t.Fatalf("must not fill canned host text, got %s", play.reply)
+	}
+	nSupport := 0
+	sawApply := false
+	for _, c := range sess.Calls() {
+		if c == "abortStuck" || c == "blockedWrites" || c == "unfinishedContinueNudge" || c == "stageNotRebuilt" {
+			t.Fatalf("must not reintroduce host gates, calls=%v", sess.Calls())
+		}
+		if c == ToolEditSupport {
+			nSupport++
+		}
+		if c == ToolApply {
+			sawApply = true
+		}
+	}
+	if nSupport > consecutiveFailedToolLimit+2 {
+		t.Fatalf("failed edit_support interleaved with equipment must still stop and apply, edit_support=%d calls=%v", nSupport, sess.Calls())
+	}
+	if !sawApply {
+		t.Fatalf("after repeated failed edit_support the model must still apply, calls=%v", sess.Calls())
+	}
+}
+
 func TestConsecutiveFailedEditAttributeLeavesBudgetForCalc(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)
