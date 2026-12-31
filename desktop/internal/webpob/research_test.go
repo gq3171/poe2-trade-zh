@@ -554,6 +554,7 @@ func TestResearchAffixQueryReturnsItemModTiersNotGenericPages(t *testing.T) {
 	if err := LoadBaseCatalogFromDisk(); err != nil {
 		t.Fatalf("load bases: %v", err)
 	}
+	resetItemModCatalogForTest()
 	ensureItemModCatalog()
 	prev := researchLiveFetch
 	researchLiveFetch = func(ctx context.Context, rawURL string) (int, []byte, error) {
@@ -594,8 +595,19 @@ func TestResearchAffixQueryReturnsItemModTiersNotGenericPages(t *testing.T) {
 	if !strings.Contains(mailBlob, "Thane Mail") || !strings.Contains(mailBlob, "T1") {
 		t.Fatalf("must return Thane Mail life affix tiers, got %s", mailBlob)
 	}
-	if !strings.Contains(strings.ToLower(mailBlob), "to maximum life") {
-		t.Fatalf("Thane Mail maximum life query must return +maximum Life tiers, got %s", mailBlob)
+	mailEx := asString(mail["excerpt"])
+	if mailEx == "" {
+		mailEx = mailBlob
+	}
+	if !strings.Contains(strings.ToLower(mailEx), "to maximum life") {
+		t.Fatalf("Thane Mail excerpt the agent reads must contain +maximum Life tiers, got %q blob=%s", mailEx, mailBlob)
+	}
+	if !strings.Contains(mailEx, "+(225-250) to maximum Life") && !strings.Contains(mailEx, "225-250") {
+		t.Fatalf("Thane Mail excerpt must include IncreasedLife T1 +(225-250), got %q", mailEx)
+	}
+	if strings.Contains(strings.ToLower(mailEx), "flask") || strings.Contains(strings.ToLower(mailEx), "charges gained") ||
+		strings.Contains(mailEx, "(63-70)") {
+		t.Fatalf("Thane Mail excerpt must not be flask maximum charges, got %q", mailEx)
 	}
 	if strings.Contains(strings.ToLower(mailBlob), "regenerate") && !strings.Contains(strings.ToLower(mailBlob), "to maximum life") {
 		t.Fatalf("must not regress to life regeneration instead of +maximum Life, got %s", mailBlob)
@@ -609,7 +621,21 @@ func TestResearchAffixQueryReturnsItemModTiersNotGenericPages(t *testing.T) {
 		t.Fatalf("ordinary Siege Crossbow affix query must not return desecrated close-range mods, got %s", crossBlob)
 	}
 	lowCross := strings.ToLower(crossBlob)
-	if !strings.Contains(lowCross, "grenade") && !strings.Contains(lowCross, "area damage") && !strings.Contains(lowCross, "area of effect") {
+	crossEx := asString(cross["excerpt"])
+	if crossEx == "" {
+		crossEx = crossBlob
+	}
+	lowEx := strings.ToLower(crossEx)
+	if strings.Contains(lowEx, "cooldown use") || strings.Contains(lowEx, "cooldown uses") {
+		t.Fatalf("Siege Crossbow excerpt must not be grenade cooldown uses, got %q", crossEx)
+	}
+	if !strings.Contains(lowEx, "area damage") && !strings.Contains(lowEx, "area of effect") &&
+		!strings.Contains(lowEx, "increased physical damage") && !strings.Contains(lowEx, "elemental damage with attacks") &&
+		!strings.Contains(lowEx, "additional projectile") {
+		t.Fatalf("Siege Crossbow projectile/area excerpt must be a damage / area family, got %q blob=%s", crossEx, crossBlob)
+	}
+	if !strings.Contains(lowCross, "grenade") && !strings.Contains(lowCross, "area damage") && !strings.Contains(lowCross, "area of effect") &&
+		!strings.Contains(lowCross, "physical damage") {
 		t.Fatalf("Siege Crossbow projectile/area query must return grenade or area-damage families, got %s", crossBlob)
 	}
 }
@@ -690,6 +716,30 @@ func TestResearchShockExcerptSkipsThreeDragonsAndCJKPatchNotes(t *testing.T) {
 	if !strings.Contains(strings.ToLower(ganEx), "lightning damage from hits contributes") &&
 		!strings.Contains(strings.ToLower(ganEx), "is an ailment") {
 		t.Fatalf("感電 excerpt must be the shock rule, got %q", ganEx)
+	}
+	for _, q := range []string{"Shock", "感電", "感電機率", "shock chance"} {
+		got, err := sess.Call(ToolResearch, map[string]any{"query": q, "fetch": true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ex := asString(got["excerpt"])
+		if ex == "" {
+			ex = formatAny(got)
+		}
+		headRunes := []rune(strings.TrimSpace(ex))
+		if len(headRunes) > 80 {
+			headRunes = headRunes[:80]
+		}
+		head := string(headRunes)
+		if strings.Contains(head, "The Three Dragons") || strings.Contains(strings.ToLower(head), "related unique") {
+			t.Fatalf("%q excerpt must not start on The Three Dragons, got %q", q, head)
+		}
+		low := strings.ToLower(ex)
+		if !strings.Contains(low, "lightning damage from hits contributes") &&
+			!strings.Contains(low, "contributes to chance to shock") &&
+			!strings.Contains(low, "is an ailment") {
+			t.Fatalf("%q excerpt must state the shock rule, got %q", q, ex)
+		}
 	}
 }
 

@@ -338,6 +338,96 @@ func TestRepeatedPassiveNoopLeavesBudgetForRoute(t *testing.T) {
 	}
 }
 
+func TestDifferentPassiveNoopsLeaveBudgetForApply(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	sess := h.ensureMCP()
+	live := mercenaryGrenadeSnap()
+	live.Nodes = append([]int(nil), mercenaryProjectile...)
+	sess.setSnap(live)
+	sess.markWrotePage()
+	sess.noteAppliedWindow(live, LiveCalc{Available: true, DPS: 8000, Life: 2000})
+	explained := "這套主技能是爆炸擲彈。終局已套用。"
+	adds := [][]any{
+		intsAsAny([]int{50986}),
+		intsAsAny([]int{59915}),
+		intsAsAny([]int{7741}),
+		intsAsAny([]int{97}),
+		intsAsAny([]int{2455}),
+		intsAsAny([]int{50986, 97}),
+	}
+	nQuery := 0
+	h.useModel(&scriptedModel{fn: func(messages []ai.TurnMessage, tools []ai.ToolDef) (ai.TurnResult, error) {
+		if alreadyCalled(messages, ToolApply) {
+			return ai.TurnResult{Content: explained}, nil
+		}
+		if len(tools) == 0 {
+			return ai.TurnResult{Content: explained}, nil
+		}
+		blob := messageBlob(messages)
+		if strings.Contains(blob, `"repeated":true`) || strings.Contains(blob, `"noop":true`) || strings.Contains(blob, "consecutiveFailedTool") {
+			return callTool(ToolApply, map[string]any{}), nil
+		}
+		add := adds[nQuery%len(adds)]
+		nQuery++
+		return callTool(ToolEditPassives, map[string]any{"add": add}), nil
+	}})
+	play := sess.PlayWithModel(context.Background(), h.AI, testAISettings(), nil, "帮我做一个从lv1到99都强势的范围攻击佣兵的BD")
+	if strings.Contains(play.reply, speakWithoutCanned) {
+		t.Fatalf("must not fill canned host text, got %s", play.reply)
+	}
+	nPassives := 0
+	sawApply := false
+	for _, c := range sess.Calls() {
+		if c == "abortStuck" || c == "blockedWrites" || c == "unfinishedContinueNudge" || c == "stageNotRebuilt" {
+			t.Fatalf("must not reintroduce host gates, calls=%v", sess.Calls())
+		}
+		if c == ToolEditPassives {
+			nPassives++
+		}
+		if c == ToolApply {
+			sawApply = true
+		}
+	}
+	if nPassives > consecutiveFailedToolLimit+2 {
+		t.Fatalf("different-id passive noops must not consume the ReAct loop, edit_passives=%d calls=%v", nPassives, sess.Calls())
+	}
+	if !sawApply {
+		t.Fatalf("after repeated passive noops the model must still apply, calls=%v", sess.Calls())
+	}
+}
+
+func TestUnappliedDraftHintDoesNotClaimWindow(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	sess.markWrotePage()
+	sess.mu.Lock()
+	sess.wantRoute = true
+	sess.mu.Unlock()
+	hint := sess.inspectWorkHint()
+	if strings.Contains(hint, "終局已在本機視窗") {
+		t.Fatalf("unapplied draft must not claim the endgame is in the window, got %q", hint)
+	}
+	if !strings.Contains(hint, "還沒套用") && !strings.Contains(hint, "webpob_apply") {
+		t.Fatalf("unapplied draft must tell the agent to apply, got %q", hint)
+	}
+	out := map[string]any{"ok": true}
+	sess.attachInspectWork(out)
+	if asBool(out["windowExists"]) {
+		t.Fatalf("unapplied draft must not set windowExists, got %#v", out)
+	}
+}
+
 func TestParkedSpeechRestoresEndgameWindow(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)
@@ -1057,6 +1147,7 @@ func TestInspectWorkHintAfterLiveWindow(t *testing.T) {
 	sess := h.ensureMCP()
 	sess.setSnap(mercenaryGrenadeSnap())
 	sess.markWrotePage()
+	sess.noteAppliedWindow(sess.live(), LiveCalc{Available: true, DPS: 12000, Life: 2500})
 	sess.mu.Lock()
 	sess.wantRoute = true
 	sess.calls = []string{ToolCalc, ToolStudyBuilds}
@@ -2240,6 +2331,38 @@ func TestFailedSupportStreakSurvivesEquipmentEdits(t *testing.T) {
 	}
 	if !sawApply {
 		t.Fatalf("after repeated failed edit_support the model must still apply, calls=%v", sess.Calls())
+	}
+}
+
+func TestFailedSupportStreakDoesNotBlockValidWrite(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(mercenaryGrenadeSnap())
+	sess.markWrotePage()
+	for _, q := range []string{"Ballista Totem Support", "Ballista IV", "Ballista V"} {
+		out, err := sess.Call(ToolEditSupport, map[string]any{"skill": "Explosive Grenade", "support": q})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if asBool(out["ok"]) {
+			t.Fatalf("guess %s must fail, got %#v", q, out)
+		}
+	}
+	out, err := sess.Call(ToolEditSupport, map[string]any{"skill": "Explosive Grenade", "support": "Payload"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) {
+		t.Fatalf("valid support after failed guesses must still write, got %#v", out)
+	}
+	if asBool(out["repeated"]) || asString(out["reason"]) == "consecutiveFailedTool" {
+		t.Fatalf("support streak must not be a host gate that blocks a useful write, got %#v", out)
 	}
 }
 

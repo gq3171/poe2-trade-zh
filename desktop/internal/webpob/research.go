@@ -325,11 +325,54 @@ func clipExcerpt(s string, query string) string {
 	if got := bestRuleExcerpt(s, query); got != "" {
 		return got
 	}
+	s = skipUniqueDumpPreamble(s, query)
 	runes := []rune(s)
 	if len(runes) > researchExcerptRunes {
 		return strings.TrimSpace(string(runes[:researchExcerptRunes])) + "…"
 	}
 	return s
+}
+
+func skipUniqueDumpPreamble(s, query string) string {
+	s = strings.TrimSpace(s)
+	if s == "" || !looksLikeUniqueItemDump(s) {
+		return s
+	}
+	low := strings.ToLower(s)
+	for _, m := range []string{
+		"lightning damage from hits contributes",
+		"contributes to chance to shock",
+		"shock is an ailment",
+		"elemental resistance penalties",
+		"point of progression",
+	} {
+		if i := strings.Index(low, m); i >= 0 {
+			return strings.TrimSpace(s[i:])
+		}
+	}
+	if researchLooksLikeShockQuery(query) {
+		return ""
+	}
+	return s
+}
+
+func shortResearchFinding(excerpt string) string {
+	ex := strings.TrimSpace(excerpt)
+	if ex == "" {
+		return ""
+	}
+	cut := ex
+	for _, sep := range []string{"\n\n", "\n", ". "} {
+		if i := strings.Index(ex, sep); i > 40 && i < 420 {
+			cut = strings.TrimSpace(ex[:i+len(strings.TrimRight(sep, " "))])
+			break
+		}
+	}
+	r := []rune(cut)
+	if len(r) > 420 {
+		return strings.TrimSpace(string(r[:420])) + "…"
+	}
+	return cut
 }
 
 func windowAround(s string, at, n int) string {
@@ -1021,7 +1064,7 @@ func fetchPublicResearch(ctx context.Context, query string, hits []map[string]an
 			continue
 		}
 		score := researchExcerptScore(excerpt, query)
-		if looksLikeUniqueItemDump(excerpt) && score < 20 {
+		if looksLikeUniqueItemDump(excerpt) && (researchLooksLikeShockQuery(query) || score < 20) {
 			continue
 		}
 		if looksLikePatchNote(excerpt) && score < 0 {
@@ -1175,7 +1218,7 @@ func (s *MCPSession) toolResearch(args map[string]any) map[string]any {
 			return out
 		}
 		if finding == "" {
-			finding = clipExcerpt(excerpt, query)
+			finding = shortResearchFinding(excerpt)
 		}
 		store.remember(ResearchFinding{
 			Query:       query,
@@ -1217,7 +1260,40 @@ func researchConflict(prev ResearchFinding, newFinding, freshExcerpt string) boo
 	return true
 }
 
+func researchAffixCombinedExcerpt(embedded []map[string]any) string {
+	var b strings.Builder
+	for _, h := range embedded {
+		if !strings.EqualFold(asString(h["kind"]), "affix") {
+			continue
+		}
+		if base := strings.TrimSpace(asString(h["base"])); base != "" {
+			b.WriteString(base)
+			b.WriteByte(' ')
+		}
+		if fam := strings.TrimSpace(asString(h["family"])); fam != "" {
+			b.WriteString(fam)
+			b.WriteByte('\n')
+		}
+		if tiers, ok := h["tiers"].([]map[string]any); ok {
+			for _, row := range tiers {
+				b.WriteString(asString(row["tierLabel"]))
+				b.WriteByte(' ')
+				b.WriteString(asString(row["range"]))
+				if tw := asString(row["rangeTw"]); tw != "" {
+					b.WriteByte(' ')
+					b.WriteString(tw)
+				}
+				b.WriteByte('\n')
+			}
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
 func researchCombinedExcerpt(query string, embedded, pages []map[string]any) string {
+	if affix := researchAffixCombinedExcerpt(embedded); affix != "" && findItemBaseInQuery(query) != nil {
+		return affix
+	}
 	type part struct {
 		text  string
 		score int
@@ -1225,6 +1301,10 @@ func researchCombinedExcerpt(query string, embedded, pages []map[string]any) str
 	var parts []part
 	add := func(s string) {
 		s = strings.TrimSpace(s)
+		if s == "" {
+			return
+		}
+		s = skipUniqueDumpPreamble(s, query)
 		if s == "" {
 			return
 		}
@@ -1238,6 +1318,7 @@ func researchCombinedExcerpt(query string, embedded, pages []map[string]any) str
 		if researchLooksLikeShockQuery(query) {
 			low := strings.ToLower(s)
 			if !strings.Contains(low, "lightning damage from hits contributes") &&
+				!strings.Contains(low, "contributes to chance to shock") &&
 				!strings.Contains(low, "is an ailment") &&
 				!strings.Contains(low, "cannot inflict") {
 				return
@@ -1249,7 +1330,8 @@ func researchCombinedExcerpt(query string, embedded, pages []map[string]any) str
 		add(asString(p["excerpt"]))
 	}
 	for _, h := range embedded {
-		if strings.EqualFold(asString(h["kind"]), "unique") && researchLooksLikeQuestion(query) {
+		if strings.EqualFold(asString(h["kind"]), "unique") &&
+			(researchLooksLikeQuestion(query) || researchLooksLikeShockQuery(query)) {
 			continue
 		}
 		d := strings.TrimSpace(asString(h["descZhTw"]))

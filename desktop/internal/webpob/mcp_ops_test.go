@@ -488,7 +488,7 @@ func TestItemFromModelKeepsNameBaseWithLines(t *testing.T) {
 	}
 }
 
-func TestNewBuildDraftIsUnappliedUntilApply(t *testing.T) {
+func TestNewBuildDraftIsAppliedToWindow(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load: %v", err)
 	}
@@ -506,11 +506,18 @@ func TestNewBuildDraftIsUnappliedUntilApply(t *testing.T) {
 	if !asBool(out["ok"]) {
 		t.Fatalf("new build: %#v", out)
 	}
-	if asBool(out["applied"]) {
-		t.Fatalf("new_build must not claim the window was applied, got %#v", out)
+	if !asBool(out["applied"]) {
+		t.Fatalf("new_build must push the draft onto the window, got %#v", out)
 	}
-	if !strings.Contains(asString(out["hint"]), "webpob_apply") {
-		t.Fatalf("new_build must say the draft is unapplied, got %#v", out)
+	if !sess.windowHoldsDraft() {
+		t.Fatalf("window must hold the new_build draft")
+	}
+	if live := sess.live(); live.ClassName != "Mercenary" || live.Level != 99 {
+		t.Fatalf("draft class/level: %+v", live)
+	}
+	hint := sess.inspectWorkHint()
+	if strings.Contains(hint, "還沒套用到本機視窗") {
+		t.Fatalf("applied new_build must not say the window is still the previous page, got %q", hint)
 	}
 }
 

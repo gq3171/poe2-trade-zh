@@ -2451,7 +2451,7 @@ func (s *MCPSession) attachInspectWork(out map[string]any) {
 	if s == nil || out == nil {
 		return
 	}
-	if s.wroteNewPage() {
+	if s.windowHoldsDraft() {
 		out["windowExists"] = true
 	}
 	out["descReads"] = s.countCalls(ToolReadDesc)
@@ -2483,6 +2483,7 @@ func (s *MCPSession) inspectWorkHint() string {
 	nNew := s.countCalls(ToolNewBuild)
 	nEquip := s.countCalls(ToolEditEquipment)
 	wrote := s.wroteNewPage()
+	liveWindow := s.windowHoldsDraft()
 	hasRoute := s.hasLevelingRoute()
 	needRoute := s.needsLevelingRoute()
 	var parts []string
@@ -2492,7 +2493,10 @@ func (s *MCPSession) inspectWorkHint() string {
 	if nDesc >= 4 && nNew == 0 && !wrote {
 		parts = append(parts, "已 webpob_read_description "+strconv.Itoa(nDesc)+" 次，這只是檢視。視窗還沒寫入 BD。請選定機制後 webpob_set_blueprint，再用 webpob_new_build 寫入（玩家要 lv1–99 就 level=99），不要再連讀同一批敘述。")
 	}
-	if wrote && needRoute && nRoute == 0 && !hasRoute {
+	if wrote && !liveWindow {
+		parts = append(parts, "終局草稿還沒套用到本機視窗。請立刻 webpob_apply 再 webpob_calc，不要把草稿當成視窗上的配裝。")
+	}
+	if liveWindow && needRoute && nRoute == 0 && !hasRoute {
 		parts = append(parts, "終局已在本機視窗。1–99 還沒 webpob_set_route（edit_level 次數="+strconv.Itoa(nLevel)+"）。再 study_builds／set_blueprint／read_description／edit_equipment 不會抽查戰役階段。")
 	}
 	if wrote && hasRoute {
@@ -4419,7 +4423,7 @@ func (s *MCPSession) attachSessionProgress(out map[string]any) {
 	if s == nil || out == nil {
 		return
 	}
-	if s.wroteNewPage() {
+	if s.windowHoldsDraft() {
 		out["windowExists"] = true
 	}
 	out["hasLevelingRoute"] = s.hasLevelingRoute()

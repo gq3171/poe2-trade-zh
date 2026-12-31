@@ -575,6 +575,8 @@ func (m *unfinishedSpeechModel) withDeadWriteResults(msg *schema.Message) []*sch
 			default:
 				body = `{"ok":false,"noop":true,"progress":false,"repeated":true,"reason":"noop"}`
 			}
+		} else if name == ToolEditPassives {
+			body = `{"ok":false,"noop":true,"progress":false,"repeated":true,"reason":"noop","hint":"天賦沒有變。請立刻 webpob_apply 再 webpob_calc、點昇華或改裝備，不要再對已配置節點送 add。"}`
 		} else {
 			body = `{"ok":false,"progress":false,"repeated":true,"reason":"repeatedFailedCall","hint":"這次呼叫與稍早失敗的相同，沒有寫入。請改做其他有效動作，不要再送同一個失敗呼叫。"}`
 		}

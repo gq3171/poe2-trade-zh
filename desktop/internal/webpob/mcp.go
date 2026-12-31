@@ -784,18 +784,12 @@ func (s *MCPSession) lastPassiveOpSame(op passiveOp) bool {
 	return s.recentPassiveOps[n-1].sameTargets(op)
 }
 
-// repeatingPassiveNoopArgs is the same webpob_edit_passives write that already
-// came back noop / oscillating / previously seen. Executing it again is not
-// progress; the Generate wrapper retries instead of spending a ReAct round.
-func (s *MCPSession) repeatingPassiveNoopArgs(args map[string]any) bool {
+func (s *MCPSession) passiveWriteWouldNoop(args map[string]any) bool {
 	if s == nil || args == nil {
 		return false
 	}
 	op := parsePassiveOp(args)
 	if op.kind() == "" {
-		return false
-	}
-	if !s.lastPassiveOpSame(op) {
 		return false
 	}
 	live := s.live()
@@ -807,6 +801,26 @@ func (s *MCPSession) repeatingPassiveNoopArgs(args map[string]any) bool {
 		return true
 	}
 	return s.treeKeySeen(nodeSetKey(next.Nodes))
+}
+
+// repeatingPassiveNoopArgs is a webpob_edit_passives write that would not
+// change the tree after a noop already came back. Node ids may differ;
+// executing another no-op is not progress. The Generate wrapper retries
+// instead of spending a ReAct round. A write that would allocate new nodes
+// still executes.
+func (s *MCPSession) repeatingPassiveNoopArgs(args map[string]any) bool {
+	if !s.passiveWriteWouldNoop(args) {
+		return false
+	}
+	op := parsePassiveOp(args)
+	if s.lastPassiveOpSame(op) {
+		return true
+	}
+	s.mu.Lock()
+	n := s.failedToolStreak
+	name := s.failedToolStreakName
+	s.mu.Unlock()
+	return name == ToolEditPassives && n >= 1
 }
 
 func equipmentItemFromArgs(args map[string]any) Item {
@@ -953,6 +967,9 @@ func (s *MCPSession) noteFailedToolCall(name string, args, out map[string]any) {
 	if name == ToolEditSupport {
 		consec["hint"] = "同一個工具已連續失敗 3 次以上（輔助名稱即使不同也算）。請直接從 suggestedSupports／compatibleSupports 選真實輔助名稱，或改做 webpob_apply／webpob_calc／webpob_edit_passives／webpob_edit_equipment，不要再枚舉不存在的羅馬數字名稱。"
 	}
+	if name == ToolEditPassives {
+		consec["hint"] = "webpob_edit_passives 連續 noop（nodeId 即使不同也算，樹上沒變）。請立刻 webpob_apply／webpob_calc／webpob_edit_equipment／點昇華，不要再對已配置節點送 add。"
+	}
 	if name == ToolEditAttribute {
 		consec["hint"] = "同一個工具已連續失敗 3 次以上（nodeId 即使不同也算）。請只用 allocatedAttributeChoiceNodes 裡已配置的屬性旅行節點（Attribute Choice／屬性），或改做 webpob_edit_passives／webpob_calc／webpob_edit_equipment，不要再猜不存在的敏捷節點 id。"
 	}
@@ -1021,25 +1038,31 @@ func (s *MCPSession) repeatingFailedToolArgs(name string, args map[string]any) b
 		return false
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.failedToolCounts[fp] > 0 {
+		s.mu.Unlock()
 		return true
 	}
-	if consecutiveRetryTool(name) && s.failedToolStreak >= consecutiveFailedToolLimit && s.failedToolStreakName == name {
+	consec := consecutiveRetryTool(name) && s.failedToolStreak >= consecutiveFailedToolLimit && s.failedToolStreakName == name
+	reason := s.failedToolLastReason
+	abab := failedToolABAB(s.failedToolOrder, fp)
+	s.mu.Unlock()
+	if consec {
 		switch name {
 		case ToolEditSupport:
-			if supportGuessFailure(s.failedToolLastReason) {
-				return true
+			if supportGuessFailure(reason) {
+				return s.supportCallWouldFail(args)
 			}
+		case ToolEditPassives:
+			return s.passiveWriteWouldNoop(args)
 		case ToolEditAttribute:
-			if attributeGuessFailure(s.failedToolLastReason) {
+			if attributeGuessFailure(reason) {
 				return true
 			}
 		default:
 			return true
 		}
 	}
-	return failedToolABAB(s.failedToolOrder, fp)
+	return abab
 }
 
 // consecutiveRetryTool is the 3+ consecutive failures (even with different
@@ -1051,11 +1074,58 @@ func (s *MCPSession) repeatingFailedToolArgs(name string, args map[string]any) b
 // valid base or affix.
 func consecutiveRetryTool(name string) bool {
 	switch strings.TrimSpace(name) {
-	case ToolReadDesc, ToolJudgePair, ToolStudyBuilds, ToolEditSupport, ToolEditAttribute:
+	case ToolReadDesc, ToolJudgePair, ToolStudyBuilds, ToolEditSupport, ToolEditAttribute, ToolEditPassives:
 		return true
 	default:
 		return false
 	}
+}
+
+func (s *MCPSession) supportCallWouldFail(args map[string]any) bool {
+	if s == nil || args == nil {
+		return false
+	}
+	query := firstArg(args, "support", "supportId")
+	groupQ := firstArg(args, "skill", "group", "on")
+	if query == "" || groupQ == "" {
+		return true
+	}
+	live := s.live()
+	idx := skillGroupIndexByActive(live, groupQ)
+	if idx < 0 {
+		return true
+	}
+	remove := asBool(args["remove"])
+	if remove {
+		next := dropSupportAt(live, idx, gemIDFromQuery(query))
+		return sameGemLoadout(live, next)
+	}
+	info := resolveGem(query)
+	if info == nil {
+		return true
+	}
+	g := gemFromInfo(info)
+	if g.SkillID == "" || !isSupportGem(g) {
+		return true
+	}
+	if supportSocketedInOtherGroup(live, g.SkillID, idx) && !supportAllowsDuplicate(info) {
+		return true
+	}
+	active := groupActiveInfo(live.Skills[idx])
+	if !groupHasGem(live.Skills[idx], g.SkillID) {
+		if mismatch := supportIncompatibleWith(info, active); mismatch != "" {
+			return true
+		}
+	}
+	next := live
+	replaceFrom := firstArg(args, "replace", "from")
+	if replaceFrom != "" {
+		next = dropSupportAt(next, idx, gemIDFromQuery(replaceFrom))
+	}
+	if !groupHasGem(next.Skills[idx], g.SkillID) {
+		next = appendSupportAt(next, idx, g)
+	}
+	return sameGemLoadout(live, next)
 }
 
 func supportGuessFailure(reason string) bool {

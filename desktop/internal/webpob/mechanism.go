@@ -75,6 +75,15 @@ func (s *MCPSession) wroteNewPage() bool {
 	return s.wrotePage
 }
 
+func (s *MCPSession) windowHoldsDraft() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.hasAppliedWindow
+}
+
 func mechanismPlanComplete(bp map[string]any) bool {
 	if bp == nil {
 		return false

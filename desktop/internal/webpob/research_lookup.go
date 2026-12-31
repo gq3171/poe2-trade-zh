@@ -168,6 +168,9 @@ func researchAffixTiers(query string) []map[string]any {
 		if stat == "" {
 			continue
 		}
+		if !modPoolFitsBase(m.Pool, base) {
+			continue
+		}
 		if modIsDesecratedOrAbyss(m) && !researchLooksLikeDesecratedQuery(query) {
 			continue
 		}
@@ -198,6 +201,9 @@ func researchAffixTiers(query string) []map[string]any {
 			if !modSpawnsOn(m, tags) {
 				continue
 			}
+			if !modPoolFitsBase(m.Pool, base) {
+				continue
+			}
 			if modIsDesecratedOrAbyss(m) && !researchLooksLikeDesecratedQuery(query) {
 				continue
 			}
@@ -221,6 +227,19 @@ func researchAffixTiers(query string) []map[string]any {
 				lv = 1
 			}
 			matched = append(matched, row{group: g, kind: k, lv: lv, stat: stat, statW: statW, hits: 0})
+		}
+	}
+	if impl := strings.TrimSpace(base.Implicit); impl != "" {
+		blob := strings.ToLower(impl)
+		hits := affixFamilyScore(query, needles, blob, impl, nil)
+		if hits > 0 {
+			matched = append(matched, row{
+				group: "implicit",
+				kind:  "I",
+				lv:    base.Level,
+				stat:  impl,
+				hits:  hits + 2,
+			})
 		}
 	}
 	if len(matched) == 0 {
@@ -253,6 +272,37 @@ func researchAffixTiers(query string) []map[string]any {
 		}
 		return fams[i].top > fams[j].top
 	})
+	lowQ := strings.ToLower(query)
+	wantLife := strings.Contains(lowQ, "maximum life") || strings.Contains(query, "最大生命") ||
+		(strings.Contains(query, "生命") && !strings.Contains(query, "魔力"))
+	wantArea := strings.Contains(lowQ, "area") || strings.Contains(query, "範圍") || strings.Contains(query, "范围") ||
+		strings.Contains(lowQ, "grenade") || strings.Contains(query, "擲彈")
+	if wantLife {
+		var keep []fam
+		for _, f := range fams {
+			st := strings.ToLower(f.rows[0].stat)
+			if strings.Contains(st, "to maximum life") && !strings.Contains(st, "flask") &&
+				!strings.Contains(st, "regenerate") {
+				keep = append(keep, f)
+			}
+		}
+		if len(keep) > 0 {
+			fams = keep
+		}
+	}
+	if wantArea {
+		var keep []fam
+		for _, f := range fams {
+			st := strings.ToLower(f.rows[0].stat)
+			if strings.Contains(st, "cooldown") || (strings.Contains(st, "grenade") && strings.Contains(st, "uses")) {
+				continue
+			}
+			keep = append(keep, f)
+		}
+		if len(keep) > 0 {
+			fams = keep
+		}
+	}
 	if len(fams) > 3 {
 		fams = fams[:3]
 	}
@@ -354,6 +404,9 @@ func affixFamilyScore(query string, needles []string, blob, stat string, m *Item
 			!strings.Contains(low, "as extra") {
 			score += 8
 		}
+		if strings.Contains(low, "flask") || strings.Contains(low, "charges") {
+			score -= 12
+		}
 		if strings.Contains(low, "regenerate") || strings.Contains(low, "per second") {
 			score -= 5
 		}
@@ -362,8 +415,21 @@ func affixFamilyScore(query string, needles []string, blob, stat string, m *Item
 		}
 	}
 	if wantArea {
-		if strings.Contains(low, "grenade") || strings.Contains(low, "area of effect") || strings.Contains(low, "area damage") {
+		if strings.Contains(low, "area damage") {
+			score += 10
+		}
+		if strings.Contains(low, "area of effect") {
+			score += 8
+		}
+		if strings.Contains(low, "cooldown") || strings.Contains(low, "cooldown use") ||
+			(strings.Contains(low, "grenade") && strings.Contains(low, "uses")) {
+			score -= 8
+		} else if strings.Contains(low, "grenade") {
 			score += 6
+		}
+		if strings.Contains(low, "increased physical damage") ||
+			strings.Contains(low, "elemental damage with attacks") {
+			score += 5
 		}
 		if strings.Contains(low, "level of all projectile") ||
 			(strings.Contains(low, "projectile") && strings.Contains(low, "chance")) {
@@ -418,21 +484,31 @@ func looksLikeAffixCatalog(s string) bool {
 	return affixN >= 8 && ruleN == 0
 }
 
+func excerptHead(s string, n int) string {
+	s = strings.TrimSpace(s)
+	r := []rune(s)
+	if n < 1 || len(r) <= n {
+		return s
+	}
+	return string(r[:n])
+}
+
 func looksLikeUniqueItemDump(s string) bool {
-	low := strings.ToLower(s)
-	if strings.Contains(low, "is an ailment") ||
-		strings.Contains(low, "elemental resistance penalties") ||
-		strings.Contains(low, "lightning damage from hits contributes") ||
-		strings.Contains(low, "characters receive a") {
+	head := strings.ToLower(excerptHead(s, 480))
+	if strings.Contains(head, "is an ailment") ||
+		strings.Contains(head, "elemental resistance penalties") ||
+		strings.Contains(head, "lightning damage from hits contributes") ||
+		strings.Contains(head, "contributes to chance to shock") ||
+		strings.Contains(head, "characters receive a") {
 		return false
 	}
-	if strings.Contains(low, "the three dragons") {
+	if strings.Contains(head, "the three dragons") {
 		return true
 	}
-	if strings.Contains(low, "related unique") || strings.Contains(low, "unique items") {
+	if strings.Contains(head, "related unique") || strings.Contains(head, "unique items") {
 		return true
 	}
-	return strings.Contains(low, "inventory icon") && strings.Contains(low, "unique")
+	return strings.Contains(head, "inventory icon") && strings.Contains(head, "unique")
 }
 
 func penaltyAmountHits(s string) int {
@@ -462,6 +538,7 @@ func researchExcerptScore(window, query string) int {
 	}
 	for _, a := range []string{
 		"lightning damage from hits contributes",
+		"contributes to chance to shock",
 		"is an ailment",
 		"cannot inflict",
 		"cannot shock",
@@ -540,6 +617,7 @@ func bestRuleExcerpt(s, query string) string {
 	low := strings.ToLower(s)
 	for _, a := range []string{
 		"lightning damage from hits contributes",
+		"contributes to chance to shock",
 		"shock is an ailment",
 		"elemental resistance penalties",
 		"point of progression",
@@ -587,6 +665,7 @@ func bestRuleExcerpt(s, query string) string {
 		window = string(wr[:researchExcerptRunes]) + "…"
 	}
 	window = skipPatchNotesPreamble(window)
+	window = skipUniqueDumpPreamble(window, query)
 	if best.score < 0 && looksLikeAffixCatalog(window) {
 		return ""
 	}
@@ -608,6 +687,7 @@ func pullBackToSection(s string, at int) int {
 		"elemental resistance penalties",
 		"point of progression",
 		"lightning damage from hits contributes",
+		"contributes to chance to shock",
 		"shock is an ailment",
 	} {
 		if at+len(m) <= len(low) && low[at:at+len(m)] == m {
@@ -623,6 +703,7 @@ func pullBackToSection(s string, at int) int {
 		"elemental resistance penalties",
 		"point of progression",
 		"lightning damage from hits contributes",
+		"contributes to chance to shock",
 		"shock is an ailment",
 		"shock is a non-damaging",
 		"characters receive a",

@@ -288,18 +288,23 @@ func (s *MCPSession) toolNewBuild(args map[string]any) map[string]any {
 	s.goal.SkillID = skillID
 	s.mu.Unlock()
 	s.setSnap(next)
-	s.clearAppliedWindow()
 	s.markWrotePage()
 	s.noteTitle("新配裝：" + classTW + "／" + skillTW)
+	applied := s.applyLiveWindow(false)
 	out := compactBuild(next)
 	out["ok"] = true
 	out["operation"] = OpNewPage
 	out["kind"] = string(ChangeNewAttempt)
 	out["classTw"] = classTW
 	out["skillTw"] = skillTW
-	out["applied"] = false
+	pushed := asBool(applied["ok"])
+	out["applied"] = pushed
 	attachResolvedBases(out, resolved, itemWarns)
-	hint := "這是工作階段草稿，本機視窗還沒套用（仍是上一頁）。配完終局後請立刻 webpob_apply 再 webpob_calc，不要只在草稿裡反覆 edit_support／edit_equipment。"
+	hint := "終局草稿已套用到本機視窗。請立刻 webpob_calc，再補天賦／裝備／webpob_set_route。"
+	if !pushed {
+		s.clearAppliedWindow()
+		hint = "這是工作階段草稿，本機視窗還沒套用（仍是上一頁）。請立刻 webpob_apply 再 webpob_calc，不要把草稿當成視窗上的配裝。"
+	}
 	if len(itemWarns) > 0 {
 		hint = "有裝備因詞綴不合法沒有寫入，那些欄位仍是空的。不要把同一組被拒詞綴再送一次。請把數值改成 itemWarnings.legalRange 列出的某一層（每個數字必須落在同一層），或先填 emptySlots 裡其他空欄。 " + hint
 	}
@@ -397,7 +402,7 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 	oscillating := s.shrinkingPassiveOscillation(op, live, next)
 	s.recordPassiveOp(op)
 	if !changed {
-		return passiveRepeat("天賦沒有變。不要來回 add/remove 同一個 nodeId。請改查其他 notable、點昇華、webpob_apply 再 webpob_calc，或 webpob_set_route／edit_level。", false)
+		return passiveRepeat("天賦沒有變（這些節點已經在樹上，或從目前樹連不過去）。再 add 其他已配置 notable 也不會寫入。請立刻 webpob_apply 再 webpob_calc、點昇華，或改裝備／set_route。", false)
 	}
 	if oscillating {
 		return passiveRepeat("這次 add/remove 會和剛才同一個 nodeId 來回並把已配置天賦拆掉。沒有寫入。請改點其他 notable、昇華、webpob_apply 再 calc、webpob_set_route／edit_level。", true)
@@ -2031,7 +2036,7 @@ func (s *MCPSession) toolReadDescription(args map[string]any) map[string]any {
 			out["repeated"] = true
 			out["note"] = "你已經查過這個 query。matches 已優先給 notable／keystone／目前昇華。請改用其中還沒點的 nodeId 呼叫 webpob_edit_passives，或改查不同 notable／昇華名稱，不要重複搜同一個小天賦。"
 		}
-		if s != nil && s.wroteNewPage() {
+		if s != nil && s.windowHoldsDraft() {
 			out["windowExists"] = true
 			extra := "本機視窗已有配裝。再讀敘述不會寫入 1–99。請 webpob_set_route、webpob_edit_level 重建階段再 calc，或用 skillGroups／items 視窗標籤（含稀有名）對玩家說明。"
 			if note := asString(out["note"]); note == "" {
@@ -2103,7 +2108,7 @@ func (s *MCPSession) toolReadDescription(args map[string]any) map[string]any {
 			}
 		}
 	}
-	if s != nil && s.wroteNewPage() {
+	if s != nil && s.windowHoldsDraft() {
 		out["windowExists"] = true
 		extra := "本機視窗已有配裝。再讀敘述不會寫入 1–99，也不會重做技能。請 webpob_set_route、webpob_edit_level 重建階段再 calc，或用 skillGroups／items 視窗標籤（含稀有名）對玩家說明。"
 		if note := asString(out["note"]); note == "" {
@@ -2210,6 +2215,10 @@ func (s *MCPSession) toolCalc() map[string]any {
 }
 
 func (s *MCPSession) toolApply() map[string]any {
+	return s.applyLiveWindow(true)
+}
+
+func (s *MCPSession) applyLiveWindow(waitCalc bool) map[string]any {
 	live := s.live()
 	s.mu.Lock()
 	goal := s.goal
@@ -2231,11 +2240,16 @@ func (s *MCPSession) toolApply() map[string]any {
 	if push := s.hub.beginRun("mcp", ChatNote, []Command{c}); push != nil {
 		push()
 	}
-	calc := s.hub.waitFreshCalc(0)
-	if !calcLooksLive(calc) {
-		if liveCalc := s.hub.liveCalc(); calcLooksLive(liveCalc) {
-			calc = liveCalc
+	calc := LiveCalc{}
+	if waitCalc {
+		calc = s.hub.waitFreshCalc(0)
+		if !calcLooksLive(calc) {
+			if liveCalc := s.hub.liveCalc(); calcLooksLive(liveCalc) {
+				calc = liveCalc
+			}
 		}
+	} else if liveCalc := s.hub.liveCalc(); calcLooksLive(liveCalc) {
+		calc = liveCalc
 	}
 	c.TitleTW = applyBannerTitle(s, live, calc, reply)
 	c.DetailTW = applyBannerDetail(c.TitleTW, goal, live, calc)
@@ -2252,7 +2266,11 @@ func (s *MCPSession) toolApply() map[string]any {
 		s.saveStageCalc(live.Level, calc)
 	}
 	s.noteAppliedWindow(live, calc)
-	s.markCalcFresh()
+	if waitCalc {
+		s.markCalcFresh()
+	} else {
+		s.markBuildDirty()
+	}
 	s.markWrotePage()
 	out := map[string]any{
 		"ok":            true,
@@ -2798,7 +2816,7 @@ func (s *MCPSession) readAscendancyDescription(query string, total int, requeste
 		out["repeated"] = true
 		out["note"] = "你已經查過這個昇華。請用 matches 裡的 nodeId 呼叫 webpob_edit_passives add，不要再讀同一個昇華。"
 	}
-	if s != nil && s.wroteNewPage() {
+	if s != nil && s.windowHoldsDraft() {
 		out["windowExists"] = true
 		extra := "本機視窗已有配裝。再讀敘述不會寫入 1–99。請 webpob_edit_passives add 真實昇華節點，或用 skillGroups／items 視窗標籤對玩家說明。"
 		if note := asString(out["note"]); note == "" {

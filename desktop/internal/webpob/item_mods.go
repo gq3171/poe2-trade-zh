@@ -22,6 +22,7 @@ type SpawnWeight struct {
 // ItemMod is one explicit/implicit/corruption entry from poe2-item-mods.json.
 type ItemMod struct {
 	ID         string
+	Pool       string
 	Affix      string
 	Kind       string
 	Group      string
@@ -76,6 +77,7 @@ type itemModsFile struct {
 
 type itemModJSON struct {
 	ID  string          `json:"id"`
+	P   string          `json:"p"`
 	A   string          `json:"a"`
 	T   string          `json:"t"`
 	G   string          `json:"g"`
@@ -137,6 +139,7 @@ func setItemModCatalog(raw []byte) error {
 		}
 		m := &ItemMod{
 			ID:         src.ID,
+			Pool:       strings.TrimSpace(src.P),
 			Affix:      src.A,
 			Kind:       src.T,
 			Group:      strings.TrimSpace(src.G),
@@ -289,6 +292,27 @@ func firstSpawnHit(m *ItemMod, tags []string) (tag string, weight int, hit bool)
 func modSpawnsOn(m *ItemMod, tags []string) bool {
 	_, w, hit := firstSpawnHit(m, tags)
 	return hit && w > 0
+}
+
+func modPoolFitsBase(pool string, base *ItemBase) bool {
+	pool = strings.ToLower(strings.TrimSpace(pool))
+	if pool == "" || pool == "item" {
+		return true
+	}
+	if base == nil {
+		return false
+	}
+	t := strings.ToLower(strings.TrimSpace(base.Type))
+	switch pool {
+	case "flask":
+		return strings.Contains(t, "flask")
+	case "charm":
+		return strings.Contains(t, "charm")
+	case "jewel":
+		return strings.Contains(t, "jewel")
+	default:
+		return false
+	}
 }
 
 func skipAffixSlot(slot string) bool {
