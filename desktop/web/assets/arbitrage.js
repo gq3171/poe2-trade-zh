@@ -85,7 +85,16 @@
 
   // True while the route-search input is mid IME composition; re-renders wait
   // for compositionend so the input method is not interrupted (see renderScanList).
+  // arbSearchComposingEl remembers that input: if it leaves the DOM without a
+  // compositionend (mode switch, panel replacement), the guard is stale and
+  // must not block re-renders forever.
   let arbSearchComposing = false;
+  let arbSearchComposingEl = null;
+
+  function resetArbSearchComposition() {
+    arbSearchComposing = false;
+    arbSearchComposingEl = null;
+  }
 
   function looksLikeInternalItemId(s) {
     const t = String(s || '').trim();
@@ -173,6 +182,7 @@
   function switchMode(mode) {
     if (!MODE_TAB[mode]) mode = 'price';
     arbState.mode = mode;
+    if (mode !== 'arbitrage') resetArbSearchComposition(); // leaving the panel ends any composition
     const arbBody = document.getElementById('arbitrage-body');
     Object.keys(MODE_TAB).forEach((key) => {
       const spec = MODE_TAB[key];
@@ -1265,12 +1275,19 @@
             if (e.isComposing || arbSearchComposing) return; // IME composition: re-render on compositionend instead
             renderArbitrage();
           },
-          onCompositionStart: () => { arbSearchComposing = true; },
+          onCompositionStart: (e) => {
+            arbSearchComposing = true;
+            arbSearchComposingEl = e.target;
+          },
           onCompositionEnd: (e) => {
-            arbSearchComposing = false;
+            // A late compositionend from a removed input must not clear a
+            // composition that started on a different (current) input.
+            if (arbSearchComposingEl && e.target !== arbSearchComposingEl) return;
+            resetArbSearchComposition();
             arbState.routeSearch = e.target.value;
             renderArbitrage();
           },
+          onBlur: () => { resetArbSearchComposition(); },
         }),
       ),
     ));
@@ -1942,6 +1959,9 @@
   function renderArbitrage() {
     const container = document.getElementById('arbitrage-body');
     if (!container || arbState.mode !== 'arbitrage') return;
+    if (arbSearchComposing && (!arbSearchComposingEl || !arbSearchComposingEl.isConnected)) {
+      resetArbSearchComposition(); // composing input was removed mid-composition
+    }
     if (arbSearchComposing) return; // don't rebuild the panel mid IME composition
     destroyKlineChart();
     const focusSnap = captureArbFocus(container);
