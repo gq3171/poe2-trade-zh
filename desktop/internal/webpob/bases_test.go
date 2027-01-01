@@ -555,3 +555,64 @@ func TestGenericBaseRefusedOnEditEquipmentAllRarities(t *testing.T) {
 		t.Fatalf("Lv.60 suggested Crossbow bases must include reqStr/reqDex, got %#v", sugg60)
 	}
 }
+
+func TestSuggestedBasesBySlotOnNewBuildAndEditLevel(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	nb, err := sess.Call(ToolNewBuild, map[string]any{
+		"class":      "Mercenary",
+		"ascendancy": "Witchhunter",
+		"skill":      "Explosive Grenade",
+		"level":      99,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(nb["ok"]) {
+		t.Fatalf("new_build failed: %#v", nb)
+	}
+	bySlot99, ok := nb["suggestedBasesBySlot"].(map[string][]string)
+	if !ok || len(bySlot99["Weapon 1"]) == 0 || len(bySlot99["Helmet"]) == 0 || len(bySlot99["Body Armour"]) == 0 {
+		t.Fatalf("expected suggestedBasesBySlot on new_build, got %#v", nb["suggestedBasesBySlot"])
+	}
+	for _, slot := range []string{"Weapon 1", "Helmet", "Body Armour", "Gloves", "Boots", "Belt", "Amulet", "Ring 1"} {
+		if len(bySlot99[slot]) == 0 {
+			t.Fatalf("new_build suggestedBasesBySlot missing slot %s: %#v", slot, bySlot99)
+		}
+		b := LookupItemBase(bySlot99[slot][0])
+		if b == nil || b.Level > 99 {
+			t.Fatalf("new_build suggested invalid base %q for %s: %#v", bySlot99[slot][0], slot, b)
+		}
+	}
+
+	for _, lv := range []int{1, 12, 30} {
+		out, err := sess.Call(ToolEditLevel, map[string]any{"level": lv})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !asBool(out["ok"]) {
+			t.Fatalf("edit_level %d failed: %#v", lv, out)
+		}
+		bySlot, ok := out["suggestedBasesBySlot"].(map[string][]string)
+		if !ok || len(bySlot["Weapon 1"]) == 0 || len(bySlot["Helmet"]) == 0 {
+			t.Fatalf("expected suggestedBasesBySlot on edit_level %d, got %#v", lv, out["suggestedBasesBySlot"])
+		}
+		for slot, names := range bySlot {
+			for _, name := range names {
+				b := LookupItemBase(name)
+				if b == nil {
+					t.Fatalf("lv%d %s suggested unknown base %q", lv, slot, name)
+				}
+				if b.Level > lv {
+					t.Fatalf("lv%d %s suggested base %q requires level %d", lv, slot, name, b.Level)
+				}
+			}
+		}
+	}
+}

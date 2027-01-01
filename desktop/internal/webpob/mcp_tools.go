@@ -357,6 +357,9 @@ func (s *MCPSession) toolNewBuild(args map[string]any) map[string]any {
 	pushed := asBool(applied["ok"])
 	out["applied"] = pushed
 	attachResolvedBases(out, resolved, itemWarns)
+	if sb := suggestedBasesBySlotForLevel(next, 3); len(sb) > 0 {
+		out["suggestedBasesBySlot"] = sb
+	}
 	hint := "終局草稿已套用到本機視窗。請立刻 webpob_calc，再補天賦／裝備／webpob_set_route。"
 	if !pushed {
 		s.clearAppliedWindow()
@@ -2067,7 +2070,10 @@ func (s *MCPSession) toolEditLevel(args map[string]any) map[string]any {
 			out["hint"] = "已還原等級 " + strconv.Itoa(n) + " 上次存的整套天賦／昇華／寶石／裝備。請立刻 webpob_apply 再 webpob_calc，不要把上一階段的 DPS／生命當成這一級，也不要重寫天賦。這次呼叫沒有被擋住。"
 		}
 	} else if from != n {
-		out["hint"] = "這個等級還沒存檔。已把超過這等級預算的天賦與超過能裝備上限的寶石收到等級 " + strconv.Itoa(n) + " 的上限（低於上限的寶石沒有被拉高）。請換成該等級底材再 apply。只改天賦不算這個階段重建。回到終局會還原剛才存的 99 套。"
+		if sb := suggestedBasesBySlotForLevel(next, 3); len(sb) > 0 {
+			out["suggestedBasesBySlot"] = sb
+		}
+		out["hint"] = "這個等級還沒存檔。已把超過這等級預算的天賦與超過能裝備上限的寶石收到等級 " + strconv.Itoa(n) + " 的上限（低於上限的寶石沒有被拉高）。請改用 suggestedBasesBySlot 裡該等級可穿的真實英文底材再 apply。只改天賦不算這個階段重建。回到終局會還原剛才存的 99 套。"
 		if trimmed := displayedPassiveCount(live) - displayedPassiveCount(next); trimmed > 0 {
 			out["trimmedPassives"] = trimmed
 		}

@@ -758,6 +758,45 @@ func maxCatalogBaseLevelForSlot(slot string, charLevel int) int {
 	return maxLv
 }
 
+func suggestedBasesBySlotForLevel(snap Snapshot, limit int) map[string][]string {
+	if limit <= 0 {
+		limit = 3
+	}
+	var mainSkill *GemInfo
+	if len(snap.Skills) > 0 && len(snap.Skills[0].Gems) > 0 {
+		g := snap.Skills[0].Gems[0]
+		if g.SkillID != "" {
+			mainSkill = LookupGem(g.SkillID)
+		}
+		if mainSkill == nil && g.NameSpec != "" {
+			mainSkill = LookupGem(g.NameSpec)
+		}
+	}
+	slots := []string{"Weapon 1", "Helmet", "Body Armour", "Gloves", "Boots", "Belt", "Amulet", "Ring 1"}
+	out := make(map[string][]string, len(slots))
+	for _, slot := range slots {
+		rows := suggestWearableBases(baseHint{
+			Slot:  slot,
+			Class: snap.ClassName,
+			Skill: mainSkill,
+			Level: snap.Level,
+		}, limit)
+		names := make([]string, 0, len(rows))
+		for _, r := range rows {
+			if n := asString(r["name"]); n != "" {
+				names = append(names, n)
+			}
+		}
+		if len(names) > 0 {
+			out[slot] = names
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 func suggestedBaseNames(rows []map[string]any) string {
 	names := make([]string, 0, len(rows))
 	for _, row := range rows {
