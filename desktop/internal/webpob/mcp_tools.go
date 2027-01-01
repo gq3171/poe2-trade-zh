@@ -409,10 +409,11 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 		return wrongAscendancyFail(live, foreign)
 	}
 	op := passiveOp{add: addNodes, remove: removeNodes, set: setNodes}
-	next, mergedMain, skippedBudget := applyChosenPassivesReport(live, setNodes, addNodes, removeNodes)
+	next, mergedMain, skippedBudget, _ := applyChosenPassivesReport(live, setNodes, addNodes, removeNodes)
 	if over := overAscendancyCapFail(live, next, len(setNodes)+len(addNodes) > 0); over != nil {
 		return over
 	}
+	next, prunedDisconnected := pruneDisconnectedNodes(next)
 	changed := !sameNodeSet(live.Nodes, next.Nodes)
 	if !changed && (len(setNodes)+len(addNodes)) > 0 {
 		unknown, disconnected := classifyRequestedPassiveIDs(live, append(append([]int(nil), setNodes...), addNodes...))
@@ -511,6 +512,16 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 	if len(skippedBudget) > 0 {
 		attachSkippedDueToBudget(out, next, skippedBudget)
 	}
+	if len(prunedDisconnected) > 0 {
+		out["prunedDisconnected"] = prunedDisconnected
+		note := "已自動拿掉斷開的下游節點：" + joinInts(prunedDisconnected, "、") + "。"
+		prev := asString(out["hint"])
+		if prev == "" {
+			out["hint"] = note
+		} else if !strings.Contains(prev, "斷開的下游") {
+			out["hint"] = prev + " " + note
+		}
+	}
 	return out
 }
 
@@ -518,29 +529,66 @@ func attachSkippedDueToBudget(out map[string]any, snap Snapshot, skipped []int) 
 	if out == nil || len(skipped) == 0 {
 		return
 	}
-	used := displayedPassiveCount(snap)
-	budget := displayedPassiveBudget(snap.Level)
-	remaining := budget - used
-	if remaining < 0 {
-		remaining = 0
+	var skippedReg, skippedAsc []int
+	for _, id := range skipped {
+		if nodeIsAscendancy(id) {
+			skippedAsc = append(skippedAsc, id)
+		} else {
+			skippedReg = append(skippedReg, id)
+		}
 	}
 	out["skippedDueToBudget"] = skipped
-	out["passivesUsed"] = used
-	out["passivesBudget"] = budget
-	out["passivesRemaining"] = remaining
-	note := budgetSkipHint(used, budget, remaining, skipped)
+	if len(skippedReg) > 0 {
+		used := displayedPassiveCount(snap)
+		budget := displayedPassiveBudget(snap.Level)
+		remaining := budget - used
+		if remaining < 0 {
+			remaining = 0
+		}
+		out["passivesUsed"] = used
+		out["passivesBudget"] = budget
+		out["passivesRemaining"] = remaining
+		appendSkippedHint(out, budgetSkipHint(used, budget, remaining, skippedReg))
+		if remaining > 0 {
+			if frontier := inBudgetFrontier(snap, remaining, connectableCandidateLimit); len(frontier) > 0 {
+				out["frontier"] = frontier
+				out["connectableCandidates"] = frontier
+			}
+		}
+	}
+	if len(skippedAsc) > 0 {
+		used := displayedAscendancyCount(snap)
+		budget := maxAscendancyForLevel(snap.Level)
+		remaining := budget - used
+		if remaining < 0 {
+			remaining = 0
+		}
+		out["skippedDueToAscendancyBudget"] = skippedAsc
+		out["ascendancyUsed"] = used
+		out["ascendancyBudget"] = budget
+		out["ascendancyRemaining"] = remaining
+		appendSkippedHint(out, ascendancyBudgetSkipHint(used, budget, remaining, skippedAsc))
+		if remaining > 0 {
+			if frontier := inBudgetAscendancyFrontier(snap, remaining, connectableAscendancyLimit); len(frontier) > 0 {
+				out["ascendancyFrontier"] = frontier
+			}
+		}
+	}
+}
+
+func appendSkippedHint(out map[string]any, note string) {
+	if out == nil || note == "" {
+		return
+	}
 	prev := asString(out["hint"])
 	if prev == "" {
 		out["hint"] = note
-	} else if !strings.Contains(prev, "skippedDueToBudget") && !strings.Contains(prev, "天賦預算已滿") && !strings.Contains(prev, "目標最短路徑超出剩餘點數") {
-		out["hint"] = prev + " " + note
+		return
 	}
-	if remaining > 0 {
-		if frontier := inBudgetFrontier(snap, remaining, connectableCandidateLimit); len(frontier) > 0 {
-			out["frontier"] = frontier
-			out["connectableCandidates"] = frontier
-		}
+	if strings.Contains(prev, note) {
+		return
 	}
+	out["hint"] = prev + " " + note
 }
 
 func budgetSkipHint(used, budget, remaining int, skipped []int) string {
@@ -549,6 +597,14 @@ func budgetSkipHint(used, budget, remaining int, skipped []int) string {
 		return fmt.Sprintf("天賦預算已滿（%d/%d），這些 nodeId 沒有點上：%s。請先 remove 不需要的點，或等角色升級後再 add。", used, budget, ids)
 	}
 	return fmt.Sprintf("目前 %d/%d，還剩 %d 點，目標最短路徑超出剩餘點數。這些 nodeId 沒有點上：%s。請立刻用 frontier 裡 steps ≤ %d 的真實 nodeId add，不要以為預算已滿。", used, budget, remaining, ids, remaining)
+}
+
+func ascendancyBudgetSkipHint(used, budget, remaining int, skipped []int) string {
+	ids := joinInts(skipped, "、")
+	if remaining <= 0 {
+		return fmt.Sprintf("昇華點數已滿（%d/%d），這些昇華 nodeId 沒有點上：%s。請先 remove 不需要的昇華，或等角色升級後再 add。", used, budget, ids)
+	}
+	return fmt.Sprintf("昇華點數目前 %d/%d，還剩 %d 點，目標昇華節點最短路徑超出剩餘昇華點數。這些 nodeId 沒有點上：%s。請立刻用 ascendancyFrontier 裡 steps ≤ %d 的真實昇華 nodeId add（例如 2 點昇華 notable），不要以為主天賦點數用完就不能點昇華。", used, budget, remaining, ids, remaining)
 }
 
 // applyChosenPassives changes only the tree. Target ids in nodes/add are
@@ -560,16 +616,18 @@ func budgetSkipHint(used, budget, remaining int, skipped []int) string {
 // regular nodes never evicts allocated ascendancy nodes unless those ids
 // are in remove; replacing only ascendancy ids never wipes the main tree.
 func applyChosenPassives(live Snapshot, set, add, remove []int) Snapshot {
-	next, _, _ := applyChosenPassivesReport(live, set, add, remove)
+	next, _, _, _ := applyChosenPassivesReport(live, set, add, remove)
+	next, _ = pruneDisconnectedNodes(next)
 	return next
 }
 
 func applyChosenPassivesDetail(live Snapshot, set, add, remove []int) (Snapshot, bool) {
-	next, merged, _ := applyChosenPassivesReport(live, set, add, remove)
+	next, merged, _, _ := applyChosenPassivesReport(live, set, add, remove)
+	next, _ = pruneDisconnectedNodes(next)
 	return next, merged
 }
 
-func applyChosenPassivesReport(live Snapshot, set, add, remove []int) (Snapshot, bool, []int) {
+func applyChosenPassivesReport(live Snapshot, set, add, remove []int) (Snapshot, bool, []int, []int) {
 	ensureTreeIndex()
 	out := cloneSnap(live)
 	if live.Ascendancy != "" {
@@ -644,7 +702,7 @@ func applyChosenPassivesReport(live Snapshot, set, add, remove []int) (Snapshot,
 		}
 		skipped = still
 	}
-	return out, mergedMain, skipped
+	return out, mergedMain, skipped, nil
 }
 
 func shouldKeepMainTreeOnSet(live Snapshot, setReg, setAsc []int) bool {

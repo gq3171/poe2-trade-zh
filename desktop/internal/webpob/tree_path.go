@@ -506,6 +506,136 @@ type connectableHit struct {
 	st    []string
 }
 
+func reachableAllocatedNodeSet(snap Snapshot) (reached map[int]bool, checkReg, checkAsc bool) {
+	ensureTreeIndex()
+	allocated := map[int]bool{}
+	for _, id := range snap.Nodes {
+		if id != 0 {
+			allocated[id] = true
+		}
+	}
+	reached = map[int]bool{}
+	walk := func(seeds []int, edgeOK func(treeNodeMeta) bool) {
+		q := make([]int, 0, len(seeds)+8)
+		seen := map[int]bool{}
+		for _, id := range seeds {
+			if id == 0 || seen[id] || !allocated[id] {
+				continue
+			}
+			if _, ok := treeNode(id); !ok {
+				continue
+			}
+			seen[id] = true
+			reached[id] = true
+			q = append(q, id)
+		}
+		for len(q) > 0 {
+			id := q[0]
+			q = q[1:]
+			n, ok := treeNode(id)
+			if !ok {
+				continue
+			}
+			for _, nb := range n.adj {
+				if seen[nb] || !allocated[nb] {
+					continue
+				}
+				nn, ok := treeNode(nb)
+				if !ok || !edgeOK(nn) {
+					continue
+				}
+				seen[nb] = true
+				reached[nb] = true
+				q = append(q, nb)
+			}
+		}
+	}
+	var classSeeds []int
+	for _, id := range classStart(snap.ClassName) {
+		if allocated[id] {
+			classSeeds = append(classSeeds, id)
+		}
+	}
+	if len(classSeeds) > 0 {
+		checkReg = true
+		walk(classSeeds, regularTreeEdgeOK(snap.Ascendancy))
+	}
+	if asc := strings.TrimSpace(snap.Ascendancy); asc != "" {
+		if start := ascendancyStartID(asc); start != 0 && allocated[start] {
+			checkAsc = true
+			walk([]int{start}, func(n treeNodeMeta) bool {
+				return strings.EqualFold(n.asc, asc)
+			})
+		}
+	}
+	return reached, checkReg, checkAsc
+}
+
+func allocatedDisconnectedIDs(snap Snapshot) []int {
+	reached, checkReg, checkAsc := reachableAllocatedNodeSet(snap)
+	if !checkReg && !checkAsc {
+		return nil
+	}
+	seen := map[int]bool{}
+	var out []int
+	for _, id := range snap.Nodes {
+		if id == 0 || seen[id] {
+			continue
+		}
+		seen[id] = true
+		n, ok := treeNode(id)
+		if !ok {
+			continue
+		}
+		if n.asc != "" {
+			if snap.Ascendancy != "" && !strings.EqualFold(n.asc, snap.Ascendancy) {
+				continue
+			}
+			if !checkAsc {
+				continue
+			}
+		} else if !checkReg {
+			continue
+		}
+		if reached[id] {
+			continue
+		}
+		out = append(out, id)
+	}
+	sort.Ints(out)
+	return out
+}
+
+func pruneDisconnectedNodes(snap Snapshot) (Snapshot, []int) {
+	pruned := allocatedDisconnectedIDs(snap)
+	if len(pruned) == 0 {
+		return cloneSnap(snap), nil
+	}
+	return withoutNodes(snap, pruned), pruned
+}
+
+func inBudgetAscendancyFrontier(snap Snapshot, remaining, limit int) []map[string]any {
+	if remaining <= 0 {
+		return nil
+	}
+	if limit <= 0 {
+		limit = connectableAscendancyLimit
+	}
+	raw := connectableAscendancyCandidates(snap, 32)
+	out := make([]map[string]any, 0, limit)
+	for _, row := range raw {
+		steps := asInt(row["steps"])
+		if steps <= 0 || steps > remaining {
+			continue
+		}
+		out = append(out, row)
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out
+}
+
 // inBudgetFrontier returns connectable notables/keystones/sockets whose
 // shortest path from the current tree costs at most remaining passive points.
 func inBudgetFrontier(snap Snapshot, remaining, limit int) []map[string]any {

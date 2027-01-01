@@ -390,9 +390,18 @@ func TestEditPassivesRemoveAscendancyStillDrops(t *testing.T) {
 		t.Fatalf("need paid ascendancy to remove, got %v", paid)
 	}
 	defensive := walkNormalPassives(54447, 80)
-	next := applyChosenPassives(turn1, defensive, nil, paid[:1])
-	if displayedAscendancyCount(next) != 7 {
-		t.Fatalf("explicit remove must drop 昇華 to 7/8, got %d/8", displayedAscendancyCount(next))
+	removed := paid[0]
+	before := displayedAscendancyCount(turn1)
+	next := applyChosenPassives(turn1, defensive, nil, []int{removed})
+	after := displayedAscendancyCount(next)
+	if after >= before {
+		t.Fatalf("explicit remove must drop 昇華, got %d/%d", after, before)
+	}
+	if hasNode(next, removed) {
+		t.Fatalf("removed node %d must be gone, nodes=%v", removed, next.Nodes)
+	}
+	if ids := allocatedDisconnectedIDs(next); len(ids) > 0 {
+		t.Fatalf("remove must not leave disconnected nodes %v", ids)
 	}
 }
 
@@ -927,5 +936,227 @@ func TestEditPassivesPathExceedingRemainingDoesNotSayBudgetFull(t *testing.T) {
 		if strings.TrimSpace(asString(row["stats"])) == "" {
 			t.Fatalf("frontier[%d] missing short stats: %#v", i, row)
 		}
+	}
+}
+
+func mercenaryLv30FullMainNodes() []int {
+	budget := displayedPassiveBudget(30)
+	raw := walkNormalPassives(50986, budget)
+	out := make([]int, 0, len(raw))
+	for _, id := range raw {
+		if nodeIsAscendancy(id) {
+			continue
+		}
+		out = append(out, id)
+		if displayedPassiveCount(Snapshot{ClassName: "Mercenary", Nodes: out}) >= budget {
+			break
+		}
+	}
+	return out
+}
+
+func TestEditPassivesSkippedAscendancyUsesAscendancyBudgetNotMain(t *testing.T) {
+	if err := LoadDescribedCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	ensureTreeIndex()
+	nodes := mercenaryLv30FullMainNodes()
+	live := Snapshot{
+		Name:       "流亡估價師配裝",
+		Level:      30,
+		ClassName:  "Mercenary",
+		Ascendancy: "Gemling Legionnaire",
+		Nodes:      nodes,
+		Skills:     []SkillGroup{{Gems: []Gem{{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade", Level: 10}}}},
+	}
+	if got := displayedPassiveCount(live); got != displayedPassiveBudget(30) {
+		t.Fatalf("fixture must be 33/33 main passives, got %d/%d nodes=%v", got, displayedPassiveBudget(30), live.Nodes)
+	}
+	if displayedAscendancyCount(live) != 0 {
+		t.Fatalf("fixture must start at 0/2 昇華, got %d", displayedAscendancyCount(live))
+	}
+	if maxAscendancyForLevel(30) != 2 {
+		t.Fatalf("lv30 ascendancy budget want 2, got %d", maxAscendancyForLevel(30))
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(live)
+	const (
+		integratedEfficiency   = 57819
+		thaumaturgicalInfusion = 36728
+		essenceOfVirtue        = 11641
+	)
+	out := sess.toolEditPassives(map[string]any{"add": []int{integratedEfficiency, thaumaturgicalInfusion}})
+	if !asBool(out["ok"]) {
+		t.Fatalf("over-budget 昇華 is a skip, not a refuse, got %#v", out)
+	}
+	if hasNode(sess.live(), integratedEfficiency) || hasNode(sess.live(), thaumaturgicalInfusion) {
+		t.Fatalf("4-point 昇華 notables must not allocate on remaining 2, nodes=%v", sess.live().Nodes)
+	}
+	if displayedAscendancyCount(sess.live()) != 0 {
+		t.Fatalf("lv30 skip must leave 昇華 0/2, got %d nodes=%v", displayedAscendancyCount(sess.live()), sess.live().Nodes)
+	}
+	skippedAsc := asInts(out["skippedDueToAscendancyBudget"])
+	if !hasInt(skippedAsc, integratedEfficiency) || !hasInt(skippedAsc, thaumaturgicalInfusion) {
+		t.Fatalf("skippedDueToAscendancyBudget must list 57819 and 36728, got %#v", out)
+	}
+	hint := asString(out["hint"])
+	if strings.Contains(hint, "天賦預算已滿（") {
+		t.Fatalf("full main tree must not report 天賦預算已滿（n/n） for skipped 昇華, got %q", hint)
+	}
+	if !strings.Contains(hint, "昇華點數目前 0/2") || !strings.Contains(hint, "還剩 2 點") {
+		t.Fatalf("hint must report 昇華 0/2 remaining 2, got %q", hint)
+	}
+	if !strings.Contains(hint, "目標昇華節點最短路徑超出剩餘昇華點數") {
+		t.Fatalf("hint must say 昇華 path exceeds remaining, got %q", hint)
+	}
+	if asInt(out["ascendancyUsed"]) != 0 || asInt(out["ascendancyBudget"]) != 2 || asInt(out["ascendancyRemaining"]) != 2 {
+		t.Fatalf("ascendancy used/budget/remaining want 0/2/2, got %#v", out)
+	}
+	frontier := candidateMaps(out["ascendancyFrontier"])
+	if len(frontier) == 0 {
+		t.Fatalf("must attach in-budget ascendancyFrontier, got %#v", out)
+	}
+	foundVirtue := false
+	for i, row := range frontier {
+		id := asInt(row["nodeId"])
+		steps := asInt(row["steps"])
+		if id == 0 || steps <= 0 || steps > 2 {
+			t.Fatalf("ascendancyFrontier[%d] must be reachable in remaining 2, got %#v", i, row)
+		}
+		meta, ok := treeNode(id)
+		if !ok || !strings.EqualFold(meta.asc, "Gemling Legionnaire") {
+			t.Fatalf("ascendancyFrontier[%d] must be Gemling, got %#v meta=%+v", i, row, meta)
+		}
+		if id == essenceOfVirtue {
+			foundVirtue = true
+			if !strings.Contains(asString(row["zhTw"]), "結晶美德") {
+				t.Fatalf("11641 must be named 結晶美德, got %#v", row)
+			}
+		}
+	}
+	if !foundVirtue {
+		t.Fatalf("lv30 remaining 2 must list 結晶美德 (11641) in ascendancyFrontier, got %#v", frontier)
+	}
+}
+
+func TestEditPassivesRemovePrunesDisconnectedAscendancyDownstream(t *testing.T) {
+	if err := LoadDescribedCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	ensureTreeIndex()
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(Snapshot{
+		Name:       "流亡估價師配裝",
+		Level:      99,
+		ClassName:  "Mercenary",
+		Ascendancy: "Gemling Legionnaire",
+		Nodes:      append([]int(nil), classStart("Mercenary")...),
+		Skills:     []SkillGroup{{Gems: []Gem{{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade", Level: 20}}}},
+	})
+	const (
+		essenceOfVirtue     = 11641
+		qualitySmall        = 45248
+		advancedThaumaturgy = 14429
+		travel              = 34882
+		ascStart            = 55536
+	)
+	add := sess.toolEditPassives(map[string]any{"add": []int{advancedThaumaturgy}})
+	if !asBool(add["ok"]) {
+		t.Fatalf("add 14429 must succeed, got %#v", add)
+	}
+	live := sess.live()
+	for _, id := range []int{ascStart, travel, essenceOfVirtue, qualitySmall, advancedThaumaturgy} {
+		if !hasNode(live, id) {
+			t.Fatalf("path to 14429 must include %d, nodes=%v add=%#v", id, live.Nodes, add)
+		}
+	}
+	out := sess.toolEditPassives(map[string]any{"remove": []int{essenceOfVirtue}})
+	if !asBool(out["ok"]) {
+		t.Fatalf("remove 11641 must succeed, got %#v", out)
+	}
+	after := sess.live()
+	if hasNode(after, essenceOfVirtue) {
+		t.Fatalf("11641 must be gone, nodes=%v", after.Nodes)
+	}
+	if hasNode(after, qualitySmall) || hasNode(after, advancedThaumaturgy) {
+		t.Fatalf("downstream 45248/14429 must be pruned, nodes=%v out=%#v", after.Nodes, out)
+	}
+	if !hasNode(after, travel) || !hasNode(after, ascStart) {
+		t.Fatalf("upstream 34882 and start 55536 must stay, nodes=%v", after.Nodes)
+	}
+	pruned := asInts(out["prunedDisconnected"])
+	if !hasInt(pruned, qualitySmall) || !hasInt(pruned, advancedThaumaturgy) {
+		t.Fatalf("prunedDisconnected must list 45248 and 14429, got %#v", out)
+	}
+	if ids := allocatedDisconnectedIDs(after); len(ids) > 0 {
+		t.Fatalf("tree must be connected after prune, leftover %v nodes=%v", ids, after.Nodes)
+	}
+}
+
+func TestDisconnectedPassivesAreNoncompliant(t *testing.T) {
+	ensureTreeIndex()
+	const (
+		ascStart            = 55536
+		qualitySmall        = 45248
+		advancedThaumaturgy = 14429
+	)
+	snap := Snapshot{
+		Name:       "流亡估價師配裝",
+		Level:      99,
+		ClassName:  "Mercenary",
+		Ascendancy: "Gemling Legionnaire",
+		Nodes:      []int{50986, ascStart, qualitySmall, advancedThaumaturgy},
+		Skills:     []SkillGroup{{Gems: []Gem{{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade", Level: 20}}}},
+	}
+	ids := allocatedDisconnectedIDs(snap)
+	if !hasInt(ids, qualitySmall) || !hasInt(ids, advancedThaumaturgy) {
+		t.Fatalf("orphan 45248/14429 must be disconnected, got %v", ids)
+	}
+	if hasInt(ids, ascStart) || hasInt(ids, 50986) {
+		t.Fatalf("starts must stay connected, got %v", ids)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	out := map[string]any{}
+	sess.attachStageFit(out, snap)
+	if asBool(out["compliant"]) {
+		t.Fatalf("disconnected tree must be compliant=false, got %#v", out)
+	}
+	got := asInts(out["disconnectedPassives"])
+	if !hasInt(got, qualitySmall) || !hasInt(got, advancedThaumaturgy) {
+		t.Fatalf("disconnectedPassives=%v want 45248 and 14429, out=%#v", got, out)
+	}
+	joined := strings.Join(jsonStrings(out["complianceProblems"]), " ")
+	if !strings.Contains(joined, "disconnectedPassives") {
+		t.Fatalf("complianceProblems must name disconnectedPassives, got %q out=%#v", joined, out)
+	}
+	dummy := mercenaryGrenadeSnap()
+	if extra := allocatedDisconnectedIDs(dummy); len(extra) > 0 {
+		t.Fatalf("unknown dummy node ids must not be disconnectedPassives, got %v", extra)
+	}
+	dummyOut := map[string]any{}
+	sess.attachStageFit(dummyOut, dummy)
+	if _, ok := dummyOut["disconnectedPassives"]; ok {
+		t.Fatalf("dummy ids 100–107 must not set disconnectedPassives, got %#v", dummyOut)
+	}
+}
+
+func TestPruneDisconnectedKeepsUnknownDummyIDs(t *testing.T) {
+	ensureTreeIndex()
+	const dummy = 99901
+	snap := Snapshot{
+		ClassName:  "Sorceress",
+		Ascendancy: "Stormweaver",
+		Level:      99,
+		Nodes:      []int{54447, dummy},
+	}
+	next, pruned := pruneDisconnectedNodes(snap)
+	if hasInt(pruned, dummy) || !hasNode(next, dummy) {
+		t.Fatalf("unknown dummy ids must be kept, pruned=%v nodes=%v", pruned, next.Nodes)
+	}
+	if len(allocatedDisconnectedIDs(next)) != 0 {
+		t.Fatalf("dummy-only extra ids must not be flagged disconnected, got %v", allocatedDisconnectedIDs(next))
 	}
 }

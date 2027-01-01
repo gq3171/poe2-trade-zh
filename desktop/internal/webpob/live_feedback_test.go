@@ -1222,12 +1222,16 @@ func filledMercenarySnap() Snapshot {
 		lines = append(lines, mods...)
 		return Item{Slot: slot, Lines: lines}
 	}
+	nodes := append([]int{50986}, dummyPassiveIDs(18)...)
+	if paid := ascendancyNodeIDs("Witchhunter", true); len(paid) > 0 {
+		nodes = append(nodes, paid[0])
+	}
 	return Snapshot{
 		Name:       "流亡估價師配裝",
 		ClassName:  "Mercenary",
 		Ascendancy: "Witchhunter",
 		Level:      99,
-		Nodes:      []int{50986, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118},
+		Nodes:      nodes,
 		Skills: []SkillGroup{{Gems: []Gem{
 			{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade"},
 			{SkillID: "SupportRapidCastingPlayer", NameSpec: "Rapid Casting"},
@@ -1459,7 +1463,7 @@ func TestUnmeasuredRouteAndStaleCalcKeepLoop(t *testing.T) {
 	wearable.AttrStr = strIDs
 	wearable.AttrDex = dexIDs
 	for displayedPassiveCount(wearable) < 50 {
-		wearable.Nodes = append(wearable.Nodes, 8000+len(wearable.Nodes))
+		wearable.Nodes = append(wearable.Nodes, 801000+len(wearable.Nodes))
 	}
 	sess.setSnap(wearable)
 	sess.markWrotePage()

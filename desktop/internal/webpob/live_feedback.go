@@ -345,6 +345,9 @@ func stageSetupProblems(snap Snapshot) []string {
 			problems = append(problems, fmt.Sprintf("昇華 %d/%d，這等級還差 %d 點昇華", ascHave, ascWant, ascWant-ascHave))
 		}
 	}
+	if disconnected := allocatedDisconnectedIDs(snap); len(disconnected) > 0 {
+		problems = append(problems, fmt.Sprintf("天賦樹有斷開的節點（disconnectedPassives）：%s", joinInts(disconnected, "、")))
+	}
 	for _, it := range snap.Items {
 		if !itemSlotFilled(it) {
 			continue
@@ -894,6 +897,9 @@ func (s *MCPSession) attachStageFitCalc(out map[string]any, snap Snapshot, calc 
 	out["compliant"] = len(probs) == 0 && len(skills) == 0 && len(items) == 0
 	if maxAscendancyForLevel(snap.Level) >= 2 && displayedAscendancyCount(snap) == 0 {
 		out["ascendancyUnallocated"] = true
+	}
+	if disconnected := allocatedDisconnectedIDs(snap); len(disconnected) > 0 {
+		out["disconnectedPassives"] = disconnected
 	}
 	if len(probs) > 0 {
 		out["complianceProblems"] = append([]string(nil), probs...)
