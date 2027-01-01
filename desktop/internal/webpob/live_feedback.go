@@ -1911,13 +1911,9 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 	for _, w := range skillGearSynergyWarnings(snap) {
 		out = append(out, w)
 	}
-	if snap.Level >= 20 {
+	if snap.Level >= 20 && snap.Level < 90 {
 		if n := unspentPassiveCount(snap); n > 0 {
-			if snap.Level >= 90 {
-				add("unspentPassives", fmt.Sprintf("已配置天賦 %d/%d，未花 %d 點。這是視窗現在的天賦事實。", displayedPassiveCount(snap), displayedPassiveBudget(snap.Level), n))
-			} else {
-				add("stageUnspentPassives", fmt.Sprintf("Lv.%d 已配置天賦 %d/%d，未花 %d 點。這是視窗現在的天賦事實。", snap.Level, displayedPassiveCount(snap), displayedPassiveBudget(snap.Level), n))
-			}
+			add("stageUnspentPassives", fmt.Sprintf("Lv.%d 已配置天賦 %d/%d，未花 %d 點。這是視窗現在的天賦事實。", snap.Level, displayedPassiveCount(snap), displayedPassiveBudget(snap.Level), n))
 		}
 	}
 	if maxAscendancyForLevel(snap.Level) > 0 {
@@ -3965,6 +3961,45 @@ func itemResistTotals(snap Snapshot) (fire, cold, lightning, chaos float64) {
 	return
 }
 
+func affixLooksAccuracy(line string) bool {
+	low := strings.ToLower(line)
+	if strings.Contains(low, "accuracy") {
+		return true
+	}
+	return strings.Contains(line, "命中值") || strings.Contains(line, "準確度") || strings.Contains(line, "准确度")
+}
+
+func redundantAccuracyAffixSlots(snap Snapshot) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, it := range snap.Items {
+		slot := normalizeEquipmentSlot(it.Slot)
+		if skipAffixSlot(slot) || !itemSlotFilled(it) {
+			continue
+		}
+		if itemRarityKind(it.Lines) != "rare" {
+			continue
+		}
+		hit := false
+		for _, line := range itemExplicitModLines(it.Lines) {
+			if affixLooksAccuracy(line) {
+				hit = true
+				break
+			}
+		}
+		if !hit || seen[slot] {
+			continue
+		}
+		seen[slot] = true
+		label := equipmentSlotTW(slot)
+		if label == "" {
+			label = equipmentSlotEN(slot)
+		}
+		out = append(out, label)
+	}
+	return out
+}
+
 func maxFloat(a, b float64) float64 {
 	if a > b {
 		return a
@@ -3972,16 +4007,35 @@ func maxFloat(a, b float64) float64 {
 	return b
 }
 
+func displayedUncappedRes(itemTotal, calcValue float64, level int, calcLive bool) float64 {
+	// WebPoB's sidebar uncapped number is post-penalty. Prefer a live calc
+	// that already exceeds the 75% cap (the window reported that uncapped
+	// value). Otherwise estimate from item totals plus the chapter penalty
+	// instead of quoting raw pre-penalty gear sums.
+	if calcLive && calcValue > elementalResCap {
+		return calcValue
+	}
+	estimated := itemTotal + float64(campaignElementalResistPenalty(level))
+	if calcLive && estimated < calcValue {
+		return calcValue
+	}
+	if estimated < 0 {
+		return 0
+	}
+	return estimated
+}
+
 func severelyOvercappedResLine(snap Snapshot, calc LiveCalc) string {
 	itemF, itemC, itemL, _ := itemResistTotals(snap)
+	live := calcLooksLive(calc)
 	type row struct {
 		en       string
 		uncapped float64
 	}
 	rows := []row{
-		{"Fire Res", maxFloat(calc.FireRes, itemF)},
-		{"Cold Res", maxFloat(calc.ColdRes, itemC)},
-		{"Lightning Res", maxFloat(calc.LightningRes, itemL)},
+		{"Fire Res", displayedUncappedRes(itemF, calc.FireRes, snap.Level, live)},
+		{"Cold Res", displayedUncappedRes(itemC, calc.ColdRes, snap.Level, live)},
+		{"Lightning Res", displayedUncappedRes(itemL, calc.LightningRes, snap.Level, live)},
 	}
 	var parts []string
 	var waste float64
@@ -4200,6 +4254,16 @@ func endgameHeadroomLines(snap Snapshot, calc LiveCalc) []map[string]any {
 	}
 	if over := severelyOvercappedResLine(snap, calc); over != "" {
 		add("overcappedElementalRes", over)
+	}
+	if calc.Available && calc.HitChance >= 99 {
+		if slots := redundantAccuracyAffixSlots(snap); len(slots) > 0 {
+			add("redundantAccuracyAffixes", fmt.Sprintf("主技能命中率已 %.0f%%，%s 仍有命中／Accuracy 詞綴，可換成傷害或防禦 T1。這是視窗現在的詞綴事實。", calc.HitChance, strings.Join(slots, "、")))
+		}
+	}
+	if n := unspentPassiveCount(snap); n > 0 {
+		used := displayedPassiveCount(snap)
+		budget := displayedPassiveBudget(snap.Level)
+		add("unspentPassives", fmt.Sprintf("已配置天賦 %d/%d，還剩 %d 點未花。這是視窗現在的天賦事實，請繼續 webpob_edit_passives 把剩餘點花掉。", used, budget, n))
 	}
 	emptyJewels := emptyJewelSocketCount(snap)
 	if emptyJewels > 0 {

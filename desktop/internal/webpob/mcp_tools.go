@@ -200,11 +200,19 @@ func refusedUnknownPassives(live Snapshot, unknown, disconnected []int) map[stri
 			out["ascendancyFrontier"] = frontier
 		}
 	}
+	attachInBudgetFrontiers(out, live)
 	out["detailTw"] = "這些 nodeId 不存在或從目前天賦樹連不過去。請立刻用 connectableCandidates 裡的真實 nodeId 呼叫 webpob_edit_passives add，不要再猜 1000／2000。"
 	if _, ok := out["ascendancyFrontier"]; ok {
 		out["detailTw"] = asString(out["detailTw"]) + " 若還有昇華預算，請用 ascendancyFrontier 的真實昇華 nodeId add，不要猜 1000／1001／1005。"
 	}
+	if _, ok := out["frontier"]; ok {
+		out["detailTw"] = asString(out["detailTw"]) + " 剩餘點請用 frontier 裡 steps ≤ passivesRemaining 的真實 nodeId add。"
+	}
+	frontierHint := asString(out["hint"])
 	out["hint"] = asString(out["detailTw"])
+	if frontierHint != "" && frontierHint != asString(out["hint"]) {
+		appendSkippedHint(out, frontierHint)
+	}
 	return out
 }
 
@@ -398,7 +406,9 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 	addNodes := asInts(firstPresent(args, "add", "allocate", "add_nodes", "addNodes"))
 	removeNodes := asInts(firstPresent(args, "remove", "unallocate", "drop"))
 	if len(setNodes) == 0 && len(addNodes) == 0 && len(removeNodes) == 0 {
-		return toolFail("webpob_edit_passives requires the nodes you chose (nodes, add, and/or remove). Omitting the change is not a recipe tree.")
+		out := toolFail("webpob_edit_passives requires the nodes you chose (nodes, add, and/or remove). Omitting the change is not a recipe tree.")
+		attachInBudgetFrontiers(out, live)
+		return out
 	}
 	if looksLikeSequentialDummyNodes(setNodes) {
 		return toolFail("webpob_edit_passives: those node ids are a consecutive dummy range (for example 2..123), not talent-tree nodes. Use nodeIds from webpob_read_description (kind=passive or ascendancy). A restored Lv.99 snapshot must not be rewritten from scratch.")
@@ -446,6 +456,7 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 		if oscillating {
 			out["oscillating"] = true
 		}
+		attachInBudgetFrontiers(out, live)
 		return out
 	}
 	oscillating := s.shrinkingPassiveOscillation(op, live, next)
@@ -524,6 +535,45 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 		}
 	}
 	return out
+}
+
+func attachInBudgetFrontiers(out map[string]any, snap Snapshot) {
+	if out == nil {
+		return
+	}
+	used := displayedPassiveCount(snap)
+	budget := displayedPassiveBudget(snap.Level)
+	remaining := budget - used
+	if remaining < 0 {
+		remaining = 0
+	}
+	if remaining > 0 {
+		out["passivesUsed"] = used
+		out["passivesBudget"] = budget
+		out["passivesRemaining"] = remaining
+		if frontier := inBudgetFrontier(snap, remaining, connectableCandidateLimit); len(frontier) > 0 {
+			out["frontier"] = frontier
+			if _, ok := out["connectableCandidates"]; !ok {
+				out["connectableCandidates"] = frontier
+			}
+			appendSkippedHint(out, fmt.Sprintf("目前 %d/%d，還剩 %d 點。請立刻用 frontier 裡 steps ≤ %d 的真實 nodeId add。", used, budget, remaining, remaining))
+		}
+	}
+	ascUsed := displayedAscendancyCount(snap)
+	ascBudget := maxAscendancyForLevel(snap.Level)
+	ascRem := ascBudget - ascUsed
+	if ascRem < 0 {
+		ascRem = 0
+	}
+	if ascRem > 0 {
+		out["ascendancyUsed"] = ascUsed
+		out["ascendancyBudget"] = ascBudget
+		out["ascendancyRemaining"] = ascRem
+		if frontier := inBudgetAscendancyFrontier(snap, ascRem, connectableAscendancyLimit); len(frontier) > 0 {
+			out["ascendancyFrontier"] = frontier
+			appendSkippedHint(out, fmt.Sprintf("昇華點數目前 %d/%d，還剩 %d 點。請用 ascendancyFrontier 裡 steps ≤ %d 的真實昇華 nodeId add。", ascUsed, ascBudget, ascRem, ascRem))
+		}
+	}
 }
 
 func attachSkippedDueToBudget(out map[string]any, snap Snapshot, skipped []int) {

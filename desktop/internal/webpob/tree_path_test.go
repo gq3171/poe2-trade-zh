@@ -1143,6 +1143,71 @@ func TestDisconnectedPassivesAreNoncompliant(t *testing.T) {
 	}
 }
 
+func TestEditPassivesNoopAttachesInBudgetFrontier(t *testing.T) {
+	if err := LoadDescribedCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	ensureTreeIndex()
+	h := NewHub()
+	sess := h.ensureMCP()
+	start := classStart("Mercenary")
+	if len(start) == 0 {
+		t.Fatal("need Mercenary class start")
+	}
+	connected := walkNormalPassives(start[0], 16)
+	if len(connected) < 8 {
+		t.Fatalf("need a small connected tree, got %v", connected)
+	}
+	sess.setSnap(Snapshot{
+		Name:       "流亡估價師配裝",
+		Level:      99,
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Nodes:      append([]int(nil), connected...),
+	})
+	used := displayedPassiveCount(sess.live())
+	budget := displayedPassiveBudget(99)
+	if budget-used <= 0 {
+		t.Fatalf("fixture must have remaining points, used=%d budget=%d", used, budget)
+	}
+	out := sess.toolEditPassives(map[string]any{"add": connected})
+	if asBool(out["ok"]) || !asBool(out["noop"]) {
+		t.Fatalf("re-adding already allocated nodes must be noop, got %#v", out)
+	}
+	if asInt(out["passivesRemaining"]) != budget-used {
+		t.Fatalf("noop must report remaining budget, got %#v", out)
+	}
+	frontier := candidateMaps(out["frontier"])
+	if len(frontier) == 0 {
+		frontier = candidateMaps(out["connectableCandidates"])
+	}
+	if len(frontier) == 0 {
+		t.Fatalf("noop with remaining points must attach in-budget frontier, got %#v", out)
+	}
+	remaining := budget - used
+	for i, row := range frontier {
+		id := asInt(row["nodeId"])
+		steps := asInt(row["steps"])
+		if id == 0 || steps <= 0 || steps > remaining {
+			t.Fatalf("frontier[%d] must be reachable in remaining %d, got %#v", i, remaining, row)
+		}
+	}
+	if !strings.Contains(asString(out["hint"]), "frontier") {
+		t.Fatalf("noop hint must point at frontier, got %#v", out)
+	}
+
+	miss := sess.toolEditPassives(map[string]any{"add": []any{"狂熱裁決", "NotARealNotable"}})
+	if asBool(miss["ok"]) {
+		t.Fatalf("unmatched names must not write, got %#v", miss)
+	}
+	if asInt(miss["passivesRemaining"]) != remaining {
+		t.Fatalf("unmatched names must still attach remaining budget, got %#v", miss)
+	}
+	if len(candidateMaps(miss["frontier"]))+len(candidateMaps(miss["connectableCandidates"])) == 0 {
+		t.Fatalf("unmatched names must attach in-budget frontier, got %#v", miss)
+	}
+}
+
 func TestPruneDisconnectedKeepsUnknownDummyIDs(t *testing.T) {
 	ensureTreeIndex()
 	const dummy = 99901

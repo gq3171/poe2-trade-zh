@@ -4978,6 +4978,12 @@ func TestEndgameHeadroomFlagsOvercappedFireRes(t *testing.T) {
 	if !strings.Contains(blob, "Fire Res uncapped") {
 		t.Fatalf("must name Fire Res uncapped, got %s", blob)
 	}
+	if strings.Contains(blob, "Fire Res uncapped 252%") {
+		t.Fatalf("must not quote pre-penalty item totals as uncapped, got %s", blob)
+	}
+	if !strings.Contains(blob, "Fire Res uncapped 192%") {
+		t.Fatalf("capped live calc must use post-penalty item totals (252-60=192), got %s", blob)
+	}
 	if !strings.Contains(blob, "可換成生命／混沌抗／傷害") {
 		t.Fatalf("must say wasted resist budget, got %s", blob)
 	}
@@ -4993,6 +4999,14 @@ func TestEndgameHeadroomFlagsOvercappedFireRes(t *testing.T) {
 	}
 	if !strings.Contains(calcBlob, "177") {
 		t.Fatalf("must report ~177%% wasted resist budget, got %s", calcBlob)
+	}
+
+	aligned := severelyOvercappedResLine(snap, LiveCalc{Available: true, FireRes: 128, ColdRes: 79, LightningRes: 79})
+	if !strings.Contains(aligned, "Fire Res uncapped 128%") {
+		t.Fatalf("must prefer live post-penalty uncapped 128%% over raw item totals, got %q", aligned)
+	}
+	if strings.Contains(aligned, "204%") || strings.Contains(aligned, "252%") {
+		t.Fatalf("must not leak pre-penalty item totals, got %q", aligned)
 	}
 }
 
@@ -5106,5 +5120,57 @@ func TestMeasuredCompletenessFactsDropFinishingDisclaimer(t *testing.T) {
 	}
 	if strings.Contains(got, "不是完成門檻") || strings.Contains(got, "不會擋住收尾") {
 		t.Fatalf("missing Lv.90 must not be labelled optional / non-blocking, got %q", got)
+	}
+}
+
+func TestEndgameHeadroomFlagsRedundantAccuracyWhenHitCapped(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	snap := mercenaryGrenadeSnap()
+	snap.Level = 99
+	snap.Items = append(snap.Items, Item{
+		Slot:  "Gloves",
+		Lines: assembleItemLines("RARE", "鍛造手套", "Blacksteel Gauntlets", []string{"+240 to Accuracy Rating", "+80 to maximum Life"}),
+	})
+	capped := LiveCalc{Available: true, DPS: 2400, Life: 2500, HitChance: 100, FireRes: 75, ColdRes: 75, LightningRes: 75}
+	warns := calcWarnings(snap, capped)
+	if !calcWarningHas(warns, "redundantAccuracyAffixes") {
+		t.Fatalf("100%% hit chance with Accuracy affixes must be a fact, got %#v", warns)
+	}
+	blob := fmt.Sprintf("%v", warns)
+	if !strings.Contains(blob, "100%") && !strings.Contains(blob, "100％") {
+		t.Fatalf("must report capped hit chance, got %s", blob)
+	}
+	if !strings.Contains(blob, "手套") && !strings.Contains(blob, "Accuracy") {
+		t.Fatalf("must name the Accuracy slot, got %s", blob)
+	}
+	lowHit := calcWarnings(snap, LiveCalc{Available: true, DPS: 2400, Life: 2500, HitChance: 90, FireRes: 75, ColdRes: 75, LightningRes: 75})
+	if calcWarningHas(lowHit, "redundantAccuracyAffixes") {
+		t.Fatalf("90%% hit chance must not flag Accuracy as redundant, got %#v", lowHit)
+	}
+}
+
+func TestEndgameHeadroomFlagsUnspentPassives(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	snap := mercenaryGrenadeSnap()
+	snap.Level = 99
+	used := displayedPassiveCount(snap)
+	budget := displayedPassiveBudget(99)
+	if used >= budget {
+		t.Fatalf("fixture must have unspent passives, used=%d budget=%d", used, budget)
+	}
+	warns := calcWarnings(snap, LiveCalc{Available: true, DPS: 2400, Life: 2500, FireRes: 75, ColdRes: 75, LightningRes: 75})
+	if !calcWarningHas(warns, "unspentPassives") {
+		t.Fatalf("Lv.99 %d/%d must be a headroom fact, got %#v", used, budget, warns)
+	}
+	blob := fmt.Sprintf("%v", warns)
+	if !strings.Contains(blob, fmt.Sprintf("%d/%d", used, budget)) {
+		t.Fatalf("must name remaining passives %d/%d, got %s", used, budget, blob)
 	}
 }

@@ -68,6 +68,11 @@ func TestAgentPreFinishSelfCheckPrompt(t *testing.T) {
 		"計妥引線",
 		"三系都已 75%",
 		"不要再每格疊 Fire／Cold／Lightning Resistance",
+		"webpob_set_route 前",
+		"投射物加速",
+		"狂熱裁決",
+		"狂熱審訊",
+		"阻止自我引爆",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("pre-finish self-check missing %q", want)
@@ -78,6 +83,54 @@ func TestAgentPreFinishSelfCheckPrompt(t *testing.T) {
 	}
 	if !strings.Contains(modelSystemPrompt, "禁止使用：藏身处战神、藏身處戰神、Hideout Warrior") {
 		t.Error("prompt must keep the 藏身處戰神 / Hideout Warrior ban")
+	}
+}
+
+func TestRequestedLevelHintSilentDuringPhase2Route(t *testing.T) {
+	h := NewHub()
+	sess := h.ensureMCP()
+	msg := "帮我做一个从lv1到99都强势的范围攻击佣兵的BD"
+	if requestedCharLevel(msg) != 99 {
+		t.Fatalf("speech must parse as 99, got %d", requestedCharLevel(msg))
+	}
+	if out := sess.toolSetRoute(map[string]any{
+		"stages": []any{
+			map[string]any{"level": 1, "plan": "開局"},
+			map[string]any{"level": 12, "plan": "12"},
+			map[string]any{"level": 30, "plan": "30"},
+			map[string]any{"level": 60, "plan": "60"},
+			map[string]any{"level": 90, "plan": "90"},
+			map[string]any{"level": 99, "plan": "終局"},
+		},
+	}); !asBool(out["ok"]) {
+		t.Fatalf("route write: %#v", out)
+	}
+	if !sess.hasLevelingRoute() {
+		t.Fatal("1–99 route must count as written")
+	}
+	sess.setSnap(Snapshot{Level: 90, ClassName: "Mercenary"})
+	sess.measuredLevels = []int{1, 12, 30, 60, 99}
+	got := requestedLevelHint(sess, msg, sess.live())
+	if got != "" {
+		t.Fatalf("must not append 請呼叫 webpob_edit_level 99 while Lv.90 is an unmeasured route stage, got %q", got)
+	}
+	sess.setSnap(Snapshot{Level: 1, ClassName: "Mercenary"})
+	got = requestedLevelHint(sess, msg, sess.live())
+	if got != "" {
+		t.Fatalf("must not nag Lv.1 during Phase 2, got %q", got)
+	}
+	sess.setSnap(Snapshot{Level: 90, ClassName: "Mercenary"})
+	sess.measuredLevels = []int{1, 12, 30, 60, 90, 99}
+	got = requestedLevelHint(sess, msg, sess.live())
+	if !strings.Contains(got, "玩家要求角色等級 99") || !strings.Contains(got, "目前本機是 90") {
+		t.Fatalf("after every route stage is measured, remind return to 99, got %q", got)
+	}
+
+	phase1 := NewHub().ensureMCP()
+	phase1.setSnap(Snapshot{Level: 90, ClassName: "Mercenary"})
+	got = requestedLevelHint(phase1, msg, phase1.live())
+	if !strings.Contains(got, "玩家要求角色等級 99") || !strings.Contains(got, "目前本機是 90") {
+		t.Fatalf("Phase 1 (no route) must still hint edit_level 99, got %q", got)
 	}
 }
 

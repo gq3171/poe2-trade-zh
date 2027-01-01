@@ -944,7 +944,7 @@ func (s *MCPSession) runMCPTool(name string, args map[string]any, userMessage st
 		}
 	}
 	if !rejectedWrite {
-		if hint := requestedLevelHint(userMessage, s.live()); hint != "" {
+		if hint := requestedLevelHint(s, userMessage, s.live()); hint != "" {
 			text = strings.TrimSpace(text + "\n" + hint)
 		}
 		if hint := campaignGearHint(s.live()); hint != "" {
