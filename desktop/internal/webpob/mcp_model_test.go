@@ -72,6 +72,10 @@ func TestAgentPreFinishSelfCheckPrompt(t *testing.T) {
 		"投射物加速",
 		"webpob_read_build／webpob_read_description",
 		"不要發明不在目錄裡的名字",
+		"allocatedAscendancyNotables",
+		"DescZhTw",
+		"击杀",
+		"鬼魂之舞",
 		"阻止自我引爆",
 		"heraldOfBloodNoBleed",
 		"失血",
@@ -91,6 +95,7 @@ func TestAgentPreFinishSelfCheckPrompt(t *testing.T) {
 		"emptyJewelAffixes",
 		"紅玉",
 		"風魔舞者是更多閃避",
+		"from Equipped Shield",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("pre-finish self-check missing %q", want)

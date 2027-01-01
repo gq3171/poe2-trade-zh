@@ -2560,6 +2560,7 @@ func (s *MCPSession) applyLiveWindow(waitCalc bool) map[string]any {
 	attachGearTiers(out, live)
 	s.attachMeasuredWorkNotes(out, live.Level >= 90 || len(s.measuredLevelList()) > 0)
 	s.attachStaleBuildNotes(out, live, calc)
+	attachAllocatedAscendancyNotables(out, live)
 	return out
 }
 

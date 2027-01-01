@@ -626,6 +626,12 @@ func TestSocketJewelRejectsAttributeNodeAndFakeBase(t *testing.T) {
 	if len(rolled) < 3 {
 		t.Fatalf("emptyJewelAffixes legalRolled must list T1 jewel examples, got %#v", empty["legalRolled"])
 	}
+	rolledBlob := strings.ToLower(strings.Join(rolled, "；") + hint)
+	for _, bad := range []string{"from equipped shield", "equipped shield"} {
+		if strings.Contains(rolledBlob, bad) {
+			t.Fatalf("no-shield jewel refuse must not suggest %q, got %s", bad, hint)
+		}
+	}
 
 	rolls := legalRolledAffixesOnBaseAtLevel(LookupItemBase("Ruby"), "", 2, 99)
 	if len(rolls) < 2 {

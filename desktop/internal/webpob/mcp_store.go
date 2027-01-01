@@ -483,7 +483,7 @@ func (s *MCPSession) toolSocketJewel(args map[string]any) map[string]any {
 	if len(it.Lines) == 0 {
 		return toolFail("webpob_socket_jewel requires the jewel you chose (name/lines) or remove=true.")
 	}
-	if refuse := jewelSocketRefuse(it, live.Level, sockets); refuse != nil {
+	if refuse := jewelSocketRefuse(it, live, sockets); refuse != nil {
 		return refuse
 	}
 	it.Slot = ""
@@ -572,7 +572,8 @@ func normalizeJewelBaseName(name string) string {
 	return name
 }
 
-func jewelSocketRefuse(it Item, charLevel int, sockets []int) map[string]any {
+func jewelSocketRefuse(it Item, live Snapshot, sockets []int) map[string]any {
+	charLevel := live.Level
 	name := itemCatalogBase(it)
 	if name == "" {
 		name = firstNonEmptyLine(it.Lines)
@@ -593,7 +594,7 @@ func jewelSocketRefuse(it Item, charLevel int, sockets []int) map[string]any {
 		out["hint"] = detail
 		return out
 	}
-	if refuse := rareJewelAffixCountRefuse(it, charLevel, sockets, base); refuse != nil {
+	if refuse := rareJewelAffixCountRefuse(it, live, sockets, base); refuse != nil {
 		return refuse
 	}
 	for _, w := range itemAffixWarningsForJewel(it, charLevel) {
@@ -619,7 +620,8 @@ func jewelSocketRefuse(it Item, charLevel int, sockets []int) map[string]any {
 	return nil
 }
 
-func rareJewelAffixCountRefuse(it Item, charLevel int, sockets []int, base *ItemBase) map[string]any {
+func rareJewelAffixCountRefuse(it Item, live Snapshot, sockets []int, base *ItemBase) map[string]any {
+	charLevel := live.Level
 	if itemRarityIsUnique(it.Lines) {
 		return nil
 	}
@@ -641,7 +643,7 @@ func rareJewelAffixCountRefuse(it Item, charLevel int, sockets []int, base *Item
 	case n > 4 || (kind == "magic" && n > 2):
 		reason = "tooManyJewelAffixes"
 	}
-	examples := jewelT1ExampleHint(charLevel)
+	examples := jewelT1ExampleHintFor(charLevel, live)
 	baseName := ""
 	if base != nil {
 		baseName = base.Name
@@ -656,7 +658,7 @@ func rareJewelAffixCountRefuse(it Item, charLevel int, sockets []int, base *Item
 	out["affixCount"] = n
 	out["base"] = baseName
 	out["allocatedJewelSockets"] = sockets
-	out["legalRolled"] = jewelT1ExampleLines(charLevel)
+	out["legalRolled"] = jewelT1ExampleLinesFor(charLevel, live)
 	out["detailTw"] = detail
 	out["hint"] = detail
 	return out
@@ -680,14 +682,90 @@ func jewelBaseTW(name string, base *ItemBase) string {
 	}
 }
 
+func jewelAffixRequiresShield(line string) bool {
+	s := strings.TrimSpace(line)
+	if s == "" {
+		return false
+	}
+	low := strings.ToLower(s)
+	if strings.Contains(low, "from equipped shield") || strings.Contains(low, "equipped shield") {
+		return true
+	}
+	stripped := strings.ReplaceAll(low, "maximum energy shield", "")
+	stripped = strings.ReplaceAll(stripped, "energy shield", "")
+	if strings.Contains(stripped, "shield") || strings.Contains(stripped, "block") {
+		return true
+	}
+	tw := strings.ReplaceAll(s, "能量護盾", "")
+	tw = strings.ReplaceAll(tw, "能量护盾", "")
+	if strings.Contains(tw, "盾") || strings.Contains(tw, "格擋") || strings.Contains(tw, "格挡") {
+		return true
+	}
+	return false
+}
+
+func jewelAffixUniversallyUseful(line string) bool {
+	blob := strings.ToLower(affixTemplate(line) + " " + line)
+	for _, k := range []string{
+		"life", "armour", "evasion", "energyshield", "elemental", "fire", "projectile", "area", "attack", "crit",
+		"生命", "護甲", "閃避", "闪避", "能量護盾", "能量护盾", "元素", "火焰", "投射", "範圍", "范围", "攻擊", "攻击", "暴擊", "暴击",
+	} {
+		if strings.Contains(blob, strings.ToLower(k)) || strings.Contains(line, k) {
+			return true
+		}
+	}
+	return false
+}
+
+func equippedShield(snap Snapshot) bool {
+	it := slotItem(snap, "Weapon 2")
+	if !itemSlotFilled(it) {
+		return false
+	}
+	if b := itemBaseOf(it); b != nil {
+		t := strings.ToLower(strings.TrimSpace(b.Type))
+		if t == "shield" || strings.Contains(t, "shield") {
+			return true
+		}
+		for _, tag := range b.Tags {
+			if strings.EqualFold(strings.TrimSpace(tag), "shield") {
+				return true
+			}
+		}
+	}
+	blob := strings.ToLower(strings.Join(it.Lines, "\n"))
+	return strings.Contains(blob, "shield") || strings.Contains(blob, "盾")
+}
+
 func jewelT1ExampleLines(charLevel int) []string {
+	return jewelT1ExampleLinesFor(charLevel, Snapshot{})
+}
+
+func jewelT1ExampleLinesFor(charLevel int, snap Snapshot) []string {
 	if charLevel <= 0 {
 		charLevel = 99
 	}
+	allowShield := equippedShield(snap)
 	type pick struct {
 		label string
 		dmg   string
 		def   string
+	}
+	usable := func(r string) bool {
+		r = strings.TrimSpace(r)
+		if r == "" {
+			return false
+		}
+		return allowShield || !jewelAffixRequiresShield(r)
+	}
+	better := func(cur, next string) bool {
+		if next == "" {
+			return false
+		}
+		if cur == "" {
+			return true
+		}
+		return !jewelAffixUniversallyUseful(cur) && jewelAffixUniversallyUseful(next)
 	}
 	var picks []pick
 	seen := map[string]bool{}
@@ -695,18 +773,18 @@ func jewelT1ExampleLines(charLevel int) []string {
 		base := LookupItemBase(name)
 		label := jewelBaseTW(name, base)
 		row := pick{label: label}
-		for _, r := range legalRolledAffixesOnBaseAtLevel(base, "", 8, charLevel) {
+		for _, r := range legalRolledAffixesOnBaseAtLevel(base, "", 24, charLevel) {
 			r = strings.TrimSpace(r)
-			if r == "" || seen[r] {
+			if !usable(r) || seen[r] {
 				continue
 			}
 			switch affixRoleBucket(r) {
 			case "damage":
-				if row.dmg == "" {
+				if better(row.dmg, r) {
 					row.dmg = r
 				}
 			case "defense", "resist":
-				if row.def == "" {
+				if better(row.def, r) {
 					row.def = r
 				}
 			}
@@ -717,6 +795,9 @@ func jewelT1ExampleLines(charLevel int) []string {
 	add := func(label, line string) {
 		line = strings.TrimSpace(line)
 		if label == "" || line == "" || seen[line] || len(out) >= 4 {
+			return
+		}
+		if !allowShield && jewelAffixRequiresShield(line) {
 			return
 		}
 		seen[line] = true
@@ -744,8 +825,10 @@ func jewelT1ExampleLines(charLevel int) []string {
 		for _, name := range []string{"Ruby", "Emerald", "Sapphire"} {
 			base := LookupItemBase(name)
 			label := jewelBaseTW(name, base)
-			for _, r := range legalRolledAffixesOnBaseAtLevel(base, "", 4, charLevel) {
-				add(label, r)
+			for _, r := range legalRolledAffixesOnBaseAtLevel(base, "", 12, charLevel) {
+				if usable(r) {
+					add(label, r)
+				}
 			}
 		}
 	}
@@ -753,7 +836,11 @@ func jewelT1ExampleLines(charLevel int) []string {
 }
 
 func jewelT1ExampleHint(charLevel int) string {
-	return strings.Join(jewelT1ExampleLines(charLevel), "；")
+	return jewelT1ExampleHintFor(charLevel, Snapshot{})
+}
+
+func jewelT1ExampleHintFor(charLevel int, snap Snapshot) string {
+	return strings.Join(jewelT1ExampleLinesFor(charLevel, snap), "；")
 }
 
 func jewelAffixExampleLines(charLevel int) []string {

@@ -1273,6 +1273,7 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 	out["ascendancyUsed"] = displayedAscendancyCount(snap)
 	out["ascendancyBudget"] = maxAscendancyForLevel(snap.Level)
 	out["unspentAscendancy"] = unspentAscendancyCount(snap)
+	attachAllocatedAscendancyNotables(out, snap)
 	if s != nil {
 		s.attachSessionProgress(out)
 		s.attachUnappliedDraftHint(out)
@@ -4939,7 +4940,7 @@ func endgameHeadroomLines(snap Snapshot, calc LiveCalc) []map[string]any {
 		add("unspentPassives", fmt.Sprintf("已配置天賦 %d/%d，還剩 %d 點未花。這是視窗現在的天賦事實，請繼續 webpob_edit_passives 把剩餘點花掉。", used, budget, n))
 	}
 	emptyJewels := emptyJewelSocketCount(snap)
-	jewelEx := jewelT1ExampleHint(snap.Level)
+	jewelEx := jewelT1ExampleHintFor(snap.Level, snap)
 	if emptyJewels > 0 {
 		detail := fmt.Sprintf("珠寶插槽尚有 %d 個空位。請用 webpob_socket_jewel 鑲入真實珠寶（Ruby／Emerald／Sapphire／Diamond，紅玉／翡翠／藍玉）後再 calc。", emptyJewels)
 		if jewelEx != "" {

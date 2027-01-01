@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -460,6 +461,61 @@ func treeShortOfLevel(message string, snap Snapshot) bool {
 		return true
 	}
 	return false
+}
+
+func allocatedAscendancyNotableNames(snap Snapshot) []string {
+	seen := map[int]bool{}
+	type row struct {
+		id   int
+		name string
+	}
+	var rows []row
+	current := strings.TrimSpace(snap.Ascendancy)
+	for _, id := range snap.Nodes {
+		if id == 0 || seen[id] {
+			continue
+		}
+		seen[id] = true
+		n, ok := treeNode(id)
+		if !ok || n.asc == "" || nodeIsFreeAscendancyStart(id) {
+			continue
+		}
+		if n.kind != "n" && n.kind != "K" {
+			continue
+		}
+		if current != "" && !strings.EqualFold(n.asc, current) {
+			continue
+		}
+		name := strings.TrimSpace(n.en)
+		if g := LookupDescribed(strconv.Itoa(id)); g != nil {
+			if tw := strings.TrimSpace(g.ZhTw); tw != "" {
+				name = tw
+			} else if en := strings.TrimSpace(g.En); en != "" {
+				name = en
+			}
+		}
+		if name == "" {
+			continue
+		}
+		rows = append(rows, row{id: id, name: name})
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].id < rows[j].id })
+	out := make([]string, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, r.name)
+	}
+	return out
+}
+
+func attachAllocatedAscendancyNotables(out map[string]any, snap Snapshot) {
+	if out == nil {
+		return
+	}
+	names := allocatedAscendancyNotableNames(snap)
+	if len(names) == 0 {
+		return
+	}
+	out["allocatedAscendancyNotables"] = names
 }
 
 func ascendancyNodeIDs(asc string, paidOnly bool) []int {

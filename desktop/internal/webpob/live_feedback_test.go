@@ -5638,6 +5638,117 @@ func TestJewelT1ExamplesMixOffenseAndDefense(t *testing.T) {
 	}
 }
 
+func TestJewelT1ExamplesSkipShieldWhenNoShield(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	snap := mercenaryGrenadeSnap()
+	if equippedShield(snap) {
+		t.Fatal("2H crossbow fixture must not count as having a shield")
+	}
+	blob := strings.Join(jewelT1ExampleLinesFor(99, snap), "；")
+	if blob == "" {
+		t.Fatal("no-shield examples must still list T1 jewel rolls")
+	}
+	low := strings.ToLower(blob)
+	for _, bad := range []string{"from equipped shield", "equipped shield", "block"} {
+		if strings.Contains(low, bad) {
+			t.Fatalf("no-shield build must not suggest %q jewel affix, got %s", bad, blob)
+		}
+	}
+	stripped := strings.ReplaceAll(low, "maximum energy shield", "")
+	stripped = strings.ReplaceAll(stripped, "energy shield", "")
+	if strings.Contains(stripped, "shield") {
+		t.Fatalf("no-shield build must not suggest offhand Shield jewel affixes, got %s", blob)
+	}
+	tw := strings.ReplaceAll(blob, "能量護盾", "")
+	if strings.Contains(tw, "盾") || strings.Contains(blob, "格擋") {
+		t.Fatalf("no-shield build must not suggest shield/block jewel affixes, got %s", blob)
+	}
+	if !strings.Contains(blob, "紅玉") {
+		t.Fatalf("must keep 紅玉 examples, got %s", blob)
+	}
+
+	withShield := snap
+	withShield.Items = append(append([]Item(nil), snap.Items...), Item{
+		Slot:  "Weapon 2",
+		Lines: []string{"Rarity: Rare", "塔盾", "Aged Tower Shield", "+50 to Armour"},
+	})
+	if !equippedShield(withShield) {
+		t.Fatal("Weapon 2 Aged Tower Shield must count as a shield")
+	}
+	shieldBlob := strings.Join(jewelT1ExampleLinesFor(99, withShield), "；")
+	if shieldBlob == "" {
+		t.Fatal("shielded examples must still list T1 jewel rolls")
+	}
+}
+
+func TestAllocatedAscendancyNotablesOnReadBuildAndApply(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	if err := LoadDescribedCatalogFromDisk(); err != nil {
+		t.Fatalf("load described: %v", err)
+	}
+	const (
+		witchhunter = 3704
+		zealVerdict = 37078
+		noMercy     = 46535
+		coldKiller  = 61973
+		masterAtArms = 62386
+	)
+	snap := mercenaryGrenadeSnap()
+	snap.Nodes = []int{50986, witchhunter, zealVerdict, noMercy, coldKiller}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{Available: true, DPS: 11288.89, Life: 3196, EffectiveHP: 10070, FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 75})
+	sess := h.ensureMCP()
+	sess.setSnap(snap)
+
+	compact := compactBuild(snap)
+	got := jsonStrings(compact["allocatedAscendancyNotables"])
+	want := []string{"女巫殺手", "狂熱裁決", "毫不留情", "冷酷殺手"}
+	if len(got) != len(want) {
+		t.Fatalf("compactBuild allocatedAscendancyNotables=%v want %v", got, want)
+	}
+	for _, name := range want {
+		if !containsStr(got, name) {
+			t.Fatalf("missing %s in %v", name, got)
+		}
+	}
+	if containsStr(got, "武器大師") {
+		t.Fatalf("must not invent unallocated 武器大師, got %v", got)
+	}
+
+	read, err := sess.Call(ToolReadBuild, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readNames := jsonStrings(read["allocatedAscendancyNotables"])
+	for _, name := range want {
+		if !containsStr(readNames, name) {
+			t.Fatalf("read_build missing %s: %#v", name, read["allocatedAscendancyNotables"])
+		}
+	}
+	apply, err := sess.Call(ToolApply, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	applyNames := jsonStrings(apply["allocatedAscendancyNotables"])
+	for _, name := range want {
+		if !containsStr(applyNames, name) {
+			t.Fatalf("apply missing %s: %#v", name, apply["allocatedAscendancyNotables"])
+		}
+	}
+	n, ok := treeNode(masterAtArms)
+	if ok && n.kind == "n" && containsStr(applyNames, "武器大師") {
+		t.Fatalf("unallocated Master at Arms notable must not appear, got %v", applyNames)
+	}
+}
+
 func TestSpiritCandidatesNoteHeraldOfBloodBleed(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load gems: %v", err)
