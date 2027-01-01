@@ -265,3 +265,81 @@ func containsDiff(lost []string, name string) bool {
 	}
 	return false
 }
+
+func TestItemsDifferSameNameUnslottedJewels(t *testing.T) {
+	jewel := func(id int, extra ...string) Item {
+		return Item{ID: id, Lines: append([]string{"Rarity: RARE", "鍛造珠寶", "Ruby", "15% increased Armour"}, extra...)}
+	}
+	want := []Item{
+		{ID: 1, Slot: "Helmet", Lines: []string{"Rarity: RARE", "鍛造頭盔", "Gladiatorial Helm"}},
+		jewel(13),
+		jewel(14, "10% increased Fire Damage"),
+		jewel(15, "10% increased Fire Damage", "15% increased Critical Damage Bonus"),
+	}
+	got := append([]Item(nil), want...)
+	if itemsDiffer(want, got) {
+		t.Fatal("unchanged jewels with the same name must not differ")
+	}
+	reordered := []Item{want[0], want[3], want[1], want[2]}
+	if itemsDiffer(want, reordered) {
+		t.Fatal("reordering unchanged jewels must not differ")
+	}
+
+	changed := append([]Item(nil), want...)
+	changed[2] = jewel(14, "5% increased Fire Damage")
+	if !itemsDiffer(want, changed) {
+		t.Fatal("changed jewel modifier must be detected")
+	}
+
+	dropped := []Item{want[0], want[1], want[3]}
+	if !itemsDiffer(want, dropped) {
+		t.Fatal("dropped jewel must be detected")
+	}
+}
+
+func TestItemsDifferSameNameUnslottedJewelsRenumberedIDs(t *testing.T) {
+	jewel := func(id int, extra ...string) Item {
+		return Item{ID: id, Lines: append([]string{"Rarity: RARE", "鍛造珠寶", "Ruby", "15% increased Armour"}, extra...)}
+	}
+	want := []Item{
+		{ID: 1, Slot: "Helmet", Lines: []string{"Rarity: RARE", "鍛造頭盔", "Gladiatorial Helm"}},
+		jewel(13),
+		jewel(14, "10% increased Fire Damage"),
+		jewel(15, "10% increased Fire Damage", "15% increased Critical Damage Bonus"),
+	}
+	// Renumbered IDs in reversed order so subset jewel(13) is checked while superset jewel(15) appears first.
+	renumbered := []Item{
+		want[0],
+		jewel(105, "10% increased Fire Damage", "15% increased Critical Damage Bonus"),
+		jewel(104, "10% increased Fire Damage"),
+		jewel(103),
+	}
+	if itemsDiffer(want, renumbered) {
+		t.Fatal("same-name jewels with renumbered IDs and preserved lines must not differ")
+	}
+
+	// Renumbered IDs with extra default metadata line allowed by itemLinesMatch.
+	renumberedWithMeta := []Item{
+		want[0],
+		jewel(205, "Item Level: 82", "10% increased Fire Damage", "15% increased Critical Damage Bonus"),
+		jewel(204, "Item Level: 82", "10% increased Fire Damage"),
+		jewel(203, "Item Level: 82"),
+	}
+	if itemsDiffer(want, renumberedWithMeta) {
+		t.Fatal("same-name jewels with renumbered IDs and extra default lines must not differ")
+	}
+
+	// Duplicate identical jewels: dropping one must still be detected even when equipped items exist.
+	dupWant := []Item{
+		want[0],
+		jewel(13, "10% increased Fire Damage"),
+		jewel(14, "10% increased Fire Damage"),
+	}
+	dupDropped := []Item{
+		want[0],
+		jewel(201, "10% increased Fire Damage"),
+	}
+	if !itemsDiffer(dupWant, dupDropped) {
+		t.Fatal("dropping one of two identical same-name unslotted jewels must be detected")
+	}
+}

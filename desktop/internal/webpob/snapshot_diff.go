@@ -495,14 +495,17 @@ func itemsDiffer(want, got []Item) bool {
 	if wantEq == 0 && len(got) != len(want) {
 		return true
 	}
+	used := map[int]bool{}
 	for _, w := range want {
 		if normalizeEquipmentSlot(w.Slot) == "" && len(normalizeItemLines(w.Lines)) == 0 {
 			continue
 		}
-		g, ok := findGotItem(w, got)
+		idx, ok := findGotItemIndex(w, got, used)
 		if !ok {
 			return true
 		}
+		used[idx] = true
+		g := got[idx]
 		if slot := normalizeEquipmentSlot(w.Slot); slot != "" && normalizeEquipmentSlot(g.Slot) != slot {
 			return true
 		}
@@ -524,29 +527,87 @@ func equippedItemCount(items []Item) int {
 }
 
 func findGotItem(want Item, got []Item) (Item, bool) {
+	idx, ok := findGotItemIndex(want, got, nil)
+	if !ok {
+		return Item{}, false
+	}
+	return got[idx], true
+}
+
+func findGotItemIndex(want Item, got []Item, used map[int]bool) (int, bool) {
+	skip := func(i int) bool { return used != nil && used[i] }
 	if slot := normalizeEquipmentSlot(want.Slot); slot != "" {
-		for _, g := range got {
+		for i, g := range got {
+			if skip(i) {
+				continue
+			}
 			if normalizeEquipmentSlot(g.Slot) == slot {
-				return g, true
+				return i, true
 			}
 		}
 	}
 	wkey := itemIdentity(want)
+	wantUnslotted := normalizeEquipmentSlot(want.Slot) == ""
 	if wkey != "" {
-		for _, g := range got {
+		if wantUnslotted {
+			// Several unslotted jewels can share the same generated name (e.g. 鍛造珠寶).
+			// Prefer matching by preserved ID first, then exact/subset line content so
+			// renumbered IDs also match 1-to-1 without colliding on the first jewel.
+			if want.ID > 0 {
+				for i, g := range got {
+					if skip(i) {
+						continue
+					}
+					if g.ID == want.ID && normalizeEquipmentSlot(g.Slot) == "" && itemIdentity(g) == wkey {
+						return i, true
+					}
+				}
+			}
+			bestIdx, bestLen := -1, -1
+			for i, g := range got {
+				if skip(i) {
+					continue
+				}
+				if normalizeEquipmentSlot(g.Slot) == "" && itemIdentity(g) == wkey &&
+					itemLinesMatch(want.Lines, g.Lines) {
+					n := len(normalizeItemLines(g.Lines))
+					if bestIdx < 0 || n < bestLen {
+						bestIdx, bestLen = i, n
+					}
+				}
+			}
+			if bestIdx >= 0 {
+				return bestIdx, true
+			}
+			for i, g := range got {
+				if skip(i) {
+					continue
+				}
+				if normalizeEquipmentSlot(g.Slot) == "" && itemIdentity(g) == wkey {
+					return i, true
+				}
+			}
+		}
+		for i, g := range got {
+			if skip(i) {
+				continue
+			}
 			if itemIdentity(g) == wkey {
-				return g, true
+				return i, true
 			}
 		}
 	}
 	if want.ID > 0 {
-		for _, g := range got {
+		for i, g := range got {
+			if skip(i) {
+				continue
+			}
 			if g.ID == want.ID {
-				return g, true
+				return i, true
 			}
 		}
 	}
-	return Item{}, false
+	return -1, false
 }
 
 func itemIdentity(it Item) string {
