@@ -769,6 +769,13 @@ func dpsZeroComplianceProblem(snap Snapshot, calc LiveCalc) string {
 	if !calc.Available || !calcLooksLive(calc) || calc.DPS != 0 {
 		return ""
 	}
+	if unk := unknownItemBases(snap); len(unk) > 0 {
+		var parts []string
+		for _, u := range unk {
+			parts = append(parts, fmt.Sprintf("%s:%s", asString(u["slot"]), asString(u["base"])))
+		}
+		return fmt.Sprintf("主技能已設定但 DPS 為 0（偵測到非真實底材：%s）。請用真實 PoE2 英文底材重寫裝備，再重新 webpob_apply。", strings.Join(parts, "、"))
+	}
 	return "主技能已設定但 DPS 為 0。請核對武器類型是否符合主技能、雙手武器是否重複寫進 Weapon 2、底材是否為真實 PoE2 物品，以及主動技能是否啟用。"
 }
 

@@ -40,14 +40,15 @@ type BaseResolution struct {
 }
 
 type baseHint struct {
-	Slot  string
-	Class string
-	Skill *GemInfo
-	Level int
-	Name  string
-	Text  string
-	From  string
-	Calc  LiveCalc
+	Slot          string
+	Class         string
+	Skill         *GemInfo
+	Level         int
+	Name          string
+	Text          string
+	From          string
+	Calc          LiveCalc
+	RejectGeneric bool
 }
 
 type basesFile struct {
@@ -442,7 +443,7 @@ func resolveItemsForWrite(items []Item, hint baseHint) ([]Item, []map[string]any
 				resolved = append(resolved, row)
 			}
 			if res.Reason == "auto" || res.Reason == "unknown" || res.Reason == "wrongSlot" {
-				suggest := suggestWearableBases(slotHint, 6)
+				suggest := suggestWearableBases(slotHint, 5)
 				detail := "底材「" + res.From + "」不是 WebPoB 可計算的真實底材。"
 				if res.Reason == "wrongSlot" {
 					detail = "底材「" + res.From + "」不屬於欄位 " + res.Slot + "，沒有寫入。"
@@ -563,6 +564,9 @@ func resolveBaseName(from string, hint baseHint) (string, string) {
 		return "", "unknown"
 	}
 	if from == "" {
+		if hint.RejectGeneric {
+			return "", "unknown"
+		}
 		if !isExactGenericType(hint.Name) && wantedItemType(hint) == "" {
 			return "", "unknown"
 		}
@@ -585,6 +589,9 @@ func resolveBaseName(from string, hint baseHint) (string, string) {
 		return b.Name, "mapped"
 	}
 	if isExactGenericType(from) {
+		if hint.RejectGeneric {
+			return "", "unknown"
+		}
 		picked := pickWearableBase(hint)
 		if picked == nil {
 			return "", "unknown"
@@ -708,6 +715,15 @@ func suggestWearableBases(hint baseHint, limit int) []map[string]any {
 		if zh := strings.TrimSpace(b.ZhTw); zh != "" {
 			row["zhTw"] = zh
 		}
+		if b.Str > 0 {
+			row["reqStr"] = b.Str
+		}
+		if b.Dex > 0 {
+			row["reqDex"] = b.Dex
+		}
+		if b.Int > 0 {
+			row["reqInt"] = b.Int
+		}
 		out = append(out, row)
 	}
 	return out
@@ -759,10 +775,31 @@ func suggestedBasesWithLevels(rows []map[string]any) string {
 		if n == "" {
 			continue
 		}
+		label := n
+		if zh := asString(row["zhTw"]); zh != "" {
+			label += " / " + zh
+		}
+		var meta []string
 		if lv := asInt(row["level"]); lv > 0 {
-			parts = append(parts, fmt.Sprintf("%s（需求等級 %d）", n, lv))
+			meta = append(meta, fmt.Sprintf("需求等級 %d", lv))
+		}
+		var reqs []string
+		if v := asInt(row["reqStr"]); v > 0 {
+			reqs = append(reqs, fmt.Sprintf("力%d", v))
+		}
+		if v := asInt(row["reqDex"]); v > 0 {
+			reqs = append(reqs, fmt.Sprintf("敏%d", v))
+		}
+		if v := asInt(row["reqInt"]); v > 0 {
+			reqs = append(reqs, fmt.Sprintf("智%d", v))
+		}
+		if len(reqs) > 0 {
+			meta = append(meta, strings.Join(reqs, "/"))
+		}
+		if len(meta) > 0 {
+			parts = append(parts, fmt.Sprintf("%s（%s）", label, strings.Join(meta, "，")))
 		} else {
-			parts = append(parts, n)
+			parts = append(parts, label)
 		}
 	}
 	return strings.Join(parts, "、")
@@ -1105,15 +1142,20 @@ func replaceItemBase(lines []string, canonical string) []string {
 	if rarity == "" {
 		rarity = "RARE"
 	}
-	switch len(headers) {
-	case 0:
-		headers = []string{canonical, canonical}
-	case 1:
-		headers = []string{headers[0], canonical}
-	default:
-		headers[1] = canonical
+	upperRarity := strings.ToUpper(rarity)
+	if upperRarity == "NORMAL" || upperRarity == "MAGIC" {
+		headers = []string{canonical}
+	} else {
+		switch len(headers) {
+		case 0:
+			headers = []string{canonical, canonical}
+		case 1:
+			headers = []string{headers[0], canonical}
+		default:
+			headers[1] = canonical
+		}
 	}
-	out := []string{"Rarity: " + strings.ToUpper(rarity)}
+	out := []string{"Rarity: " + upperRarity}
 	out = append(out, headers...)
 	out = append(out, rest...)
 	return out

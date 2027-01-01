@@ -1426,10 +1426,11 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 		}
 	}
 	fixed, resolved, itemWarns := resolveItemsForWrite([]Item{it}, baseHint{
-		Class: live.ClassName,
-		Skill: LookupGem(mainSkillID(live)),
-		Level: live.Level,
-		Calc:  sessionCalc(s),
+		Class:         live.ClassName,
+		Skill:         LookupGem(mainSkillID(live)),
+		Level:         live.Level,
+		Calc:          sessionCalc(s),
+		RejectGeneric: true,
 	})
 	if len(fixed) == 0 {
 		out := toolFail("webpob_edit_equipment refused to write this item: an affix cannot exist on that base, a value is outside the embedded tier range, the line is still a catalog (lo-hi) range instead of a rolled value, prefix/suffix count exceeds the rarity limit, or two explicits share the same mod group.")
@@ -1458,7 +1459,7 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 		if sb := pick["suggestedBases"]; sb != nil {
 			out["suggestedBases"] = sb
 		} else if r := asString(out["reason"]); r == "unknownBase" || r == "wrongSlot" {
-			if suggest := suggestWearableBases(baseHint{Slot: it.Slot, Class: live.ClassName, Skill: LookupGem(mainSkillID(live)), Level: live.Level}, 6); len(suggest) > 0 {
+			if suggest := suggestWearableBases(baseHint{Slot: it.Slot, Class: live.ClassName, Skill: LookupGem(mainSkillID(live)), Level: live.Level}, 5); len(suggest) > 0 {
 				out["suggestedBases"] = suggest
 			}
 		}

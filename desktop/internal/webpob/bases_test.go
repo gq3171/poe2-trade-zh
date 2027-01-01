@@ -84,20 +84,11 @@ func TestGenericCrossbowAndHelmetResolveToRealBases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !asBool(edit["ok"]) {
-		t.Fatalf("edit_equipment: %v", edit)
+	if asBool(edit["ok"]) || asString(edit["reason"]) != "unknownBase" {
+		t.Fatalf("edit_equipment generic 頭盔 must be refused unknownBase, got %#v", edit)
 	}
-	if len(asWarningMaps(edit["resolvedBases"])) == 0 {
-		t.Fatalf("edit_equipment must also report resolvedBases: %#v", edit)
-	}
-	helmBase := ""
-	for _, it := range sess.live().Items {
-		if normalizeEquipmentSlot(it.Slot) == "Helmet" {
-			helmBase = itemDeclaredBase(it.Lines)
-		}
-	}
-	if LookupItemBase(helmBase) == nil {
-		t.Fatalf("edit_equipment 頭盔 must still resolve, got %q", helmBase)
+	if len(asWarningMaps(edit["suggestedBases"])) < 3 {
+		t.Fatalf("edit_equipment generic 頭盔 must suggest concrete Helmet bases, got %#v", edit["suggestedBases"])
 	}
 }
 
@@ -417,5 +408,150 @@ func TestCampaignGearFlaggedAfterEditLevel99(t *testing.T) {
 	}
 	if !strings.Contains(asString(out["hint"]), "終局底材") {
 		t.Fatalf("hint must tell the model to replace campaign gear before gems: %#v", out)
+	}
+}
+
+
+func TestGenericBaseRefusedOnEditEquipmentAllRarities(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+
+	// Lv.1: generic Crossbow with rarity NORMAL must be rejected with concrete level-legal Crossbow bases.
+	h1 := NewHub()
+	s1 := h1.ensureMCP()
+	s1.setSnap(Snapshot{
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Level:      1,
+		Skills:     []SkillGroup{{Gems: []Gem{{SkillID: "ExplosiveGrenadePlayer"}}}},
+	})
+	out1, err := s1.Call(ToolEditEquipment, map[string]any{
+		"slot":   "Weapon 1",
+		"rarity": "NORMAL",
+		"base":   "Crossbow",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out1["ok"]) || asString(out1["reason"]) != "unknownBase" {
+		t.Fatalf("Lv.1 NORMAL Crossbow must be refused unknownBase, got %#v", out1)
+	}
+	sugg1 := asWarningMaps(out1["suggestedBases"])
+	if len(sugg1) == 0 || len(sugg1) > 5 {
+		t.Fatalf("Lv.1 suggestedBases count=%d want 1..5, got %#v", len(sugg1), sugg1)
+	}
+	foundMakeshift := false
+	for _, row := range sugg1 {
+		if asInt(row["level"]) > 1 {
+			t.Fatalf("Lv.1 suggested base exceeds level 1: %#v", row)
+		}
+		if asString(row["name"]) == "Makeshift Crossbow" {
+			foundMakeshift = true
+			if asString(row["zhTw"]) == "" {
+				t.Fatalf("suggested base must include zhTw: %#v", row)
+			}
+		}
+	}
+	if !foundMakeshift {
+		t.Fatalf("Lv.1 suggestedBases must include Makeshift Crossbow, got %#v", sugg1)
+	}
+	if w := slotItem(s1.live(), "Weapon 1"); itemSlotFilled(w) {
+		t.Fatalf("Weapon 1 must remain empty after refused generic Crossbow, got %q", w.Lines)
+	}
+
+	// Generic armour/weapon classes across NORMAL, MAGIC, RARE must all be refused.
+	for _, tc := range []struct {
+		slot, base, rarity string
+	}{
+		{"Helmet", "Helmet", "NORMAL"},
+		{"Body Armour", "Body Armour", "MAGIC"},
+		{"Gloves", "Gloves", "RARE"},
+		{"Boots", "Boots", "NORMAL"},
+	} {
+		res, err := s1.Call(ToolEditEquipment, map[string]any{
+			"slot":   tc.slot,
+			"rarity": tc.rarity,
+			"base":   tc.base,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if asBool(res["ok"]) || asString(res["reason"]) != "unknownBase" {
+			t.Fatalf("generic %s (%s) must be refused unknownBase, got %#v", tc.base, tc.rarity, res)
+		}
+	}
+
+	// Valid real base with rarity NORMAL (English & zh-TW) must succeed and keep single-line NORMAL header.
+	okEn, err := s1.Call(ToolEditEquipment, map[string]any{
+		"slot":   "Weapon 1",
+		"rarity": "NORMAL",
+		"base":   "Makeshift Crossbow",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(okEn["ok"]) {
+		t.Fatalf("valid NORMAL Makeshift Crossbow must succeed, got %#v", okEn)
+	}
+	_, _ = s1.Call(ToolEditEquipment, map[string]any{"slot": "Weapon 1", "remove": true})
+	okZh, err := s1.Call(ToolEditEquipment, map[string]any{
+		"slot":   "Weapon 1",
+		"rarity": "NORMAL",
+		"base":   "臨時十字弓",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(okZh["ok"]) {
+		t.Fatalf("valid NORMAL zh-TW 臨時十字弓 must succeed, got %#v", okZh)
+	}
+	w1 := slotItem(s1.live(), "Weapon 1")
+	_, headers, _ := itemHeaderParts(w1.Lines)
+	if len(headers) != 1 || headers[0] != "Makeshift Crossbow" {
+		t.Fatalf("NORMAL item must keep single canonical header [Makeshift Crossbow], got lines=%q", w1.Lines)
+	}
+
+	// Lv.60: generic Crossbow with rarity NORMAL must be rejected with 3..5 level-legal Crossbow bases including reqStr/reqDex.
+	h60 := NewHub()
+	s60 := h60.ensureMCP()
+	s60.setSnap(Snapshot{
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Level:      60,
+		Skills:     []SkillGroup{{Gems: []Gem{{SkillID: "ExplosiveGrenadePlayer"}}}},
+	})
+	out60, err := s60.Call(ToolEditEquipment, map[string]any{
+		"slot":   "Weapon 1",
+		"rarity": "NORMAL",
+		"base":   "Crossbow",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out60["ok"]) || asString(out60["reason"]) != "unknownBase" {
+		t.Fatalf("Lv.60 NORMAL Crossbow must be refused unknownBase, got %#v", out60)
+	}
+	sugg60 := asWarningMaps(out60["suggestedBases"])
+	if len(sugg60) < 3 || len(sugg60) > 5 {
+		t.Fatalf("Lv.60 suggestedBases count=%d want 3..5, got %#v", len(sugg60), sugg60)
+	}
+	hasAttrReq := false
+	for _, row := range sugg60 {
+		if asInt(row["level"]) > 60 {
+			t.Fatalf("Lv.60 suggested base exceeds level 60: %#v", row)
+		}
+		if asString(row["zhTw"]) == "" {
+			t.Fatalf("Lv.60 suggested base must include zhTw: %#v", row)
+		}
+		if asInt(row["reqStr"]) > 0 || asInt(row["reqDex"]) > 0 {
+			hasAttrReq = true
+		}
+	}
+	if !hasAttrReq {
+		t.Fatalf("Lv.60 suggested Crossbow bases must include reqStr/reqDex, got %#v", sugg60)
 	}
 }
