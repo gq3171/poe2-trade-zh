@@ -2561,6 +2561,7 @@ func (s *MCPSession) applyLiveWindow(waitCalc bool) map[string]any {
 	s.attachMeasuredWorkNotes(out, live.Level >= 90 || len(s.measuredLevelList()) > 0)
 	s.attachStaleBuildNotes(out, live, calc)
 	attachAllocatedAscendancyNotables(out, live)
+	attachEquippedSpiritSkillEffects(out, live)
 	return out
 }
 

@@ -5749,6 +5749,167 @@ func TestAllocatedAscendancyNotablesOnReadBuildAndApply(t *testing.T) {
 	}
 }
 
+func TestEquippedSpiritSkillEffectsOnReadBuildAndApply(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	snap := mercenaryGrenadeSnap()
+	snap.Skills = append(snap.Skills,
+		SkillGroup{Gems: []Gem{{SkillID: "HeraldOfAshPlayer", NameSpec: "Herald of Ash", Level: 20}}},
+		SkillGroup{Gems: []Gem{{SkillID: "HeraldOfPlaguePlayer", NameSpec: "Herald of Plague", Level: 20}}},
+		SkillGroup{Gems: []Gem{{SkillID: "HeraldOfChayulaPlayer", NameSpec: "Herald of Chayula", Level: 20}}},
+		SkillGroup{Gems: []Gem{{SkillID: "GhostDancePlayer", NameSpec: "Ghost Dance", Level: 20}}},
+		SkillGroup{Gems: []Gem{{SkillID: "WindDancerPlayer", NameSpec: "Wind Dancer", Level: 20}}},
+		SkillGroup{Disabled: true, Gems: []Gem{{SkillID: "HeraldOfThunderPlayer", NameSpec: "Herald of Thunder", Level: 20}}},
+		SkillGroup{Gems: []Gem{{SkillID: "HeraldOfIcePlayer", NameSpec: "Herald of Ice", Level: 20, Disabled: true}}},
+	)
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{Available: true, DPS: 11288.89, Life: 3196, EffectiveHP: 10070, FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 75, Spirit: 100, UnreservedSpirit: 10})
+	sess := h.ensureMCP()
+	sess.setSnap(snap)
+
+	assertEffects := func(t *testing.T, where string, raw any) {
+		t.Helper()
+		rows := candidateMaps(raw)
+		if len(rows) == 0 {
+			t.Fatalf("%s missing equippedSpiritSkillEffects: %#v", where, raw)
+		}
+		byZH := map[string]map[string]any{}
+		for _, row := range rows {
+			byZH[asString(row["zhTw"])] = row
+		}
+		for _, name := range []string{"灰燼之捷", "瘟疫之捷", "夏烏拉之捷", "鬼魂之舞", "風魔舞者"} {
+			if byZH[name] == nil {
+				t.Fatalf("%s missing %s: %#v", where, name, raw)
+			}
+		}
+		if byZH["閃電之捷"] != nil || byZH["冰霜之捷"] != nil {
+			t.Fatalf("%s must omit disabled Spirit skills, got %#v", where, raw)
+		}
+		ash := asString(byZH["灰燼之捷"]["summary"])
+		if !strings.Contains(ash, "點燃") && !strings.Contains(ash, "溢出") {
+			t.Fatalf("%s 灰燼之捷 summary must come from catalog DescZhTw, got %#v", where, byZH["灰燼之捷"])
+		}
+		plague := byZH["瘟疫之捷"]
+		if !strings.Contains(asString(plague["summary"]), "中毒") {
+			t.Fatalf("%s 瘟疫之捷 summary must include Poison spread from catalog, got %#v", where, plague)
+		}
+		if asString(plague["need"]) != "中毒" {
+			t.Fatalf("%s 瘟疫之捷 need must be 中毒, got %#v", where, plague)
+		}
+		chayula := asString(byZH["夏烏拉之捷"]["summary"])
+		if !strings.Contains(chayula, "衰敗") {
+			t.Fatalf("%s 夏烏拉之捷 summary must include Decay from catalog, got %#v", where, byZH["夏烏拉之捷"])
+		}
+		if strings.Contains(chayula, "中毒效果擴散") {
+			t.Fatalf("%s 夏烏拉之捷 must not be described as Herald of Plague, got %#v", where, byZH["夏烏拉之捷"])
+		}
+		ghost := asString(byZH["鬼魂之舞"]["summary"])
+		if !strings.Contains(ghost, "幽魂屍布") {
+			t.Fatalf("%s 鬼魂之舞 summary must include Ghost Shrouds from catalog, got %#v", where, byZH["鬼魂之舞"])
+		}
+		dancer := asString(byZH["風魔舞者"]["summary"])
+		if !strings.Contains(dancer, "閃避") {
+			t.Fatalf("%s 風魔舞者 summary must include More Evasion from catalog, got %#v", where, byZH["風魔舞者"])
+		}
+		if strings.Contains(dancer, "攻速") {
+			t.Fatalf("%s 風魔舞者 must not be described as attack speed, got %#v", where, byZH["風魔舞者"])
+		}
+	}
+
+	assertEffects(t, "compactBuild", compactBuild(snap)["equippedSpiritSkillEffects"])
+	read, err := sess.Call(ToolReadBuild, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertEffects(t, "read_build", read["equippedSpiritSkillEffects"])
+	apply, err := sess.Call(ToolApply, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertEffects(t, "apply", apply["equippedSpiritSkillEffects"])
+}
+
+func twoAffixRuby(id int) Item {
+	return Item{
+		ID: id,
+		Lines: assembleItemLines("RARE", "鍛造紅玉", "Ruby", []string{
+			"+12% to Fire Resistance",
+			"+10 to Strength",
+		}),
+	}
+}
+
+func TestOpenJewelAffixesHeadroomAtLv99(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	snap := mercenaryGrenadeSnap()
+	snap.Level = 99
+	snap.Nodes = append(append([]int(nil), snap.Nodes...), 28544, 61259)
+	snap.Jewels = map[int]int{28544: 11, 61259: 12}
+	snap.Items = append(snap.Items, twoAffixRuby(11), twoAffixRuby(12))
+	warns := calcWarnings(snap, LiveCalc{Available: true, DPS: 8000, Life: 3200, Speed: 1.2, FireRes: 75, ColdRes: 75, LightningRes: 75, Spirit: 100, UnreservedSpirit: 0})
+	if !calcWarningHas(warns, "openJewelAffixes") {
+		t.Fatalf("Lv.99 rare jewels with 2/4 affixes must note openJewelAffixes, got %#v", warns)
+	}
+	blob := formatWarns(warns)
+	if !strings.Contains(blob, "2/4") {
+		t.Fatalf("must name open affix slots as 2/4, got %s", blob)
+	}
+	if !strings.Contains(blob, "4/4") {
+		t.Fatalf("must ask to fill 4/4 T1, got %s", blob)
+	}
+	if !strings.Contains(blob, "nodeId 28544") || !strings.Contains(blob, "nodeId 61259") {
+		t.Fatalf("must name both socketed jewel nodeIds, got %s", blob)
+	}
+	if !strings.Contains(blob, "紅玉") {
+		t.Fatalf("must name Ruby in zh-TW, got %s", blob)
+	}
+	for _, p := range stageSetupProblems(snap) {
+		if strings.Contains(p, "openJewelAffixes") {
+			t.Fatalf("open jewel affixes must not be a compliance gate, got %v", stageSetupProblems(snap))
+		}
+	}
+
+	snap.Level = 89
+	if calcWarningHas(calcWarnings(snap, LiveCalc{Available: true, DPS: 2000, Life: 1500, FireRes: 20, ColdRes: 20, LightningRes: 20}), "openJewelAffixes") {
+		t.Fatalf("campaign levels must not attach openJewelAffixes")
+	}
+}
+
+func TestOpenJewelAffixesSilentWhenFourAffixes(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	snap := mercenaryGrenadeSnap()
+	snap.Level = 99
+	snap.Nodes = append(append([]int(nil), snap.Nodes...), 28544)
+	snap.Jewels = map[int]int{28544: 11}
+	snap.Items = append(snap.Items, Item{
+		ID: 11,
+		Lines: assembleItemLines("RARE", "鍛造紅玉", "Ruby", []string{
+			"+12% to Fire Resistance",
+			"+10 to Strength",
+			"+10 to Dexterity",
+			"+8% to Lightning Resistance",
+		}),
+	})
+	if calcWarningHas(calcWarnings(snap, LiveCalc{Available: true, DPS: 8000, Life: 3200, Speed: 1.2, FireRes: 75, ColdRes: 75, LightningRes: 75, Spirit: 100, UnreservedSpirit: 0}), "openJewelAffixes") {
+		t.Fatalf("4/4 rare jewels must not warn openJewelAffixes")
+	}
+}
+
 func TestSpiritCandidatesNoteHeraldOfBloodBleed(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load gems: %v", err)

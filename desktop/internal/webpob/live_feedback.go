@@ -1274,6 +1274,7 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 	out["ascendancyBudget"] = maxAscendancyForLevel(snap.Level)
 	out["unspentAscendancy"] = unspentAscendancyCount(snap)
 	attachAllocatedAscendancyNotables(out, snap)
+	attachEquippedSpiritSkillEffects(out, snap)
 	if s != nil {
 		s.attachSessionProgress(out)
 		s.attachUnappliedDraftHint(out)
@@ -3909,6 +3910,8 @@ func spiritReservationScore(g *GemInfo, cost int) int {
 		score += 40
 	case strings.Contains(id, "heraldofblood") || strings.Contains(id, "herald of blood") || strings.Contains(id, "鮮血之捷"):
 		score += 40
+	case strings.Contains(id, "heraldofplague") || strings.Contains(id, "herald of plague") || strings.Contains(id, "瘟疫之捷"):
+		score += 40
 	}
 	for _, t := range append(append([]string{}, g.Tags...), g.Stypes...) {
 		switch strings.ToLower(strings.TrimSpace(t)) {
@@ -3999,6 +4002,69 @@ func formatNearestJewelSocketHint(rows []map[string]any) string {
 		return ""
 	}
 	return "最近可連珠寶孔：" + strings.Join(parts, "／") + "。請 webpob_edit_passives add 該 path，再用那個 nodeId 鑲真實珠寶。"
+}
+
+func equippedSpiritSkillEffects(snap Snapshot) []map[string]any {
+	var out []map[string]any
+	seen := map[string]bool{}
+	for _, grp := range snap.Skills {
+		if grp.Disabled {
+			continue
+		}
+		for _, g := range grp.Gems {
+			if isSupportGem(g) || g.Disabled {
+				continue
+			}
+			info := LookupGem(g.SkillID)
+			if info == nil {
+				info = LookupGem(g.NameSpec)
+			}
+			if !gemIsSpiritSkill(g, info) {
+				continue
+			}
+			zhTw := strings.TrimSpace(g.NameSpec)
+			en := ""
+			if info != nil {
+				if tw := displayNameTW(info); tw != "" {
+					zhTw = tw
+				}
+				en = strings.TrimSpace(info.En)
+			}
+			if zhTw == "" {
+				zhTw = strings.TrimSpace(g.SkillID)
+			}
+			key := strings.ToLower(zhTw)
+			if key == "" || seen[key] {
+				continue
+			}
+			seen[key] = true
+			row := map[string]any{"zhTw": zhTw}
+			if en != "" {
+				row["en"] = en
+			}
+			if info != nil {
+				if sum := gemCatalogSummary(info); sum != "" {
+					row["summary"] = sum
+				}
+				if need := spiritCandidateNeed(info); need != "" {
+					row["need"] = need
+				}
+			}
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
+func attachEquippedSpiritSkillEffects(out map[string]any, snap Snapshot) {
+	if out == nil {
+		return
+	}
+	rows := equippedSpiritSkillEffects(snap)
+	if len(rows) == 0 {
+		return
+	}
+	out["equippedSpiritSkillEffects"] = rows
 }
 
 func attachNearestJewelSocketFacts(out map[string]any, snap Snapshot, warns []map[string]any) {
@@ -4400,6 +4466,57 @@ func (s *MCPSession) attachSpiritReservation(out map[string]any, snap Snapshot) 
 	} else {
 		out["hint"] = hint
 	}
+}
+
+func openJewelAffixesNote(snap Snapshot) string {
+	if snap.Level < 90 {
+		return ""
+	}
+	byID := map[int]Item{}
+	for _, it := range snap.Items {
+		if it.ID > 0 {
+			byID[it.ID] = it
+		}
+	}
+	nodeIDs := make([]int, 0, len(snap.Jewels))
+	for nodeID := range snap.Jewels {
+		nodeIDs = append(nodeIDs, nodeID)
+	}
+	sort.Ints(nodeIDs)
+	var parts []string
+	for _, nodeID := range nodeIDs {
+		itemID := snap.Jewels[nodeID]
+		if itemID <= 0 {
+			continue
+		}
+		it, ok := byID[itemID]
+		if !ok || itemRarityKind(it.Lines) != "rare" {
+			continue
+		}
+		n := len(itemExplicitModLines(it.Lines))
+		if n >= 4 {
+			continue
+		}
+		label := jewelBaseTW(itemCatalogBase(it), itemBaseOf(it))
+		if label == "" || label == itemCatalogBase(it) {
+			if tw := jewelBaseTW("", itemBaseOf(it)); tw != "" {
+				label = tw
+			} else if name := firstNonEmptyLine(it.Lines); name != "" {
+				label = name
+			} else {
+				label = "珠寶"
+			}
+		}
+		parts = append(parts, fmt.Sprintf("nodeId %d %s 目前只有 %d/4 詞綴", nodeID, label, n))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	detail := fmt.Sprintf("Lv.%d 已鑲稀有珠寶少於 4 詞綴：", snap.Level) + strings.Join(parts, "；") + "。請 webpob_socket_jewel 補到 4/4 T1，不要停在 2 詞綴。"
+	if ex := jewelT1ExampleHintFor(snap.Level, snap); ex != "" {
+		detail += "T1 詞綴例如：" + ex + "。"
+	}
+	return detail
 }
 
 func emptyJewelSocketCount(snap Snapshot) int {
@@ -4963,6 +5080,9 @@ func endgameHeadroomLines(snap Snapshot, calc LiveCalc) []map[string]any {
 			}
 			out = append(out, row)
 		}
+	}
+	if note := openJewelAffixesNote(snap); note != "" {
+		add("openJewelAffixes", note)
 	}
 	if equippedUniqueCount(snap) == 0 {
 		uniq := uniqueExamplesForWeapon(snap, 4)

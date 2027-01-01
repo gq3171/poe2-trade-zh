@@ -211,7 +211,7 @@ func usualAilmentHint(t token) string {
 	case tokFreeze:
 		return "預設擊中的冰冷傷害會累積冰凍／粉碎；看敘述裡的例外。"
 	case tokPoison:
-		return "預設混沌／物理擊中可造成中毒；看敘述裡的例外。"
+		return "預設混沌／物理擊中可造成中毒；看敘述裡的例外。瘟疫之捷要擊殺中毒的敵人。"
 	case tokBleed:
 		return "失血／流血需要造成失血或流血機率的來源；不要把純火焰擊中或技能名裡的「血」當成已滿足。鮮血之捷要擊殺帶有失血的敵人。"
 	default:
@@ -230,6 +230,9 @@ func synergyConditionReason(sk describedSkill, tok token) string {
 		return "heraldOfThunderNoShock"
 	case tok == tokBleed && (strings.Contains(id, "heraldofblood") || strings.Contains(id, "herald of blood") || strings.Contains(id, "鮮血之捷")):
 		return "heraldOfBloodNoBleed"
+	case tok == tokPoison && (strings.Contains(id, "heraldofplague") || strings.Contains(id, "herald of plague") || strings.Contains(id, "瘟疫之捷") ||
+		strings.Contains(id, "heraldofchayula") || strings.Contains(id, "herald of chayula") || strings.Contains(id, "夏烏拉之捷")):
+		return "heraldOfPlagueNoPoison"
 	default:
 		return "missingSkillCondition"
 	}

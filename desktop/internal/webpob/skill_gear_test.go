@@ -235,6 +235,147 @@ func TestHeraldOfBloodWithoutBleedSourceIsDiagnostic(t *testing.T) {
 	}
 }
 
+func TestHeraldOfPlagueFactsNeedPoison(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	g := LookupGem("HeraldOfPlaguePlayer")
+	if g == nil {
+		g = LookupGem("瘟疫之捷")
+	}
+	if g == nil {
+		t.Fatal("missing Herald of Plague")
+	}
+	f := factsOf(g)
+	if _, ok := f.Require[tokPoison]; !ok {
+		t.Fatalf("瘟疫之捷 text must require poison, types=%v require=%v desc=%q", f.Types, f.Require, g.DescZhTw)
+	}
+}
+
+func TestHeraldOfChayulaDoesNotRequirePoison(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	g := LookupGem("HeraldOfChayulaPlayer")
+	if g == nil {
+		g = LookupGem("夏烏拉之捷")
+	}
+	if g == nil {
+		t.Fatal("missing Herald of Chayula")
+	}
+	f := factsOf(g)
+	if _, ok := f.Require[tokPoison]; ok {
+		t.Fatalf("夏烏拉之捷 catalog is Decay, not Poison; must not invent a poison require, require=%v desc=%q", f.Require, g.DescZhTw)
+	}
+}
+
+func fireOnlyGrenadeSnap(heraldID, heraldName string, extraItems []Item) Snapshot {
+	items := []Item{{
+		Slot: "Weapon 1",
+		Lines: assembleItemLines("RARE", "鍛造十字弓", "Siege Crossbow", []string{
+			"Adds 40 to 68 Fire Damage",
+			"174% increased Fire Damage",
+		}),
+	}}
+	items = append(items, extraItems...)
+	return Snapshot{
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Level:      99,
+		Skills: []SkillGroup{
+			{Gems: []Gem{{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade", Level: 20}}},
+			{Gems: []Gem{{SkillID: heraldID, NameSpec: heraldName, Level: 20}}},
+		},
+		Items: items,
+	}
+}
+
+func TestHeraldOfPlagueWithoutPoisonSourceIsDiagnostic(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	snap := fireOnlyGrenadeSnap("HeraldOfPlaguePlayer", "Herald of Plague", nil)
+	warns := skillGearSynergyWarnings(snap)
+	if !calcWarningHas(warns, "heraldOfPlagueNoPoison") {
+		t.Fatalf("fire grenade + 瘟疫之捷 with no poison source must diagnose heraldOfPlagueNoPoison, got %#v", warns)
+	}
+	blob := formatWarns(warns)
+	if !strings.Contains(blob, "中毒") {
+		t.Fatalf("must name Poison / 中毒 as the condition, got %s", blob)
+	}
+	if strings.Contains(blob, "必須寫入混沌傷害") || strings.Contains(blob, "must have chaos") {
+		t.Fatalf("must not hard-require chaos on gear, got %s", blob)
+	}
+	full := calcWarnings(snap, LiveCalc{Available: true, DPS: 8000, Life: 3200, Speed: 1.2, HitChance: 95, Spirit: 100, UnreservedSpirit: 0})
+	if !calcWarningHas(full, "heraldOfPlagueNoPoison") {
+		t.Fatalf("calcWarnings must surface heraldOfPlagueNoPoison, got %#v", full)
+	}
+	for _, p := range stageSetupProblems(snap) {
+		if strings.Contains(p, "heraldOfPlagueNoPoison") {
+			t.Fatalf("poison-source diagnostic must not be a compliance gate, got %v", stageSetupProblems(snap))
+		}
+	}
+}
+
+func TestPhysicalHitSatisfiesHeraldOfPlague(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	snap := Snapshot{
+		ClassName: "Mercenary",
+		Level:     99,
+		Skills: []SkillGroup{
+			{Gems: []Gem{{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade", Level: 20}}},
+			{Gems: []Gem{{SkillID: "HeraldOfPlaguePlayer", NameSpec: "Herald of Plague", Level: 20}}},
+		},
+		Items: []Item{
+			{Slot: "Weapon 1", Lines: assembleItemLines("RARE", "鍛造十字弓", "Siege Crossbow", []string{
+				"Adds 40 to 68 Physical Damage",
+				"174% increased Physical Damage",
+			})},
+		},
+	}
+	if calcWarningHas(skillGearSynergyWarnings(snap), "heraldOfPlagueNoPoison") || calcWarningHas(skillGearSynergyWarnings(snap), "missingSkillCondition") {
+		t.Fatalf("physical hits are the default poison source, got %#v", skillGearSynergyWarnings(snap))
+	}
+}
+
+func TestPoisonChanceSatisfiesHeraldOfPlague(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	snap := fireOnlyGrenadeSnap("HeraldOfPlaguePlayer", "Herald of Plague", []Item{
+		{Slot: "Gloves", Lines: assembleItemLines("RARE", "手套", "Blacksteel Gauntlets", []string{
+			"25% chance to Poison on Hit",
+		})},
+	})
+	if calcWarningHas(skillGearSynergyWarnings(snap), "heraldOfPlagueNoPoison") {
+		t.Fatalf("chance to poison on gear must count as a Poison source, got %#v", skillGearSynergyWarnings(snap))
+	}
+}
+
+func TestHeraldOfChayulaWithoutPoisonIsNotPlagueWarning(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	snap := fireOnlyGrenadeSnap("HeraldOfChayulaPlayer", "Herald of Chayula", nil)
+	if calcWarningHas(skillGearSynergyWarnings(snap), "heraldOfPlagueNoPoison") {
+		t.Fatalf("夏烏拉之捷 does not require Poison; must not warn heraldOfPlagueNoPoison, got %#v", skillGearSynergyWarnings(snap))
+	}
+}
+
 func TestBleedChanceSatisfiesHeraldOfBlood(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load gems: %v", err)
