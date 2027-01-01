@@ -1225,3 +1225,147 @@ func TestPruneDisconnectedKeepsUnknownDummyIDs(t *testing.T) {
 		t.Fatalf("dummy-only extra ids must not be flagged disconnected, got %v", allocatedDisconnectedIDs(next))
 	}
 }
+
+func TestEditPassivesAtomicSwapAtFullBudget(t *testing.T) {
+	ensureTreeIndex()
+	full := turn1StormweaverFullTree(t)
+	if got := displayedPassiveCount(full); got != 123 {
+		t.Fatalf("setup must be at full 123/123 budget, got %d", got)
+	}
+
+	// Find an allocated regular node whose removal (plus any disconnected tail)
+	// frees at least 3 regular passive points while leaving the rest connected,
+	// and an unallocated connected target (preferring a Jewel Socket) reachable
+	// within the freed budget from the post-remove tree.
+	var removeID, targetID, freedPoints int
+	var expectedPruned []int
+	for _, id := range full.Nodes {
+		if nodeIsClassStart(id, full.ClassName) || nodeIsAscendancy(id) {
+			continue
+		}
+		trial := withoutNodes(full, []int{id})
+		trial, pruned := pruneDisconnectedNodes(trial)
+		freed := displayedPassiveCount(full) - displayedPassiveCount(trial)
+		if freed < 3 || freed > 25 {
+			continue
+		}
+		candidates := inBudgetFrontier(trial, freed, 32)
+		if len(candidates) == 0 {
+			continue
+		}
+		chosen := 0
+		for _, c := range candidates {
+			cid := asInt(c["nodeId"])
+			if cid != 0 && !hasNode(full, cid) {
+				if strings.EqualFold(asString(c["kind"]), "jewel") || strings.Contains(strings.ToLower(asString(c["name"])), "jewel") {
+					chosen = cid
+					break
+				}
+				if chosen == 0 {
+					chosen = cid
+				}
+			}
+		}
+		if chosen != 0 {
+			removeID = id
+			targetID = chosen
+			freedPoints = freed
+			expectedPruned = pruned
+			break
+		}
+	}
+	if removeID == 0 || targetID == 0 {
+		t.Fatal("could not find a full-budget swap pair (remove + reachable unallocated target)")
+	}
+
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(full)
+	out := sess.toolEditPassives(map[string]any{
+		"remove": []int{removeID},
+		"add":    []int{targetID},
+	})
+	if !asBool(out["ok"]) || !asBool(out["changed"]) {
+		t.Fatalf("atomic swap at 123/123 must succeed and change tree, got %#v", out)
+	}
+	if skipped := asInts(out["skippedDueToBudget"]); len(skipped) > 0 {
+		t.Fatalf("atomic swap must not skip target %d due to budget (freed %d), got skipped=%v out=%#v", targetID, freedPoints, skipped, out)
+	}
+	after := sess.live()
+	if !hasNode(after, targetID) {
+		t.Fatalf("target %d must be allocated after atomic swap, nodes=%v", targetID, after.Nodes)
+	}
+	if hasNode(after, removeID) {
+		t.Fatalf("removed node %d must not remain allocated, nodes=%v", removeID, after.Nodes)
+	}
+	if used := displayedPassiveCount(after); used > 123 {
+		t.Fatalf("atomic swap must respect 123 passive budget, got %d", used)
+	}
+	if disc := allocatedDisconnectedIDs(after); len(disc) > 0 {
+		t.Fatalf("atomic swap must leave connected tree, disconnected=%v", disc)
+	}
+	// Any pruned node that wasn't reconnected along the new add path must be reported.
+	reportedPruned := asInts(out["prunedDisconnected"])
+	for _, pid := range expectedPruned {
+		if !hasNode(after, pid) && !hasInt(reportedPruned, pid) {
+			t.Fatalf("pruned downstream node %d missing from prunedDisconnected=%v", pid, reportedPruned)
+		}
+	}
+}
+
+func TestEditPassivesAtomicAscendancySwapAtFullCap(t *testing.T) {
+	ensureTreeIndex()
+	full := turn1StormweaverFullTree(t)
+	if got := displayedAscendancyCount(full); got != 8 {
+		t.Fatalf("setup must be at full 8/8 ascendancy cap, got %d", got)
+	}
+	allAsc := ascendancyNodeIDs("Stormweaver", true)
+	var unalloc int
+	for _, id := range allAsc {
+		if !hasNode(full, id) {
+			unalloc = id
+			break
+		}
+	}
+	if unalloc == 0 {
+		t.Skip("Stormweaver has no extra unallocated ascendancy nodes in tree")
+	}
+	var removeAsc int
+	for _, id := range ascendancyIDsExcept(full, nil) {
+		if nodeIsFreeAscendancyStart(id) {
+			continue
+		}
+		trial := withoutNodes(full, []int{id})
+		trial, _ = pruneDisconnectedNodes(trial)
+		freed := 8 - displayedAscendancyCount(trial)
+		if freed <= 0 {
+			continue
+		}
+		for _, c := range inBudgetAscendancyFrontier(trial, freed, 16) {
+			if asInt(c["nodeId"]) == unalloc {
+				removeAsc = id
+				break
+			}
+		}
+		if removeAsc != 0 {
+			break
+		}
+	}
+	if removeAsc == 0 {
+		t.Skip("no single-remove ascendancy swap pair reaches unallocated node")
+	}
+
+	next, _, skipped, _ := applyChosenPassivesReport(full, nil, []int{unalloc}, []int{removeAsc})
+	if len(skipped) > 0 {
+		t.Fatalf("atomic ascendancy swap must not skip %d, skipped=%v", unalloc, skipped)
+	}
+	if !hasNode(next, unalloc) || hasNode(next, removeAsc) {
+		t.Fatalf("atomic ascendancy swap failed: has(%d)=%v has(%d)=%v", unalloc, hasNode(next, unalloc), removeAsc, hasNode(next, removeAsc))
+	}
+	if got := displayedAscendancyCount(next); got > 8 {
+		t.Fatalf("ascendancy cap exceeded: %d/8", got)
+	}
+	if disc := allocatedDisconnectedIDs(next); len(disc) > 0 {
+		t.Fatalf("ascendancy swap left disconnected nodes: %v", disc)
+	}
+}

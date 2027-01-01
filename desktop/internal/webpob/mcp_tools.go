@@ -2,6 +2,7 @@ package webpob
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -424,11 +425,12 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 		return wrongAscendancyFail(live, foreign)
 	}
 	op := passiveOp{add: addNodes, remove: removeNodes, set: setNodes}
-	next, mergedMain, skippedBudget, _ := applyChosenPassivesReport(live, setNodes, addNodes, removeNodes)
+	next, mergedMain, skippedBudget, prunedFromRemove := applyChosenPassivesReport(live, setNodes, addNodes, removeNodes)
 	if over := overAscendancyCapFail(live, next, len(setNodes)+len(addNodes) > 0); over != nil {
 		return over
 	}
-	next, prunedDisconnected := pruneDisconnectedNodes(next)
+	next, prunedAfter := pruneDisconnectedNodes(next)
+	prunedDisconnected := mergeUniqueSortedInts(prunedFromRemove, prunedAfter)
 	changed := !sameNodeSet(live.Nodes, next.Nodes)
 	if !changed && (len(setNodes)+len(addNodes)) > 0 {
 		unknown, disconnected := classifyRequestedPassiveIDs(live, append(append([]int(nil), setNodes...), addNodes...))
@@ -698,15 +700,23 @@ func applyChosenPassivesReport(live Snapshot, set, add, remove []int) (Snapshot,
 	for _, id := range remove {
 		drop[id] = true
 	}
-	keptAsc := ascendancyIDsExcept(live, drop)
-	keptReg := regularIDsExcept(live, drop)
+	// Apply remove FIRST (and prune any newly disconnected downstream nodes) so
+	// atomic swap calls carrying both remove and add free passive/ascendancy
+	// budget and route from the remaining connected tree before set/add run.
+	var prunedFromRemove []int
+	if len(remove) > 0 {
+		out = withoutNodes(out, remove)
+		out, prunedFromRemove = pruneDisconnectedNodes(out)
+	}
+	keptAsc := ascendancyIDsExcept(out, nil)
+	keptReg := regularIDsExcept(out, nil)
 	replacedReg := false
 	mergedMain := false
 	var skipped []int
 	if len(set) > 0 {
 		setReg, setAsc := partitionTreeIDs(set)
 		setReg = knownRegularIDs(setReg)
-		keepMain := shouldKeepMainTreeOnSet(live, setReg, setAsc)
+		keepMain := shouldKeepMainTreeOnSet(out, setReg, setAsc)
 		if keepMain {
 			mergedMain = true
 		}
@@ -733,7 +743,6 @@ func applyChosenPassivesReport(live Snapshot, set, add, remove []int) (Snapshot,
 		out, skip = connectPassiveTargetsReport(out, add)
 		skipped = append(skipped, skip...)
 	}
-	out = withoutNodes(out, remove)
 	keepStart := make([]int, 0, 1)
 	for _, id := range classStart(live.ClassName) {
 		if !drop[id] {
@@ -757,7 +766,38 @@ func applyChosenPassivesReport(live Snapshot, set, add, remove []int) (Snapshot,
 		}
 		skipped = still
 	}
-	return out, mergedMain, skipped, nil
+	if len(prunedFromRemove) > 0 {
+		var stillPruned []int
+		seen := map[int]bool{}
+		for _, id := range prunedFromRemove {
+			if id == 0 || seen[id] || hasNode(out, id) {
+				continue
+			}
+			seen[id] = true
+			stillPruned = append(stillPruned, id)
+		}
+		prunedFromRemove = stillPruned
+	}
+	return out, mergedMain, skipped, prunedFromRemove
+}
+
+func mergeUniqueSortedInts(a, b []int) []int {
+	if len(a) == 0 && len(b) == 0 {
+		return nil
+	}
+	seen := make(map[int]bool, len(a)+len(b))
+	out := make([]int, 0, len(a)+len(b))
+	for _, list := range [][]int{a, b} {
+		for _, id := range list {
+			if id == 0 || seen[id] {
+				continue
+			}
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	sort.Ints(out)
+	return out
 }
 
 func shouldKeepMainTreeOnSet(live Snapshot, setReg, setAsc []int) bool {
