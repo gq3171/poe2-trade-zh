@@ -265,6 +265,12 @@ func extractSentence(f *Facts, en, tw string) {
 		strings.Contains(tl, "中毒的敵人") {
 		f.Require[tokPoison] = q
 	}
+	if containsAny(el, "killing an enemy with blood loss", "enemy with blood loss", "enemies with blood loss",
+		"killing a bleeding", "bleeding enem") ||
+		strings.Contains(tl, "帶有失血") || strings.Contains(tl, "失血的敵人") ||
+		strings.Contains(tl, "流血的敵人") || strings.Contains(tl, "對流血") {
+		f.Require[tokBleed] = q
+	}
 	if containsAny(el, "shatter") || strings.Contains(tl, "粉碎") {
 		f.Require[tokFreeze] = q
 	}
@@ -577,10 +583,16 @@ func extractGenericTokens(f *Facts, en, tw string, q quoteSpan) {
 			addProd("power charge")
 		}
 	}
-	if strings.Contains(tl, "流血的敵人") || strings.Contains(tl, "對流血") {
+	if strings.Contains(tl, "流血的敵人") || strings.Contains(tl, "對流血") ||
+		strings.Contains(tl, "帶有失血") || strings.Contains(tl, "失血的敵人") {
 		addReq("bleeding")
 	}
-	if !skipProduce && (strings.Contains(tl, "造成流血") || strings.Contains(tl, "施加流血")) {
+	if containsAny(el, "blood loss") && containsAny(el, "killing", "enemy with", "enemies with") {
+		addReq("blood loss")
+	}
+	if !skipProduce && (strings.Contains(tl, "造成流血") || strings.Contains(tl, "施加流血") ||
+		strings.Contains(tl, "造成失血") || strings.Contains(tl, "施加失血")) &&
+		!strings.Contains(tl, "加劇") && !containsAny(el, "aggravate") {
 		addProd("bleeding")
 	}
 }
@@ -618,7 +630,7 @@ func normalizeToken(raw string) token {
 		"remnant": tokRemnant, "remnants": tokRemnant,
 		"fully broken armour": tokBrokenArmour, "broken armour": tokBrokenArmour, "armour": tokBrokenArmour,
 		"power charge": tokPowerCharge, "power charges": tokPowerCharge,
-		"bleed": tokBleed, "bleeding": tokBleed,
+		"bleed": tokBleed, "bleeding": tokBleed, "blood loss": tokBleed, "blood-loss": tokBleed,
 		"poison": tokPoison, "poisoned": tokPoison,
 		"pin": tokPin, "pinned": tokPin,
 		"blind": tokBlind, "blinded": tokBlind,
@@ -1082,7 +1094,7 @@ func tokenLabelTW(t token) string {
 	case tokInfLight:
 		return "閃電灌注"
 	case tokBleed:
-		return "流血"
+		return "失血／流血"
 	case tokPoison:
 		return "中毒"
 	default:

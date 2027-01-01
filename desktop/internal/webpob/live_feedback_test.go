@@ -5637,3 +5637,125 @@ func TestJewelT1ExamplesMixOffenseAndDefense(t *testing.T) {
 		t.Fatalf("T1 jewel examples must mix offence and defense, got %v", lines)
 	}
 }
+
+func TestSpiritCandidatesNoteHeraldOfBloodBleed(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	snap := mercenaryGrenadeSnap()
+	calc := LiveCalc{
+		Available: true, DPS: 3000, Life: 2500,
+		FireRes: 75, ColdRes: 75, LightningRes: 75,
+		Spirit: 100, UnreservedSpirit: 70,
+	}
+	cands := spiritReservationCandidates(snap, calc.UnreservedSpirit)
+	var blood map[string]any
+	for _, c := range cands {
+		if asString(c["zhTw"]) == "鮮血之捷" || strings.EqualFold(asString(c["en"]), "Herald of Blood") {
+			blood = c
+			break
+		}
+	}
+	if blood == nil {
+		t.Fatalf("spiritCandidates must include 鮮血之捷, got %#v", cands)
+	}
+	blob := asString(blood["need"]) + asString(blood["summary"]) + formatSpiritCandidates([]map[string]any{blood})
+	if !strings.Contains(blob, "失血") {
+		t.Fatalf("鮮血之捷 candidate must state Blood Loss / 失血 requirement, got %s", blob)
+	}
+}
+
+func TestFewMainSupportsHeadroomAtLv90(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	snap := mercenaryGrenadeSnap()
+	snap.Level = 90
+	warns := calcWarnings(snap, LiveCalc{Available: true, DPS: 3000, Life: 2500, Speed: 1.1, FireRes: 75, ColdRes: 75, LightningRes: 75, Spirit: 100, UnreservedSpirit: 100})
+	if !calcWarningHas(warns, "fewMainSupports") {
+		t.Fatalf("Lv.90 with <4 supports must note fewMainSupports, got %#v", warns)
+	}
+	blob := fmt.Sprintf("%v", warns)
+	if !strings.Contains(blob, "少於 4") {
+		t.Fatalf("must say the main skill has fewer than 4 supports, got %s", blob)
+	}
+	if !calcWarningHas(warns, "openSupportSlots") {
+		t.Fatalf("openSupportSlots must still fire, got %#v", warns)
+	}
+}
+
+func TestEmptyJewelSocketsAttachesNearestNodeIDs(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	if err := LoadDescribedCatalogFromDisk(); err != nil {
+		t.Fatalf("load tree: %v", err)
+	}
+	base := mercenaryGrenadeSnap()
+	snap := Snapshot{
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Level:      99,
+		Nodes:      append(append([]int(nil), classStart("Mercenary")...), mercenaryProjectile...),
+		Skills:     base.Skills,
+		Items:      base.Items,
+	}
+	lines := endgameHeadroomLines(snap, LiveCalc{
+		Available: true, DPS: 3000, Life: 2500, Speed: 1.1,
+		FireRes: 75, ColdRes: 75, LightningRes: 75, Spirit: 100, UnreservedSpirit: 10,
+	})
+	var row map[string]any
+	for _, w := range lines {
+		if asString(w["reason"]) == "emptyJewelSockets" {
+			row = w
+			break
+		}
+	}
+	if row == nil {
+		t.Fatalf("Lv.99 with 0 jewels and 0 allocated sockets must flag emptyJewelSockets, got %#v", lines)
+	}
+	rows, _ := row["nearestJewelSockets"].([]map[string]any)
+	if len(rows) < 1 || len(rows) > 2 {
+		t.Fatalf("must attach 1–2 nearest Jewel Socket node IDs, got %#v", row["nearestJewelSockets"])
+	}
+	detail := asString(row["detailTw"])
+	if !strings.Contains(detail, "nodeId") || !strings.Contains(detail, "最短") {
+		t.Fatalf("detail must name nodeId and step count, got %s", detail)
+	}
+	if !strings.Contains(detail, "紅玉") && !strings.Contains(detail, "T1") {
+		t.Fatalf("must keep T1 jewel examples, got %s", detail)
+	}
+	if strings.Contains(detail, "尚未驗證的部分") && !strings.Contains(detail, "不要把") {
+		t.Fatalf("must tell the agent not to park empty sockets in unverified, got %s", detail)
+	}
+	for i, r := range rows {
+		id := asInt(r["nodeId"])
+		steps := asInt(r["nodesToAllocate"])
+		if id == 0 {
+			t.Fatalf("row %d missing nodeId: %#v", i, r)
+		}
+		if steps < 1 {
+			t.Fatalf("row %d must include a shortest step count, got %#v", i, r)
+		}
+		if !strings.Contains(detail, fmt.Sprintf("%d", id)) {
+			t.Fatalf("detail must include nodeId %d, got %s", id, detail)
+		}
+		n, ok := treeNode(id)
+		if !ok || (n.kind != "J" && !strings.EqualFold(strings.TrimSpace(n.en), "Jewel Socket")) {
+			t.Fatalf("node %d is not a jewel socket: %+v", id, n)
+		}
+	}
+	out := map[string]any{}
+	attachNearestJewelSocketFacts(out, snap, lines)
+	if out["nearestJewelSockets"] == nil {
+		t.Fatalf("top-level result must attach nearestJewelSockets, got %#v", out)
+	}
+	for _, p := range stageSetupProblems(snap) {
+		if strings.Contains(p, "emptyJewelSockets") || strings.Contains(p, "珠寶孔") {
+			t.Fatalf("empty jewel sockets must stay a fact, not a compliance gate, got %v", stageSetupProblems(snap))
+		}
+	}
+}

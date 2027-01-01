@@ -49,7 +49,7 @@ func skillGearSynergyWarnings(snap Snapshot) []map[string]any {
 			detail := "技能「" + skillTw + "」的敘述需要" + label + "才能觸發或放大，但目前裝備、珠寶、天賦與其他已啟用技能都沒有能在擊中當下提供" + label + "的來源。"
 			detail += usualAilmentHint(tok)
 			detail += "請補上真正條件，不要從技能名的傷害類型猜。拿不準就 webpob_research 查該技能公開原文（含 URL），不要只把「沒有來源」寫進筆記。這是診斷。"
-			add("missingSkillCondition", skillTw, string(tok), detail)
+			add(synergyConditionReason(sk, tok), skillTw, string(tok), detail)
 		}
 		for want, q := range need.NeedPartner {
 			if hasEnabledPartnerType(skills, sk, want) {
@@ -149,6 +149,10 @@ func addGearDirectProduce(have *Facts, blob string) {
 	if containsAny(low, "chance to poison", "inflict poison") || strings.Contains(blob, "中毒機率") {
 		have.Produce[tokPoison] = q
 	}
+	if containsAny(low, "chance to bleed", "inflict bleed", "inflict bleeding") ||
+		strings.Contains(blob, "流血機率") || strings.Contains(blob, "造成失血") || strings.Contains(blob, "施加失血") {
+		have.Produce[tokBleed] = q
+	}
 	if containsAny(low, "gain a power charge", "gain power charges") || strings.Contains(blob, "獲得暴擊球") {
 		have.Produce[tokPowerCharge] = q
 	}
@@ -208,8 +212,26 @@ func usualAilmentHint(t token) string {
 		return "預設擊中的冰冷傷害會累積冰凍／粉碎；看敘述裡的例外。"
 	case tokPoison:
 		return "預設混沌／物理擊中可造成中毒；看敘述裡的例外。"
+	case tokBleed:
+		return "失血／流血需要造成失血或流血機率的來源；不要把純火焰擊中或技能名裡的「血」當成已滿足。鮮血之捷要擊殺帶有失血的敵人。"
 	default:
 		return ""
+	}
+}
+
+func synergyConditionReason(sk describedSkill, tok token) string {
+	id := ""
+	if sk.info != nil {
+		id = strings.ToLower(strings.TrimSpace(sk.info.ID + " " + sk.info.En + " " + displayNameTW(sk.info)))
+	}
+	id += " " + strings.ToLower(strings.TrimSpace(sk.gem.SkillID+" "+sk.gem.NameSpec))
+	switch {
+	case tok == tokShock && (strings.Contains(id, "heraldofthunder") || strings.Contains(id, "herald of thunder") || strings.Contains(id, "閃電之捷")):
+		return "heraldOfThunderNoShock"
+	case tok == tokBleed && (strings.Contains(id, "heraldofblood") || strings.Contains(id, "herald of blood") || strings.Contains(id, "鮮血之捷")):
+		return "heraldOfBloodNoBleed"
+	default:
+		return "missingSkillCondition"
 	}
 }
 
@@ -243,7 +265,7 @@ func defaultContrib(t token) ailmentContrib {
 		c.include[dmgChaos] = true
 		c.include[dmgPhysical] = true
 	case tokBleed:
-		c.include[dmgPhysical] = true
+		// Physical hits do not inherently count as a Blood Loss source.
 	}
 	return c
 }
@@ -350,6 +372,8 @@ func ailmentFromPhrase(s string) token {
 		return tokElectrocute
 	case strings.Contains(sl, "poison") || strings.Contains(s, "中毒"):
 		return tokPoison
+	case strings.Contains(sl, "bleed") || strings.Contains(sl, "blood loss") || strings.Contains(s, "失血") || strings.Contains(s, "流血"):
+		return tokBleed
 	default:
 		return ""
 	}

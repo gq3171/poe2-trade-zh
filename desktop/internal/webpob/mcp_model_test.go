@@ -70,9 +70,12 @@ func TestAgentPreFinishSelfCheckPrompt(t *testing.T) {
 		"不要再每格疊 Fire／Cold／Lightning Resistance",
 		"webpob_set_route 前",
 		"投射物加速",
-		"狂熱裁決",
-		"狂熱審訊",
+		"webpob_read_build／webpob_read_description",
+		"不要發明不在目錄裡的名字",
 		"阻止自我引爆",
+		"heraldOfBloodNoBleed",
+		"失血",
+		"fewMainSupports",
 		"compatibleSupportsTotal",
 		"kind=support skill=",
 		"效果摘要",
@@ -95,6 +98,9 @@ func TestAgentPreFinishSelfCheckPrompt(t *testing.T) {
 	}
 	if strings.Contains(modelSystemPrompt, "講的時候不要混") {
 		t.Fatal("modelSystemPrompt must not leak 講的時候不要混")
+	}
+	if strings.Contains(modelSystemPrompt, "那是 狂熱審訊") || strings.Contains(modelSystemPrompt, "不要發明 狂熱裁決") {
+		t.Fatal("prompt must not contradict the catalog by claiming 狂熱裁決 is 狂熱審訊")
 	}
 	if !strings.Contains(modelSystemPrompt, "禁止使用：藏身处战神、藏身處戰神、Hideout Warrior") {
 		t.Error("prompt must keep the 藏身處戰神 / Hideout Warrior ban")

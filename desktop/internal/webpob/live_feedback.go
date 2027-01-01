@@ -1325,6 +1325,7 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 	} else {
 		delete(out, "calcWarnings")
 	}
+	attachNearestJewelSocketFacts(out, snap, cwarns)
 	unknown := unknownItemBases(snap)
 	if len(unknown) > 0 {
 		out["unknownItemBases"] = unknown
@@ -3878,6 +3879,9 @@ func spiritReservationCandidates(snap Snapshot, leftover float64) []map[string]a
 		if sum := gemCatalogSummary(c.g); sum != "" {
 			row["summary"] = sum
 		}
+		if need := spiritCandidateNeed(c.g); need != "" {
+			row["need"] = need
+		}
 		out = append(out, row)
 	}
 	return out
@@ -3901,6 +3905,8 @@ func spiritReservationScore(g *GemInfo, cost int) int {
 	case strings.Contains(id, "purityofice") || strings.Contains(id, "purity of ice") || strings.Contains(id, "purityoflightning") || strings.Contains(id, "purity of lightning"):
 		score += 36
 	case strings.Contains(id, "heraldofice") || strings.Contains(id, "herald of ice") || strings.Contains(id, "冰霜之捷"):
+		score += 40
+	case strings.Contains(id, "heraldofblood") || strings.Contains(id, "herald of blood") || strings.Contains(id, "鮮血之捷"):
 		score += 40
 	}
 	for _, t := range append(append([]string{}, g.Tags...), g.Stypes...) {
@@ -3937,12 +3943,83 @@ func formatSpiritCandidates(cands []map[string]any) string {
 		if n := asInt(c["spirit"]); n > 0 {
 			tw = fmt.Sprintf("%s（%d 精魂）", tw, n)
 		}
+		if need := strings.TrimSpace(asString(c["need"])); need != "" {
+			tw += "（需" + need + "）"
+		}
 		if sum := strings.TrimSpace(asString(c["summary"])); sum != "" {
 			tw += "：" + sum
 		}
 		parts = append(parts, tw)
 	}
 	return strings.Join(parts, "、")
+}
+
+func spiritCandidateNeed(g *GemInfo) string {
+	if g == nil {
+		return ""
+	}
+	f := factsOf(g)
+	if f == nil || len(f.Require) == 0 {
+		return ""
+	}
+	var needs []string
+	seen := map[string]bool{}
+	order := []token{tokShock, tokBleed, tokFreeze, tokIgnite, tokPoison}
+	add := func(t token) {
+		label := strings.TrimSpace(tokenLabelTW(t))
+		if label == "" || seen[label] {
+			return
+		}
+		seen[label] = true
+		needs = append(needs, label)
+	}
+	for _, t := range order {
+		if _, ok := f.Require[t]; ok {
+			add(t)
+		}
+	}
+	for t := range f.Require {
+		add(t)
+	}
+	return strings.Join(needs, "／")
+}
+
+func formatNearestJewelSocketHint(rows []map[string]any) string {
+	var parts []string
+	for _, row := range rows {
+		id := asInt(row["nodeId"])
+		if id == 0 {
+			continue
+		}
+		steps := asInt(row["nodesToAllocate"])
+		parts = append(parts, fmt.Sprintf("nodeId %d（最短 %d 點）", id, steps))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "最近可連珠寶孔：" + strings.Join(parts, "／") + "。請 webpob_edit_passives add 該 path，再用那個 nodeId 鑲真實珠寶。"
+}
+
+func attachNearestJewelSocketFacts(out map[string]any, snap Snapshot, warns []map[string]any) {
+	if out == nil {
+		return
+	}
+	for _, w := range warns {
+		if asString(w["reason"]) != "emptyJewelSockets" {
+			continue
+		}
+		if rows, ok := w["nearestJewelSockets"].([]map[string]any); ok && len(rows) > 0 {
+			out["nearestJewelSockets"] = rows
+			return
+		}
+	}
+	if snap.Level < 90 || equippedJewelCount(snap) > 0 || len(allocatedJewelSocketIDs(snap)) > 0 {
+		return
+	}
+	rows := nearestReachableJewelSockets(snap, 2)
+	if len(rows) > 0 {
+		out["nearestJewelSockets"] = rows
+	}
 }
 
 func gemCatalogSummary(g *GemInfo) string {
@@ -4094,13 +4171,17 @@ func openMainSupportSlotsWarning(snap Snapshot) map[string]any {
 		label = "主技能"
 	}
 	open := limit - used
+	detail := fmt.Sprintf("%s 目前掛了 %d/%d 輔助，還有 %d 個插槽空著。", label, used, limit, open)
+	if used < 4 {
+		detail += fmt.Sprintf("少於 4 個輔助。Lv.90+ 請補到接近上限，不要停在 %d 個。", used)
+	}
 	return map[string]any{
 		"reason":           "openSupportSlots",
 		"skillTw":          label,
 		"mainSupportCount": used,
 		"mainSupportLimit": limit,
 		"openSupportSlots": open,
-		"detailTw":         fmt.Sprintf("%s 目前掛了 %d/%d 輔助，還有 %d 個插槽空著。", label, used, limit, open),
+		"detailTw":         detail,
 	}
 }
 
@@ -4824,6 +4905,13 @@ func endgameHeadroomLines(snap Snapshot, calc LiveCalc) []map[string]any {
 		detail := strings.Join(affixCompact, ", ") + "。" + strings.Join(affixParts, "，") + "。終局稀有請一次寫滿 5–6 詞綴（武器 3 前綴+3 後綴），不要停在骨架。詞綴還沒滿 6 的欄不要說全部滿詞綴。"
 		add("openAffixSlots", detail)
 	}
+	if used, limit, skillTw := mainSkillSupportUsage(snap); used < 4 && limit >= 4 {
+		label := strings.TrimSpace(skillTw)
+		if label == "" {
+			label = "主技能"
+		}
+		add("fewMainSupports", fmt.Sprintf("Lv.%d %s 目前只有 %d/%d 輔助（少於 4）。請用 compatibleSupports 補到接近上限，再 calc。不要停在 2 個輔助。", snap.Level, label, used, limit))
+	}
 	if lowSlots := midLowTierRareSlots(snap); len(lowSlots) > 0 {
 		detail := strings.Join(lowSlots, " / ") + " 含中低階詞綴。"
 		if ups := midLowTierRareUpgradeLines(snap); len(ups) > 0 {
@@ -4859,11 +4947,21 @@ func endgameHeadroomLines(snap Snapshot, calc LiveCalc) []map[string]any {
 		}
 		add("emptyJewelSockets", detail)
 	} else if len(allocatedJewelSocketIDs(snap)) == 0 {
-		detail := "還沒點珠寶孔、也沒鑲珠寶。請 webpob_read_description kind=passive query=Jewel Socket，把回傳的 nodeId 用 webpob_edit_passives add 點上，再用 webpob_socket_jewel 鑲 Ruby／Emerald／Sapphire／Diamond（紅玉／翡翠／藍玉）。"
+		detail := "還沒點珠寶孔、也沒鑲珠寶。請 webpob_edit_passives add 最近珠寶孔 path，再用 webpob_socket_jewel 鑲 Ruby／Emerald／Sapphire／Diamond（紅玉／翡翠／藍玉）。不要把「珠寶孔尚未點」寫進「尚未驗證的部分」。"
 		if jewelEx != "" {
 			detail += "T1 詞綴例如：" + jewelEx + "。"
 		}
-		add("emptyJewelSockets", detail)
+		rows := nearestReachableJewelSockets(snap, 2)
+		if hint := formatNearestJewelSocketHint(rows); hint != "" {
+			detail += hint
+		}
+		if strings.TrimSpace(detail) != "" {
+			row := map[string]any{"reason": "emptyJewelSockets", "detailTw": detail}
+			if len(rows) > 0 {
+				row["nearestJewelSockets"] = rows
+			}
+			out = append(out, row)
+		}
 	}
 	if equippedUniqueCount(snap) == 0 {
 		uniq := uniqueExamplesForWeapon(snap, 4)

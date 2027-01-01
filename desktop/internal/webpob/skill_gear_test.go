@@ -73,8 +73,8 @@ func TestHeraldOfThunderWithoutShockSourceIsDiagnostic(t *testing.T) {
 	}
 	snap := heraldThunderSnap(nil, nil, nil)
 	warns := skillGearSynergyWarnings(snap)
-	if !calcWarningHas(warns, "missingSkillCondition") {
-		t.Fatalf("fire grenade + 閃電之捷 with no shock source must diagnose, got %#v", warns)
+	if !calcWarningHas(warns, "heraldOfThunderNoShock") {
+		t.Fatalf("fire grenade + 閃電之捷 with no shock source must diagnose heraldOfThunderNoShock, got %#v", warns)
 	}
 	blob := formatWarns(warns)
 	if !strings.Contains(blob, "感電") {
@@ -85,8 +85,8 @@ func TestHeraldOfThunderWithoutShockSourceIsDiagnostic(t *testing.T) {
 	}
 	calc := LiveCalc{Available: true, DPS: 8000, Life: 3200, Speed: 1.2, HitChance: 95, Spirit: 100, UnreservedSpirit: 0}
 	full := calcWarnings(snap, calc)
-	if !calcWarningHas(full, "missingSkillCondition") {
-		t.Fatalf("calcWarnings must surface the diagnostic, got %#v", full)
+	if !calcWarningHas(full, "heraldOfThunderNoShock") {
+		t.Fatalf("calcWarnings must surface heraldOfThunderNoShock, got %#v", full)
 	}
 }
 
@@ -102,7 +102,7 @@ func TestLightningHitSatisfiesShockWithoutHardcodingHerald(t *testing.T) {
 		"Adds 8 to 240 Lightning Damage",
 	})
 	snap := heraldThunderSnap(weapon, nil, nil)
-	if calcWarningHas(skillGearSynergyWarnings(snap), "missingSkillCondition") {
+	if calcWarningHas(skillGearSynergyWarnings(snap), "heraldOfThunderNoShock") || calcWarningHas(skillGearSynergyWarnings(snap), "missingSkillCondition") {
 		t.Fatalf("added lightning hits are the default shock source, got %#v", skillGearSynergyWarnings(snap))
 	}
 }
@@ -116,7 +116,7 @@ func TestAllDamageContributesToShockException(t *testing.T) {
 	}
 	ensureTreeIndex()
 	snap := heraldThunderSnap(nil, nil, []int{39640}) // Shaper of Storms
-	if calcWarningHas(skillGearSynergyWarnings(snap), "missingSkillCondition") {
+	if calcWarningHas(skillGearSynergyWarnings(snap), "heraldOfThunderNoShock") || calcWarningHas(skillGearSynergyWarnings(snap), "missingSkillCondition") {
 		t.Fatalf("all-damage-to-shock notable must count as a shock source for a fire attack, got %#v", skillGearSynergyWarnings(snap))
 	}
 }
@@ -134,7 +134,7 @@ func TestFireContributesToShockInsteadOfLightning(t *testing.T) {
 	})
 	fireSnap := heraldThunderSnap(nil, nil, nil)
 	fireSnap.Items = append(fireSnap.Items, Item{Slot: "Helmet", Lines: helm})
-	if calcWarningHas(skillGearSynergyWarnings(fireSnap), "missingSkillCondition") {
+	if calcWarningHas(skillGearSynergyWarnings(fireSnap), "heraldOfThunderNoShock") || calcWarningHas(skillGearSynergyWarnings(fireSnap), "missingSkillCondition") {
 		t.Fatalf("fire-to-shock exception plus fire grenade must provide shock, got %#v", skillGearSynergyWarnings(fireSnap))
 	}
 
@@ -153,7 +153,7 @@ func TestFireContributesToShockInsteadOfLightning(t *testing.T) {
 		},
 	}
 	warns := skillGearSynergyWarnings(lightningOnly)
-	if !calcWarningHas(warns, "missingSkillCondition") {
+	if !calcWarningHas(warns, "heraldOfThunderNoShock") {
 		t.Fatalf("lightning redirected away from shock must still be missing shock, got %#v", warns)
 	}
 }
@@ -174,6 +174,92 @@ func TestSparkProvidesShockButHeraldStillNeedsNonHeraldAttack(t *testing.T) {
 	blob := formatWarns(warns)
 	if !strings.Contains(blob, "非捷攻擊") && !strings.Contains(blob, "攻擊") {
 		t.Fatalf("Spark shocks but cannot be the non-Herald attack kill, got %s", blob)
+	}
+}
+
+func TestHeraldOfBloodFactsNeedBleed(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	g := LookupGem("HeraldOfBloodPlayer")
+	if g == nil {
+		g = LookupGem("鮮血之捷")
+	}
+	if g == nil {
+		t.Fatal("missing Herald of Blood")
+	}
+	f := factsOf(g)
+	if _, ok := f.Require[tokBleed]; !ok {
+		t.Fatalf("鮮血之捷 text must require blood loss, types=%v require=%v desc=%q", f.Types, f.Require, g.Desc)
+	}
+}
+
+func TestHeraldOfBloodWithoutBleedSourceIsDiagnostic(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	snap := Snapshot{
+		ClassName:  "Mercenary",
+		Ascendancy: "Witchhunter",
+		Level:      99,
+		Skills: []SkillGroup{
+			{Gems: []Gem{{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade", Level: 20}}},
+			{Gems: []Gem{{SkillID: "HeraldOfBloodPlayer", NameSpec: "Herald of Blood", Level: 20}}},
+		},
+		Items: []Item{
+			{Slot: "Weapon 1", Lines: assembleItemLines("RARE", "鍛造十字弓", "Siege Crossbow", []string{
+				"Adds 40 to 68 Physical Damage",
+				"174% increased Physical Damage",
+			})},
+		},
+	}
+	warns := skillGearSynergyWarnings(snap)
+	if !calcWarningHas(warns, "heraldOfBloodNoBleed") {
+		t.Fatalf("fire grenade + 鮮血之捷 with no bleed source must diagnose heraldOfBloodNoBleed, got %#v", warns)
+	}
+	blob := formatWarns(warns)
+	if !strings.Contains(blob, "失血") {
+		t.Fatalf("must name Blood Loss / 失血 as the condition, got %s", blob)
+	}
+	full := calcWarnings(snap, LiveCalc{Available: true, DPS: 8000, Life: 3200, Speed: 1.2, HitChance: 95, Spirit: 100, UnreservedSpirit: 0})
+	if !calcWarningHas(full, "heraldOfBloodNoBleed") {
+		t.Fatalf("calcWarnings must surface heraldOfBloodNoBleed, got %#v", full)
+	}
+	for _, p := range stageSetupProblems(snap) {
+		if strings.Contains(p, "heraldOfBloodNoBleed") {
+			t.Fatalf("bleed-source diagnostic must not be a compliance gate, got %v", stageSetupProblems(snap))
+		}
+	}
+}
+
+func TestBleedChanceSatisfiesHeraldOfBlood(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	snap := Snapshot{
+		ClassName: "Mercenary",
+		Level:     99,
+		Skills: []SkillGroup{
+			{Gems: []Gem{{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade", Level: 20}}},
+			{Gems: []Gem{{SkillID: "HeraldOfBloodPlayer", NameSpec: "Herald of Blood", Level: 20}}},
+		},
+		Items: []Item{
+			{Slot: "Weapon 1", Lines: assembleItemLines("RARE", "鍛造十字弓", "Siege Crossbow", []string{
+				"Adds 40 to 68 Physical Damage",
+			})},
+			{Slot: "Gloves", Lines: assembleItemLines("RARE", "手套", "Blacksteel Gauntlets", []string{
+				"25% chance to inflict Bleeding on Hit",
+			})},
+		},
+	}
+	if calcWarningHas(skillGearSynergyWarnings(snap), "heraldOfBloodNoBleed") {
+		t.Fatalf("chance to bleed on gear must count as a Blood Loss source, got %#v", skillGearSynergyWarnings(snap))
 	}
 }
 
