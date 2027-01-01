@@ -3222,6 +3222,34 @@ func TestEmptyLengthTruncationRetryIsBounded(t *testing.T) {
 	}
 }
 
+func TestEmptyLengthRetryAppliesSamplingOverrideAndDropsDirectNote(t *testing.T) {
+	inner := &alwaysEmptyLengthModel{}
+	cm := wrapUnfinishedSpeech(inner, nil)
+	if _, err := cm.Generate(context.Background(), []*schema.Message{
+		schema.UserMessage("帮我做一个从lv1到99都强势的范围攻击佣兵的BD"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := compactAgentMessages([]*schema.Message{
+		schema.SystemMessage("sys"),
+		schema.UserMessage("帮我做一个从lv1到99都强势的范围攻击佣兵的BD"),
+		schema.UserMessage(emptyLengthDirectToolNote),
+		{
+			Role: schema.Assistant,
+			ToolCalls: []schema.ToolCall{{
+				ID:       "c_read",
+				Function: schema.FunctionCall{Name: ToolReadBuild, Arguments: "{}"},
+			}},
+		},
+		schema.UserMessage("continue"),
+	})
+	for _, m := range got {
+		if m != nil && strings.TrimSpace(m.Content) == emptyLengthDirectToolNote {
+			t.Fatalf("recovered history must not keep emptyLengthDirectToolNote, got %#v", got)
+		}
+	}
+}
+
 func TestEmptyLengthRetryStepsDownReasoningEffortAfterFirstRetry(t *testing.T) {
 	inner := &alwaysEmptyLengthModel{}
 	cm := wrapUnfinishedSpeech(inner, nil)
@@ -3236,8 +3264,11 @@ func TestEmptyLengthRetryStepsDownReasoningEffortAfterFirstRetry(t *testing.T) {
 	if inner.efforts[0] != "" || inner.efforts[1] != "" {
 		t.Fatalf("initial Generate and retry #1 must keep configured effort, got %#v", inner.efforts)
 	}
-	if inner.efforts[2] != emptyLengthStepDownEffort || inner.efforts[3] != emptyLengthStepDownEffort {
-		t.Fatalf("retry #2 and #3 must step down to %q, got %#v", emptyLengthStepDownEffort, inner.efforts)
+	if inner.efforts[2] != emptyLengthStepDownEffort {
+		t.Fatalf("retry #2 must step down to %q, got %#v", emptyLengthStepDownEffort, inner.efforts)
+	}
+	if inner.efforts[3] != emptyLengthEscapeEffort {
+		t.Fatalf("retry #3 must step down to %q to escape stuck thinking loops, got %#v", emptyLengthEscapeEffort, inner.efforts)
 	}
 }
 

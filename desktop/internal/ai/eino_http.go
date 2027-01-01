@@ -34,6 +34,61 @@ func ReasoningEffortOverride(ctx context.Context) string {
 	return strings.TrimSpace(s)
 }
 
+type samplingOverrideKey struct{}
+
+// SamplingOverride sets per-request OpenAI-compatible sampling fields on this
+// HTTP request body only. It does not mutate saved Settings or later turns.
+type SamplingOverride struct {
+	Temperature     *float64
+	TopP            *float64
+	PresencePenalty *float64
+}
+
+// WithSamplingOverride attaches a one-shot SamplingOverride to ctx.
+func WithSamplingOverride(ctx context.Context, s SamplingOverride) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if s.Temperature == nil && s.TopP == nil && s.PresencePenalty == nil {
+		return ctx
+	}
+	cp := SamplingOverride{}
+	if s.Temperature != nil {
+		v := *s.Temperature
+		cp.Temperature = &v
+	}
+	if s.TopP != nil {
+		v := *s.TopP
+		cp.TopP = &v
+	}
+	if s.PresencePenalty != nil {
+		v := *s.PresencePenalty
+		cp.PresencePenalty = &v
+	}
+	return context.WithValue(ctx, samplingOverrideKey{}, cp)
+}
+
+// SamplingOverrideFrom returns the one-shot SamplingOverride from ctx, if any.
+func SamplingOverrideFrom(ctx context.Context) (SamplingOverride, bool) {
+	if ctx == nil {
+		return SamplingOverride{}, false
+	}
+	s, ok := ctx.Value(samplingOverrideKey{}).(SamplingOverride)
+	return s, ok
+}
+
+func isQwenThinkingModel(model, effort string) bool {
+	if !strings.Contains(strings.ToLower(strings.TrimSpace(model)), "qwen") {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "", "none", "minimal":
+		return false
+	default:
+		return true
+	}
+}
+
 // extraStore keeps Gemini-style tool_calls[].extra_content across Eino's
 // OpenAI-compatible client, which does not round-trip that field itself.
 type extraStore struct {
@@ -85,6 +140,7 @@ type einoTransport struct {
 type injectOutgoingOpts struct {
 	flattenContentArrays bool
 	reasoningEffort      string
+	sampling             *SamplingOverride
 }
 
 func (t *einoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -169,14 +225,19 @@ func outgoingOptsFor(req *http.Request, effort string) injectOutgoingOpts {
 	if isAnthropicMessagesRequest(req) {
 		return injectOutgoingOpts{flattenContentArrays: false}
 	}
+	var sampling *SamplingOverride
 	if req != nil {
 		if over := ReasoningEffortOverride(req.Context()); over != "" {
 			effort = over
+		}
+		if s, ok := SamplingOverrideFrom(req.Context()); ok {
+			sampling = &s
 		}
 	}
 	return injectOutgoingOpts{
 		flattenContentArrays: true,
 		reasoningEffort:      strings.TrimSpace(effort),
+		sampling:             sampling,
 	}
 }
 
@@ -228,11 +289,45 @@ func injectOutgoingJSON(raw []byte, store *extraStore, opts injectOutgoingOpts) 
 			}
 		}
 	}
-	if effort := strings.TrimSpace(opts.reasoningEffort); effort != "" && opts.flattenContentArrays {
+	if opts.flattenContentArrays {
 		if _, ok := root["messages"]; ok {
-			if cur, _ := root["reasoning_effort"].(string); cur != effort {
-				root["reasoning_effort"] = effort
-				changed = true
+			effort := strings.TrimSpace(opts.reasoningEffort)
+			if effort != "" {
+				if cur, _ := root["reasoning_effort"].(string); cur != effort {
+					root["reasoning_effort"] = effort
+					changed = true
+				}
+			}
+			// Qwen thinking models degenerate into 32k-token CoT repetition
+			// loops at low temperature (0.3) without presence_penalty.
+			modelName, _ := root["model"].(string)
+			if isQwenThinkingModel(modelName, effort) {
+				if curTemp, ok := root["temperature"].(float64); !ok || curTemp <= 0.4 {
+					root["temperature"] = 0.6
+					changed = true
+				}
+				if _, ok := root["top_p"]; !ok {
+					root["top_p"] = 0.95
+					changed = true
+				}
+				if _, ok := root["presence_penalty"]; !ok {
+					root["presence_penalty"] = 1.5
+					changed = true
+				}
+			}
+			if opts.sampling != nil {
+				if opts.sampling.Temperature != nil {
+					root["temperature"] = *opts.sampling.Temperature
+					changed = true
+				}
+				if opts.sampling.TopP != nil {
+					root["top_p"] = *opts.sampling.TopP
+					changed = true
+				}
+				if opts.sampling.PresencePenalty != nil {
+					root["presence_penalty"] = *opts.sampling.PresencePenalty
+					changed = true
+				}
 			}
 		}
 	}

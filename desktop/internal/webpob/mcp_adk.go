@@ -50,11 +50,22 @@ const emptyLengthContinueNote = "上一則輸出在推理時用盡了 max_tokens
 // empty finish_reason=length truncation. It is not a whole-run turn cap.
 const emptyLengthRetryMax = 3
 
+// emptyLengthDirectToolNote is used on the final empty-length retry when
+// reasoning_effort is temporarily set to "none" to break out of a degenerate
+// thinking loop and emit the planned tool call instead of aborting mid-run.
+const emptyLengthDirectToolNote = "上一則輸出在推理時連續用盡了 max_tokens（finish_reason=length），還沒發出 function call。這輪已暫時關閉長推理，請直接用 function call 發出原本要做的工具呼叫。"
+
 // emptyLengthStepDownAttempt is the first empty-length retry that temporarily
-// sends reasoning_effort=low (retry #2). Retry #1 keeps the configured effort.
+// sends reasoning_effort=low (retry #2). Retry #1 keeps the configured effort
+// with anti-repetition sampling. Retry #3 steps down to reasoning_effort=none
+// so a persistent thinking loop cannot abort the Agent run mid-way.
 const emptyLengthStepDownAttempt = 2
 
 const emptyLengthStepDownEffort = "low"
+
+const emptyLengthEscapeAttempt = 3
+
+const emptyLengthEscapeEffort = "none"
 
 const closingNoToolsSpeak = "這一輪工具已關閉，不能再呼叫任何工具。禁止輸出 <invoke>、<tool_call>、<function_call> 或 webpob_ 標記。必須用官方繁中寫一段根據目前視窗實際狀態的說明（裝備用 items 標籤含稀有名、天賦／昇華用已配置數字、數字用 calc／appliedWindow），不要套固定模板。"
 
@@ -272,7 +283,11 @@ func (m *compactingChatModel) WithTools(tools []*schema.ToolInfo) (model.ToolCal
 }
 
 func isEmptyLengthContinueNote(m *schema.Message) bool {
-	return m != nil && m.Role == schema.User && strings.TrimSpace(m.Content) == emptyLengthContinueNote
+	if m == nil || m.Role != schema.User {
+		return false
+	}
+	c := strings.TrimSpace(m.Content)
+	return c == emptyLengthContinueNote || c == emptyLengthDirectToolNote
 }
 
 // dropRecoveredEmptyLengthNudge removes the truncated empty assistant that
@@ -1161,9 +1176,31 @@ func (m *unfinishedSpeechModel) Generate(ctx context.Context, input []*schema.Me
 			return nil, ctx.Err()
 		}
 		genCtx := ctx
-		if attempt >= emptyLengthStepDownAttempt {
+		if attempt >= 1 {
+			// Perturb sampling on every empty-length retry so the model never
+			// deterministically repeats the same degenerate CoT loop.
+			temp := 0.7
+			if attempt >= emptyLengthStepDownAttempt {
+				temp = 0.75
+			}
+			if attempt >= emptyLengthEscapeAttempt {
+				temp = 0.6
+			}
+			topP := 0.95
+			pp := 1.5
+			genCtx = ai.WithSamplingOverride(genCtx, ai.SamplingOverride{
+				Temperature:     &temp,
+				TopP:            &topP,
+				PresencePenalty: &pp,
+			})
+		}
+		if attempt >= emptyLengthEscapeAttempt {
+			// Last-resort escape hatch: disable thinking for this single retry
+			// so a stuck <think> loop emits the tool call instead of aborting.
+			genCtx = ai.WithReasoningEffortOverride(genCtx, emptyLengthEscapeEffort)
+		} else if attempt >= emptyLengthStepDownAttempt {
 			// One-shot on this HTTP/Generate only. Do not mutate saved settings.
-			genCtx = ai.WithReasoningEffortOverride(ctx, emptyLengthStepDownEffort)
+			genCtx = ai.WithReasoningEffortOverride(genCtx, emptyLengthStepDownEffort)
 		}
 		msg, err := m.inner.Generate(genCtx, cur, opts...)
 		if err != nil || msg == nil {
@@ -1187,9 +1224,13 @@ func (m *unfinishedSpeechModel) Generate(ctx context.Context, input []*schema.Me
 		// Never re-feed the truncated assistant or its ReasoningContent —
 		// that 100k+ dump traps the model in the same unfinished chain.
 		// Do not stack earlier nudges, and do not mutate the caller's slice.
+		note := emptyLengthContinueNote
+		if attempt+1 >= emptyLengthEscapeAttempt {
+			note = emptyLengthDirectToolNote
+		}
 		retry := make([]*schema.Message, 0, len(input)+1)
 		retry = append(retry, input...)
-		retry = append(retry, schema.UserMessage(emptyLengthContinueNote))
+		retry = append(retry, schema.UserMessage(note))
 		cur = retry
 	}
 	last = stripDegenerateSpeech(last)

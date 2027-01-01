@@ -311,3 +311,88 @@ func (c *captureRoundTripper) RoundTrip(req *http.Request) (*http.Response, erro
 		Body:       io.NopCloser(strings.NewReader(`{"id":"msg_1","type":"message","role":"assistant","content":[]}`)),
 	}, nil
 }
+
+func TestInjectOutgoingJSONAppliesQwenThinkingAntiRepetitionDefaults(t *testing.T) {
+	payload := []byte(`{"model":"qwen4-35b-a3b-iq4r","temperature":0.3,"messages":[{"role":"user","content":"hi"}]}`)
+	out := injectOutgoingJSON(payload, newExtraStore(), injectOutgoingOpts{
+		flattenContentArrays: true,
+		reasoningEffort:      "high",
+	})
+	var got map[string]any
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["reasoning_effort"] != "high" {
+		t.Fatalf("reasoning_effort=%#v want high", got["reasoning_effort"])
+	}
+	if got["temperature"] != 0.6 {
+		t.Fatalf("qwen thinking temperature=%#v want 0.6", got["temperature"])
+	}
+	if got["top_p"] != 0.95 {
+		t.Fatalf("qwen thinking top_p=%#v want 0.95", got["top_p"])
+	}
+	if got["presence_penalty"] != 1.5 {
+		t.Fatalf("qwen thinking presence_penalty=%#v want 1.5", got["presence_penalty"])
+	}
+
+	// Non-thinking (effort=none) or non-Qwen models must not get Qwen defaults.
+	noneOut := injectOutgoingJSON(payload, newExtraStore(), injectOutgoingOpts{
+		flattenContentArrays: true,
+		reasoningEffort:      "none",
+	})
+	var noneGot map[string]any
+	if err := json.Unmarshal(noneOut, &noneGot); err != nil {
+		t.Fatal(err)
+	}
+	if noneGot["temperature"] != 0.3 {
+		t.Fatalf("effort=none temperature=%#v want 0.3", noneGot["temperature"])
+	}
+	if _, ok := noneGot["presence_penalty"]; ok {
+		t.Fatalf("effort=none must not inject presence_penalty, got %#v", noneGot["presence_penalty"])
+	}
+
+	nonQwen := []byte(`{"model":"gpt-4o","temperature":0.3,"messages":[{"role":"user","content":"hi"}]}`)
+	otherOut := injectOutgoingJSON(nonQwen, newExtraStore(), injectOutgoingOpts{
+		flattenContentArrays: true,
+		reasoningEffort:      "high",
+	})
+	var otherGot map[string]any
+	if err := json.Unmarshal(otherOut, &otherGot); err != nil {
+		t.Fatal(err)
+	}
+	if otherGot["temperature"] != 0.3 {
+		t.Fatalf("non-Qwen temperature=%#v want 0.3", otherGot["temperature"])
+	}
+	if _, ok := otherGot["presence_penalty"]; ok {
+		t.Fatalf("non-Qwen must not inject presence_penalty, got %#v", otherGot["presence_penalty"])
+	}
+}
+
+func TestSamplingOverrideInjectsOneShotFieldsOnOpenAIOnly(t *testing.T) {
+	temp, topP, pp := 0.75, 0.95, 1.5
+	ctx := WithSamplingOverride(WithReasoningEffortOverride(context.Background(), "none"), SamplingOverride{
+		Temperature:     &temp,
+		TopP:            &topP,
+		PresencePenalty: &pp,
+	})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://127.0.0.1:8080/v1/chat/completions", strings.NewReader(`{"model":"qwen4-35b-a3b-iq4r","temperature":0.3,"messages":[{"role":"user","content":"hi"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cap := &captureRoundTripper{}
+	tr := &einoTransport{base: cap, extra: newExtraStore(), reasoningEffort: "high"}
+	resp, err := tr.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	var got map[string]any
+	if err := json.Unmarshal(cap.body, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["reasoning_effort"] != "none" || got["temperature"] != 0.75 || got["top_p"] != 0.95 || got["presence_penalty"] != 1.5 {
+		t.Fatalf("sampling override not applied: %s", cap.body)
+	}
+}
