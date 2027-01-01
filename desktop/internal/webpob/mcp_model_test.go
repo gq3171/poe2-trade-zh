@@ -73,6 +73,9 @@ func TestAgentPreFinishSelfCheckPrompt(t *testing.T) {
 		"狂熱裁決",
 		"狂熱審訊",
 		"阻止自我引爆",
+		"compatibleSupportsTotal",
+		"kind=support skill=",
+		"效果摘要",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("pre-finish self-check missing %q", want)

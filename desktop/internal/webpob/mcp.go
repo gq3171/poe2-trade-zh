@@ -298,10 +298,13 @@ func MCPTools() []map[string]any {
 			"class":      map[string]any{"type": "string"},
 			"ascendancy": map[string]any{"type": "string"},
 		}),
-		obj(ToolReadDesc, OpInspect, "Inspect: read a skill, support, item, passive, ascendancy, or rune description. For active skill gems, also returns tags, skillTypes, weaponRequirements, and compatibleSupports from the embedded gem data (mechanic-specific supports first). For kind=passive, matches[] are tree notables/keystones. For kind=ascendancy, ONLY real ascendancies and ascendancy nodes are searched — ordinary notables such as Grenadier are refused with validAscendancies for the current class. Before new_build, a blank/placeholder window (default Witch) must look up the requested class: Witchhunter / Gemling Legionnaire belong to Mercenary, not Witch. Pass class when you know it; otherwise the queried ascendancy's owning class is used. The exact same query twice in a row is marked repeated=true; a later identical call still returns the description. A live window is already a build — rereading descriptions does not write 1–99 stages, set a route, or replace gear. After you have the tags you need, call edit_support / set_route / edit_level / calc instead of searching the same gem again. Does not edit the build.", map[string]any{
-			"query": map[string]any{"type": "string"},
-			"kind":  map[string]any{"type": "string", "description": "skill, support, passive, ascendancy, item, or rune. kind=ascendancy never falls back to ordinary passives."},
-			"class": map[string]any{"type": "string", "description": "Class to search ascendancies under when the window is still blank. Mercenary for Witchhunter / Gemling Legionnaire."},
+		obj(ToolReadDesc, OpInspect, "Inspect: read a skill, support, item, passive, ascendancy, or rune description. For active skill gems, also returns tags, skillTypes, weaponRequirements, and a PAGE of compatibleSupports (never the full list). compatibleSupportsTotal / compatibleSupportsTruncated say how many compatible supports exist and whether this page is incomplete — the first 12 are not the only legal supports. Pass offset/limit on the skill query to turn pages. To search by effect or tag, pass kind=support with skill=the active skill and query=a keyword (穿透／元素／範圍／傷害／點燃／火焰); each row has zhTw plus a short summary. For kind=passive, matches[] are tree notables/keystones. For kind=ascendancy, ONLY real ascendancies and ascendancy nodes are searched — ordinary notables such as Grenadier are refused with validAscendancies for the current class. Before new_build, a blank/placeholder window (default Witch) must look up the requested class: Witchhunter / Gemling Legionnaire belong to Mercenary, not Witch. Pass class when you know it; otherwise the queried ascendancy's owning class is used. The exact same query twice in a row is marked repeated=true; a later identical call still returns the description. A live window is already a build — rereading descriptions does not write 1–99 stages, set a route, or replace gear. After you have the tags you need, call edit_support / set_route / edit_level / calc instead of searching the same gem again. Does not edit the build.", map[string]any{
+			"query":  map[string]any{"type": "string", "description": "Skill/support/item name, or when skill is set, an effect/tag keyword to filter compatible supports."},
+			"kind":   map[string]any{"type": "string", "description": "skill, support, passive, ascendancy, item, or rune. kind=support with skill= lists/paginates compatible supports. kind=ascendancy never falls back to ordinary passives."},
+			"class":  map[string]any{"type": "string", "description": "Class to search ascendancies under when the window is still blank. Mercenary for Witchhunter / Gemling Legionnaire."},
+			"skill":  map[string]any{"type": "string", "description": "Active skill to list/search compatible supports for (kind=support)."},
+			"offset": map[string]any{"type": "integer", "description": "Skip this many compatible supports (default 0)."},
+			"limit":  map[string]any{"type": "integer", "description": "Page size for compatibleSupports (default 12, max 24)."},
 		}),
 		obj(ToolJudgePair, OpInspect, "Inspect: judge whether two descriptions interact. Does not edit the build.", map[string]any{
 			"left":  map[string]any{"type": "string"},
@@ -968,6 +971,12 @@ func (s *MCPSession) noteFailedToolCall(name string, args, out map[string]any) {
 			body["compatibleSupports"] = comps
 			body["hint"] = "這次呼叫與稍早失敗的相同，沒有寫入。請改用 compatibleSupports／suggestedSupports 裡的真實輔助，或改做其他有效動作，不要再送同一個失敗呼叫。"
 		}
+		if v := out["compatibleSupportsTotal"]; v != nil {
+			body["compatibleSupportsTotal"] = v
+		}
+		if asBool(out["compatibleSupportsTruncated"]) {
+			body["compatibleSupportsTruncated"] = true
+		}
 		if sug := out["suggestedSupports"]; sug != nil {
 			body["suggestedSupports"] = sug
 		}
@@ -1024,6 +1033,12 @@ func (s *MCPSession) noteFailedToolCall(name string, args, out map[string]any) {
 		}
 		if comps := out["compatibleSupports"]; comps != nil {
 			consec["compatibleSupports"] = comps
+		}
+		if v := out["compatibleSupportsTotal"]; v != nil {
+			consec["compatibleSupportsTotal"] = v
+		}
+		if asBool(out["compatibleSupportsTruncated"]) {
+			consec["compatibleSupportsTruncated"] = true
 		}
 		if sug := out["suggestedSupports"]; sug != nil {
 			consec["suggestedSupports"] = sug

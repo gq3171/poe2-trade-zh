@@ -13,6 +13,7 @@ import (
 const elementalResCap = 75.0
 const severeOvercapWaste = 50.0
 const maxCompatibleSupports = 12
+const maxCompatibleSupportPage = 24
 const maxChatHistoryMsgs = 16
 
 // PoE2 skill gems have 5 support sockets. Embedded gem JSON has no socket
@@ -2209,26 +2210,49 @@ func mainSkillDisabled(snap Snapshot) bool {
 	return false
 }
 
+type scoredSupport struct {
+	g     *GemInfo
+	score int
+}
+
 func compatibleSupports(skill *GemInfo, limit int) []map[string]any {
-	if skill == nil {
-		return nil
+	rows, _, _ := compatibleSupportPage(skill, "", 0, limit)
+	return rows
+}
+
+func clampCompatiblePage(offset, limit int) (int, int) {
+	if offset < 0 {
+		offset = 0
 	}
 	if limit <= 0 {
 		limit = maxCompatibleSupports
 	}
-	type scored struct {
-		g     *GemInfo
-		score int
+	if limit > maxCompatibleSupportPage {
+		limit = maxCompatibleSupportPage
 	}
-	var hits []scored
+	return offset, limit
+}
+
+func compatibleSupportHits(skill *GemInfo, query string) []scoredSupport {
+	if skill == nil {
+		return nil
+	}
+	q := strings.TrimSpace(query)
+	var hits []scoredSupport
 	for _, g := range allGems() {
 		if g == nil || !strings.EqualFold(g.Cat, "support") {
 			continue
 		}
-		if supportExcluded(g, skill) || !supportMatches(g, skill) {
+		if hasTag(g, "lineage") && q == "" {
 			continue
 		}
-		hits = append(hits, scored{g: g, score: supportSpecificity(g, skill)})
+		if supportClearlyIncompatible(g, skill) {
+			continue
+		}
+		if q != "" && !supportMatchesQuery(g, q) {
+			continue
+		}
+		hits = append(hits, scoredSupport{g: g, score: supportSpecificity(g, skill)})
 	}
 	sort.SliceStable(hits, func(i, j int) bool {
 		if hits[i].score != hits[j].score {
@@ -2236,19 +2260,150 @@ func compatibleSupports(skill *GemInfo, limit int) []map[string]any {
 		}
 		return displayNameTW(hits[i].g) < displayNameTW(hits[j].g)
 	})
-	if len(hits) > limit {
-		hits = hits[:limit]
+	return hits
+}
+
+func compatibleSupportPage(skill *GemInfo, query string, offset, limit int) (rows []map[string]any, total int, truncated bool) {
+	hits := compatibleSupportHits(skill, query)
+	total = len(hits)
+	offset, limit = clampCompatiblePage(offset, limit)
+	if offset > total {
+		offset = total
 	}
-	out := make([]map[string]any, 0, len(hits))
-	for _, h := range hits {
-		out = append(out, map[string]any{
-			"id":       h.g.ID,
-			"en":       h.g.En,
-			"zhTw":     displayNameTW(h.g),
-			"reqTypes": append([]string(nil), h.g.ReqTypes...),
-		})
+	end := offset + limit
+	if end > total {
+		end = total
 	}
-	return out
+	if offset < end {
+		rows = make([]map[string]any, 0, end-offset)
+		for _, h := range hits[offset:end] {
+			rows = append(rows, compatibleSupportRecord(h.g))
+		}
+	}
+	truncated = total > len(rows)
+	return rows, total, truncated
+}
+
+func compatibleSupportRecord(g *GemInfo) map[string]any {
+	if g == nil {
+		return nil
+	}
+	return map[string]any{
+		"id":       g.ID,
+		"en":       g.En,
+		"zhTw":     displayNameTW(g),
+		"reqTypes": append([]string(nil), g.ReqTypes...),
+		"tags":     append([]string(nil), g.Tags...),
+		"summary":  supportEffectSummary(g),
+	}
+}
+
+func supportEffectSummary(g *GemInfo) string {
+	if g == nil {
+		return ""
+	}
+	s := firstSentence(g.DescZhTw)
+	if strings.TrimSpace(s) == "" {
+		s = firstSentence(g.Desc)
+	}
+	s = strings.TrimSpace(scrubForbidden(s))
+	runes := []rune(s)
+	if len(runes) > 96 {
+		return string(runes[:96]) + "…"
+	}
+	return s
+}
+
+func supportMatchesQuery(g *GemInfo, query string) bool {
+	if g == nil {
+		return false
+	}
+	q := strings.ToLower(tradify(strings.TrimSpace(query)))
+	if q == "" {
+		return true
+	}
+	parts := []string{g.ID, g.En, g.Zh, g.ZhTw, g.Desc, g.DescZhTw}
+	parts = append(parts, g.Tags...)
+	parts = append(parts, g.Stypes...)
+	parts = append(parts, g.ReqTypes...)
+	parts = append(parts, g.StatLines...)
+	blob := strings.ToLower(tradify(strings.Join(parts, " ")))
+	return strings.Contains(blob, q)
+}
+
+func attachCompatibleSupportPage(out map[string]any, skill *GemInfo, query string, offset, limit int) {
+	if out == nil || skill == nil {
+		return
+	}
+	rows, total, truncated := compatibleSupportPage(skill, query, offset, limit)
+	offset, limit = clampCompatiblePage(offset, limit)
+	out["compatibleSupports"] = rows
+	out["compatibleSupportsTotal"] = total
+	out["compatibleSupportsOffset"] = offset
+	out["compatibleSupportsLimit"] = limit
+	if truncated {
+		out["compatibleSupportsTruncated"] = true
+	}
+	if total == 0 {
+		return
+	}
+	shown := len(rows)
+	from := offset + 1
+	to := offset + shown
+	if shown == 0 {
+		from, to = 0, 0
+	}
+	skillTw := displayNameTW(skill)
+	if truncated {
+		next := offset + shown
+		if next < offset+limit {
+			next = offset + limit
+		}
+		appendSkippedHint(out, fmt.Sprintf("「%s」相容輔助共 %d 顆，這頁只列出 %d–%d。不是只有這些。請 webpob_read_description kind=support skill=%s query=穿透／元素／範圍／傷害／點燃 offset=%d 看下一頁或依效果搜尋。", skillTw, total, from, to, skillTw, next))
+	}
+}
+
+func supportClearlyIncompatible(sup, skill *GemInfo) bool {
+	if sup == nil || skill == nil {
+		return true
+	}
+	if supportExcluded(sup, skill) || !supportMatches(sup, skill) {
+		return true
+	}
+	return supportWeaponFamilyMismatch(sup, skill)
+}
+
+func supportWeaponFamilyMismatch(sup, skill *GemInfo) bool {
+	if sup == nil || skill == nil {
+		return false
+	}
+	melee := []string{"melee", "slam", "unarmed"}
+	ranged := []string{"projectile", "grenade", "bow", "crossbow", "crossbowammoskill", "rangedattack", "wand"}
+	skillMelee := gemHasAnyType(skill, melee...)
+	skillRanged := gemHasAnyType(skill, ranged...)
+	supMelee := gemHasAnyType(sup, melee...) || supportHasReq(sup, melee...)
+	supRanged := gemHasAnyType(sup, ranged...) || supportHasReq(sup, ranged...)
+	return supMelee && !supRanged && skillRanged && !skillMelee
+}
+
+func gemHasAnyType(g *GemInfo, names ...string) bool {
+	for _, n := range names {
+		if gemHasType(g, n) {
+			return true
+		}
+	}
+	return false
+}
+
+func supportHasReq(sup *GemInfo, names ...string) bool {
+	for _, req := range supportReqTypes(sup) {
+		for _, n := range names {
+			if strings.EqualFold(req, n) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func supportSpecificity(sup, skill *GemInfo) int {
@@ -2261,14 +2416,40 @@ func supportSpecificity(sup, skill *GemInfo) int {
 			continue
 		}
 		switch strings.ToLower(req) {
-		case "grenade", "detonatesaftertime", "cooldown", "crossbowammoskill", "crossbow",
-			"projectile", "attack", "spell", "duration", "ailment", "charge", "fragment":
+		case "grenade", "detonator", "detonatesaftertime", "cooldown", "crossbowammoskill", "crossbow",
+			"fire", "cold", "lightning", "chaos", "area", "damage", "ailment", "charge", "fragment", "duration":
 			score += 4
-		case "area", "fire", "cold", "lightning", "chaos", "hit", "damage":
-			score += 1
-		default:
+		case "projectile", "attack", "spell", "hit", "projectilenumber", "projectilespeed", "rangedattack":
 			score += 2
+		default:
+			score += 3
 		}
+	}
+	grantedExtra := hasTag(sup, "grants_active_skill") || hasTag(sup, "trigger")
+	if !grantedExtra {
+		for _, t := range gemTypeList(sup) {
+			switch strings.ToLower(t) {
+			case "fire", "cold", "lightning", "chaos", "area", "grenade", "detonator", "damage":
+				if gemHasType(skill, t) {
+					score += 4
+				}
+			}
+		}
+	}
+	blob := strings.ToLower(sup.Desc + " " + sup.DescZhTw + " " + strings.Join(sup.StatLines, " "))
+	tw := sup.DescZhTw
+	if gemHasType(skill, "Fire") && (strings.Contains(blob, "fire") || strings.Contains(tw, "火焰") || strings.Contains(tw, "燃燒") || strings.Contains(tw, "點燃")) {
+		if strings.Contains(blob, "penetrat") || strings.Contains(tw, "穿透") ||
+			strings.Contains(blob, "more") || strings.Contains(tw, "更多") ||
+			strings.Contains(blob, "added") || strings.Contains(tw, "附加") ||
+			strings.Contains(blob, "gain") || strings.Contains(tw, "獲得") ||
+			strings.Contains(tw, "元素傷害") {
+			score += 3
+		}
+	}
+	if (gemHasType(skill, "Fire") || gemHasType(skill, "Cold") || gemHasType(skill, "Lightning")) &&
+		(strings.Contains(blob, "elemental") || strings.Contains(tw, "元素傷害")) {
+		score += 3
 	}
 	return score
 }
@@ -2324,7 +2505,7 @@ func weaponRequirementTypes(g *GemInfo) []string {
 	return out
 }
 
-func decorateSkillDescription(out map[string]any, info *GemInfo) {
+func decorateSkillDescription(out map[string]any, info *GemInfo, offset, limit int) {
 	if out == nil || info == nil {
 		return
 	}
@@ -2336,9 +2517,7 @@ func decorateSkillDescription(out map[string]any, info *GemInfo) {
 		out["weaponRequirements"] = weap
 	}
 	if !strings.EqualFold(info.Cat, "support") {
-		if comps := compatibleSupports(info, maxCompatibleSupports); len(comps) > 0 {
-			out["compatibleSupports"] = comps
-		}
+		attachCompatibleSupportPage(out, info, "", offset, limit)
 	}
 }
 

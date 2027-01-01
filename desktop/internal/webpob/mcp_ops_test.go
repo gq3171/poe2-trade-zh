@@ -984,9 +984,15 @@ func TestEditSupportUnknownReturnsCompatibleSupports(t *testing.T) {
 	if asString(active["reason"]) != "notASupport" {
 		t.Fatalf("reason=%q want notASupport, got %#v", asString(active["reason"]), active)
 	}
-	comps := jsonStrings(active["compatibleSupports"])
+	comps := jsonStrings(active["suggestedSupports"])
+	if len(comps) == 0 {
+		comps = jsonStrings(active["compatibleSupports"])
+	}
 	if len(comps) == 0 {
 		t.Fatalf("must list real compatible supports, got %#v", active)
+	}
+	if asInt(active["compatibleSupportsTotal"]) < len(comps) {
+		t.Fatalf("fail path must still report compatibleSupportsTotal, got %#v", active)
 	}
 	for _, name := range comps {
 		if strings.Contains(name, "分裂彈藥") {

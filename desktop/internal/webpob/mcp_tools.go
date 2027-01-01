@@ -2211,7 +2211,13 @@ func (s *MCPSession) toolReadDescription(args map[string]any) map[string]any {
 		query = strings.TrimSpace(asString(args["id"]))
 	}
 	kind := firstArg(args, "kind")
-	total, _ := s.noteDescQuery(kind, query)
+	listSkill := strings.TrimSpace(asString(firstPresent(args, "skill", "forSkill")))
+	offset := asInt(firstPresent(args, "offset", "from"))
+	limit := asInt(firstPresent(args, "limit"))
+	total, _ := s.noteDescQuery(kind, strings.TrimSpace(listSkill+" "+query))
+	if listSkill != "" && !isTreeDescKind(kind) && !strings.EqualFold(kind, KindItem) && !strings.EqualFold(kind, "rune") {
+		return s.listCompatibleSupports(listSkill, query, offset, limit, total)
+	}
 	if isAscendancyDescKind(kind) {
 		return s.readAscendancyDescription(query, total, firstArg(args, "class"))
 	}
@@ -2325,7 +2331,7 @@ func (s *MCPSession) toolReadDescription(args map[string]any) map[string]any {
 			out["note"] = "這是泛稱，不是可寫入底材。請改用 suggestedBases 裡的真實藥劑／符咒底材，slot 用 Flask 1／Flask 2／Charm 1。"
 		}
 	}
-	decorateSkillDescription(out, info)
+	decorateSkillDescription(out, info, offset, limit)
 	if total > 1 {
 		out["repeated"] = true
 		out["note"] = "你已經查過這個技能／輔助。請用 tags／skillTypes／compatibleSupports 選真正匹配的輔助，呼叫 webpob_edit_support，再用 webpob_calc 核對，不要連查同一顆寶石幾十次。"
@@ -2647,6 +2653,30 @@ func descriptionNotFound(query, kind string) map[string]any {
 	return out
 }
 
+func (s *MCPSession) listCompatibleSupports(skillQuery, query string, offset, limit, descTotal int) map[string]any {
+	info := LookupGem(skillQuery)
+	if info == nil {
+		info = LookupDescribed(skillQuery)
+	}
+	if info == nil || strings.EqualFold(info.Cat, "support") {
+		return descriptionNotFound(skillQuery, KindSupport)
+	}
+	out := map[string]any{
+		"ok":        true,
+		"operation": OpInspect,
+		"kind":      KindSupport,
+		"skill":     info.ID,
+		"skillTw":   displayNameTW(info),
+		"query":     query,
+	}
+	attachCompatibleSupportPage(out, info, query, offset, limit)
+	if descTotal > 1 {
+		out["repeated"] = true
+		out["note"] = "相容輔助可以換 query／offset 繼續翻，不必連讀同一頁。"
+	}
+	return out
+}
+
 func attachCompatibleSupports(out map[string]any, live Snapshot, groupIdx int) {
 	if out == nil || groupIdx < 0 || groupIdx >= len(live.Skills) {
 		return
@@ -2664,7 +2694,17 @@ func attachCompatibleSupports(out map[string]any, live Snapshot, groupIdx int) {
 			break
 		}
 	}
+	if skill == nil {
+		return
+	}
 	names := compatibleSupportNames(skill, maxSuggestedSupports)
+	_, total, truncated := compatibleSupportPage(skill, "", 0, maxSuggestedSupports)
+	out["compatibleSupportsTotal"] = total
+	out["compatibleSupportsOffset"] = 0
+	out["compatibleSupportsLimit"] = maxSuggestedSupports
+	if truncated {
+		out["compatibleSupportsTruncated"] = true
+	}
 	if len(names) == 0 {
 		return
 	}
@@ -2672,6 +2712,9 @@ func attachCompatibleSupports(out map[string]any, live Snapshot, groupIdx int) {
 	out["suggestedSupports"] = append([]string(nil), names...)
 	prev := strings.TrimSpace(asString(out["hint"]))
 	hint := "請改用這些真實輔助：" + strings.Join(names, "、")
+	if truncated {
+		hint += fmt.Sprintf(" 相容輔助共 %d 顆，這不是全部。請 webpob_read_description kind=support skill=%s query=穿透／元素／範圍／傷害 offset=0 翻頁。", total, displayNameTW(skill))
+	}
 	if prev == "" {
 		out["hint"] = hint
 	} else if !strings.Contains(prev, "真實輔助") {

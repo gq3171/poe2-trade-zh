@@ -202,6 +202,128 @@ func TestExplosiveGrenadeCompatibleSupportsAndSkillWarnings(t *testing.T) {
 	_ = edit
 }
 
+func TestCompatibleSupportsNeverSilentlyTruncate(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	desc, err := sess.Call(ToolReadDesc, map[string]any{"query": "爆炸擲彈", "kind": "skill"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	comps := candidateMaps(desc["compatibleSupports"])
+	if len(comps) == 0 {
+		t.Fatalf("compatibleSupports empty: %#v", desc["compatibleSupports"])
+	}
+	if len(comps) > maxCompatibleSupports {
+		t.Fatalf("skill card must stay paged, got %d", len(comps))
+	}
+	total := asInt(desc["compatibleSupportsTotal"])
+	if total <= len(comps) {
+		t.Fatalf("must report total > page size, total=%d page=%d", total, len(comps))
+	}
+	if !asBool(desc["compatibleSupportsTruncated"]) {
+		t.Fatalf("must flag truncation, got %#v", desc)
+	}
+	blob := strings.ToLower(fmtJoinSupports(comps) + asString(desc["hint"]))
+	if !strings.Contains(blob, "引線") && !strings.Contains(blob, "fuse") && !strings.Contains(blob, "承載") {
+		t.Fatalf("first page must still surface grenade mechanics, got %s", blob)
+	}
+	if !strings.Contains(blob, "火") && !strings.Contains(blob, "穿透") && !strings.Contains(blob, "元素") {
+		t.Fatalf("first page must not bury fire/elemental/pen supports 4:1 under projectile, got %s", blob)
+	}
+	for _, row := range comps {
+		tags := strings.ToLower(strings.Join(jsonStrings(row["tags"]), " ") + " " + asString(row["zhTw"]))
+		if strings.Contains(tags, "melee") && !strings.Contains(tags, "projectile") && !strings.Contains(tags, "grenade") {
+			t.Fatalf("melee-only support leaked onto grenade page: %#v", row)
+		}
+		if strings.TrimSpace(asString(row["summary"])) == "" {
+			t.Fatalf("each listed support needs an effect summary, got %#v", row)
+		}
+	}
+}
+
+func TestCompatibleSupportsSearchAndPagination(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	fire, err := sess.Call(ToolReadDesc, map[string]any{
+		"kind":  "support",
+		"skill": "爆炸擲彈",
+		"query": "火焰",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(fire["ok"]) {
+		t.Fatalf("search must succeed: %#v", fire)
+	}
+	fireRows := candidateMaps(fire["compatibleSupports"])
+	if len(fireRows) == 0 {
+		t.Fatalf("query=火焰 must return compatible fire supports, got %#v", fire)
+	}
+	blob := fmtJoinSupports(fireRows)
+	if !strings.Contains(blob, "火焰穿透") && !strings.Contains(blob, "火焰同調") && !strings.Contains(blob, "元素") {
+		t.Fatalf("fire search must surface pen/attune/elemental supports hidden past the old cutoff, got %s", blob)
+	}
+	pen, err := sess.Call(ToolReadDesc, map[string]any{
+		"kind":  "support",
+		"skill": "Explosive Grenade",
+		"query": "穿透",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	penBlob := fmtJoinSupports(candidateMaps(pen["compatibleSupports"]))
+	if !strings.Contains(penBlob, "火焰穿透") {
+		t.Fatalf("query=穿透 must find 火焰穿透, got %s %#v", penBlob, pen)
+	}
+	vol, err := sess.Call(ToolReadDesc, map[string]any{
+		"kind":  "support",
+		"skill": "爆炸擲彈",
+		"query": "易爆",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(fmtJoinSupports(candidateMaps(vol["compatibleSupports"])), "易爆") {
+		t.Fatalf("query=易爆 must find 易爆, got %#v", vol)
+	}
+	page1, err := sess.Call(ToolReadDesc, map[string]any{"query": "爆炸擲彈", "kind": "skill", "offset": 0, "limit": 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page2, err := sess.Call(ToolReadDesc, map[string]any{"query": "爆炸擲彈", "kind": "skill", "offset": 8, "limit": 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := candidateMaps(page1["compatibleSupports"])
+	b := candidateMaps(page2["compatibleSupports"])
+	if len(a) == 0 || len(b) == 0 {
+		t.Fatalf("pagination returned empty pages p1=%d p2=%d", len(a), len(b))
+	}
+	if asString(a[0]["id"]) == asString(b[0]["id"]) {
+		t.Fatalf("offset=8 must not repeat the first page, got %s", asString(a[0]["id"]))
+	}
+	if asInt(page1["compatibleSupportsTotal"]) != asInt(page2["compatibleSupportsTotal"]) {
+		t.Fatalf("total must stay stable across pages, p1=%d p2=%d", asInt(page1["compatibleSupportsTotal"]), asInt(page2["compatibleSupportsTotal"]))
+	}
+	elem, err := sess.Call(ToolReadDesc, map[string]any{
+		"kind":  "support",
+		"skill": "爆炸擲彈",
+		"query": "元素武裝",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(fmtJoinSupports(candidateMaps(elem["compatibleSupports"])), "元素武裝") {
+		t.Fatalf("query=元素武裝 must find Elemental Armaments, got %#v", elem)
+	}
+}
+
 func fmtJoinSupports(comps []map[string]any) string {
 	var b strings.Builder
 	for _, c := range comps {
