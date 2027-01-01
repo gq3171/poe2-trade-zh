@@ -1312,6 +1312,16 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 	if s != nil {
 		s.attachSpiritReservation(out, snap)
 	}
+	// Restoring a saved stage recalculates that stage, but apply/calc are the
+	// only tools that used to attach bossBenchmark. Without a fresh block here,
+	// the model quotes the previous stage's bossBenchmark (Lv.90) as Lv.99.
+	if asBool(out["restoredStage"]) && asBool(out["restoredCalcFresh"]) && calcLooksLive(calc) && (s == nil || !s.calcNeedsRefresh()) {
+		attachBossBenchmark(out, snap, calc)
+		if bb, ok := out["bossBenchmark"].(map[string]any); ok {
+			bb["forLevel"] = snap.Level
+			bb["noteTw"] = fmt.Sprintf("這是還原後等級 %d 目前視窗的頭目對照，不是離開前那個等級的 bossBenchmark。回覆終局頭目存活時用這一塊。", snap.Level)
+		}
+	}
 	cwarns := calcWarnings(snap, calc)
 	if s != nil && s.endgameWeakerThanMeasuredStage() {
 		cmp := s.stageDPSComparison()

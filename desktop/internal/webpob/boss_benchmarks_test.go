@@ -207,3 +207,102 @@ func TestToolBossBenchmarksAndReadOnlyAttachment(t *testing.T) {
 		t.Fatalf("expected offenseRefTw citing live DPS and verified base life, got %q", eval.OffenseRefTw)
 	}
 }
+
+func TestEditLevelRestoreAttachesFreshBossBenchmark(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	sess := h.ensureMCP()
+	end := filledMercenarySnap()
+	end.Level = 99
+	calc99 := LiveCalc{
+		Available: true, DPS: 15484, Life: 2908, EnergyShield: 169, EffectiveHP: 10699, Armour: 5136, Evasion: 3608,
+		FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 51, HitChance: 96,
+		Str: 335, Dex: 95, Int: 31, Speed: 0.35, Spirit: 100,
+	}
+	sess.setSnap(end)
+	h.ReportLiveCalc(h.Generation(), 1, calc99)
+	sess.markWrotePage()
+	sess.markCalcFresh()
+	sess.noteAppliedWindow(end, calc99)
+	sess.saveStageSnap(99, end)
+	sess.saveStageCalc(99, calc99)
+
+	if _, err := sess.Call(ToolEditLevel, map[string]any{"level": 90}); err != nil {
+		t.Fatal(err)
+	}
+	camp := sess.live()
+	calc90 := LiveCalc{
+		Available: true, DPS: 7477, Life: 2200, EffectiveHP: 6422, Armour: 1692,
+		FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 0,
+		Str: 200, Dex: 120, Int: 40, Speed: 0.4,
+	}
+	h.ReportLiveCalc(h.Generation(), 1, calc90)
+	sess.markCalcFresh()
+	sess.noteAppliedWindow(camp, calc90)
+	sess.saveStageSnap(90, camp)
+	sess.saveStageCalc(90, calc90)
+
+	out, err := sess.Call(ToolEditLevel, map[string]any{"level": 99})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(out["ok"]) || !asBool(out["restoredStage"]) || !asBool(out["restoredCalcFresh"]) {
+		t.Fatalf("restore 99 must be fresh, got restored=%v fresh=%v ok=%v", out["restoredStage"], out["restoredCalcFresh"], out["ok"])
+	}
+	bb, ok := out["bossBenchmark"].(map[string]any)
+	if !ok {
+		t.Fatalf("restored Lv.99 must attach fresh bossBenchmark, keys missing; unspent=%v", out["unspentPassives"])
+	}
+	if asString(bb["tierId"]) != "pinnacle_t4_uber" {
+		t.Fatalf("restored Lv.99 bossBenchmark tier = %v, want pinnacle_t4_uber (not the Lv.90 tier)", bb["tierId"])
+	}
+	if asInt(bb["forLevel"]) != 99 {
+		t.Fatalf("bossBenchmark.forLevel = %v, want 99", bb["forLevel"])
+	}
+	if _, ok := out["spiritSummary"]; !ok {
+		t.Fatalf("restored Lv.99 must keep spiritSummary")
+	}
+	if _, ok := out["unspentPassives"]; !ok {
+		t.Fatalf("restored Lv.99 must keep unspentPassives")
+	}
+	calc, _ := out["calc"].(map[string]any)
+	if asFloat(calc["dps"]) < 10000 {
+		t.Fatalf("restored calc must be Lv.99, got %#v", calc)
+	}
+}
+
+func TestEditLevelNewStageDoesNotAttachStaleBossBenchmark(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	sess := h.ensureMCP()
+	end := filledMercenarySnap()
+	end.Level = 99
+	calc99 := LiveCalc{Available: true, DPS: 15484, Life: 2908, EffectiveHP: 10699, Armour: 5136, FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 51}
+	sess.setSnap(end)
+	h.ReportLiveCalc(h.Generation(), 1, calc99)
+	sess.markWrotePage()
+	sess.markCalcFresh()
+	sess.noteAppliedWindow(end, calc99)
+	sess.saveStageSnap(99, end)
+	sess.saveStageCalc(99, calc99)
+
+	out, err := sess.Call(ToolEditLevel, map[string]any{"level": 90})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asBool(out["restoredStage"]) {
+		t.Fatalf("first visit to Lv.90 should not restore a saved stage")
+	}
+	if _, ok := out["bossBenchmark"]; ok {
+		t.Fatalf("switching to an unsaved stage must not attach the previous level's bossBenchmark")
+	}
+}
