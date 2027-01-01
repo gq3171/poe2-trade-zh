@@ -4828,6 +4828,64 @@ func TestMissingLv1RouteIsNotedWhenRouteStartsLater(t *testing.T) {
 	}
 }
 
+func TestMissingStandardRouteMilestonesAreNoted(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	sess := h.ensureMCP()
+	sess.setSnap(liveRoute99ReadySnap(t))
+	sess.markWrotePage()
+	out := sess.toolSetRoute(map[string]any{
+		"stages": []any{
+			map[string]any{"level": 1, "plan": "開局"},
+			map[string]any{"level": 30, "plan": "中期"},
+			map[string]any{"level": 60, "plan": "後期"},
+			map[string]any{"level": 90, "plan": "終盤"},
+			map[string]any{"level": 99, "plan": "終局"},
+		},
+	})
+	if !asBool(out["ok"]) {
+		t.Fatalf("route: %#v", out)
+	}
+	if !sess.hasLevelingRoute() {
+		t.Fatal("fixture route must be written")
+	}
+	missing := sess.missingRouteMilestones()
+	if len(missing) != 1 || missing[0] != 12 {
+		t.Fatalf("dropped Lv.12 must be the missing milestone, got %v", missing)
+	}
+	hint := asString(out["hint"])
+	if !strings.Contains(hint, "Lv.12") || !strings.Contains(hint, "尚未") {
+		t.Fatalf("set_route must factually note missing Lv.12, got %q", hint)
+	}
+	note := sess.missingRouteMilestoneNote()
+	if !strings.Contains(note, "Lv.12") || !strings.Contains(note, "尚未寫入升級路線") {
+		t.Fatalf("missing Lv.12 note, got %q", note)
+	}
+	wrap := sess.closingWindowSpeakNote()
+	if !strings.Contains(wrap, "Lv.12") {
+		t.Fatalf("wrap-up self-check must note missing Lv.12, got %s", wrap)
+	}
+	progress := map[string]any{}
+	sess.attachSessionProgress(progress)
+	gotMissing := asInts(progress["missingRouteMilestones"])
+	if len(gotMissing) != 1 || gotMissing[0] != 12 {
+		t.Fatalf("live feedback must set missingRouteMilestones=[12], got %#v", progress["missingRouteMilestones"])
+	}
+	if asBool(progress["compliant"]) {
+		t.Fatalf("missing milestone must not be a compliance field, got %#v", progress)
+	}
+	inspect := sess.inspectWorkHint()
+	if !strings.Contains(inspect, "Lv.12") {
+		t.Fatalf("inspect hint must mention missing Lv.12, got %s", inspect)
+	}
+}
+
 func TestEndgameHeadroomFlagsRareSlotsUnderSixAffixes(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load gems: %v", err)

@@ -1528,6 +1528,60 @@ func endgameRegressed(now, best LiveCalc) bool {
 	return endgameDPSDropped(now, best) && resistsDegraded(now, best)
 }
 
+// attachSameLevelEndgameDelta attributes a DPS/defense drop only against a
+// previous snapshot at the same character level. Restoring a Lv.99 5-link
+// after a Lv.90 apply must not emit "改動：加上輔助 …" as if those supports
+// caused the cross-level DPS delta.
+func (s *MCPSession) attachSameLevelEndgameDelta(out map[string]any, live Snapshot, calc, prevCalc LiveCalc, prevSnap Snapshot) {
+	if out == nil || live.Level < 90 || !calcLooksLive(calc) {
+		return
+	}
+	if prevSnap.Level != live.Level {
+		return
+	}
+	dpsDrop := calcLooksLive(prevCalc) && endgameDPSDropped(calc, prevCalc)
+	defDrop := calcLooksLive(prevCalc) && endgameDefenseDropped(calc, prevCalc)
+	if !dpsDrop && !defDrop {
+		return
+	}
+	if dpsDrop {
+		out["endgameDPSDropped"] = true
+		out["endgameRegressed"] = true
+	}
+	if defDrop {
+		out["endgameDefenseDropped"] = true
+	}
+	detail := ""
+	if dpsDrop {
+		detail = fmt.Sprintf("這次改動讓終局變弱：DPS %.1f → %.1f。", prevCalc.DPS, calc.DPS)
+	}
+	if defDrop {
+		if detail != "" {
+			detail += " "
+		}
+		detail += fmt.Sprintf("防禦也下降：有效生命 %.0f → %.0f、生命 %.0f → %.0f。", prevCalc.EffectiveHP, calc.EffectiveHP, prevCalc.Life, calc.Life)
+	}
+	if change := endgameChangeSummary(prevSnap, live); change != "" {
+		detail += "改動：" + change + "。"
+	}
+	if dpsDrop && resistsDegraded(calc, prevCalc) {
+		detail += fmt.Sprintf("抗性也下降（火/冰/電/混沌）%.0f/%.0f/%.0f/%.0f%% → %.0f/%.0f/%.0f/%.0f%%。",
+			prevCalc.FireRes, prevCalc.ColdRes, prevCalc.LightningRes, prevCalc.ChaosRes,
+			calc.FireRes, calc.ColdRes, calc.LightningRes, calc.ChaosRes)
+	} else if dpsDrop {
+		detail += "抗性沒有一起下降，仍請還原更高 DPS 的那一套。"
+	} else {
+		detail += "請還原有效生命更高的已量過 Lv.99，不要留下較弱的防禦。"
+	}
+	detail += "這是診斷，寫入已生效；請還原更強的已量過 Lv.99，不要留下較弱的配裝。"
+	out["detailTw"] = detail
+	if prev := asString(out["hint"]); prev != "" {
+		out["hint"] = prev + " " + detail
+	} else {
+		out["hint"] = detail
+	}
+}
+
 func gemLabelTW(g Gem) string {
 	if name := gemNameTW(g); name != "" {
 		return name
@@ -1580,6 +1634,9 @@ func stringListDiff(prev, now []string) (added, removed []string) {
 }
 
 func endgameChangeSummary(prev, now Snapshot) string {
+	if prev.Level > 0 && now.Level > 0 && prev.Level != now.Level {
+		return ""
+	}
 	if len(prev.Items) == 0 && len(prev.Skills) == 0 {
 		return ""
 	}

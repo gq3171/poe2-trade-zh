@@ -2874,26 +2874,51 @@ func (s *MCPSession) missingRouteWorkNote() string {
 	return "1–99 路線尚未寫入。"
 }
 
-func (s *MCPSession) missingLevel1Route() bool {
+var standardRouteMilestones = []int{1, 12, 30, 60, 90}
+
+func (s *MCPSession) missingRouteMilestones() []int {
 	if s == nil || !s.hasLevelingRoute() {
-		return false
+		return nil
 	}
-	if s.routeHasLevel(1) {
-		return false
+	have := map[int]bool{}
+	for _, lv := range s.routeLevelList() {
+		have[lv] = true
 	}
 	for _, lv := range s.measuredLevelList() {
-		if lv == 1 {
-			return false
+		have[lv] = true
+	}
+	var missing []int
+	for _, lv := range standardRouteMilestones {
+		if !have[lv] {
+			missing = append(missing, lv)
 		}
 	}
-	return true
+	return missing
+}
+
+func (s *MCPSession) missingRouteMilestoneNote() string {
+	missing := s.missingRouteMilestones()
+	if len(missing) == 0 {
+		return ""
+	}
+	var parts []string
+	for _, lv := range missing {
+		parts = append(parts, fmt.Sprintf("Lv.%d 尚未寫入升級路線，也尚未量測。", lv))
+	}
+	return strings.Join(parts, " ")
+}
+
+func (s *MCPSession) missingLevel1Route() bool {
+	for _, lv := range s.missingRouteMilestones() {
+		if lv == 1 {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *MCPSession) missingLevel1RouteNote() string {
-	if !s.missingLevel1Route() {
-		return ""
-	}
-	return "Lv.1 尚未寫入升級路線，也尚未量測。"
+	return s.missingRouteMilestoneNote()
 }
 
 func (s *MCPSession) inspectWorkHint() string {
@@ -4919,20 +4944,12 @@ func (s *MCPSession) measuredStageTruthNote() string {
 }
 
 func (s *MCPSession) missingMilestone90() bool {
-	if s == nil || !s.hasLevelingRoute() {
-		return false
-	}
-	for _, lv := range s.routeLevelList() {
+	for _, lv := range s.missingRouteMilestones() {
 		if lv == 90 {
-			return false
+			return true
 		}
 	}
-	for _, lv := range s.measuredLevelList() {
-		if lv == 90 {
-			return false
-		}
-	}
-	return true
+	return false
 }
 
 func (s *MCPSession) measuredCompletenessFacts() string {
@@ -4951,8 +4968,8 @@ func (s *MCPSession) measuredCompletenessFacts() string {
 			parts = append(parts, fmt.Sprintf("Lv.%d 天賦 %d/%d，大多數點還沒花。", lv, used, budget))
 		}
 	}
-	if s.missingMilestone90() {
-		parts = append(parts, "Lv.90 尚未寫入升級路線，也尚未量測。")
+	if extra := s.missingRouteMilestoneNote(); extra != "" {
+		parts = append(parts, extra)
 	}
 	live := s.live()
 	calc := sessionCalc(s)
@@ -5520,6 +5537,9 @@ func (s *MCPSession) attachSessionProgress(out map[string]any) {
 	}
 	if s.missingLevel1Route() {
 		out["missingLevel1Route"] = true
+	}
+	if missing := s.missingRouteMilestones(); len(missing) > 0 {
+		out["missingRouteMilestones"] = missing
 	}
 	if levels := s.routeLevelList(); len(levels) > 0 {
 		out["routeLevels"] = levels

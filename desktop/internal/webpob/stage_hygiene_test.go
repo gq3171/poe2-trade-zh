@@ -1415,6 +1415,178 @@ func TestApplyWarnsWhenEndgameDefenseDropsEvenIfDPSRises(t *testing.T) {
 	}
 }
 
+func reportCalcOnPush(h *Hub, calc LiveCalc) {
+	h.SetPushHandler(func() {
+		steps, _, _, gen, _, _, _ := h.snapshot()
+		seq := 1
+		if len(steps) > 0 {
+			seq = steps[0].Seq
+		}
+		h.ReportLiveCalc(gen, seq, calc)
+	})
+	h.ReportLiveCalc(0, 1, calc)
+}
+
+func lv99FiveLinkSnap() Snapshot {
+	snap := mercenaryGrenadeSnap()
+	snap.Level = 99
+	snap.Skills = []SkillGroup{{Gems: []Gem{
+		{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade"},
+		{SkillID: "SupportMultipleProjectilesPlayer", NameSpec: "多重射擊 II"},
+		{SkillID: "SupportProjectileAccelerationPlayer", NameSpec: "投射物加速 III"},
+		{SkillID: "SupportVoltagePlayer", NameSpec: "電壓"},
+	}}}
+	return snap
+}
+
+func TestEndgameChangeSummarySkipsCrossLevelSupportDiff(t *testing.T) {
+	lv90 := lv99FiveLinkSnap()
+	lv90.Level = 90
+	lv90.Skills = []SkillGroup{{Gems: []Gem{
+		{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade"},
+		{SkillID: "SupportRapidCastingPlayer", NameSpec: "Rapid Casting"},
+	}}}
+	lv99 := lv99FiveLinkSnap()
+	got := endgameChangeSummary(lv90, lv99)
+	if got != "" {
+		t.Fatalf("cross-level support restore must not be a 改動, got %q", got)
+	}
+	same := cloneSnap(lv99)
+	same.Skills[0].Gems = append(same.Skills[0].Gems, Gem{SkillID: "SupportRapidCastingPlayer", NameSpec: "急速施放"})
+	got = endgameChangeSummary(lv99, same)
+	if !strings.Contains(got, "加上輔助") {
+		t.Fatalf("same-level added support must still be attributed, got %q", got)
+	}
+}
+
+func TestApplyDoesNotBlameRestoredLv99SupportsAgainstLv90(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	dps99 := LiveCalc{
+		Available: true, DPS: 2674.22, Life: 3440, EffectiveHP: 10366, Armour: 6914,
+		FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 51,
+	}
+	dps90 := LiveCalc{
+		Available: true, DPS: 2697.70, Life: 2800, EffectiveHP: 9000, Armour: 5000,
+		FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 40,
+	}
+	h.ReportLiveCalc(0, 1, dps99)
+	sess := h.ensureMCP()
+	snap99 := lv99FiveLinkSnap()
+	sess.setSnap(snap99)
+	first, err := sess.Call(ToolApply, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(first["ok"]) {
+		t.Fatalf("first Lv.99 apply must succeed, got %#v", first)
+	}
+
+	snap90 := cloneSnap(snap99)
+	snap90.Level = 90
+	snap90.Skills = []SkillGroup{{Gems: []Gem{
+		{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade"},
+		{SkillID: "SupportRapidCastingPlayer", NameSpec: "Rapid Casting"},
+	}}}
+	sess.setSnap(snap90)
+	reportCalcOnPush(h, dps90)
+	second, err := sess.Call(ToolApply, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(second["ok"]) {
+		t.Fatalf("Lv.90 apply must succeed, got %#v", second)
+	}
+
+	sess.setSnap(snap99)
+	reportCalcOnPush(h, dps99)
+	third, err := sess.Call(ToolApply, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(third["ok"]) {
+		t.Fatalf("restored Lv.99 apply must still write, got %#v", third)
+	}
+	blob := asString(third["detailTw"]) + asString(third["hint"])
+	if strings.Contains(blob, "加上輔助") {
+		t.Fatalf("must not blame restored Lv.99 supports vs Lv.90, got %s", blob)
+	}
+	if asBool(third["endgameDPSDropped"]) || asBool(third["endgameRegressed"]) {
+		t.Fatalf("must not treat Lv.99 restore as a DPS drop vs Lv.90, got %#v", third)
+	}
+
+	calcOut, err := sess.Call(ToolCalc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calcBlob := asString(calcOut["detailTw"]) + asString(calcOut["hint"])
+	if strings.Contains(calcBlob, "加上輔助") {
+		t.Fatalf("webpob_calc must not blame restored Lv.99 supports vs Lv.90, got %s", calcBlob)
+	}
+}
+
+func TestApplyStillAttributesSameLevelSupportAdd(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	best := LiveCalc{
+		Available: true, DPS: 3213, Life: 3440, EffectiveHP: 10366, Armour: 6914,
+		FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 51,
+	}
+	worse := LiveCalc{
+		Available: true, DPS: 2674.22, Life: 3440, EffectiveHP: 10366, Armour: 6914,
+		FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 51,
+	}
+	h.ReportLiveCalc(0, 1, best)
+	sess := h.ensureMCP()
+	base := mercenaryGrenadeSnap()
+	base.Level = 99
+	sess.setSnap(base)
+	first, err := sess.Call(ToolApply, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(first["ok"]) {
+		t.Fatalf("first apply must succeed, got %#v", first)
+	}
+
+	next := sess.live()
+	next.Skills = []SkillGroup{{Gems: []Gem{
+		{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade"},
+		{SkillID: "SupportRapidCastingPlayer", NameSpec: "Rapid Casting"},
+		{SkillID: "SupportMultipleProjectilesPlayer", NameSpec: "多重射擊 II"},
+		{SkillID: "SupportProjectileAccelerationPlayer", NameSpec: "投射物加速 III"},
+		{SkillID: "SupportVoltagePlayer", NameSpec: "電壓"},
+	}}}
+	sess.setSnap(next)
+	reportCalcOnPush(h, worse)
+	second, err := sess.Call(ToolApply, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(second["ok"]) {
+		t.Fatalf("same-level DPS-drop apply must still write, got %#v", second)
+	}
+	if !asBool(second["endgameDPSDropped"]) {
+		t.Fatalf("same-level support swap that drops DPS must warn, got %#v", second)
+	}
+	blob := asString(second["detailTw"]) + asString(second["hint"])
+	if !strings.Contains(blob, "加上輔助") {
+		t.Fatalf("same-level added supports must be named, got %s", blob)
+	}
+}
+
 func TestLeaving99SavesLastCalculatedSnapshotNotDirtyAmulet(t *testing.T) {
 	if err := LoadGemCatalogFromDisk(); err != nil {
 		t.Fatalf("load gems: %v", err)

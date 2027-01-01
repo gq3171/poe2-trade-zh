@@ -280,6 +280,9 @@ func (s *MCPSession) toolSetRoute(args map[string]any) map[string]any {
 	if campaignNote != "" {
 		hint += " " + campaignNote
 	}
+	if extra := s.missingRouteMilestoneNote(); extra != "" {
+		hint += " " + extra
+	}
 	out := map[string]any{
 		"ok":           true,
 		"operation":    OpInspect,
@@ -287,6 +290,9 @@ func (s *MCPSession) toolSetRoute(args map[string]any) map[string]any {
 		"route":        route,
 		"receivedKeys": rec["keys"],
 		"hint":         hint,
+	}
+	if missing := s.missingRouteMilestones(); len(missing) > 0 {
+		out["missingRouteMilestones"] = missing
 	}
 	if len(cleared) > 0 {
 		out["clearedMeasuredLevels"] = cleared

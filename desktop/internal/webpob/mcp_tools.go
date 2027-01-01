@@ -2274,8 +2274,10 @@ func (s *MCPSession) toolCalc() map[string]any {
 		calc = s.hub.waitFreshCalc(0)
 	}
 	live := Snapshot{}
+	prevSameLevelSnap, prevSameLevelCalc := Snapshot{}, LiveCalc{}
 	if s != nil {
 		live = s.live()
+		prevSameLevelSnap, prevSameLevelCalc, _ = s.lastCalculatedStageSnap(live.Level)
 	}
 	fits := treeFitsLevel(live)
 	stageOK := s.stageFitsHere(live)
@@ -2336,6 +2338,7 @@ func (s *MCPSession) toolCalc() map[string]any {
 	attachSupportLimitFix(out, live, calc)
 	attachCampaignStageGaps(out, live, calc)
 	attachGearTiers(out, live)
+	s.attachSameLevelEndgameDelta(out, live, calc, prevSameLevelCalc, prevSameLevelSnap)
 	return out
 }
 
@@ -2384,6 +2387,7 @@ func (s *MCPSession) applyLiveWindow(waitCalc bool) map[string]any {
 	back := ParseSnapshot(xml)
 	fits := treeFitsLevel(live)
 	stageOK := s.stageFitsHere(live)
+	prevSameLevelSnap, prevSameLevelCalc, _ := s.lastCalculatedStageSnap(live.Level)
 	s.saveStageSnap(live.Level, live)
 	if calcLooksLive(calc) {
 		s.saveStageCalc(live.Level, calc)
@@ -2435,50 +2439,7 @@ func (s *MCPSession) applyLiveWindow(waitCalc bool) map[string]any {
 			out["hint"] = asString(out["hint"]) + " " + extra
 		}
 	}
-	if live.Level >= 90 && calcLooksLive(calc) {
-		best := s.bestEndgameSnapshot()
-		defBest := s.bestEndgameDefenseSnapshot()
-		dpsDrop := endgameDPSDropped(calc, best)
-		defDrop := endgameDefenseDropped(calc, defBest)
-		if dpsDrop || defDrop {
-			if dpsDrop {
-				out["endgameDPSDropped"] = true
-				out["endgameRegressed"] = true
-			}
-			if defDrop {
-				out["endgameDefenseDropped"] = true
-			}
-			detail := ""
-			if dpsDrop {
-				detail = fmt.Sprintf("這次改動讓終局變弱：DPS %.1f → %.1f。", best.DPS, calc.DPS)
-			}
-			if defDrop {
-				if detail != "" {
-					detail += " "
-				}
-				detail += fmt.Sprintf("防禦也下降：有效生命 %.0f → %.0f、生命 %.0f → %.0f。", defBest.EffectiveHP, calc.EffectiveHP, defBest.Life, calc.Life)
-			}
-			if change := endgameChangeSummary(s.bestEndgameGearSnap(), live); change != "" {
-				detail += "改動：" + change + "。"
-			}
-			if dpsDrop && resistsDegraded(calc, best) {
-				detail += fmt.Sprintf("抗性也下降（火/冰/電/混沌）%.0f/%.0f/%.0f/%.0f%% → %.0f/%.0f/%.0f/%.0f%%。",
-					best.FireRes, best.ColdRes, best.LightningRes, best.ChaosRes,
-					calc.FireRes, calc.ColdRes, calc.LightningRes, calc.ChaosRes)
-			} else if dpsDrop {
-				detail += "抗性沒有一起下降，仍請還原更高 DPS 的那一套。"
-			} else {
-				detail += "請還原有效生命更高的已量過 Lv.99，不要留下較弱的防禦。"
-			}
-			detail += "這是診斷，寫入已生效；請還原更強的已量過 Lv.99，不要留下較弱的配裝。"
-			out["detailTw"] = detail
-			if prev := asString(out["hint"]); prev != "" {
-				out["hint"] = prev + " " + detail
-			} else {
-				out["hint"] = detail
-			}
-		}
-	}
+	s.attachSameLevelEndgameDelta(out, live, calc, prevSameLevelCalc, prevSameLevelSnap)
 	attachGearTiers(out, live)
 	s.attachMeasuredWorkNotes(out, live.Level >= 90 || len(s.measuredLevelList()) > 0)
 	return out

@@ -33,6 +33,7 @@ func TestAgentPreFinishSelfCheckPrompt(t *testing.T) {
 		"buildNotes",
 		"禁止對玩家說做完",
 		"Lv.1 尚未寫入升級路線或尚未量測",
+		"12、30、60、90",
 		"有效生命都是事實警告",
 		"ascendancyFrontier",
 		"compliant=true 只代表目前沒有非法狀態",
