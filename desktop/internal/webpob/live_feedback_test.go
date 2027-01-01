@@ -6193,3 +6193,111 @@ func TestLeftoverSpiritDoesNotHideDisabledSpiritSkillsAndIsNonGating(t *testing.
 		t.Fatalf("disabled Wind Dancer must NOT be hidden from spiritReservationCandidates, got %#v", cands)
 	}
 }
+
+func TestAttributeShortfallOnWeaponDeficit(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{Available: true, DPS: 1200, Life: 1400, Str: 51, Dex: 53, Int: 146})
+	sess := h.ensureMCP()
+
+	// Real attribute travel nodes from the embedded PoE2 tree:
+	// 10247 set to str; 1207, 2847, 3446 set to int (surplus).
+	snap := mercenaryGrenadeSnap()
+	snap.Level = 60
+	snap.Nodes = append(snap.Nodes, 10247, 1207, 2847, 3446)
+	snap.AttrStr = []int{10247}
+	snap.AttrDex = nil
+	snap.AttrInt = []int{1207, 2847, 3446}
+	snap.Items = []Item{
+		{
+			Slot:  "Weapon 1",
+			Lines: assembleItemLines("RARE", "Lv60 Crossbow", "Cannonade Crossbow", []string{"Adds 12 to 24 Physical Damage"}),
+		},
+	}
+	sess.setSnap(snap)
+
+	out := map[string]any{}
+	sess.attachLiveFeedback(out, snap)
+	sf, ok := out["attributeShortfall"].(map[string]any)
+	if !ok || len(sf) == 0 {
+		t.Fatalf("expected attributeShortfall on attachLiveFeedback, got %#v", out["attributeShortfall"])
+	}
+	if asInt(sf["strNeed"]) != 7 || asInt(sf["dexNeed"]) != 5 || asInt(sf["intNeed"]) != 0 {
+		t.Fatalf("expected strNeed=7 dexNeed=5 intNeed=0, got strNeed=%v dexNeed=%v intNeed=%v", sf["strNeed"], sf["dexNeed"], sf["intNeed"])
+	}
+	surplusIDs, ok := sf["surplusAttributeNodeIds"].([]int)
+	if !ok || len(surplusIDs) < 3 {
+		t.Fatalf("expected >=3 surplus int travel nodeIds, got %#v", sf["surplusAttributeNodeIds"])
+	}
+	for _, wantID := range []int{1207, 2847, 3446} {
+		if !hasInt(surplusIDs, wantID) {
+			t.Fatalf("expected surplusAttributeNodeIds to include Int node %d, got %v", wantID, surplusIDs)
+		}
+	}
+	if hasInt(surplusIDs, 10247) {
+		t.Fatalf("must not list non-surplus Str node 10247 as surplus, got %v", surplusIDs)
+	}
+
+	affixesBlob := fmt.Sprintf("%v", sf["legalAttributeAffixes"])
+	if !strings.Contains(affixesBlob, "to Strength") || !strings.Contains(affixesBlob, "to Dexterity") {
+		t.Fatalf("expected level-legal Str/Dex gear affixes, got %s", affixesBlob)
+	}
+
+	weapons, ok := sf["lowerRequirementWeaponBases"].([]map[string]any)
+	if !ok || len(weapons) < 2 {
+		t.Fatalf("expected 2-4 lower-requirement crossbow bases, got %#v", sf["lowerRequirementWeaponBases"])
+	}
+	weaponsBlob := fmt.Sprintf("%v", weapons)
+	if !strings.Contains(weaponsBlob, "彩繪十字弓") || !strings.Contains(weaponsBlob, "穿刺十字弓") {
+		t.Fatalf("expected lower-requirement crossbow bases to include 彩繪十字弓 and 穿刺十字弓, got %s", weaponsBlob)
+	}
+
+	// Verify webpob_edit_attribute also surfaces attributeShortfall when deficit remains.
+	editOut := sess.toolEditAttribute(map[string]any{"nodeId": 10247, "attr": "dex"})
+	editSF, ok := editOut["attributeShortfall"].(map[string]any)
+	if !ok || len(editSF) == 0 {
+		t.Fatalf("expected attributeShortfall on webpob_edit_attribute, got %#v", editOut)
+	}
+	// After toggling 10247 from str->dex: Str 46 (need 58 -> deficit 12), Dex 58 (need 58 -> deficit 0).
+	if asInt(editSF["strNeed"]) != 12 || asInt(editSF["dexNeed"]) != 0 {
+		t.Fatalf("expected adjusted strNeed=12 dexNeed=0 after toggling 10247 to dex, got %#v", editSF)
+	}
+}
+
+func TestAttributeShortfallOmittedWhenMet(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	h.UseHonestWindow()
+	h.ReportLiveCalc(0, 1, LiveCalc{Available: true, DPS: 1500, Life: 1600, Str: 65, Dex: 65, Int: 40})
+	sess := h.ensureMCP()
+
+	snap := mercenaryGrenadeSnap()
+	snap.Level = 60
+	snap.Nodes = append(snap.Nodes, 10247, 1207)
+	snap.AttrStr = []int{10247}
+	snap.AttrInt = []int{1207}
+	snap.Items = []Item{
+		{
+			Slot:  "Weapon 1",
+			Lines: assembleItemLines("RARE", "Lv60 Crossbow", "Cannonade Crossbow", []string{"Adds 12 to 24 Physical Damage"}),
+		},
+	}
+	sess.setSnap(snap)
+
+	out := map[string]any{}
+	sess.attachLiveFeedback(out, snap)
+	if _, exists := out["attributeShortfall"]; exists {
+		t.Fatalf("attributeShortfall must be omitted when all requirements are met, got %#v", out["attributeShortfall"])
+	}
+
+	editOut := sess.toolEditAttribute(map[string]any{"nodeId": 1207, "attr": "str"})
+	if _, exists := editOut["attributeShortfall"]; exists {
+		t.Fatalf("attributeShortfall must be omitted on webpob_edit_attribute when requirements are met, got %#v", editOut["attributeShortfall"])
+	}
+}

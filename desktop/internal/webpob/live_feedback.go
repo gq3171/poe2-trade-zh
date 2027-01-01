@@ -1424,6 +1424,7 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 		}
 		s.attachStaleBuildNotes(out, snap, calc)
 	}
+	attachAttributeShortfall(out, snap, calc)
 	attachSupportLimitFix(out, snap, calc)
 	if h := asString(out["hint"]); h != "" {
 		out["hint"] = dedupeHintText(h)
@@ -4203,6 +4204,463 @@ func attachEquippedActiveSkillsTW(out map[string]any, snap Snapshot) {
 		return
 	}
 	out["equippedActiveSkillsTw"] = equippedActiveSkillsTW(snap)
+}
+
+func attachAttributeShortfall(out map[string]any, snap Snapshot, calc LiveCalc) {
+	if out == nil {
+		return
+	}
+	sf := buildAttributeShortfall(snap, calc)
+	if len(sf) == 0 {
+		delete(out, "attributeShortfall")
+		return
+	}
+	out["attributeShortfall"] = sf
+	if summary := strings.TrimSpace(asString(sf["summaryTw"])); summary != "" {
+		prev := strings.TrimSpace(asString(out["hint"]))
+		if prev == "" {
+			out["hint"] = summary
+		} else if !strings.Contains(prev, summary) {
+			out["hint"] = prev + " " + summary
+		}
+	}
+}
+
+func buildAttributeShortfall(snap Snapshot, calc LiveCalc) map[string]any {
+	haveStr, haveDex, haveInt := characterAttributes(snap, calc)
+	maxReqStr, maxReqDex, maxReqInt := 0, 0, 0
+	var failingItems []map[string]any
+	var failingWeapons []struct {
+		it   Item
+		base *ItemBase
+	}
+	for _, it := range snap.Items {
+		if !itemSlotFilled(it) {
+			continue
+		}
+		label, needStr, needDex, needInt := itemAttributeNeedOnBuild(snap, it)
+		if label == "" {
+			continue
+		}
+		if needStr > maxReqStr {
+			maxReqStr = needStr
+		}
+		if needDex > maxReqDex {
+			maxReqDex = needDex
+		}
+		if needInt > maxReqInt {
+			maxReqInt = needInt
+		}
+		if needStr > haveStr || needDex > haveDex || needInt > haveInt {
+			base := LookupItemBase(itemCatalogBase(it))
+			row := map[string]any{
+				"slot": strings.TrimSpace(it.Slot),
+				"name": label,
+			}
+			if base != nil {
+				row["base"] = base.Name
+				if zh := strings.TrimSpace(base.ZhTw); zh != "" {
+					row["zhTw"] = zh
+				}
+			}
+			if needStr > haveStr {
+				row["needStr"] = needStr
+				row["strDeficit"] = needStr - haveStr
+			}
+			if needDex > haveDex {
+				row["needDex"] = needDex
+				row["dexDeficit"] = needDex - haveDex
+			}
+			if needInt > haveInt {
+				row["needInt"] = needInt
+				row["intDeficit"] = needInt - haveInt
+			}
+			failingItems = append(failingItems, row)
+			if base != nil && (isMainHandType(base.Type) || isMartialWeaponItem(it)) {
+				failingWeapons = append(failingWeapons, struct {
+					it   Item
+					base *ItemBase
+				}{it: it, base: base})
+			}
+		}
+	}
+
+	strN, dexN, intN := supportAttributeCounts(snap)
+	if req := strN * 5; req > maxReqStr {
+		maxReqStr = req
+	}
+	if req := dexN * 5; req > maxReqDex {
+		maxReqDex = req
+	}
+	if req := intN * 5; req > maxReqInt {
+		maxReqInt = req
+	}
+	var failingSupports []map[string]any
+	addSuppFail := func(attr string, count, have int) {
+		capN := supportAttributeCapacity(have)
+		if count <= capN {
+			return
+		}
+		needAttr := count * 5
+		row := map[string]any{
+			"attr":         attr,
+			"haveSupports": count,
+			"limit":        capN,
+			"needAttr":     needAttr,
+			"deficit":      needAttr - have,
+		}
+		if names := overflowingSupportNames(snap, attr); len(names) > 0 {
+			row["supports"] = names
+		}
+		failingSupports = append(failingSupports, row)
+	}
+	addSuppFail("str", strN, haveStr)
+	addSuppFail("dex", dexN, haveDex)
+	addSuppFail("int", intN, haveInt)
+
+	strNeed := max(0, maxReqStr-haveStr)
+	dexNeed := max(0, maxReqDex-haveDex)
+	intNeed := max(0, maxReqInt-haveInt)
+	if strNeed == 0 && dexNeed == 0 && intNeed == 0 {
+		return nil
+	}
+
+	out := map[string]any{
+		"have": map[string]any{
+			"str": haveStr,
+			"dex": haveDex,
+			"int": haveInt,
+		},
+		"strNeed": strNeed,
+		"dexNeed": dexNeed,
+		"intNeed": intNeed,
+	}
+	if len(failingItems) > 0 {
+		out["failingItems"] = failingItems
+	}
+	if len(failingSupports) > 0 {
+		out["failingSupports"] = failingSupports
+	}
+
+	surplusIDs, surplusByAttr := surplusAttributeChoiceNodes(snap, haveStr, haveDex, haveInt, maxReqStr, maxReqDex, maxReqInt, 8)
+	if len(surplusIDs) > 0 {
+		out["surplusAttributeNodeIds"] = surplusIDs
+		out["surplusAttributeNodesByAttr"] = surplusByAttr
+	}
+
+	if affixes := legalAttributeAffixExamples(snap, snap.Level, strNeed > 0, dexNeed > 0, intNeed > 0); len(affixes) > 0 {
+		out["legalAttributeAffixes"] = affixes
+	}
+
+	var lowerWeapons []map[string]any
+	seenWeapon := map[string]bool{}
+	for _, fw := range failingWeapons {
+		for _, cand := range lowerRequirementSameClassWeaponBases(snap, fw.it, fw.base, haveStr, haveDex, haveInt, snap.Level, 4) {
+			key := strings.ToLower(asString(cand["name"]))
+			if key == "" || seenWeapon[key] {
+				continue
+			}
+			seenWeapon[key] = true
+			lowerWeapons = append(lowerWeapons, cand)
+			if len(lowerWeapons) >= 4 {
+				break
+			}
+		}
+		if len(lowerWeapons) >= 4 {
+			break
+		}
+	}
+	if len(lowerWeapons) > 0 {
+		out["lowerRequirementWeaponBases"] = lowerWeapons
+	}
+
+	var parts []string
+	var needLabels []string
+	if strNeed > 0 {
+		needLabels = append(needLabels, fmt.Sprintf("力量差 %d（目前 %d／需 %d）", strNeed, haveStr, maxReqStr))
+	}
+	if dexNeed > 0 {
+		needLabels = append(needLabels, fmt.Sprintf("敏捷差 %d（目前 %d／需 %d）", dexNeed, haveDex, maxReqDex))
+	}
+	if intNeed > 0 {
+		needLabels = append(needLabels, fmt.Sprintf("智慧差 %d（目前 %d／需 %d）", intNeed, haveInt, maxReqInt))
+	}
+	parts = append(parts, "屬性缺口："+strings.Join(needLabels, "、")+"。")
+	if len(surplusIDs) > 0 {
+		parts = append(parts, fmt.Sprintf("可一次改掉過剩屬性旅行節點 nodeIds=[%s]（每點 +5，請一次傳多個不同節點，不要反覆來回切同一顆節點）。", joinInts(surplusIDs, ",")))
+	}
+	if len(lowerWeapons) > 0 {
+		var wlabels []string
+		for _, w := range lowerWeapons {
+			nm := asString(w["zhTw"])
+			if nm == "" {
+				nm = asString(w["name"])
+			}
+			wlabels = append(wlabels, fmt.Sprintf("%s(Lv.%d 需力%d/敏%d/智%d)", nm, asInt(w["level"]), asInt(w["reqStr"]), asInt(w["reqDex"]), asInt(w["reqInt"])))
+		}
+		parts = append(parts, "或換同類較低需求武器底材："+strings.Join(wlabels, "、")+"。")
+	}
+	if affixes, ok := out["legalAttributeAffixes"].([]map[string]any); ok && len(affixes) > 0 {
+		parts = append(parts, "或在稀有飾品／防具補合法屬性詞綴（見 attributeShortfall.legalAttributeAffixes）。")
+	}
+	out["summaryTw"] = strings.Join(parts, " ")
+	return out
+}
+
+func surplusAttributeChoiceNodes(snap Snapshot, haveStr, haveDex, haveInt, maxReqStr, maxReqDex, maxReqInt, limit int) ([]int, map[string]any) {
+	if limit <= 0 {
+		limit = 8
+	}
+	surplus := map[string]int{
+		"str": haveStr - maxReqStr,
+		"dex": haveDex - maxReqDex,
+		"int": haveInt - maxReqInt,
+	}
+	grouped := map[string][]int{}
+	for _, id := range allocatedAttributeChoiceNodeIDs(snap) {
+		cur := nodeAttributeOverride(snap, id)
+		if cur == "" {
+			ds, dd, di := nodeDefaultAttributeBonus(id)
+			switch {
+			case ds > 0:
+				cur = "str"
+			case dd > 0:
+				cur = "dex"
+			case di > 0:
+				cur = "int"
+			default:
+				cur = "unset"
+			}
+		}
+		if cur == "unset" {
+			grouped["unset"] = append(grouped["unset"], id)
+			continue
+		}
+		if surplus[cur] >= 5 {
+			grouped[cur] = append(grouped[cur], id)
+		}
+	}
+	type bucket struct {
+		attr    string
+		surplus int
+		ids     []int
+	}
+	var buckets []bucket
+	for attr, ids := range grouped {
+		if len(ids) == 0 {
+			continue
+		}
+		s := surplus[attr]
+		if attr == "unset" {
+			s = 1_000_000 // unset nodes can always be assigned without losing any attribute
+		}
+		buckets = append(buckets, bucket{attr: attr, surplus: s, ids: ids})
+	}
+	sort.Slice(buckets, func(i, j int) bool {
+		if buckets[i].surplus != buckets[j].surplus {
+			return buckets[i].surplus > buckets[j].surplus
+		}
+		return buckets[i].attr < buckets[j].attr
+	})
+	var ids []int
+	byAttr := map[string]any{}
+	for _, b := range buckets {
+		if len(ids) >= limit {
+			break
+		}
+		rem := limit - len(ids)
+		take := b.ids
+		if len(take) > rem {
+			take = take[:rem]
+		}
+		ids = append(ids, take...)
+		entry := map[string]any{
+			"nodeIds": take,
+		}
+		if b.attr != "unset" {
+			entry["surplus"] = b.surplus
+		}
+		byAttr[b.attr] = entry
+	}
+	return ids, byAttr
+}
+
+func legalAttributeAffixExamples(snap Snapshot, charLevel int, needStr, needDex, needInt bool) []map[string]any {
+	ensureItemModCatalog()
+	ensureBaseCatalog()
+	wantKinds := map[string]bool{"all attributes": true}
+	if needStr {
+		wantKinds["strength"] = true
+	}
+	if needDex {
+		wantKinds["dexterity"] = true
+	}
+	if needInt {
+		wantKinds["intelligence"] = true
+	}
+	equippedBySlot := map[string]*ItemBase{}
+	for _, it := range snap.Items {
+		if !itemSlotFilled(it) {
+			continue
+		}
+		if b := LookupItemBase(itemCatalogBase(it)); b != nil {
+			equippedBySlot[strings.ToLower(strings.TrimSpace(it.Slot))] = b
+		}
+	}
+	slots := []string{"Amulet", "Ring 1", "Belt", "Gloves", "Helmet", "Boots"}
+	itemModMu.Lock()
+	mods := itemModCatalog
+	itemModMu.Unlock()
+
+	var rows []map[string]any
+	for _, slot := range slots {
+		base := equippedBySlot[strings.ToLower(slot)]
+		if base == nil {
+			base = pickWearableBase(baseHint{Slot: slot, Level: charLevel})
+		}
+		if base == nil {
+			continue
+		}
+		tags := itemSpawnTags(base)
+		type hit struct {
+			line string
+			lvl  int
+			mag  float64
+		}
+		best := map[string]hit{}
+		for _, m := range mods {
+			if m == nil || strings.ToUpper(strings.TrimSpace(m.Kind)) != "S" {
+				continue
+			}
+			if charLevel > 0 && m.Level > charLevel {
+				continue
+			}
+			if !modSpawnsOn(m, tags) {
+				continue
+			}
+			for _, stat := range m.Stats {
+				rolled := rollCatalogStat(stat)
+				if rolled == "" || affixLineIsCatalogRange(rolled) {
+					continue
+				}
+				match := reFlatAttribute.FindStringSubmatch(strings.TrimSpace(rolled))
+				if len(match) < 3 {
+					continue
+				}
+				kind := strings.ToLower(strings.Join(strings.Fields(match[2]), " "))
+				if !wantKinds[kind] {
+					continue
+				}
+				mag, err := strconv.ParseFloat(match[1], 64)
+				if err != nil {
+					continue
+				}
+				prev, ok := best[kind]
+				if !ok || m.Level > prev.lvl || (m.Level == prev.lvl && mag > prev.mag) {
+					best[kind] = hit{line: rolled, lvl: m.Level, mag: mag}
+				}
+			}
+		}
+		var affixes []string
+		for _, k := range []string{"strength", "dexterity", "intelligence", "all attributes"} {
+			if h, ok := best[k]; ok {
+				affixes = append(affixes, h.line)
+			}
+		}
+		if len(affixes) > 0 {
+			rows = append(rows, map[string]any{
+				"slot":    slot,
+				"affixes": affixes,
+			})
+		}
+	}
+	return rows
+}
+
+func lowerRequirementSameClassWeaponBases(snap Snapshot, it Item, failingBase *ItemBase, haveStr, haveDex, haveInt, charLevel, limit int) []map[string]any {
+	if failingBase == nil {
+		return nil
+	}
+	if limit <= 0 {
+		limit = 4
+	}
+	ensureBaseCatalog()
+	mult := 1
+	if allocatedKeystoneID(snap, "Giant's Blood") != 0 && isMartialWeaponItem(it) {
+		mult = 3
+	}
+	failDeficit := max(0, failingBase.Str*mult-haveStr) + max(0, failingBase.Dex*mult-haveDex) + max(0, failingBase.Int*mult-haveInt)
+
+	type candidate struct {
+		base    *ItemBase
+		reqStr  int
+		reqDex  int
+		reqInt  int
+		deficit int
+	}
+	var cands []candidate
+	baseMu.Lock()
+	for _, b := range baseCatalog {
+		if b == nil || !strings.EqualFold(b.Type, failingBase.Type) {
+			continue
+		}
+		if strings.EqualFold(b.Name, failingBase.Name) {
+			continue
+		}
+		if hasBaseTag(b, "runeforged") || hasBaseTag(b, "cannon") {
+			continue
+		}
+		if charLevel > 0 && b.Level > charLevel {
+			continue
+		}
+		rStr, rDex, rInt := b.Str*mult, b.Dex*mult, b.Int*mult
+		def := max(0, rStr-haveStr) + max(0, rDex-haveDex) + max(0, rInt-haveInt)
+		if def >= failDeficit {
+			continue
+		}
+		cands = append(cands, candidate{
+			base:    b,
+			reqStr:  rStr,
+			reqDex:  rDex,
+			reqInt:  rInt,
+			deficit: def,
+		})
+	}
+	baseMu.Unlock()
+
+	sort.Slice(cands, func(i, j int) bool {
+		wi, wj := cands[i].deficit == 0, cands[j].deficit == 0
+		if wi != wj {
+			return wi
+		}
+		if !wi && cands[i].deficit != cands[j].deficit {
+			return cands[i].deficit < cands[j].deficit
+		}
+		if cands[i].base.Level != cands[j].base.Level {
+			return cands[i].base.Level > cands[j].base.Level
+		}
+		return cands[i].base.Name < cands[j].base.Name
+	})
+	if len(cands) > limit {
+		cands = cands[:limit]
+	}
+	out := make([]map[string]any, 0, len(cands))
+	for _, c := range cands {
+		row := map[string]any{
+			"name":        c.base.Name,
+			"type":        c.base.Type,
+			"level":       c.base.Level,
+			"reqStr":      c.reqStr,
+			"reqDex":      c.reqDex,
+			"reqInt":      c.reqInt,
+			"wearableNow": c.deficit == 0,
+		}
+		if zh := strings.TrimSpace(c.base.ZhTw); zh != "" {
+			row["zhTw"] = zh
+		}
+		out = append(out, row)
+	}
+	return out
 }
 
 func attachNearestJewelSocketFacts(out map[string]any, snap Snapshot, warns []map[string]any) {

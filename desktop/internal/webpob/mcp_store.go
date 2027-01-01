@@ -333,6 +333,7 @@ func (s *MCPSession) toolEditAttribute(args map[string]any) map[string]any {
 		out["skippedNoOpNodeIds"] = skipped
 		out["unsetAttributeChoiceNodes"] = unset
 		out["hint"] = out["detailTw"]
+		attachAttributeShortfall(out, live, sessionCalc(s))
 		return out
 	}
 	syncActiveTreeSpec(&next)
@@ -346,6 +347,13 @@ func (s *MCPSession) toolEditAttribute(args map[string]any) map[string]any {
 		out["partial"] = true
 		out["hint"] = "已寫入 " + strconv.Itoa(len(applied)) + " 個屬性旅行節點；有些 id 無效，請只用 unsetAttributeChoiceNodes。"
 	}
+	attrCalc := sessionCalc(s)
+	if liveAttributesReported(attrCalc) {
+		attrCalc.Str += 5 * (len(next.AttrStr) - len(live.AttrStr))
+		attrCalc.Dex += 5 * (len(next.AttrDex) - len(live.AttrDex))
+		attrCalc.Int += 5 * (len(next.AttrInt) - len(live.AttrInt))
+	}
+	attachAttributeShortfall(out, next, attrCalc)
 	return out
 }
 
