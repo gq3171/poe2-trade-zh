@@ -76,6 +76,13 @@ func TestAgentPreFinishSelfCheckPrompt(t *testing.T) {
 		"compatibleSupportsTotal",
 		"kind=support skill=",
 		"效果摘要",
+		"一般多詞綴",
+		"+10% to Fire Resistance",
+		"skillGroups",
+		"燃油擲彈",
+		"女巫殺手",
+		"Concentration",
+		"strongerStageDiff",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("pre-finish self-check missing %q", want)

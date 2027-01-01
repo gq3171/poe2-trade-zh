@@ -482,6 +482,9 @@ type LiveCalcReport = {
   str: number;
   dex: number;
   int: number;
+  fireResOverCap: number;
+  coldResOverCap: number;
+  lightningResOverCap: number;
 };
 
 function finiteNum(...vals: unknown[]): number {
@@ -559,6 +562,9 @@ function readCalcStats(state: {
     str: Math.round(finiteNum(def.str, def.strength, calc.str, calc.strength)),
     dex: Math.round(finiteNum(def.dex, def.dexterity, calc.dex, calc.dexterity)),
     int: Math.round(finiteNum(def.int, def.intelligence, calc.int, calc.intelligence)),
+    fireResOverCap: finiteNum(def.fireResistOvercap, def.fireResistOverCap, calc.fireResistOvercap),
+    coldResOverCap: finiteNum(def.coldResistOvercap, def.coldResistOverCap, calc.coldResistOvercap),
+    lightningResOverCap: finiteNum(def.lightningResistOvercap, def.lightningResistOverCap, calc.lightningResistOvercap),
   };
 }
 
@@ -586,6 +592,9 @@ const emptyCalc = (): LiveCalcReport => ({
   str: 0,
   dex: 0,
   int: 0,
+  fireResOverCap: 0,
+  coldResOverCap: 0,
+  lightningResOverCap: 0,
 });
 
 const exileValuerWaitForCalc = async (): Promise<LiveCalcReport> => {
@@ -651,6 +660,9 @@ const exileValuerReportCalc = async (seq: number): Promise<void> => {
         str: calc.str,
         dex: calc.dex,
         int: calc.int,
+        fireResOverCap: calc.fireResOverCap,
+        coldResOverCap: calc.coldResOverCap,
+        lightningResOverCap: calc.lightningResOverCap,
       }),
     });
   } catch {

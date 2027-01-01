@@ -28,29 +28,33 @@ const speakWithoutCanned = "模型沒有說出判斷。本機視窗以目前這�
 
 // LiveCalc is the last number set the local WebPoB window reported.
 type LiveCalc struct {
-	Available        bool
-	DPS              float64
-	Life             float64
-	EnergyShield     float64
-	EffectiveHP      float64
-	FireRes          float64
-	ColdRes          float64
-	LightningRes     float64
-	ChaosRes         float64
-	Armour           float64
-	Evasion          float64
-	Block            float64
-	Speed            float64
-	Cooldown         float64
-	Projectiles      float64
-	HitDPS           float64
-	AverageHit       float64
-	HitChance        float64
-	Spirit           float64
-	UnreservedSpirit float64
-	Str              int
-	Dex              int
-	Int              int
+	Available           bool
+	DPS                 float64
+	Life                float64
+	EnergyShield        float64
+	EffectiveHP         float64
+	FireRes             float64
+	ColdRes             float64
+	LightningRes        float64
+	ChaosRes            float64
+	Armour              float64
+	Evasion             float64
+	Block               float64
+	Speed               float64
+	Cooldown            float64
+	Projectiles         float64
+	HitDPS              float64
+	AverageHit          float64
+	HitChance           float64
+	Spirit              float64
+	UnreservedSpirit    float64
+	Str                 int
+	Dex                 int
+	Int                 int
+	FireResOverCap      float64
+	ColdResOverCap      float64
+	LightningResOverCap float64
+	ResOverCapKnown     bool
 }
 
 func emptyCoreSlots(snap Snapshot) []string {
@@ -752,6 +756,9 @@ func (s *MCPSession) stageSetupProblemsWithCalc(snap Snapshot, calc LiveCalc) []
 	if d := dpsZeroComplianceProblem(snap, calc); d != "" {
 		probs = append(probs, d)
 	}
+	if s != nil && s.endgameWeakerThanMeasuredStage() {
+		probs = append(probs, s.endgameWeakerThanStageProblem())
+	}
 	return probs
 }
 
@@ -1155,7 +1162,7 @@ func liveCalcJSON(c LiveCalc) map[string]any {
 }
 
 func liveWindowCalcJSON(snap Snapshot, c LiveCalc) map[string]any {
-	return map[string]any{
+	out := map[string]any{
 		"available":        c.Available,
 		"dps":              c.DPS,
 		"life":             c.Life,
@@ -1182,6 +1189,15 @@ func liveWindowCalcJSON(snap Snapshot, c LiveCalc) map[string]any {
 		"int":              c.Int,
 		"resGaps":          windowResGaps(snap, c),
 	}
+	if c.ResOverCapKnown {
+		out["fireResOverCap"] = c.FireResOverCap
+		out["coldResOverCap"] = c.ColdResOverCap
+		out["lightningResOverCap"] = c.LightningResOverCap
+		out["fireResUncapped"] = c.FireRes + c.FireResOverCap
+		out["coldResUncapped"] = c.ColdRes + c.ColdResOverCap
+		out["lightningResUncapped"] = c.LightningRes + c.LightningResOverCap
+	}
+	return out
 }
 
 func (h *Hub) liveCalc() LiveCalc {
@@ -1283,12 +1299,16 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 	cwarns := calcWarnings(snap, calc)
 	if s != nil && s.endgameWeakerThanMeasuredStage() {
 		cmp := s.stageDPSComparison()
-		cwarns = append(cwarns, map[string]any{
+		warn := map[string]any{
 			"reason":         "endgameWeakerThanStage",
-			"detailTw":       fmt.Sprintf("目前 %d 級 DPS %.2f 低於已量測的 %d 級 DPS %.2f。終局比更低等級的快照弱，把較強那一套帶回 Lv.99。", cmp.CurrentLevel, cmp.CurrentDPS, cmp.PeakLevel, cmp.PeakDPS),
+			"detailTw":       s.endgameWeakerThanStageProblem(),
 			"higherDPSStage": cmp.PeakLevel,
 			"higherDPS":      cmp.PeakDPS,
-		})
+		}
+		if diff := s.strongerStageDiff(cmp.PeakLevel); len(diff) > 0 {
+			warn["strongerStageDiff"] = diff
+		}
+		cwarns = append(cwarns, warn)
 	}
 	if s != nil && s.endgameEHPWeakerThanMeasuredStage() {
 		cmp := s.stageEHPComparison()
@@ -1891,9 +1911,29 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 		add("hitChanceLow", fmt.Sprintf("命中率 %.0f%%。這是視窗現在的命中事實。", calc.HitChance))
 	}
 	if unusedSpirit(snap, calc) {
-		add("unusedSpirit", unusedSpiritDetail(calc))
+		w := map[string]any{
+			"reason":   "unusedSpirit",
+			"detailTw": unusedSpiritDetailFor(snap, calc),
+			"skill":    mainID,
+		}
+		if snap.Level >= 90 {
+			if cands := spiritReservationCandidates(snap, calc.UnreservedSpirit); len(cands) > 0 {
+				w["spiritCandidates"] = cands
+			}
+		}
+		out = append(out, w)
 	} else if leftoverSpirit(snap, calc) {
-		add("leftoverSpirit", leftoverSpiritDetail(calc))
+		w := map[string]any{
+			"reason":   "leftoverSpirit",
+			"detailTw": leftoverSpiritDetailFor(snap, calc),
+			"skill":    mainID,
+		}
+		if snap.Level >= 90 && calc.UnreservedSpirit >= 30 {
+			if cands := spiritReservationCandidates(snap, calc.UnreservedSpirit); len(cands) > 0 {
+				w["spiritCandidates"] = cands
+			}
+		}
+		out = append(out, w)
 	}
 	if snap.Level >= 90 {
 		if w := openMainSupportSlotsWarning(snap); w != nil {
@@ -2516,7 +2556,7 @@ func decorateSkillDescription(out map[string]any, info *GemInfo, offset, limit i
 	if weap := weaponRequirementTypes(info); len(weap) > 0 {
 		out["weaponRequirements"] = weap
 	}
-	if !strings.EqualFold(info.Cat, "support") {
+	if info.Kind == KindSkill && !strings.EqualFold(info.Cat, "support") && info.Kind != KindItem {
 		attachCompatibleSupportPage(out, info, "", offset, limit)
 	}
 }
@@ -3208,7 +3248,7 @@ func endgameWindowWorkHint(snap Snapshot, calc LiveCalc) string {
 		}
 	}
 	if leftoverSpirit(snap, calc) {
-		parts = append(parts, leftoverSpiritDetail(calc))
+		parts = append(parts, leftoverSpiritDetailFor(snap, calc))
 	}
 	return strings.Join(parts, " ")
 }
@@ -3718,6 +3758,187 @@ func leftoverSpiritDetail(calc LiveCalc) string {
 	return msg
 }
 
+func unusedSpiritDetailFor(snap Snapshot, calc LiveCalc) string {
+	return appendSpiritCandidates(unusedSpiritDetail(calc), snap, calc)
+}
+
+func leftoverSpiritDetailFor(snap Snapshot, calc LiveCalc) string {
+	return appendSpiritCandidates(leftoverSpiritDetail(calc), snap, calc)
+}
+
+func appendSpiritCandidates(msg string, snap Snapshot, calc LiveCalc) string {
+	if snap.Level < 90 || calc.UnreservedSpirit < 30 {
+		return msg
+	}
+	cands := spiritReservationCandidates(snap, calc.UnreservedSpirit)
+	if len(cands) == 0 {
+		return msg
+	}
+	return msg + "可掛真實精魂技能：" + formatSpiritCandidates(cands) + "。"
+}
+
+func gemHasReservation(g *GemInfo) bool {
+	if g == nil {
+		return false
+	}
+	if g.SpiritReserve > 0 {
+		return true
+	}
+	for _, t := range g.Stypes {
+		if strings.EqualFold(strings.TrimSpace(t), "HasReservation") {
+			return true
+		}
+	}
+	return false
+}
+
+func spiritReservationCandidates(snap Snapshot, leftover float64) []map[string]any {
+	if leftover < 30 {
+		return nil
+	}
+	equipped := map[string]bool{}
+	mark := func(s string) {
+		s = strings.ToLower(strings.TrimSpace(s))
+		if s != "" {
+			equipped[s] = true
+		}
+	}
+	for _, grp := range snap.Skills {
+		for _, g := range grp.Gems {
+			if isSupportGem(g) {
+				continue
+			}
+			mark(g.SkillID)
+			mark(g.NameSpec)
+			if info := LookupGem(g.SkillID); info != nil {
+				mark(info.ID)
+				mark(info.En)
+				mark(displayNameTW(info))
+			} else if info := LookupGem(g.NameSpec); info != nil {
+				mark(info.ID)
+				mark(info.En)
+				mark(displayNameTW(info))
+			}
+		}
+	}
+	type cand struct {
+		g     *GemInfo
+		cost  int
+		score int
+	}
+	var list []cand
+	for _, g := range allGems() {
+		if g == nil || g.Kind != KindSkill || strings.EqualFold(g.Cat, "support") {
+			continue
+		}
+		if !gemHasReservation(g) {
+			continue
+		}
+		id := strings.ToLower(g.ID)
+		if strings.Contains(id, "ascendancy") || strings.Contains(id, "unique") ||
+			strings.Contains(id, "banner") || strings.Contains(id, "cultural") {
+			continue
+		}
+		if equipped[strings.ToLower(g.ID)] || equipped[strings.ToLower(g.En)] || equipped[strings.ToLower(displayNameTW(g))] {
+			continue
+		}
+		cost := g.SpiritReserve
+		if cost > 0 && leftover > 0 && float64(cost) > leftover+0.5 {
+			continue
+		}
+		if cost <= 0 && leftover < 30 {
+			continue
+		}
+		list = append(list, cand{g: g, cost: cost, score: spiritReservationScore(g, cost)})
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		if list[i].score != list[j].score {
+			return list[i].score > list[j].score
+		}
+		if list[i].cost != list[j].cost {
+			return list[i].cost < list[j].cost
+		}
+		return displayNameTW(list[i].g) < displayNameTW(list[j].g)
+	})
+	const maxSpiritCandidates = 8
+	if len(list) > maxSpiritCandidates {
+		list = list[:maxSpiritCandidates]
+	}
+	out := make([]map[string]any, 0, len(list))
+	for _, c := range list {
+		row := map[string]any{
+			"zhTw":  displayNameTW(c.g),
+			"en":    c.g.En,
+			"skill": playerSkillID(c.g),
+		}
+		if c.cost > 0 {
+			row["spirit"] = c.cost
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+func spiritReservationScore(g *GemInfo, cost int) int {
+	if g == nil {
+		return 0
+	}
+	id := strings.ToLower(strings.TrimSpace(g.ID) + " " + g.En + " " + displayNameTW(g))
+	score := 0
+	switch {
+	case strings.Contains(id, "heraldofash") || strings.Contains(id, "herald of ash") || strings.Contains(id, "灰燼之捷"):
+		score += 50
+	case strings.Contains(id, "heraldofthunder") || strings.Contains(id, "herald of thunder") || strings.Contains(id, "閃電之捷"):
+		score += 50
+	case strings.Contains(id, "winddancer") || strings.Contains(id, "wind dancer") || strings.Contains(id, "風魔舞者"):
+		score += 50
+	case strings.Contains(id, "purityoffire") || strings.Contains(id, "purity of fire") || strings.Contains(id, "火焰淨化"):
+		score += 48
+	case strings.Contains(id, "purityofice") || strings.Contains(id, "purity of ice") || strings.Contains(id, "purityoflightning") || strings.Contains(id, "purity of lightning"):
+		score += 36
+	case strings.Contains(id, "heraldofice") || strings.Contains(id, "herald of ice") || strings.Contains(id, "冰霜之捷"):
+		score += 40
+	}
+	for _, t := range append(append([]string{}, g.Tags...), g.Stypes...) {
+		switch strings.ToLower(strings.TrimSpace(t)) {
+		case "herald":
+			score += 18
+		case "aura":
+			score += 8
+		case "persistent", "buff":
+			score += 2
+		case "createsminion", "minion":
+			score -= 20
+		}
+	}
+	if strings.Contains(id, "warmth") || strings.Contains(id, "溫暖") {
+		score -= 25
+	}
+	if cost > 0 {
+		score += cost / 10
+	}
+	return score
+}
+
+func formatSpiritCandidates(cands []map[string]any) string {
+	var parts []string
+	for _, c := range cands {
+		tw := strings.TrimSpace(asString(c["zhTw"]))
+		if tw == "" {
+			tw = strings.TrimSpace(asString(c["en"]))
+		}
+		if tw == "" {
+			continue
+		}
+		if n := asInt(c["spirit"]); n > 0 {
+			parts = append(parts, fmt.Sprintf("%s（%d 精魂）", tw, n))
+		} else {
+			parts = append(parts, tw)
+		}
+	}
+	return strings.Join(parts, "、")
+}
+
 func mainSkillSupportUsage(snap Snapshot) (used, limit int, skillTw string) {
 	idx := mainSkillGroupIndex(snap)
 	if idx < 0 || idx >= len(snap.Skills) {
@@ -3791,6 +4012,11 @@ func (s *MCPSession) attachEndgameCeilingFacts(out map[string]any, snap Snapshot
 		out["spirit"] = calc.Spirit
 		out["spiritUnreserved"] = calc.UnreservedSpirit
 		out["spiritRemaining"] = calc.UnreservedSpirit
+		if snap.Level >= 90 && calc.UnreservedSpirit >= 30 {
+			if cands := spiritReservationCandidates(snap, calc.UnreservedSpirit); len(cands) > 0 {
+				out["spiritCandidates"] = cands
+			}
+		}
 	}
 	if s != nil {
 		cmp := s.stageDPSComparison()
@@ -3798,6 +4024,9 @@ func (s *MCPSession) attachEndgameCeilingFacts(out map[string]any, snap Snapshot
 			out["endgameWeakerThanStage"] = true
 			out["higherDPSStage"] = cmp.PeakLevel
 			out["higherDPS"] = cmp.PeakDPS
+			if diff := s.strongerStageDiff(cmp.PeakLevel); len(diff) > 0 {
+				out["strongerStageDiff"] = diff
+			}
 		}
 		ehp := s.stageEHPComparison()
 		if ehp.Weaker {
@@ -4186,11 +4415,18 @@ func maxFloat(a, b float64) float64 {
 	return b
 }
 
-func displayedUncappedRes(itemTotal, calcValue float64, level int, calcLive bool) float64 {
-	// WebPoB's sidebar uncapped number is post-penalty. Prefer a live calc
-	// that already exceeds the 75% cap (the window reported that uncapped
-	// value). Otherwise estimate from item totals plus the chapter penalty
-	// instead of quoting raw pre-penalty gear sums.
+func displayedUncappedRes(itemTotal, calcValue, overCap float64, overCapKnown bool, level int, calcLive bool) float64 {
+	// WebPoB's sidebar uncapped number is FireResist + FireResistOverCap
+	// from the Lua calc. Prefer those fields when the window reported them
+	// so the warning matches the sidebar to 1%. Otherwise a live calc that
+	// already exceeds the 75% cap, then item totals plus the chapter penalty.
+	if calcLive && overCapKnown {
+		uncapped := calcValue + overCap
+		if uncapped < 0 {
+			return 0
+		}
+		return uncapped
+	}
 	if calcLive && calcValue > elementalResCap {
 		return calcValue
 	}
@@ -4212,9 +4448,9 @@ func severelyOvercappedResLine(snap Snapshot, calc LiveCalc) string {
 		uncapped float64
 	}
 	rows := []row{
-		{"Fire Res", displayedUncappedRes(itemF, calc.FireRes, snap.Level, live)},
-		{"Cold Res", displayedUncappedRes(itemC, calc.ColdRes, snap.Level, live)},
-		{"Lightning Res", displayedUncappedRes(itemL, calc.LightningRes, snap.Level, live)},
+		{"Fire Res", displayedUncappedRes(itemF, calc.FireRes, calc.FireResOverCap, calc.ResOverCapKnown, snap.Level, live)},
+		{"Cold Res", displayedUncappedRes(itemC, calc.ColdRes, calc.ColdResOverCap, calc.ResOverCapKnown, snap.Level, live)},
+		{"Lightning Res", displayedUncappedRes(itemL, calc.LightningRes, calc.LightningResOverCap, calc.ResOverCapKnown, snap.Level, live)},
 	}
 	var parts []string
 	var waste float64
@@ -4642,9 +4878,9 @@ func spiritSkillEquipped(snap Snapshot) bool {
 func unfinishedWindowWorkHint(snap Snapshot, calc LiveCalc) string {
 	var parts []string
 	if unusedSpirit(snap, calc) {
-		parts = append(parts, unusedSpiritDetail(calc))
+		parts = append(parts, unusedSpiritDetailFor(snap, calc))
 	} else if leftoverSpirit(snap, calc) {
-		parts = append(parts, leftoverSpiritDetail(calc))
+		parts = append(parts, leftoverSpiritDetailFor(snap, calc))
 	}
 	for _, w := range supportAttributeLimitWarnings(snap, calc) {
 		if d := strings.TrimSpace(asString(w["detailTw"])); d != "" {
@@ -4675,8 +4911,185 @@ func (s *MCPSession) stageDPSWorkHint() string {
 	if s == nil || !s.endgameWeakerThanMeasuredStage() {
 		return ""
 	}
+	msg := s.endgameWeakerThanStageProblem()
+	if !strings.Contains(msg, "endgameWeakerThanStage") {
+		msg = "endgameWeakerThanStage=true：" + msg
+	}
+	if !strings.Contains(msg, "appliedWindow") {
+		msg += "appliedWindow 含能量護盾、格擋、護甲、有效生命。"
+	}
+	return msg
+}
+
+func (s *MCPSession) endgameWeakerThanStageProblem() string {
+	if s == nil {
+		return ""
+	}
 	cmp := s.stageDPSComparison()
-	return fmt.Sprintf("endgameWeakerThanStage=true：目前 %d 級 DPS %.2f 低於已量測的 %d 級 DPS %.2f。終局比更低等級的快照弱，把較強那一套帶回 Lv.99。appliedWindow 含能量護盾、格擋、護甲、有效生命。", cmp.CurrentLevel, cmp.CurrentDPS, cmp.PeakLevel, cmp.PeakDPS)
+	msg := fmt.Sprintf("endgameWeakerThanStage：目前 %d 級 DPS %.2f 低於已量測的 %d 級 DPS %.2f。終局比更低等級的快照弱，把較強那一套帶回 Lv.99。", cmp.CurrentLevel, cmp.CurrentDPS, cmp.PeakLevel, cmp.PeakDPS)
+	if extra := s.strongerStageDiffLine(cmp.PeakLevel); extra != "" {
+		msg += extra
+	}
+	return msg
+}
+
+func (s *MCPSession) strongerStageDiff(peakLevel int) map[string]any {
+	if s == nil || peakLevel <= 0 {
+		return nil
+	}
+	live := s.live()
+	s.mu.Lock()
+	peak, ok := s.stageSnaps[peakLevel]
+	s.mu.Unlock()
+	diff := map[string]any{"level": peakLevel}
+	if !ok {
+		return diff
+	}
+	if extra := extraNotableNames(peak, live); len(extra) > 0 {
+		diff["extraNotables"] = extra
+	}
+	if extra := extraActiveSkillNames(peak, live); len(extra) > 0 {
+		diff["extraSkills"] = extra
+	}
+	if extra := extraSupportNames(peak, live); len(extra) > 0 {
+		diff["extraSupports"] = extra
+	}
+	return diff
+}
+
+func (s *MCPSession) strongerStageDiffLine(peakLevel int) string {
+	diff := s.strongerStageDiff(peakLevel)
+	if len(diff) == 0 {
+		return ""
+	}
+	var parts []string
+	if names := asStrings(diff["extraNotables"]); len(names) > 0 {
+		parts = append(parts, "天賦 "+strings.Join(names, "／"))
+	}
+	if names := asStrings(diff["extraSkills"]); len(names) > 0 {
+		parts = append(parts, "技能 "+strings.Join(names, "／"))
+	}
+	if names := asStrings(diff["extraSupports"]); len(names) > 0 {
+		parts = append(parts, "輔助 "+strings.Join(names, "／"))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	lv := asInt(diff["level"])
+	if lv <= 0 {
+		lv = peakLevel
+	}
+	return fmt.Sprintf("較強 Lv.%d 多了%s。", lv, strings.Join(parts, "、"))
+}
+
+func extraNotableNames(stronger, current Snapshot) []string {
+	have := map[int]bool{}
+	for _, id := range current.Nodes {
+		have[id] = true
+	}
+	var extra []string
+	seen := map[string]bool{}
+	for _, id := range stronger.Nodes {
+		if id == 0 || have[id] {
+			continue
+		}
+		g := describedNode(id)
+		if g == nil {
+			continue
+		}
+		cat := strings.ToLower(g.Cat)
+		if cat != "notable" && cat != "keystone" {
+			continue
+		}
+		name := strings.TrimSpace(g.ZhTw)
+		if name == "" {
+			name = strings.TrimSpace(g.En)
+		}
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		extra = append(extra, name)
+		if len(extra) >= 8 {
+			break
+		}
+	}
+	return extra
+}
+
+func extraActiveSkillNames(stronger, current Snapshot) []string {
+	return extraSkillNames(stronger, current, false)
+}
+
+func extraSupportNames(stronger, current Snapshot) []string {
+	return extraSkillNames(stronger, current, true)
+}
+
+func extraSkillNames(stronger, current Snapshot, supports bool) []string {
+	have := map[string]bool{}
+	for _, name := range snapshotSkillNames(current, supports) {
+		have[strings.ToLower(name)] = true
+	}
+	var extra []string
+	seen := map[string]bool{}
+	for _, name := range snapshotSkillNames(stronger, supports) {
+		key := strings.ToLower(name)
+		if have[key] || seen[key] || name == "" {
+			continue
+		}
+		seen[key] = true
+		extra = append(extra, name)
+		if len(extra) >= 8 {
+			break
+		}
+	}
+	return extra
+}
+
+func snapshotSkillNames(snap Snapshot, supports bool) []string {
+	var out []string
+	for _, grp := range snap.Skills {
+		if grp.Disabled {
+			continue
+		}
+		for _, g := range grp.Gems {
+			if g.Disabled {
+				continue
+			}
+			isSup := isSupportGem(g)
+			if isSup != supports {
+				continue
+			}
+			name := gemNameTW(g)
+			if name == "" {
+				name = strings.TrimSpace(g.NameSpec)
+			}
+			if name == "" {
+				name = strings.TrimSpace(g.SkillID)
+			}
+			if name != "" {
+				out = append(out, name)
+			}
+		}
+	}
+	return out
+}
+
+func describedNode(id int) *GemInfo {
+	if id == 0 {
+		return nil
+	}
+	for _, g := range allPassives() {
+		if g != nil && g.NodeID == id {
+			return g
+		}
+	}
+	for _, g := range allAscendancies() {
+		if g != nil && g.NodeID == id {
+			return g
+		}
+	}
+	return nil
 }
 
 func (s *MCPSession) stageEHPWorkHint() string {

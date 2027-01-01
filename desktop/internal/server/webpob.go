@@ -59,60 +59,67 @@ func (s *Server) handleWebPoBAPI(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && rest == "calc":
 		defer r.Body.Close()
 		var payload struct {
-			Seq              int     `json:"seq"`
-			Generation       int     `json:"generation"`
-			Available        bool    `json:"available"`
-			DPS              float64 `json:"dps"`
-			Life             float64 `json:"life"`
-			EnergyShield     float64 `json:"energyShield"`
-			EffectiveHP      float64 `json:"effectiveHP"`
-			FireRes          float64 `json:"fireRes"`
-			ColdRes          float64 `json:"coldRes"`
-			LightningRes     float64 `json:"lightningRes"`
-			ChaosRes         float64 `json:"chaosRes"`
-			Armour           float64 `json:"armour"`
-			Evasion          float64 `json:"evasion"`
-			Block            float64 `json:"block"`
-			Speed            float64 `json:"speed"`
-			Cooldown         float64 `json:"cooldown"`
-			Projectiles      float64 `json:"projectiles"`
-			HitDPS           float64 `json:"hitDps"`
-			AverageHit       float64 `json:"averageHit"`
-			HitChance        float64 `json:"hitChance"`
-			Spirit           float64 `json:"spirit"`
-			UnreservedSpirit float64 `json:"spiritUnreserved"`
-			Str              int     `json:"str"`
-			Dex              int     `json:"dex"`
-			Int              int     `json:"int"`
+			Seq                 int     `json:"seq"`
+			Generation          int     `json:"generation"`
+			Available           bool    `json:"available"`
+			DPS                 float64 `json:"dps"`
+			Life                float64 `json:"life"`
+			EnergyShield        float64 `json:"energyShield"`
+			EffectiveHP         float64 `json:"effectiveHP"`
+			FireRes             float64 `json:"fireRes"`
+			ColdRes             float64 `json:"coldRes"`
+			LightningRes        float64 `json:"lightningRes"`
+			ChaosRes            float64 `json:"chaosRes"`
+			Armour              float64 `json:"armour"`
+			Evasion             float64 `json:"evasion"`
+			Block               float64 `json:"block"`
+			Speed               float64 `json:"speed"`
+			Cooldown            float64 `json:"cooldown"`
+			Projectiles         float64 `json:"projectiles"`
+			HitDPS              float64 `json:"hitDps"`
+			AverageHit          float64 `json:"averageHit"`
+			HitChance           float64 `json:"hitChance"`
+			Spirit              float64 `json:"spirit"`
+			UnreservedSpirit    float64 `json:"spiritUnreserved"`
+			Str                 int     `json:"str"`
+			Dex                 int     `json:"dex"`
+			Int                 int     `json:"int"`
+			FireResOverCap      float64 `json:"fireResOverCap"`
+			ColdResOverCap      float64 `json:"coldResOverCap"`
+			LightningResOverCap float64 `json:"lightningResOverCap"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&payload); err != nil || payload.Seq <= 0 {
 			writeJSONErr(w, http.StatusBadRequest, "無效的計算回報", false)
 			return
 		}
 		s.WebPoB.ReportLiveCalc(payload.Generation, payload.Seq, webpob.LiveCalc{
-			Available:        payload.Available,
-			DPS:              payload.DPS,
-			Life:             payload.Life,
-			EnergyShield:     payload.EnergyShield,
-			EffectiveHP:      payload.EffectiveHP,
-			FireRes:          payload.FireRes,
-			ColdRes:          payload.ColdRes,
-			LightningRes:     payload.LightningRes,
-			ChaosRes:         payload.ChaosRes,
-			Armour:           payload.Armour,
-			Evasion:          payload.Evasion,
-			Block:            payload.Block,
-			Speed:            payload.Speed,
-			Cooldown:         payload.Cooldown,
-			Projectiles:      payload.Projectiles,
-			HitDPS:           payload.HitDPS,
-			AverageHit:       payload.AverageHit,
-			HitChance:        payload.HitChance,
-			Spirit:           payload.Spirit,
-			UnreservedSpirit: payload.UnreservedSpirit,
-			Str:              payload.Str,
-			Dex:              payload.Dex,
-			Int:              payload.Int,
+			Available:           payload.Available,
+			DPS:                 payload.DPS,
+			Life:                payload.Life,
+			EnergyShield:        payload.EnergyShield,
+			EffectiveHP:         payload.EffectiveHP,
+			FireRes:             payload.FireRes,
+			ColdRes:             payload.ColdRes,
+			LightningRes:        payload.LightningRes,
+			ChaosRes:            payload.ChaosRes,
+			Armour:              payload.Armour,
+			Evasion:             payload.Evasion,
+			Block:               payload.Block,
+			Speed:               payload.Speed,
+			Cooldown:            payload.Cooldown,
+			Projectiles:         payload.Projectiles,
+			HitDPS:              payload.HitDPS,
+			AverageHit:          payload.AverageHit,
+			HitChance:           payload.HitChance,
+			Spirit:              payload.Spirit,
+			UnreservedSpirit:    payload.UnreservedSpirit,
+			Str:                 payload.Str,
+			Dex:                 payload.Dex,
+			Int:                 payload.Int,
+			FireResOverCap:      payload.FireResOverCap,
+			ColdResOverCap:      payload.ColdResOverCap,
+			LightningResOverCap: payload.LightningResOverCap,
+			ResOverCapKnown:     true,
 		})
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "seq": payload.Seq, "available": payload.Available})
 	case r.Method == http.MethodPost && rest == "open":
@@ -172,18 +179,18 @@ func (s *Server) handleWebPoBAPI(w http.ResponseWriter, r *http.Request) {
 		s.WebPoB.StartAgent(goal, payload.XML, delay)
 		s.fireWindow("open-webpob", "")
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":            true,
-			"action":        "open-webpob",
-			"demo":          false,
-			"agent":         true,
-			"legacyRecipe":  true,
+			"ok":             true,
+			"action":         "open-webpob",
+			"demo":           false,
+			"agent":          true,
+			"legacyRecipe":   true,
 			"legacyEndpoint": true,
-			"delayMs":       int(delay / time.Millisecond),
-			"goalTw":        payload.GoalTw,
-			"class":         goal.ClassName,
-			"ascend":        goal.Ascendancy,
-			"skill":         goal.SkillID,
-			"noteTw":        "這是固定舊版 /agent 食譜腳本（legacyRecipe），不是聊天配裝 Agent。聊天配裝走 POST /api/webpob/chat。",
+			"delayMs":        int(delay / time.Millisecond),
+			"goalTw":         payload.GoalTw,
+			"class":          goal.ClassName,
+			"ascend":         goal.Ascendancy,
+			"skill":          goal.SkillID,
+			"noteTw":         "這是固定舊版 /agent 食譜腳本（legacyRecipe），不是聊天配裝 Agent。聊天配裝走 POST /api/webpob/chat。",
 		})
 	case rest == "mcp":
 		if r.Method == http.MethodGet {

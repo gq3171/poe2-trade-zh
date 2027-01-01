@@ -10,32 +10,33 @@ import (
 
 // GemInfo is one skill or support as stored in embedded WebPoB poe2-gems.json.
 type GemInfo struct {
-	ID         string
-	En         string
-	Zh         string
-	ZhTw       string
-	Cat        string
-	Tier       int
-	Tags       []string
-	Stypes     []string
-	ReqTypes   []string
-	ExcTypes   []string
-	AltIDs     []string
-	Desc       string
-	DescZhTw   string
-	StatLines  []string
-	SkillIDs   []string
-	Kind       string
-	Slot       string
-	NodeID     int
-	Base       string
-	ItemLines  []string
-	Ascendancy string
-	Cls        []string
-	Color      string
-	AttrStr    int
-	AttrDex    int
-	AttrInt    int
+	ID            string
+	En            string
+	Zh            string
+	ZhTw          string
+	Cat           string
+	Tier          int
+	Tags          []string
+	Stypes        []string
+	ReqTypes      []string
+	ExcTypes      []string
+	AltIDs        []string
+	Desc          string
+	DescZhTw      string
+	StatLines     []string
+	SkillIDs      []string
+	Kind          string
+	Slot          string
+	NodeID        int
+	Base          string
+	ItemLines     []string
+	Ascendancy    string
+	Cls           []string
+	Color         string
+	AttrStr       int
+	AttrDex       int
+	AttrInt       int
+	SpiritReserve int
 }
 
 type gemFile struct {
@@ -77,6 +78,7 @@ type gemJSON struct {
 	Cmods    []gemCmodJSON                `json:"cmods"`
 	Parts    []gemPartJSON                `json:"parts"`
 	Ls       map[string]gemLevelStatsJSON `json:"ls"`
+	Sr       float64                      `json:"sr"`
 }
 
 var (
@@ -140,23 +142,24 @@ func setGemCatalog(raw []byte) error {
 			kind = KindSupport
 		}
 		g := &GemInfo{
-			ID:        src.ID,
-			En:        src.En,
-			Zh:        src.Zh,
-			ZhTw:      src.ZhTw,
-			Cat:       src.Cat,
-			Tier:      src.Tier,
-			Kind:      kind,
-			Tags:      append([]string(nil), src.Tags...),
-			Stypes:    append([]string(nil), src.Stypes...),
-			ReqTypes:  append([]string(nil), src.ReqTypes...),
-			ExcTypes:  append([]string(nil), src.ExcTypes...),
-			AltIDs:    append([]string(nil), src.AltIDs...),
-			Desc:      strings.TrimSpace(src.Desc),
-			DescZhTw:  strings.TrimSpace(src.DescZhTw),
-			StatLines: append(append([]string(nil), src.St...), harvestGemStatExtras(src)...),
-			Cls:       append([]string(nil), src.Cls...),
-			Color:     strings.ToLower(strings.TrimSpace(src.Color)),
+			ID:            src.ID,
+			En:            src.En,
+			Zh:            src.Zh,
+			ZhTw:          src.ZhTw,
+			Cat:           src.Cat,
+			Tier:          src.Tier,
+			Kind:          kind,
+			Tags:          append([]string(nil), src.Tags...),
+			Stypes:        append([]string(nil), src.Stypes...),
+			ReqTypes:      append([]string(nil), src.ReqTypes...),
+			ExcTypes:      append([]string(nil), src.ExcTypes...),
+			AltIDs:        append([]string(nil), src.AltIDs...),
+			Desc:          strings.TrimSpace(src.Desc),
+			DescZhTw:      strings.TrimSpace(src.DescZhTw),
+			StatLines:     append(append([]string(nil), src.St...), harvestGemStatExtras(src)...),
+			Cls:           append([]string(nil), src.Cls...),
+			Color:         strings.ToLower(strings.TrimSpace(src.Color)),
+			SpiritReserve: int(src.Sr),
 		}
 		if len(src.Attr) > 0 {
 			g.AttrStr = int(src.Attr[0])

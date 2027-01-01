@@ -324,6 +324,37 @@ func TestCompatibleSupportsSearchAndPagination(t *testing.T) {
 	}
 }
 
+func TestItemDescriptionOmitsCompatibleSupports(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	for _, q := range []string{"Life Flask", "Charm"} {
+		desc, err := sess.Call(ToolReadDesc, map[string]any{"query": q, "kind": "item"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if asString(desc["kind"]) != KindItem && asString(desc["kind"]) != "" {
+			if asString(desc["kind"]) == KindSkill || asString(desc["kind"]) == KindSupport {
+				t.Fatalf("%s must not resolve as a gem, got %#v", q, desc)
+			}
+		}
+		if _, ok := desc["compatibleSupportsTotal"]; ok {
+			t.Fatalf("kind=item must omit compatibleSupportsTotal, got %#v", desc)
+		}
+		if _, ok := desc["compatibleSupportsTruncated"]; ok {
+			t.Fatalf("kind=item must omit compatibleSupportsTruncated, got %#v", desc)
+		}
+		if _, ok := desc["compatibleSupports"]; ok {
+			t.Fatalf("kind=item must omit compatibleSupports, got %#v", desc)
+		}
+	}
+}
+
 func fmtJoinSupports(comps []map[string]any) string {
 	var b strings.Builder
 	for _, c := range comps {
@@ -4836,6 +4867,68 @@ func TestEndgameCalcReportsOpenSupportSlotsAndUnusedSpirit(t *testing.T) {
 	if !strings.Contains(blob, "免費") {
 		t.Fatalf("unused spirit must remind that persistent spirit skills are free layers, got %s", blob)
 	}
+	cands := candidateMaps(out["spiritCandidates"])
+	if len(cands) == 0 {
+		for _, w := range candidateMaps(out["calcWarnings"]) {
+			if asString(w["reason"]) == "unusedSpirit" {
+				cands = candidateMaps(w["spiritCandidates"])
+			}
+		}
+	}
+	if len(cands) == 0 {
+		t.Fatalf("Lv.90+ leftoverSpirit >=30 must attach spiritCandidates, got %#v", out)
+	}
+	candBlob := fmt.Sprint(cands) + blob
+	if !strings.Contains(candBlob, "灰燼之捷") {
+		t.Fatalf("spirit candidates must include 灰燼之捷, got %s", candBlob)
+	}
+	if !strings.Contains(candBlob, "風魔舞者") {
+		t.Fatalf("spirit candidates must include 風魔舞者, got %s", candBlob)
+	}
+}
+
+func TestLeftoverSpiritAttachesWearableCandidates(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	snap := mercenaryGrenadeSnap()
+	calc := LiveCalc{
+		Available: true, DPS: 3000, Life: 2500,
+		FireRes: 75, ColdRes: 75, LightningRes: 75,
+		Spirit: 100, UnreservedSpirit: 70,
+	}
+	if leftoverSpirit(snap, calc) != true {
+		t.Fatalf("70 leftover at Lv.99 must be leftoverSpirit")
+	}
+	warns := calcWarnings(snap, calc)
+	if !calcWarningHas(warns, "leftoverSpirit") {
+		t.Fatalf("must warn leftoverSpirit, got %#v", warns)
+	}
+	var cands []map[string]any
+	var detail string
+	for _, w := range warns {
+		if asString(w["reason"]) != "leftoverSpirit" {
+			continue
+		}
+		detail = asString(w["detailTw"])
+		cands = candidateMaps(w["spiritCandidates"])
+	}
+	if len(cands) == 0 {
+		t.Fatalf("leftoverSpirit >=30 at Lv.90+ must attach spiritCandidates, got %#v", warns)
+	}
+	blob := fmt.Sprint(cands) + detail
+	if !strings.Contains(blob, "灰燼之捷") {
+		t.Fatalf("candidates must include 灰燼之捷, got %s", blob)
+	}
+	if !strings.Contains(blob, "風魔舞者") {
+		t.Fatalf("candidates must include 風魔舞者, got %s", blob)
+	}
+	if !strings.Contains(blob, "閃電之捷") && !strings.Contains(blob, "火焰淨化") {
+		t.Fatalf("candidates must include another wearable Spirit skill (閃電之捷／火焰淨化), got %s", blob)
+	}
+	if !strings.Contains(detail, "精魂") {
+		t.Fatalf("detail must name Spirit cost, got %q", detail)
+	}
 }
 
 func TestEndgameDPSBelowMeasuredLv90IsWarned(t *testing.T) {
@@ -4852,12 +4945,22 @@ func TestEndgameDPSBelowMeasuredLv90IsWarned(t *testing.T) {
 		Spirit: 100, UnreservedSpirit: 10,
 	})
 	sess := h.ensureMCP()
-	sess.setSnap(liveRoute99ReadySnap(t))
+	snap99 := liveRoute99ReadySnap(t)
+	snap90 := snap99
+	snap90.Level = 90
+	sess.saveStageSnap(90, snap90)
 	sess.noteMeasuredStage(90, 1124)
+	snap99.Skills = []SkillGroup{{Gems: []Gem{
+		{SkillID: "ExplosiveGrenadePlayer", NameSpec: "Explosive Grenade", Level: 20},
+	}}}
+	sess.setSnap(snap99)
 	out := map[string]any{}
 	sess.attachLiveFeedback(out, sess.live())
 	if !asBool(out["endgameWeakerThanStage"]) {
 		t.Fatalf("Lv.99 DPS below measured Lv.90 must set endgameWeakerThanStage, got %#v", out)
+	}
+	if asBool(out["compliant"]) {
+		t.Fatalf("endgameWeakerThanStage must mark compliant=false, got %#v", out)
 	}
 	if asInt(out["higherDPSStage"]) != 90 {
 		t.Fatalf("higherDPSStage must be 90, got %#v", out["higherDPSStage"])
@@ -4865,9 +4968,32 @@ func TestEndgameDPSBelowMeasuredLv90IsWarned(t *testing.T) {
 	if asFloat(out["higherDPS"]) != 1124 {
 		t.Fatalf("higherDPS must be 1124, got %#v", out["higherDPS"])
 	}
-	blob := fmt.Sprint(out["calcWarnings"]) + asString(out["hint"])
+	blob := fmt.Sprint(out["calcWarnings"]) + fmt.Sprint(out["complianceProblems"]) + asString(out["hint"])
 	if !strings.Contains(blob, "90") || !strings.Contains(blob, "1124") {
 		t.Fatalf("warning must name the stronger Lv.90 snapshot, got %s", blob)
+	}
+	if !strings.Contains(blob, "endgameWeakerThanStage") {
+		t.Fatalf("complianceProblems must name endgameWeakerThanStage, got %s", blob)
+	}
+	diff, _ := out["strongerStageDiff"].(map[string]any)
+	if diff == nil {
+		for _, w := range candidateMaps(out["calcWarnings"]) {
+			if asString(w["reason"]) == "endgameWeakerThanStage" {
+				if m, ok := w["strongerStageDiff"].(map[string]any); ok {
+					diff = m
+				}
+			}
+		}
+	}
+	if diff == nil {
+		t.Fatalf("must attach strongerStageDiff, got %#v", out)
+	}
+	extra := strings.Join(asStrings(diff["extraSkills"]), " ") + " " + blob
+	if !strings.Contains(extra, "灰燼之捷") && !strings.Contains(strings.ToLower(extra), "herald of ash") {
+		t.Fatalf("diff must name Herald of Ash / 灰燼之捷 from the stronger stage, got %#v %s", diff, blob)
+	}
+	if !strings.Contains(blob, "較強 Lv.90") {
+		t.Fatalf("hint/problem must include the stronger-stage factual diff, got %s", blob)
 	}
 }
 
@@ -5129,6 +5255,18 @@ func TestEndgameHeadroomFlagsOvercappedFireRes(t *testing.T) {
 	}
 	if strings.Contains(aligned, "204%") || strings.Contains(aligned, "252%") {
 		t.Fatalf("must not leak pre-penalty item totals, got %q", aligned)
+	}
+
+	sidebar := severelyOvercappedResLine(snap, LiveCalc{
+		Available: true, FireRes: 75, ColdRes: 75, LightningRes: 75,
+		FireResOverCap: 62, ColdResOverCap: 176, LightningResOverCap: 0,
+		ResOverCapKnown: true,
+	})
+	if !strings.Contains(sidebar, "Fire Res uncapped 137%") {
+		t.Fatalf("Lua OverCap must match WebPoB sidebar 75+62=137, got %q", sidebar)
+	}
+	if strings.Contains(sidebar, "Fire Res uncapped 127%") || strings.Contains(sidebar, "Fire Res uncapped 192%") {
+		t.Fatalf("must not use gearSum-60 when OverCap is known, got %q", sidebar)
 	}
 }
 
