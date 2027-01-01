@@ -1016,7 +1016,7 @@ func (s *MCPSession) runMCPTool(name string, args map[string]any, userMessage st
 	}
 	if !rejectedWrite {
 		switch name {
-		case ToolReadDesc, ToolStudyBuilds, ToolResearch, ToolSetBlueprint, ToolCalc, ToolReadBuild, ToolAuditBuild:
+		case ToolReadDesc, ToolStudyBuilds, ToolResearch, ToolSetBlueprint, ToolCalc, ToolReadBuild, ToolAuditBuild, ToolBossBenchmarks:
 			if work := s.inspectWorkHint(); work != "" {
 				text = strings.TrimSpace(text + "\n" + work)
 			}

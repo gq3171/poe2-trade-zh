@@ -343,6 +343,7 @@ func (s *MCPSession) toolAuditBuild() map[string]any {
 		out["routeMeasured"] = s.routeStagesMeasured()
 		out["calcStale"] = s.calcNeedsRefresh()
 	}
+	attachBossBenchmark(out, snap, calc)
 	out["hint"] = "webpob_audit_build 只檢查、不改配裝。看 compliant、complianceProblems、cannotUseSkills、cannotWearItems、stageFitsLevel、未滿足屬性與 calc 的 DPS／防禦。不合規就先自己修，再離開這階段或對玩家說做完。不會自動呼叫，也不會擋住 webpob_edit_level。"
 	return out
 }

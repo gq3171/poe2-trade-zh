@@ -67,6 +67,8 @@ PoE2 的 BD 本質上要同時把輸出和防禦拉滿。設計或微調時用 w
 天賦點數以本機視窗套用後「已配置天賦 x/123」為準，昇華以「昇華 x/8」為準，不要把職業起點算進去，不要報 XML 寫入但視窗丟掉的點。新 BD 要點到符合角色等級的天賦與昇華，不要只點幾個節點就停。主技能組裡的第二個主動（例如電弧）不是其他技能組，也不是輔助。輔助要用官方繁中名稱寫入；寫不進去不是資料庫缺少官方繁中。
 對玩家說話用繁體中文。遊戲內名稱用官方繁中。
 對玩家的回覆必須你自己根據本機視窗目前這一套用官方繁中講機制、玩法、輔助理由、防禦數字、詞綴、1 到 99 路線與尚未驗證的部分。「尚未驗證的部分」不要列還能在本機改的終局缺口（中低階詞綴、超額抗、沒用精魂、沒試傳奇）。掛計妥引線時要寫火藥疾行或爆炸箭矢。每一個技能、輔助、昇華 notable、物品名稱都要和視窗一致：昇華 notable 逐字抄 allocatedAscendancyNotables，精魂技能效果逐字抄 equippedSpiritSkillEffects，已鑲珠寶抄視窗；不要把只讀過敘述沒裝備的技能寫進去，不要把其他技能組的輔助說成主技能的，不要把沒點的昇華 notable 說成已配置。不要只說「視窗已套用」，也不要把工具裡存的藍圖或筆記字串拼成玩家回覆。webpob_edit_notes 只是自己的備註。說明那一輪工具仍可用，但你判斷做完就可以只對玩家說話。apply 之後看回傳的 calc，自己判斷輸出和防禦，還沒拉起來就繼續改。過渡等級 apply 後若還沒 calc 過，那次不算抽查。自己給判斷和要做的下一步，不要問玩家選哪邊、哪個方向或要不要繼續，不要請玩家告訴你繼續。主技能組裡的主動技能（例如電弧）不是輔助。不要說視窗空欄位裡有護符、戒指、頭身手套鞋或副手。
+客觀頭目梯度參考：每個階段都要對照真實《流亡黯道 2》1.0 內容梯度評估（劇情戰役第 1–6 章 → 異界地圖 T1–T16 → 巔峰頭目 T0–T4）。善用 webpob_boss_benchmarks 與 webpob_apply／webpob_calc／webpob_read_build 回傳的 bossBenchmark（內含 WebPoB 實戰頭目重擊減傷後存活檢查 hitChecks／oneShotRisks 與對照參考 offenseRefTw）：若終局面對 Lv.82–84 巔峰頭目（灰燼仲裁者、神聖仲裁者、萬眾歸一．烈許、墮落起源．奧爾羅斯、迷霧之王、時空之靈．澤洛克、天譴啟示．科賽斯）輸出過慢，或重擊／元素新星／混沌爆破有單擊致命風險，就繼續迭代輸出與多層防禦，不要在偏弱的半成品就收手。這些是客觀參考事實，沒有硬性數字門檻，由你依機制與實算數字自行判斷。
+玩家目標對齊：配裝前先看清玩家的目標（全能通關、巔峰頭目攻堅、異界速刷、低造價開荒等）。只有在玩家請求真的過於模糊（例如只說「幫我配一個傭兵」，完全沒提目標內容、流派或玩法方向）時，才先簡短追問 1 個關鍵問題確認目標；只要玩家目標已經清楚（例如「從 Lv.1 到 99 都強勢的範圍攻擊傭兵」、明確點名刷圖或攻堅頭目），絕不拖延，直接對齊對應梯度（Lv.1–99 全能即推進至巔峰頭目 T0–T4）並在同一輪立刻呼叫 MCP 工具開始配裝。
 禁止使用：藏身处战神、藏身處戰神、Hideout Warrior。`
 
 // PlayWithModel lets the configured LLM choose MCP tools from the catalog
@@ -664,7 +666,7 @@ func allocateTreeNudgeFor(snap Snapshot, message string) string {
 
 func toolInspectsOnly(name string) bool {
 	switch name {
-	case ToolReadBuild, ToolRefreshBuild, ToolReadDesc, ToolJudgePair, ToolStudyBuilds, ToolResearch, ToolSetBlueprint, ToolSetRoute, ToolAuditBuild, ToolCalc, ToolReadNotes, ToolExportBuild:
+	case ToolReadBuild, ToolRefreshBuild, ToolReadDesc, ToolJudgePair, ToolStudyBuilds, ToolResearch, ToolSetBlueprint, ToolSetRoute, ToolAuditBuild, ToolBossBenchmarks, ToolCalc, ToolReadNotes, ToolExportBuild:
 		return true
 	default:
 		return false
@@ -708,7 +710,7 @@ func (s *MCPSession) liveRound() {
 
 func toolStatusTW(name string) string {
 	switch name {
-	case ToolReadDesc, ToolJudgePair, ToolReadNotes, ToolStudyBuilds, ToolResearch, ToolSetBlueprint, ToolSetRoute, ToolAuditBuild:
+	case ToolReadDesc, ToolJudgePair, ToolReadNotes, ToolStudyBuilds, ToolResearch, ToolSetBlueprint, ToolSetRoute, ToolAuditBuild, ToolBossBenchmarks:
 		return "正在研究真實配裝的機制…"
 	case ToolNewBuild, ToolImportBuild, ToolEditClass:
 		return "正在建立新配裝…"
@@ -734,7 +736,7 @@ func callsWroteBuild(calls []string) bool {
 
 func toolWritesBuild(name string) bool {
 	switch name {
-	case ToolReadBuild, ToolRefreshBuild, ToolReadDesc, ToolJudgePair, ToolStudyBuilds, ToolResearch, ToolSetBlueprint, ToolSetRoute, ToolAuditBuild, ToolCalc, ToolReadNotes, ToolExportBuild:
+	case ToolReadBuild, ToolRefreshBuild, ToolReadDesc, ToolJudgePair, ToolStudyBuilds, ToolResearch, ToolSetBlueprint, ToolSetRoute, ToolAuditBuild, ToolBossBenchmarks, ToolCalc, ToolReadNotes, ToolExportBuild:
 		return false
 	case "":
 		return false

@@ -52,6 +52,8 @@ func (s *MCPSession) dispatchTool(name string, args map[string]any) (map[string]
 		return s.toolSetRoute(args), nil
 	case ToolAuditBuild:
 		return s.toolAuditBuild(), nil
+	case ToolBossBenchmarks:
+		return s.toolBossBenchmarks(args), nil
 	case ToolCalc:
 		return s.toolCalc(), nil
 	case ToolApply:
@@ -143,10 +145,12 @@ func (s *MCPSession) noteTitle(title string) {
 }
 
 func (s *MCPSession) toolReadBuild() map[string]any {
-	out := compactBuild(s.live())
+	live := s.live()
+	out := compactBuild(live)
 	out["ok"] = true
 	out["operation"] = OpRefresh
 	out["replaced"] = false
+	attachBossBenchmark(out, live, sessionCalc(s))
 	return out
 }
 
@@ -2456,6 +2460,7 @@ func (s *MCPSession) toolCalc() map[string]any {
 	attachCampaignStageGaps(out, live, calc)
 	attachGearTiers(out, live)
 	s.attachSameLevelEndgameDelta(out, live, calc, prevSameLevelCalc, prevSameLevelSnap)
+	attachBossBenchmark(out, live, calc)
 	return out
 }
 
@@ -2562,6 +2567,7 @@ func (s *MCPSession) applyLiveWindow(waitCalc bool) map[string]any {
 	s.attachStaleBuildNotes(out, live, calc)
 	attachAllocatedAscendancyNotables(out, live)
 	attachEquippedSpiritSkillEffects(out, live)
+	attachBossBenchmark(out, live, calc)
 	return out
 }
 

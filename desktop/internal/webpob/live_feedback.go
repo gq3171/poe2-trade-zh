@@ -3074,7 +3074,7 @@ func (s *MCPSession) countCalls(name string) int {
 
 func shouldAttachInspectWork(name string) bool {
 	switch name {
-	case ToolReadDesc, ToolStudyBuilds, ToolResearch, ToolSetBlueprint, ToolCalc, ToolReadBuild, ToolAuditBuild:
+	case ToolReadDesc, ToolStudyBuilds, ToolResearch, ToolSetBlueprint, ToolCalc, ToolReadBuild, ToolAuditBuild, ToolBossBenchmarks:
 		return true
 	}
 	return false
