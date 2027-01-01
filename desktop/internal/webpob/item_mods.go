@@ -760,7 +760,62 @@ func catalogSuffixResistExamples(base *ItemBase, charLevel int) map[string]strin
 	return out
 }
 
-func legalSuffixExamplesCoveringResists(base *ItemBase, charLevel int) []string {
+func missingElementalResistKinds(calc LiveCalc) []string {
+	if !calcLooksLive(calc) {
+		return []string{"fire", "cold", "lightning"}
+	}
+	var out []string
+	if calc.FireRes < elementalResCap {
+		out = append(out, "fire")
+	}
+	if calc.ColdRes < elementalResCap {
+		out = append(out, "cold")
+	}
+	if calc.LightningRes < elementalResCap {
+		out = append(out, "lightning")
+	}
+	return out
+}
+
+func suffixIsCappedElementalResist(rolled string, calc LiveCalc) bool {
+	if !calcLooksLive(calc) {
+		return false
+	}
+	switch affixResistKind(rolled) {
+	case "fire":
+		return calc.FireRes >= elementalResCap
+	case "cold":
+		return calc.ColdRes >= elementalResCap
+	case "lightning":
+		return calc.LightningRes >= elementalResCap
+	default:
+		return false
+	}
+}
+
+func suffixPriorityWhenEleCapped(rolled string) int {
+	t := affixTemplate(rolled)
+	switch {
+	case affixResistKind(rolled) == "chaos":
+		return 6
+	case strings.Contains(t, "attackspeed"):
+		return 5
+	case strings.Contains(t, "criticalstrikemultiplier"), strings.Contains(t, "criticalstrikechance"),
+		strings.Contains(t, "criticalhitchance"), strings.Contains(t, "criticaldamagebonus"),
+		strings.Contains(t, "critical"):
+		return 4
+	case affixRoleBucket(rolled) == "attributes":
+		return 3
+	case strings.Contains(t, "accuracy"):
+		return 2
+	case affixRoleBucket(rolled) == "damage":
+		return 1
+	default:
+		return 0
+	}
+}
+
+func legalSuffixExamplesCoveringResists(base *ItemBase, charLevel int, calc LiveCalc) []string {
 	const limit = 7
 	ranked := legalRolledSuffixesOnBaseAtLevel(base, "", 16, charLevel)
 	resists := catalogSuffixResistExamples(base, charLevel)
@@ -770,11 +825,22 @@ func legalSuffixExamplesCoveringResists(base *ItemBase, charLevel int) []string 
 		if s == "" || seen[s] || len(out) >= limit {
 			return
 		}
+		if suffixIsCappedElementalResist(s, calc) {
+			return
+		}
 		seen[s] = true
 		out = append(out, s)
 	}
-	for _, k := range []string{"fire", "cold", "lightning", "chaos"} {
+	missing := missingElementalResistKinds(calc)
+	for _, k := range missing {
 		add(resists[k])
+	}
+	add(resists["chaos"])
+	if calcLooksLive(calc) && len(missing) == 0 {
+		sort.SliceStable(ranked, func(i, j int) bool {
+			pi, pj := suffixPriorityWhenEleCapped(ranked[i]), suffixPriorityWhenEleCapped(ranked[j])
+			return pi > pj
+		})
 	}
 	for _, s := range ranked {
 		add(s)
@@ -783,11 +849,15 @@ func legalSuffixExamplesCoveringResists(base *ItemBase, charLevel int) []string 
 }
 
 func attachLegalAffixExamples(row map[string]any, base *ItemBase, charLevel int) {
+	attachLegalAffixExamplesCalc(row, base, charLevel, LiveCalc{})
+}
+
+func attachLegalAffixExamplesCalc(row map[string]any, base *ItemBase, charLevel int, calc LiveCalc) {
 	if row == nil || base == nil {
 		return
 	}
 	prefs := legalRolledPrefixesOnBaseAtLevel(base, "", 4, charLevel)
-	sfx := legalSuffixExamplesCoveringResists(base, charLevel)
+	sfx := legalSuffixExamplesCoveringResists(base, charLevel, calc)
 	if len(prefs) > 0 {
 		row["legalPrefixes"] = append([]string(nil), prefs...)
 	}
@@ -1894,15 +1964,15 @@ func affixIntervalFits(written, catalog string) bool {
 }
 
 func itemAffixWarningsFor(it Item) []map[string]any {
-	return itemAffixWarningsForLevel(it, 0)
+	return itemAffixWarningsForLevel(it, 0, LiveCalc{})
 }
 
 func itemAffixWarningsForJewel(it Item, charLevel int) []map[string]any {
 	it.Slot = ""
-	return itemAffixWarningsForLevel(it, charLevel)
+	return itemAffixWarningsForLevel(it, charLevel, LiveCalc{})
 }
 
-func itemAffixWarningsForLevel(it Item, charLevel int) []map[string]any {
+func itemAffixWarningsForLevel(it Item, charLevel int, calc LiveCalc) []map[string]any {
 	slot := normalizeEquipmentSlot(it.Slot)
 	if itemRarityIsUnique(it.Lines) {
 		return nil
@@ -2015,7 +2085,7 @@ func itemAffixWarningsForLevel(it Item, charLevel int) []map[string]any {
 		if len(alts) > 0 {
 			row["legalRolled"] = append([]string(nil), alts...)
 		}
-		attachLegalAffixExamples(row, base, charLevel)
+		attachLegalAffixExamplesCalc(row, base, charLevel, calc)
 		if spawnHit && (legal == "" || strings.HasPrefix(legal, "none ")) {
 			row["spawnTag"] = spawnTag
 			row["spawnWeight"] = spawnWeight
@@ -2066,7 +2136,7 @@ func itemAffixWarningsForLevel(it Item, charLevel int) []map[string]any {
 			"illegalLines":    illegalP,
 			"detailTw":        rarityTW + "裝備最多 " + strconv.Itoa(maxP) + " 個前綴與 " + strconv.Itoa(maxS) + " 個後綴（除非底材資料另有規定）。" + splitTW + "。不合法的多餘前綴：" + strings.Join(illegalP, "、") + "。請刪掉這 " + strconv.Itoa(len(illegalP)) + " 條前綴再送；合法是最多 " + strconv.Itoa(maxP) + " 前綴／" + strconv.Itoa(maxS) + " 後綴。host 不會幫你選裝。",
 		}
-		attachLegalAffixExamples(row, base, charLevel)
+		attachLegalAffixExamplesCalc(row, base, charLevel, calc)
 		prefs, _ := row["legalPrefixes"].([]string)
 		sfxEx, _ := row["legalSuffixes"].([]string)
 		if extra := legalPrefixSuffixHintTW(prefs, sfxEx); extra != "" {
@@ -2092,7 +2162,7 @@ func itemAffixWarningsForLevel(it Item, charLevel int) []map[string]any {
 			"illegalLines":    illegalS,
 			"detailTw":        rarityTW + "裝備最多 " + strconv.Itoa(maxP) + " 個前綴與 " + strconv.Itoa(maxS) + " 個後綴（除非底材資料另有規定）。" + splitTW + "。不合法的多餘後綴：" + strings.Join(illegalS, "、") + "。請刪掉這 " + strconv.Itoa(len(illegalS)) + " 條後綴再送；合法是最多 " + strconv.Itoa(maxP) + " 前綴／" + strconv.Itoa(maxS) + " 後綴。host 不會幫你選裝。",
 		}
-		attachLegalAffixExamples(row, base, charLevel)
+		attachLegalAffixExamplesCalc(row, base, charLevel, calc)
 		prefs, _ := row["legalPrefixes"].([]string)
 		sfxEx, _ := row["legalSuffixes"].([]string)
 		if extra := legalPrefixSuffixHintTW(prefs, sfxEx); extra != "" {
@@ -2150,12 +2220,16 @@ func affixGroupOnBase(line string, tags []string) string {
 }
 
 func itemAffixWarnings(snap Snapshot) []map[string]any {
+	return itemAffixWarningsWithCalc(snap, LiveCalc{})
+}
+
+func itemAffixWarningsWithCalc(snap Snapshot, calc LiveCalc) []map[string]any {
 	var out []map[string]any
 	for _, it := range snap.Items {
 		if !itemSlotFilled(it) {
 			continue
 		}
-		out = append(out, itemAffixWarningsForLevel(it, snap.Level)...)
+		out = append(out, itemAffixWarningsForLevel(it, snap.Level, calc)...)
 	}
 	return out
 }

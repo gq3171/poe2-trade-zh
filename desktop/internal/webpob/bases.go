@@ -47,6 +47,7 @@ type baseHint struct {
 	Name  string
 	Text  string
 	From  string
+	Calc  LiveCalc
 }
 
 type basesFile struct {
@@ -498,7 +499,7 @@ func resolveItemsForWrite(items []Item, hint baseHint) ([]Item, []map[string]any
 				continue
 			}
 		}
-		issues := itemAffixWarningsForLevel(it, hint.Level)
+		issues := itemAffixWarningsForLevel(it, hint.Level, hint.Calc)
 		if len(issues) == 0 {
 			issues = itemStageLevelWarnings(it, hint.Level)
 		} else {

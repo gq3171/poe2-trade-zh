@@ -328,7 +328,7 @@ func (s *MCPSession) toolAuditBuild() map[string]any {
 	if len(warns) > 0 {
 		out["skillWarnings"] = warns
 	}
-	if affix := itemAffixWarnings(snap); len(affix) > 0 {
+	if affix := itemAffixWarningsWithCalc(snap, calc); len(affix) > 0 {
 		out["itemWarnings"] = affix
 	}
 	if unknown := unknownItemBases(snap); len(unknown) > 0 {

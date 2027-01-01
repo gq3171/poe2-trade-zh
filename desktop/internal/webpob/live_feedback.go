@@ -1210,7 +1210,7 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 	} else {
 		delete(out, "skillWarnings")
 	}
-	if merged := mergeWarningMaps(warningMaps(out["itemWarnings"]), itemAffixWarnings(snap)); len(merged) > 0 {
+	if merged := mergeWarningMaps(warningMaps(out["itemWarnings"]), itemAffixWarningsWithCalc(snap, sessionCalc(s))); len(merged) > 0 {
 		out["itemWarnings"] = merged
 	} else {
 		delete(out, "itemWarnings")

@@ -300,6 +300,7 @@ func (s *MCPSession) toolNewBuild(args map[string]any) map[string]any {
 		Class: class,
 		Skill: info,
 		Level: next.Level,
+		Calc:  sessionCalc(s),
 	})
 	incoming, offWarns := dropIllegalOffhands(incoming)
 	itemWarns = append(itemWarns, offWarns...)
@@ -1334,6 +1335,7 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 		Class: live.ClassName,
 		Skill: LookupGem(mainSkillID(live)),
 		Level: live.Level,
+		Calc:  sessionCalc(s),
 	})
 	if len(fixed) == 0 {
 		out := toolFail("webpob_edit_equipment refused to write this item: an affix cannot exist on that base, a value is outside the embedded tier range, the line is still a catalog (lo-hi) range instead of a rolled value, prefix/suffix count exceeds the rarity limit, or two explicits share the same mod group.")

@@ -1,6 +1,8 @@
 package webpob
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -15,6 +17,53 @@ func TestStripHasLevelingRouteFlag(t *testing.T) {
 	}
 	if !strings.Contains(got, "爆炸擲彈") || !strings.Contains(got, "1–99 路線我稍後再寫") {
 		t.Fatalf("must keep the model's own sentence, got %q", got)
+	}
+}
+
+func TestLeakedColloquialPromptPhraseNeverReachesPlayers(t *testing.T) {
+	raw := "攻速和暴擊分開算。" + leakedColloquialPromptPhrase + "生命也夠。"
+	got := stripInternalFlags(raw)
+	if strings.Contains(got, leakedColloquialPromptPhrase) {
+		t.Fatalf("stripInternalFlags must drop leaked phrase, got %q", got)
+	}
+	if !strings.Contains(got, "攻速和暴擊分開算") || !strings.Contains(got, "生命也夠") {
+		t.Fatalf("must keep surrounding speech, got %q", got)
+	}
+	spoken, _ := cleanSpeak(raw)
+	if strings.Contains(spoken, leakedColloquialPromptPhrase) {
+		t.Fatalf("cleanSpeak must drop leaked phrase, got %q", spoken)
+	}
+	err := filepath.Walk(".", func(path string, info os.FileInfo, err error) error {
+		if err != nil || info.IsDir() {
+			return err
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		b, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return readErr
+		}
+		if !strings.Contains(string(b), leakedColloquialPromptPhrase) {
+			return nil
+		}
+		if filepath.Base(path) != "tool_markup.go" {
+			t.Errorf("%s must not embed leaked colloquial phrase", path)
+			return nil
+		}
+		for i, line := range strings.Split(string(b), "\n") {
+			if !strings.Contains(line, leakedColloquialPromptPhrase) {
+				continue
+			}
+			if strings.Contains(line, "leakedColloquialPromptPhrase") || strings.Contains(line, "ReplaceAll") {
+				continue
+			}
+			t.Errorf("%s:%d still embeds leaked phrase outside the strip helper", path, i+1)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

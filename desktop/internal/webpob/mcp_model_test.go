@@ -66,10 +66,15 @@ func TestAgentPreFinishSelfCheckPrompt(t *testing.T) {
 		"改寫「合規」",
 		"火藥疾行",
 		"計妥引線",
+		"三系都已 75%",
+		"不要再每格疊 Fire／Cold／Lightning Resistance",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("pre-finish self-check missing %q", want)
 		}
+	}
+	if strings.Contains(modelSystemPrompt, "講的時候不要混") {
+		t.Fatal("modelSystemPrompt must not leak 講的時候不要混")
 	}
 	if !strings.Contains(modelSystemPrompt, "禁止使用：藏身处战神、藏身處戰神、Hideout Warrior") {
 		t.Error("prompt must keep the 藏身處戰神 / Hideout Warrior ban")

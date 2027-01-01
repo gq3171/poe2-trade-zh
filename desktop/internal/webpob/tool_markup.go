@@ -114,6 +114,8 @@ func playerTextTooThin(s string) bool {
 	return true
 }
 
+const leakedColloquialPromptPhrase = "講的時候不要混"
+
 func stripInternalFlags(s string) string {
 	if s == "" {
 		return s
@@ -121,6 +123,7 @@ func stripInternalFlags(s string) string {
 	out := reInternalFlagEq.ReplaceAllString(s, "")
 	out = reInternalFlagName.ReplaceAllString(out, "")
 	out = strings.ReplaceAll(out, "hasLevelingRoute", "")
+	out = strings.ReplaceAll(out, leakedColloquialPromptPhrase, "")
 	out = strings.ReplaceAll(out, "eHP", "有效生命")
 	out = strings.ReplaceAll(out, "EHP", "有效生命")
 	out = reMultiSpace.ReplaceAllString(out, " ")

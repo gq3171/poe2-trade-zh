@@ -275,11 +275,12 @@ func isEmptyLengthContinueNote(m *schema.Message) bool {
 	return m != nil && m.Role == schema.User && strings.TrimSpace(m.Content) == emptyLengthContinueNote
 }
 
-// dropRecoveredEmptyLengthNudge removes the one-shot empty-length recovery
-// user note (and the truncated empty assistant it followed) once it is no
-// longer the last message. The active retry keeps the trailing nudge so the
-// model can emit the tool call; recovered history must not keep it, or later
-// turns collapse to reasoning_tokens=1.
+// dropRecoveredEmptyLengthNudge removes the truncated empty assistant that
+// preceded the one-shot empty-length recovery note (always — that dump must
+// never re-enter the retry prompt) and drops the note itself once it is no
+// longer the last message. The active retry keeps only the trailing nudge so
+// the model can emit the tool call; recovered history must not keep it, or
+// later turns collapse to reasoning_tokens=1.
 func dropRecoveredEmptyLengthNudge(msgs []*schema.Message) []*schema.Message {
 	if len(msgs) == 0 {
 		return msgs
@@ -290,14 +291,15 @@ func dropRecoveredEmptyLengthNudge(msgs []*schema.Message) []*schema.Message {
 		if !isEmptyLengthContinueNote(m) {
 			continue
 		}
+		if i > 0 && isTruncatedEmptyLengthReply(msgs[i-1]) {
+			skip[i-1] = true
+			dropped = true
+		}
 		if i == len(msgs)-1 {
 			continue
 		}
 		skip[i] = true
 		dropped = true
-		if i > 0 && isTruncatedEmptyLengthReply(msgs[i-1]) {
-			skip[i-1] = true
-		}
 	}
 	if !dropped {
 		return msgs
@@ -1181,12 +1183,13 @@ func (m *unfinishedSpeechModel) Generate(ctx context.Context, input []*schema.Me
 		if attempt == emptyLengthRetryMax {
 			break
 		}
-		// Retry from the original ADK input plus one truncated assistant and
-		// one recovery nudge. Do not stack earlier nudges onto later retries,
-		// and do not mutate the caller's slice (ADK history stays clean).
-		retry := make([]*schema.Message, 0, len(input)+2)
+		// Retry from the original ADK input plus one recovery nudge.
+		// Never re-feed the truncated assistant or its ReasoningContent —
+		// that 100k+ dump traps the model in the same unfinished chain.
+		// Do not stack earlier nudges, and do not mutate the caller's slice.
+		retry := make([]*schema.Message, 0, len(input)+1)
 		retry = append(retry, input...)
-		retry = append(retry, msg, schema.UserMessage(emptyLengthContinueNote))
+		retry = append(retry, schema.UserMessage(emptyLengthContinueNote))
 		cur = retry
 	}
 	last = stripDegenerateSpeech(last)

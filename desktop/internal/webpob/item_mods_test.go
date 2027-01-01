@@ -1039,3 +1039,73 @@ func TestLegalSuffixExamplesCoverFireColdAndLightning(t *testing.T) {
 		t.Fatal("need at least one armour/jewellery base with a legal suffix pool")
 	}
 }
+
+func TestLegalSuffixExamplesSkipCappedElementalResists(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	calc := LiveCalc{Available: true, Life: 2500, FireRes: 75, ColdRes: 80, LightningRes: 75, ChaosRes: 0}
+	bases := []string{"Gold Amulet", "Ruby Ring", "Gold Ring", "Rawhide Belt", "Gladiatorial Helm", "Vaal Cuirass", "Siege Crossbow"}
+	checked := 0
+	for _, name := range bases {
+		base := LookupItemBase(name)
+		if base == nil {
+			continue
+		}
+		row := map[string]any{}
+		attachLegalAffixExamplesCalc(row, base, 99, calc)
+		sfx, _ := row["legalSuffixes"].([]string)
+		if len(sfx) == 0 {
+			t.Fatalf("%s legalSuffixes empty when elemental resists are already capped", name)
+		}
+		blob := strings.Join(sfx, "\n")
+		for _, banned := range []string{"Fire Resistance", "Cold Resistance", "Lightning Resistance"} {
+			if strings.Contains(blob, banned) {
+				t.Errorf("%s legalSuffixes must not lead with capped %s: %#v", name, banned, sfx)
+			}
+		}
+		pool := catalogSuffixResistExamples(base, 99)
+		if pool["chaos"] != "" && !strings.Contains(blob, "Chaos Resistance") {
+			t.Errorf("%s capped-ele examples must still list Chaos Resistance: %#v", name, sfx)
+		}
+		lead := strings.ToLower(blob)
+		if !strings.Contains(lead, "chaos resistance") &&
+			!strings.Contains(lead, "attack speed") &&
+			!strings.Contains(lead, "critical") &&
+			!strings.Contains(lead, "accuracy") &&
+			!strings.Contains(lead, "damage") &&
+			!strings.Contains(lead, "strength") &&
+			!strings.Contains(lead, "dexterity") &&
+			!strings.Contains(lead, "intelligence") &&
+			!strings.Contains(lead, "all attributes") {
+			t.Errorf("%s capped-ele examples must lead with chaos/attack speed/crit/attributes/accuracy/damage, got %#v", name, sfx)
+		}
+		checked++
+	}
+	if checked == 0 {
+		t.Fatal("need at least one base to rank capped-ele suffix examples")
+	}
+}
+
+func TestLegalSuffixExamplesStillLeadMissingElemental(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	ensureItemModCatalog()
+	calc := LiveCalc{Available: true, Life: 2500, FireRes: 75, ColdRes: 75, LightningRes: 20, ChaosRes: 10}
+	base := LookupItemBase("Gold Amulet")
+	if base == nil {
+		t.Fatal("Gold Amulet missing from catalog")
+	}
+	row := map[string]any{}
+	attachLegalAffixExamplesCalc(row, base, 99, calc)
+	sfx, _ := row["legalSuffixes"].([]string)
+	blob := strings.Join(sfx, "\n")
+	if !strings.Contains(blob, "Lightning Resistance") {
+		t.Fatalf("missing lightning must still lead with Lightning Resistance, got %#v", sfx)
+	}
+	if strings.Contains(blob, "Fire Resistance") || strings.Contains(blob, "Cold Resistance") {
+		t.Fatalf("capped fire/cold must not be re-listed when only lightning is missing, got %#v", sfx)
+	}
+}

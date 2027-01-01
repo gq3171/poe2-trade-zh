@@ -3144,6 +3144,61 @@ func TestCompactAgentMessagesDropsRecoveredEmptyLengthNudge(t *testing.T) {
 	if !found {
 		t.Fatalf("active retry must keep the trailing continuation note, got %#v", retry)
 	}
+	for _, m := range retry {
+		if isTruncatedEmptyLengthReply(m) {
+			t.Fatalf("active retry must drop the truncated empty assistant, got %#v", retry)
+		}
+		if m != nil && strings.Contains(m.ReasoningContent, "long plan that used the whole budget") {
+			t.Fatalf("active retry must not keep truncated ReasoningContent, got %#v", m)
+		}
+	}
+}
+
+func TestEmptyLengthRetryOmitsTruncatedReasoningContent(t *testing.T) {
+	dump := strings.Repeat("PLAN-STEP-TRUNCATED-COT-", 5500)
+	inner := &truncatedReasoningThenToolModel{dump: dump}
+	cm := wrapUnfinishedSpeech(wrapCompactPrompt(inner), nil)
+	got, err := cm.Generate(context.Background(), []*schema.Message{
+		schema.SystemMessage("sys"),
+		schema.UserMessage("帮我做一个从lv1到99都强势的范围攻击佣兵的BD"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inner.n != 2 {
+		t.Fatalf("empty finish_reason=length must retry Generate once, got %d", inner.n)
+	}
+	if len(inner.inputs) < 2 {
+		t.Fatal("retry must send a continuation Generate")
+	}
+	for i, msgs := range inner.inputs[1:] {
+		for _, m := range msgs {
+			if m == nil {
+				continue
+			}
+			if strings.Contains(m.ReasoningContent, "PLAN-STEP-TRUNCATED-COT-") {
+				t.Fatalf("retry %d input must not contain truncated ReasoningContent (%d chars)", i+1, len(m.ReasoningContent))
+			}
+			if strings.Contains(m.Content, "PLAN-STEP-TRUNCATED-COT-") {
+				t.Fatalf("retry %d input must not contain truncated reasoning in Content", i+1)
+			}
+			if isTruncatedEmptyLengthReply(m) {
+				t.Fatalf("retry %d input must omit the failed truncated assistant, got %#v", i+1, m)
+			}
+		}
+	}
+	blob := ""
+	for _, m := range inner.inputs[1] {
+		if m != nil {
+			blob += m.Content
+		}
+	}
+	if !strings.Contains(blob, emptyLengthContinueNote) {
+		t.Fatalf("retry must still include the one-shot continuation note, got %q", blob)
+	}
+	if got == nil || len(got.ToolCalls) != 1 || got.ToolCalls[0].Function.Name != ToolEditEquipment {
+		t.Fatalf("retry must emit the planned tool calls, got %#v", got)
+	}
 }
 
 func TestEmptyLengthTruncationRetryIsBounded(t *testing.T) {
@@ -3184,6 +3239,49 @@ func TestEmptyLengthRetryStepsDownReasoningEffortAfterFirstRetry(t *testing.T) {
 	if inner.efforts[2] != emptyLengthStepDownEffort || inner.efforts[3] != emptyLengthStepDownEffort {
 		t.Fatalf("retry #2 and #3 must step down to %q, got %#v", emptyLengthStepDownEffort, inner.efforts)
 	}
+}
+
+type truncatedReasoningThenToolModel struct {
+	n      int
+	inputs [][]*schema.Message
+	dump   string
+}
+
+func (m *truncatedReasoningThenToolModel) Generate(_ context.Context, input []*schema.Message, _ ...model.Option) (*schema.Message, error) {
+	cp := make([]*schema.Message, len(input))
+	copy(cp, input)
+	m.inputs = append(m.inputs, cp)
+	m.n++
+	if m.n == 1 {
+		return &schema.Message{
+			Role:             schema.Assistant,
+			Content:          "",
+			ReasoningContent: m.dump,
+			ResponseMeta:     &schema.ResponseMeta{FinishReason: "length"},
+		}, nil
+	}
+	return &schema.Message{
+		Role: schema.Assistant,
+		ToolCalls: []schema.ToolCall{{
+			ID: "c_equip",
+			Function: schema.FunctionCall{
+				Name:      ToolEditEquipment,
+				Arguments: `{"slot":"Body Armour","base":"Vile Robe"}`,
+			},
+		}},
+	}, nil
+}
+
+func (m *truncatedReasoningThenToolModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	msg, err := m.Generate(ctx, input, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return schema.StreamReaderFromArray([]*schema.Message{msg}), nil
+}
+
+func (m *truncatedReasoningThenToolModel) WithTools(_ []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
+	return m, nil
 }
 
 type emptyLengthThenToolModel struct {
