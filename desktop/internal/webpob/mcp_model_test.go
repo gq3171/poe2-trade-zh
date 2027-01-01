@@ -103,6 +103,8 @@ func TestAgentPreFinishSelfCheckPrompt(t *testing.T) {
 		"紅玉",
 		"風魔舞者是更多閃避",
 		"from Equipped Shield",
+		"socketedJewelCount",
+		"equippedActiveSkillsTw",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("pre-finish self-check missing %q", want)

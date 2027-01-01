@@ -1275,6 +1275,8 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 	out["unspentAscendancy"] = unspentAscendancyCount(snap)
 	attachAllocatedAscendancyNotables(out, snap)
 	attachEquippedSpiritSkillEffects(out, snap)
+	attachSocketedJewelFacts(out, snap)
+	attachEquippedActiveSkillsTW(out, snap)
 	if s != nil {
 		s.attachSessionProgress(out)
 		s.attachUnappliedDraftHint(out)
@@ -2012,7 +2014,11 @@ func resistHeadroomLine(snap Snapshot, calc LiveCalc) string {
 	}
 	nums := fmt.Sprintf("目前抗性 火 %.0f%%、冰 %.0f%%、電 %.0f%%、混沌 %.0f%%。", calc.FireRes, calc.ColdRes, calc.LightningRes, calc.ChaosRes)
 	if snap.Level < 90 {
-		return nums + "戰役抗性會依章節懲罰下降，按這套能做到的上限來配，不必追求固定 75%，不到 75% 也不算沒做完。不要對玩家說四抗拉滿。"
+		extra := ""
+		if snap.Level >= 12 && calc.FireRes <= 0 && calc.ColdRes <= 0 && calc.LightningRes <= 0 {
+			extra = "目前三系元素抗偏低，建議同時換上該等級合適的稀有／魔法防具與飾品（帶生命與抗性詞綴）並掛上該等級合適的輔助寶石，不要讓戰役防具與飾品空著或零抗。"
+		}
+		return nums + "戰役抗性會依章節懲罰下降，按這套能做到的上限來配，不必追求固定 75%，不到 75% 也不算沒做完。" + extra + "不要對玩家說四抗拉滿。"
 	}
 	return nums + "Lv.90+ 終局要把火／冰／電抗實際配出來；某一系明顯缺口（例如電抗 -50%）是嚴重防禦缺口，請用 Fire／Cold／Lightning Resistance 後綴補齊，不要把戰役負抗說明套用到終局。"
 }
@@ -3770,9 +3776,48 @@ func leftoverSpiritDetailFor(snap Snapshot, calc LiveCalc) string {
 	return appendSpiritCandidates(leftoverSpiritDetail(calc), snap, calc)
 }
 
+func disabledSpiritSkillsTW(snap Snapshot) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, grp := range snap.Skills {
+		for _, g := range grp.Gems {
+			if isSupportGem(g) {
+				continue
+			}
+			if !grp.Disabled && !g.Disabled {
+				continue
+			}
+			info := LookupGem(g.SkillID)
+			if info == nil {
+				info = LookupGem(g.NameSpec)
+			}
+			if !gemIsSpiritSkill(g, info) {
+				continue
+			}
+			zhTw := strings.TrimSpace(gemNameTW(g))
+			if zhTw == "" {
+				zhTw = strings.TrimSpace(g.NameSpec)
+			}
+			if zhTw == "" {
+				zhTw = strings.TrimSpace(g.SkillID)
+			}
+			key := strings.ToLower(zhTw)
+			if key == "" || seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, zhTw)
+		}
+	}
+	return out
+}
+
 func appendSpiritCandidates(msg string, snap Snapshot, calc LiveCalc) string {
 	if snap.Level < 90 || calc.UnreservedSpirit < 30 {
 		return msg
+	}
+	if disabled := disabledSpiritSkillsTW(snap); len(disabled) > 0 {
+		msg += "目前技能組裡還有已停用的精魂技能（" + strings.Join(disabled, "、") + "），可直接啟用或換上協同精魂技能，不要把 30+ 精魂空著。"
 	}
 	cands := spiritReservationCandidates(snap, calc.UnreservedSpirit)
 	if len(cands) == 0 {
@@ -3808,8 +3853,11 @@ func spiritReservationCandidates(snap Snapshot, leftover float64) []map[string]a
 		}
 	}
 	for _, grp := range snap.Skills {
+		if grp.Disabled {
+			continue
+		}
 		for _, g := range grp.Gems {
-			if isSupportGem(g) {
+			if isSupportGem(g) || g.Disabled {
 				continue
 			}
 			mark(g.SkillID)
@@ -4065,6 +4113,96 @@ func attachEquippedSpiritSkillEffects(out map[string]any, snap Snapshot) {
 		return
 	}
 	out["equippedSpiritSkillEffects"] = rows
+}
+
+func socketedJewelsFacts(snap Snapshot) (int, []map[string]any) {
+	byID := map[int]Item{}
+	for _, it := range snap.Items {
+		if it.ID > 0 {
+			byID[it.ID] = it
+		}
+	}
+	allocated := map[int]bool{}
+	for _, id := range allocatedJewelSocketIDs(snap) {
+		allocated[id] = true
+	}
+	nodeIDs := make([]int, 0, len(snap.Jewels))
+	for nodeID := range snap.Jewels {
+		if allocated[nodeID] {
+			nodeIDs = append(nodeIDs, nodeID)
+		}
+	}
+	sort.Ints(nodeIDs)
+	rows := make([]map[string]any, 0, len(nodeIDs))
+	for _, nodeID := range nodeIDs {
+		itemID := snap.Jewels[nodeID]
+		if itemID <= 0 {
+			continue
+		}
+		it, ok := byID[itemID]
+		if !ok {
+			continue
+		}
+		label := jewelBaseTW(itemCatalogBase(it), itemBaseOf(it))
+		if label == "" {
+			if base := itemCatalogBase(it); base != "" {
+				label = base
+			} else {
+				label = "珠寶"
+			}
+		}
+		rows = append(rows, map[string]any{
+			"nodeId":     nodeID,
+			"base":       label,
+			"affixCount": len(itemExplicitModLines(it.Lines)),
+		})
+	}
+	return len(rows), rows
+}
+
+func attachSocketedJewelFacts(out map[string]any, snap Snapshot) {
+	if out == nil {
+		return
+	}
+	count, rows := socketedJewelsFacts(snap)
+	out["socketedJewelCount"] = count
+	out["socketedJewels"] = rows
+}
+
+func equippedActiveSkillsTW(snap Snapshot) []string {
+	out := make([]string, 0)
+	seen := map[string]bool{}
+	for _, grp := range snap.Skills {
+		if grp.Disabled {
+			continue
+		}
+		for _, g := range grp.Gems {
+			if isSupportGem(g) || g.Disabled {
+				continue
+			}
+			zhTw := strings.TrimSpace(gemNameTW(g))
+			if zhTw == "" {
+				zhTw = strings.TrimSpace(g.NameSpec)
+			}
+			if zhTw == "" {
+				zhTw = strings.TrimSpace(g.SkillID)
+			}
+			key := strings.ToLower(zhTw)
+			if key == "" || seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, zhTw)
+		}
+	}
+	return out
+}
+
+func attachEquippedActiveSkillsTW(out map[string]any, snap Snapshot) {
+	if out == nil {
+		return
+	}
+	out["equippedActiveSkillsTw"] = equippedActiveSkillsTW(snap)
 }
 
 func attachNearestJewelSocketFacts(out map[string]any, snap Snapshot, warns []map[string]any) {
@@ -6556,7 +6694,7 @@ func (s *MCPSession) parkedOffEndgameNote() string {
 		return ""
 	}
 	if unmeasured := s.unmeasuredRouteStages(); len(unmeasured) > 0 {
-		return fmt.Sprintf("目前視窗停在 lv%d，不是終局 lv%d。尚未重建抽查：%s。每個戰役階段都要把裝備換成該等級底材（含武器／腰帶／護符／戒指）再 apply，全部抽查完後 webpob_edit_level %d 還原終局套並 apply，然後才對玩家說明。不要引用對話裡更早一次 %d apply 的 DPS／抗性／裝備；目前視窗是 lv%d 的 items／emptySlots／天賦。", liveLv, endLv, joinInts(unmeasured, "／"), endLv, endLv, liveLv)
+		return fmt.Sprintf("目前視窗停在 lv%d，不是終局 lv%d。尚未重建抽查：%s。每個戰役階段除了武器外，也要配齊該等級合適的輔助寶石與稀有／魔法防具飾品（盡量拉高生命與抗性，不必追求固定 75%% 門檻，但不要裸裝或只換武器）再 apply，全部抽查完後 webpob_edit_level %d 還原終局套並 apply，然後才對玩家說明。不要引用對話裡更早一次 %d apply 的 DPS／抗性／裝備；目前視窗是 lv%d 的 items／emptySlots／天賦。", liveLv, endLv, joinInts(unmeasured, "／"), endLv, endLv, liveLv)
 	}
 	return fmt.Sprintf("目前視窗停在 lv%d，不是終局 lv%d。對玩家說明用目前 lv%d 視窗。不要引用對話裡更早一次 %d apply 的 DPS／抗性／裝備。全部戰役階段做完後再 webpob_edit_level %d 還原終局套並 apply。", liveLv, endLv, liveLv, endLv, endLv)
 }

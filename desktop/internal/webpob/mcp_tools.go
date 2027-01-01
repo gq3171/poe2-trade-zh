@@ -2607,6 +2607,8 @@ func (s *MCPSession) applyLiveWindow(waitCalc bool) map[string]any {
 	s.attachStaleBuildNotes(out, live, calc)
 	attachAllocatedAscendancyNotables(out, live)
 	attachEquippedSpiritSkillEffects(out, live)
+	attachSocketedJewelFacts(out, live)
+	attachEquippedActiveSkillsTW(out, live)
 	attachBossBenchmark(out, live, calc)
 	return out
 }

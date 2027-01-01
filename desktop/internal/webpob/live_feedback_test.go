@@ -6031,3 +6031,165 @@ func TestEmptyJewelSocketsAttachesNearestNodeIDs(t *testing.T) {
 		}
 	}
 }
+
+func TestSocketedJewelFactsAndReSocketingSameNode(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	if err := LoadDescribedCatalogFromDisk(); err != nil {
+		t.Fatalf("load tree: %v", err)
+	}
+	// Node 19598 is a real Jewel Socket in PoE2 1.0 tree; also include an unallocated socket 33631.
+	snap := Snapshot{
+		ClassName: "Mercenary",
+		Level:     99,
+		Nodes:     []int{19598},
+		Jewels: map[int]int{
+			19598: 14,
+			33631: 15, // not allocated in snap.Nodes -> must NOT be counted
+		},
+		Items: []Item{
+			{
+				ID: 2, // unslotted leftover jewel in inventory -> must NOT be counted
+				Lines: []string{
+					"Rarity: RARE",
+					"鍛造珠寶",
+					"Ruby",
+					"15% increased Armour",
+					"10% increased Area of Effect",
+				},
+			},
+			{
+				ID: 14, // re-socketed replacement jewel on node 19598
+				Lines: []string{
+					"Rarity: RARE",
+					"鍛造珠寶",
+					"Ruby",
+					"15% increased Armour",
+					"10% increased Area of Effect",
+					"12% increased Fire Damage",
+					"8% increased Attack Speed",
+				},
+			},
+			{
+				ID: 15,
+				Lines: []string{
+					"Rarity: RARE",
+					"鍛造珠寶",
+					"Emerald",
+					"10% increased Evasion Rating",
+				},
+			},
+		},
+	}
+	out := map[string]any{}
+	attachSocketedJewelFacts(out, snap)
+	if got := out["socketedJewelCount"]; got != 1 {
+		t.Fatalf("expected socketedJewelCount=1 after re-socketing node 19598, got %#v", got)
+	}
+	rows, ok := out["socketedJewels"].([]map[string]any)
+	if !ok || len(rows) != 1 {
+		t.Fatalf("expected 1 row in socketedJewels, got %#v", out["socketedJewels"])
+	}
+	if rows[0]["nodeId"] != 19598 || rows[0]["affixCount"] != 4 {
+		t.Fatalf("unexpected socketedJewels[0]: %#v", rows[0])
+	}
+	if base := asString(rows[0]["base"]); base == "" {
+		t.Fatalf("expected non-empty jewel base label, got %#v", rows[0])
+	}
+
+	// Empty case must still emit 0 and non-nil empty slice
+	emptyOut := map[string]any{}
+	attachSocketedJewelFacts(emptyOut, Snapshot{ClassName: "Mercenary", Level: 99})
+	if emptyOut["socketedJewelCount"] != 0 {
+		t.Fatalf("expected socketedJewelCount=0, got %#v", emptyOut["socketedJewelCount"])
+	}
+	if emptyRows, ok := emptyOut["socketedJewels"].([]map[string]any); !ok || emptyRows == nil || len(emptyRows) != 0 {
+		t.Fatalf("expected non-nil empty slice for socketedJewels, got %#v", emptyOut["socketedJewels"])
+	}
+}
+
+func TestEquippedActiveSkillsTWExcludesDisabledAndSupports(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	snap := Snapshot{
+		ClassName: "Mercenary",
+		Level:     99,
+		Skills: []SkillGroup{
+			{
+				Disabled: false,
+				Gems: []Gem{
+					{NameSpec: "Explosive Grenade", SkillID: "ExplosiveGrenadePlayer", Level: 20},
+					{NameSpec: "Planned Fuse", SkillID: "SupportPlannedFusePlayer", Level: 20},
+				},
+			},
+			{
+				Disabled: false,
+				Gems: []Gem{
+					{NameSpec: "Herald of Ash", SkillID: "HeraldOfAshPlayer", Level: 20},
+				},
+			},
+			{
+				Disabled: true, // disabled group -> must be excluded
+				Gems: []Gem{
+					{NameSpec: "Wind Dancer", SkillID: "WindDancerPlayer", Level: 20},
+				},
+			},
+			{
+				Disabled: false,
+				Gems: []Gem{
+					{NameSpec: "Oil Grenade", SkillID: "OilGrenadePlayer", Level: 20, Disabled: true}, // disabled gem -> excluded
+				},
+			},
+		},
+	}
+	out := map[string]any{}
+	attachEquippedActiveSkillsTW(out, snap)
+	got, ok := out["equippedActiveSkillsTw"].([]string)
+	if !ok {
+		t.Fatalf("expected []string, got %#v", out["equippedActiveSkillsTw"])
+	}
+	if len(got) != 2 {
+		t.Fatalf("expected 2 enabled active/spirit skills, got %#v", got)
+	}
+	joined := strings.Join(got, "|")
+	if !strings.Contains(joined, "爆炸擲彈") || !strings.Contains(joined, "灰燼之捷") {
+		t.Fatalf("expected 爆炸擲彈 and 灰燼之捷, got %#v", got)
+	}
+	if strings.Contains(joined, "風魔舞者") || strings.Contains(joined, "燃油擲彈") || strings.Contains(joined, "計妥引線") {
+		t.Fatalf("must exclude disabled groups, disabled gems, and support gems, got %#v", got)
+	}
+}
+
+func TestLeftoverSpiritDoesNotHideDisabledSpiritSkillsAndIsNonGating(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	snap := mercenaryGrenadeSnap()
+	snap.Level = 99
+	snap.Skills = append(snap.Skills, SkillGroup{
+		Disabled: true,
+		Gems:     []Gem{{NameSpec: "Wind Dancer", SkillID: "WindDancerPlayer", Level: 20}},
+	})
+	calc := LiveCalc{
+		Available: true, DPS: 12000, Life: 3200, Speed: 1.2,
+		FireRes: 75, ColdRes: 75, LightningRes: 75,
+		Spirit: 100, UnreservedSpirit: 40,
+	}
+	detail := leftoverSpiritDetailFor(snap, calc)
+	if !strings.Contains(detail, "已停用的精魂技能") || !strings.Contains(detail, "風魔舞者") {
+		t.Fatalf("leftoverSpiritDetailFor must mention disabled spirit skill 風魔舞者, got %s", detail)
+	}
+	cands := spiritReservationCandidates(snap, calc.UnreservedSpirit)
+	foundWind := false
+	for _, c := range cands {
+		if asString(c["zhTw"]) == "風魔舞者" || strings.EqualFold(asString(c["en"]), "Wind Dancer") {
+			foundWind = true
+			break
+		}
+	}
+	if !foundWind {
+		t.Fatalf("disabled Wind Dancer must NOT be hidden from spiritReservationCandidates, got %#v", cands)
+	}
+}
