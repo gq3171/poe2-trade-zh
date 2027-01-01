@@ -447,6 +447,9 @@ func connectableAscendancyCandidates(snap Snapshot, limit int) []map[string]any 
 
 func distancesFromAllocated(snap Snapshot, edgeOK func(treeNodeMeta) bool) map[int]int {
 	ensureTreeIndex()
+	// classStart reads classStartIDs under treeIdxMu, so resolve the class
+	// start before taking the lock below.
+	starts := classStart(snap.ClassName)
 	treeIdxMu.Lock()
 	defer treeIdxMu.Unlock()
 	dist := map[int]int{}
@@ -466,7 +469,7 @@ func distancesFromAllocated(snap Snapshot, edgeOK func(treeNodeMeta) bool) map[i
 		q = append(q, id)
 	}
 	if len(q) == 0 {
-		for _, id := range classStart(snap.ClassName) {
+		for _, id := range starts {
 			n, ok := treeByID[id]
 			if !ok || !edgeOK(n) {
 				continue

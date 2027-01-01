@@ -26,15 +26,39 @@ type Goal struct {
 	ExtraItem     Item
 }
 
+// fallbackClassStartNodeIDs mirrors classStartNodeIds in the embedded
+// poe2-tree-1_0.json and is used when the tree data has not been loaded or
+// fails to parse, so every class still gets its real start node.
+var fallbackClassStartNodeIDs = map[string]int{
+	"Shadow":    44683,
+	"Monk":      44683,
+	"Marauder":  47175,
+	"Warrior":   47175,
+	"Ranger":    50459,
+	"Huntress":  50459,
+	"Duelist":   50986,
+	"Mercenary": 50986,
+	"Witch":     54447,
+	"Sorceress": 54447,
+	"Templar":   61525,
+	"Druid":     61525,
+}
+
 func classStart(className string) []int {
-	switch className {
-	case "Monk":
-		return []int{44683}
-	case "Mercenary":
-		return []int{50986}
-	default:
+	name := strings.TrimSpace(className)
+	if name == "" {
 		return []int{54447}
 	}
+	if en, _ := resolveClassName(name); en != "" {
+		name = en
+	}
+	if id, ok := classStartNodeID(name); ok {
+		return []int{id}
+	}
+	if id, ok := fallbackClassStartNodeIDs[name]; ok {
+		return []int{id}
+	}
+	return []int{54447}
 }
 
 func gem(name, id string, level, quality int) Gem {

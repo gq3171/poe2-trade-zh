@@ -290,6 +290,7 @@
   function stripRollRanges(line) {
     return line
       .replace(/\(\s*[+-]?\d+(?:\.\d+)?\s*[-–—~]\s*[+-]?\d+(?:\.\d+)?\s*%?\s*\)/g, '')
+      .replace(/\s*[（(]\s*(?:最高階級|最高阶级|max(?:imum)?\s*tier)\s*[)）]/gi, '')
       .replace(/\s*[—–-]\s*(?:Unscalable Value|無法變動的值)\s*$/i, '')
       .replace(/\s+/g, ' ')
       .trim();

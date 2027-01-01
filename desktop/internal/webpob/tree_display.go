@@ -39,10 +39,13 @@ type treeNodeMeta struct {
 }
 
 var (
-	treeIdxMu   sync.Mutex
-	treeByID    map[int]treeNodeMeta
-	treeLoaded  bool
-	treeLoadErr error
+	treeIdxMu sync.Mutex
+	treeByID  map[int]treeNodeMeta
+	// classStartIDs holds classStartNodeIds from poe2-tree-1_0.json;
+	// guarded by treeIdxMu.
+	classStartIDs map[string]int
+	treeLoaded    bool
+	treeLoadErr   error
 )
 
 type treeIndexFile struct {
@@ -127,6 +130,15 @@ func setTreeIndex(raw []byte) error {
 		idx[n.ID] = meta
 	}
 	treeByID = idx
+	if file.ClassStartNodeIds != nil {
+		starts := make(map[string]int, len(file.ClassStartNodeIds))
+		for k, v := range file.ClassStartNodeIds {
+			starts[k] = v
+		}
+		classStartIDs = starts
+	} else {
+		classStartIDs = nil
+	}
 	return nil
 }
 
@@ -136,6 +148,15 @@ func treeNode(id int) (treeNodeMeta, bool) {
 	defer treeIdxMu.Unlock()
 	n, ok := treeByID[id]
 	return n, ok
+}
+
+// classStartNodeID reports the class start node recorded in the loaded tree
+// data (classStartNodeIds of poe2-tree-1_0.json).
+func classStartNodeID(className string) (int, bool) {
+	treeIdxMu.Lock()
+	defer treeIdxMu.Unlock()
+	id, ok := classStartIDs[className]
+	return id, ok
 }
 
 func nodeMetaIsAttributeChoice(n treeNodeMeta) bool {

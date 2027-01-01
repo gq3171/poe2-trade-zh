@@ -176,3 +176,171 @@ func TestRenderXMLWitchStormweaverWritesSorceress(t *testing.T) {
 		t.Fatalf("parsed %+v", got)
 	}
 }
+
+// webpobAscendancyIDs is the WebPoB frontend's ascendancy map (DS + U2 in
+// app/assets/index-CEAQjb0w.js): ascendancy name -> ascendClassId and
+// ascendClassInternalId.
+var webpobAscendancyIDs = map[string][2]string{
+	"Deadeye":              {"1", "Ranger1"},
+	"Pathfinder":           {"2", "Ranger3"},
+	"Amazon":               {"1", "Huntress1"},
+	"Spirit Walker":        {"2", "Huntress2"},
+	"Ritualist":            {"3", "Huntress3"},
+	"Titan":                {"1", "Warrior1"},
+	"Warbringer":           {"2", "Warrior2"},
+	"Smith of Kitava":      {"3", "Warrior3"},
+	"Tactician":            {"1", "Mercenary1"},
+	"Witchhunter":          {"2", "Mercenary2"},
+	"Gemling Legionnaire":  {"3", "Mercenary3"},
+	"Oracle":               {"1", "Druid1"},
+	"Shaman":               {"2", "Druid2"},
+	"Infernalist":          {"1", "Witch1"},
+	"Blood Mage":           {"2", "Witch2"},
+	"Lich":                 {"3", "Witch3"},
+	"Abyssal Lich":         {"4", "Witch3b"},
+	"Stormweaver":          {"1", "Sorceress1"},
+	"Chronomancer":         {"2", "Sorceress2"},
+	"Disciple of Varashta": {"3", "Sorceress3"},
+	"Martial Artist":       {"1", "Monk1"},
+	"Invoker":              {"2", "Monk2"},
+	"Acolyte of Chayula":   {"3", "Monk3"},
+	"Master at Arms":       {"1", "Duelist1"},
+	"Knight":               {"2", "Duelist2"},
+	"Assassin":             {"1", "Shadow1"},
+	"Infiltrator":          {"2", "Shadow2"},
+}
+
+func specAttrsOf(t *testing.T, xml string) string {
+	t.Helper()
+	m := reXMLSpec.FindStringSubmatch(xml)
+	if len(m) < 2 {
+		t.Fatalf("XML has no <Spec> element: %s", xml)
+	}
+	return m[1]
+}
+
+func TestAscendInternalIDCoversAllAscendancies(t *testing.T) {
+	if len(webpobAscendancyIDs) != len(poe2Ascendancies) {
+		t.Fatalf("frontend map has %d entries, poe2Ascendancies has %d", len(webpobAscendancyIDs), len(poe2Ascendancies))
+	}
+	for _, spec := range poe2Ascendancies {
+		want, ok := webpobAscendancyIDs[spec.En]
+		if !ok {
+			t.Fatalf("no frontend expectation for %q", spec.En)
+		}
+		queries := append([]string{spec.En, spec.ZhTw}, spec.Aliases...)
+		for _, q := range queries {
+			id, internal := ascendInternalID(q)
+			if id != want[0] || internal != want[1] {
+				t.Errorf("ascendInternalID(%q) = %q,%q want %q,%q", q, id, internal, want[0], want[1])
+			}
+		}
+	}
+	// Empty and unknown names keep the old "0"/"" behavior.
+	for _, q := range []string{"", "   ", "None", "Grenadier"} {
+		id, internal := ascendInternalID(q)
+		if id != "0" || internal != "" {
+			t.Errorf("ascendInternalID(%q) = %q,%q want \"0\",\"\"", q, id, internal)
+		}
+	}
+}
+
+func TestRenderXMLAscendancyIDsForAllAscendancies(t *testing.T) {
+	for _, spec := range poe2Ascendancies {
+		want, ok := webpobAscendancyIDs[spec.En]
+		if !ok {
+			t.Fatalf("no frontend expectation for %q", spec.En)
+		}
+		snap := Snapshot{
+			Name:       "流亡估價師配裝",
+			Level:      90,
+			ClassName:  spec.Class,
+			Ascendancy: spec.En,
+			Nodes:      classStart(spec.Class),
+			Skills:     placeholderSkills(),
+		}
+		xml := RenderXML(snap)
+		attrs := specAttrsOf(t, xml)
+		if got := xmlAttr(attrs, "ascendClassId"); got != want[0] {
+			t.Errorf("%s: ascendClassId=%q want %q", spec.En, got, want[0])
+		}
+		if got := xmlAttr(attrs, "ascendClassInternalId"); got != want[1] {
+			t.Errorf("%s: ascendClassInternalId=%q want %q", spec.En, got, want[1])
+		}
+		// Export → import → export must keep the same ids.
+		back := ParseSnapshot(xml)
+		if back.ClassName != spec.Class || back.Ascendancy != spec.En {
+			t.Errorf("%s: round trip class=%q ascend=%q", spec.En, back.ClassName, back.Ascendancy)
+			continue
+		}
+		attrs2 := specAttrsOf(t, RenderXML(back))
+		if got := xmlAttr(attrs2, "ascendClassId"); got != want[0] {
+			t.Errorf("%s: re-export ascendClassId=%q want %q", spec.En, got, want[0])
+		}
+		if got := xmlAttr(attrs2, "ascendClassInternalId"); got != want[1] {
+			t.Errorf("%s: re-export ascendClassInternalId=%q want %q", spec.En, got, want[1])
+		}
+	}
+}
+
+func TestTreeClassIDAndClassInternalID(t *testing.T) {
+	// Existing classes keep their current results.
+	for class, ids := range map[string][2]string{
+		"Witch":     {"6", "1"},
+		"Ranger":    {"1", "2"},
+		"Warrior":   {"3", "6"},
+		"Sorceress": {"7", "7"},
+		"Huntress":  {"2", "8"},
+		"Mercenary": {"4", "9"},
+		"Monk":      {"8", "10"},
+		"Druid":     {"5", "11"},
+	} {
+		if got := treeClassID(class); got != ids[0] {
+			t.Errorf("treeClassID(%q)=%q want %q", class, got, ids[0])
+		}
+		if got := classInternalID(class); got != ids[1] {
+			t.Errorf("classInternalID(%q)=%q want %q", class, got, ids[1])
+		}
+	}
+	// Duelist and Shadow follow the WebPoB frontend class map (3 and 4).
+	for class, id := range map[string]string{"Duelist": "3", "Shadow": "4"} {
+		if got := treeClassID(class); got != id {
+			t.Errorf("treeClassID(%q)=%q want %q", class, got, id)
+		}
+		if got := classInternalID(class); got != id {
+			t.Errorf("classInternalID(%q)=%q want %q", class, got, id)
+		}
+	}
+}
+
+func TestRenderXMLDuelistShadowIDs(t *testing.T) {
+	cases := []struct {
+		class, ascend                          string
+		classID, ascendClassID, ascendInternal string
+	}{
+		{"Duelist", "Master at Arms", "3", "1", "Duelist1"},
+		{"Duelist", "Knight", "3", "2", "Duelist2"},
+		{"Shadow", "Assassin", "4", "1", "Shadow1"},
+		{"Shadow", "Infiltrator", "4", "2", "Shadow2"},
+	}
+	for _, tc := range cases {
+		xml := RenderXML(Snapshot{
+			ClassName:  tc.class,
+			Ascendancy: tc.ascend,
+			Nodes:      classStart(tc.class),
+		})
+		attrs := specAttrsOf(t, xml)
+		if got := xmlAttr(attrs, "classId"); got != tc.classID {
+			t.Errorf("%s/%s: classId=%q want %q", tc.class, tc.ascend, got, tc.classID)
+		}
+		if got := xmlAttr(attrs, "classInternalId"); got != tc.classID {
+			t.Errorf("%s/%s: classInternalId=%q want %q", tc.class, tc.ascend, got, tc.classID)
+		}
+		if got := xmlAttr(attrs, "ascendClassId"); got != tc.ascendClassID {
+			t.Errorf("%s/%s: ascendClassId=%q want %q", tc.class, tc.ascend, got, tc.ascendClassID)
+		}
+		if got := xmlAttr(attrs, "ascendClassInternalId"); got != tc.ascendInternal {
+			t.Errorf("%s/%s: ascendClassInternalId=%q want %q", tc.class, tc.ascend, got, tc.ascendInternal)
+		}
+	}
+}

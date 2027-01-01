@@ -15,6 +15,7 @@ func embeddedWebPoB() fs.FS {
 func resetWebPoBCatalogsForTest() {
 	treeIdxMu.Lock()
 	treeByID = nil
+	classStartIDs = nil
 	treeLoaded = false
 	treeLoadErr = nil
 	treeIdxMu.Unlock()

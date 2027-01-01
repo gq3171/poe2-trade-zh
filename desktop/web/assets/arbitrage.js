@@ -83,6 +83,10 @@
     },
   };
 
+  // True while the route-search input is mid IME composition; re-renders wait
+  // for compositionend so the input method is not interrupted (see renderScanList).
+  let arbSearchComposing = false;
+
   function looksLikeInternalItemId(s) {
     const t = String(s || '').trim();
     if (!t) return false;
@@ -392,10 +396,9 @@
     el.style.display = 'block';
     el.onclick = () => {
       el.style.display = 'none';
-      arbState.mode = 'arbitrage';
-      arbState.subtab = 'runs';
       if (rem) applyRunReminders([rem].concat(arbState.runs.reminders || []));
-      renderArbitrage();
+      arbState.subtab = 'runs';
+      switchMode('arbitrage');
     };
     clearTimeout(el._arbToastTimer);
     const urgent = rem && (rem.action === 'sell' || rem.action === 'stop' || rem.action === 'wait');
@@ -1254,9 +1257,20 @@
         h('input', {
           className: 'arb-input-sm',
           type: 'text',
+          id: 'arb-route-search',
           placeholder: '搜尋物品或分類…',
           value: arbState.routeSearch,
-          onInput: (e) => { arbState.routeSearch = e.target.value; renderArbitrage(); },
+          onInput: (e) => {
+            arbState.routeSearch = e.target.value;
+            if (e.isComposing || arbSearchComposing) return; // IME composition: re-render on compositionend instead
+            renderArbitrage();
+          },
+          onCompositionStart: () => { arbSearchComposing = true; },
+          onCompositionEnd: (e) => {
+            arbSearchComposing = false;
+            arbState.routeSearch = e.target.value;
+            renderArbitrage();
+          },
         }),
       ),
     ));
@@ -1876,10 +1890,61 @@
     return nodes;
   }
 
+  // Save focus + caret of an input/textarea inside the arbitrage panel so a
+  // full re-render (typing, timer refresh) does not drop focus.
+  function captureArbFocus(container) {
+    const el = document.activeElement;
+    if (!el || el === container || !container.contains(el)) return null;
+    const tag = el.tagName;
+    if (tag !== 'INPUT' && tag !== 'TEXTAREA') return null;
+    const snap = {
+      tag,
+      id: el.id || '',
+      type: String(el.type || '').toLowerCase(),
+      className: el.className || '',
+      placeholder: el.placeholder || '',
+      start: null,
+      end: null,
+      direction: 'none',
+    };
+    try {
+      snap.start = el.selectionStart;
+      snap.end = el.selectionEnd;
+      snap.direction = el.selectionDirection || 'none';
+    } catch (_) { /* some input types (e.g. number) have no selection */ }
+    return snap;
+  }
+
+  function restoreArbFocus(container, snap) {
+    if (!snap) return;
+    let el = null;
+    if (snap.id) {
+      const byId = document.getElementById(snap.id);
+      if (byId && container.contains(byId)) el = byId;
+    }
+    if (!el) {
+      const matches = [];
+      for (const cand of container.querySelectorAll('input, textarea')) {
+        if (cand.tagName === snap.tag &&
+          String(cand.type || '').toLowerCase() === snap.type &&
+          (cand.className || '') === snap.className &&
+          (cand.placeholder || '') === snap.placeholder) matches.push(cand);
+      }
+      if (matches.length === 1) el = matches[0];
+    }
+    if (!el) return;
+    try { el.focus(); } catch (_) { /* ignore */ }
+    if (snap.start != null && typeof el.setSelectionRange === 'function') {
+      try { el.setSelectionRange(snap.start, snap.end == null ? snap.start : snap.end, snap.direction || 'none'); } catch (_) { /* ignore */ }
+    }
+  }
+
   function renderArbitrage() {
     const container = document.getElementById('arbitrage-body');
     if (!container || arbState.mode !== 'arbitrage') return;
+    if (arbSearchComposing) return; // don't rebuild the panel mid IME composition
     destroyKlineChart();
+    const focusSnap = captureArbFocus(container);
     container.innerHTML = '';
     container.appendChild(renderHeader());
     container.appendChild(renderSubtabs());
@@ -1896,6 +1961,7 @@
     for (const n of contentNodes) {
       if (n) container.appendChild(n);
     }
+    restoreArbFocus(container, focusSnap);
   }
 
   function initArbitrageUI() {

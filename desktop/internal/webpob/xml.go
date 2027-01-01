@@ -195,6 +195,10 @@ func treeClassID(className string) string {
 		return "7"
 	case "Monk":
 		return "8"
+	case "Duelist":
+		return "3"
+	case "Shadow":
+		return "4"
 	default:
 		return "7"
 	}
@@ -206,6 +210,10 @@ func classInternalID(className string) string {
 		return "1"
 	case "Ranger":
 		return "2"
+	case "Duelist":
+		return "3"
+	case "Shadow":
+		return "4"
 	case "Warrior":
 		return "6"
 	case "Sorceress":
@@ -223,18 +231,33 @@ func classInternalID(className string) string {
 	}
 }
 
+// ascendInternalID maps an ascendancy (English name, official zh-TW name, or
+// alias — normalized through lookupAscendancySpec) to the WebPoB frontend's
+// ascendClassId and ascendClassInternalId. Empty or unknown names keep the
+// old "0"/"" behavior.
 func ascendInternalID(ascendancy string) (ascendClassID, internalID string) {
-	switch ascendancy {
+	name := strings.TrimSpace(ascendancy)
+	if name == "" {
+		return "0", ""
+	}
+	if spec, ok := lookupAscendancySpec(name); ok {
+		name = spec.En
+	}
+	switch name {
 	case "Infernalist":
 		return "1", "Witch1"
 	case "Blood Mage":
 		return "2", "Witch2"
 	case "Lich":
 		return "3", "Witch3"
+	case "Abyssal Lich":
+		return "4", "Witch3b"
 	case "Stormweaver":
 		return "1", "Sorceress1"
 	case "Chronomancer":
 		return "2", "Sorceress2"
+	case "Disciple of Varashta":
+		return "3", "Sorceress3"
 	case "Martial Artist":
 		return "1", "Monk1"
 	case "Invoker":
@@ -247,6 +270,34 @@ func ascendInternalID(ascendancy string) (ascendClassID, internalID string) {
 		return "2", "Mercenary2"
 	case "Gemling Legionnaire":
 		return "3", "Mercenary3"
+	case "Deadeye":
+		return "1", "Ranger1"
+	case "Pathfinder":
+		return "2", "Ranger3"
+	case "Amazon":
+		return "1", "Huntress1"
+	case "Spirit Walker":
+		return "2", "Huntress2"
+	case "Ritualist":
+		return "3", "Huntress3"
+	case "Titan":
+		return "1", "Warrior1"
+	case "Warbringer":
+		return "2", "Warrior2"
+	case "Smith of Kitava":
+		return "3", "Warrior3"
+	case "Oracle":
+		return "1", "Druid1"
+	case "Shaman":
+		return "2", "Druid2"
+	case "Master at Arms":
+		return "1", "Duelist1"
+	case "Knight":
+		return "2", "Duelist2"
+	case "Assassin":
+		return "1", "Shadow1"
+	case "Infiltrator":
+		return "2", "Shadow2"
 	default:
 		return "0", ""
 	}

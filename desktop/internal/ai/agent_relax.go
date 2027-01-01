@@ -212,7 +212,97 @@ type compAnchor struct {
 	source   string
 }
 
-func bestCompAnchor(req EvaluateRequest, steps []SearchStep) (compAnchor, bool) {
+// initialListingAnchor turns the initial req.Listings into a single-currency
+// sample of amounts. Bait listings and non-positive amounts are dropped. The
+// returned values never mix currencies:
+//   - all listings share one currency -> raw amounts in that currency;
+//   - mixed currencies, all convertible -> every amount converted to Exalted
+//     via ToExalted (display currency 崇高石);
+//   - mixed currencies, not convertible -> the largest same-currency group.
+//
+// reliable reports whether the sample is homogeneous by construction: true for
+// the single-currency and fully-converted cases, false for the largest-group
+// fallback (mixed listings that could not be unified into one currency).
+func initialListingAnchor(listings []ListingPayload, rates CurrencyRates) (vals []float64, currency string, reliable bool) {
+	type entry struct {
+		amount   float64
+		currency string
+	}
+	entries := make([]entry, 0, len(listings))
+	for _, l := range listings {
+		if l.IsBait || l.Amount <= 0 {
+			continue
+		}
+		entries = append(entries, entry{amount: l.Amount, currency: strings.ToLower(strings.TrimSpace(l.Currency))})
+	}
+	if len(entries) == 0 {
+		return nil, "", false
+	}
+	twName := func(id string) string {
+		if tw := currencyTW(id); tw != "" {
+			return tw
+		}
+		return id
+	}
+	// Single currency: keep raw amounts so historical behaviour is preserved.
+	same := true
+	for _, e := range entries[1:] {
+		if e.currency != entries[0].currency {
+			same = false
+			break
+		}
+	}
+	if same {
+		vals = make([]float64, 0, len(entries))
+		for _, e := range entries {
+			vals = append(vals, e.amount)
+		}
+		return vals, twName(entries[0].currency), true
+	}
+	// Mixed currencies: unify everything into Exalted when live rates allow it.
+	rates = rates.normalizeMissing()
+	converted := make([]float64, 0, len(entries))
+	unified := true
+	for _, e := range entries {
+		v, ok := ToExalted(e.amount, e.currency, rates)
+		if !ok {
+			unified = false
+			break
+		}
+		converted = append(converted, v)
+	}
+	if unified {
+		return converted, "崇高石", true
+	}
+	// Not convertible: fall back to the largest single-currency group instead of
+	// pooling raw amounts of different currencies together.
+	counts := map[string]int{}
+	for _, e := range entries {
+		counts[e.currency]++
+	}
+	bestCur := ""
+	bestCount := 0
+	seen := map[string]bool{}
+	for _, e := range entries {
+		if seen[e.currency] {
+			continue
+		}
+		seen[e.currency] = true
+		if counts[e.currency] > bestCount {
+			bestCount = counts[e.currency]
+			bestCur = e.currency
+		}
+	}
+	vals = make([]float64, 0, bestCount)
+	for _, e := range entries {
+		if e.currency == bestCur {
+			vals = append(vals, e.amount)
+		}
+	}
+	return vals, twName(bestCur), false
+}
+
+func bestCompAnchor(req EvaluateRequest, steps []SearchStep, rates CurrencyRates) (compAnchor, bool) {
 	best := compAnchor{}
 	found := false
 	for _, st := range steps {
@@ -235,21 +325,11 @@ func bestCompAnchor(req EvaluateRequest, steps []SearchStep) (compAnchor, bool) 
 		}
 	}
 	if len(req.Listings) > 0 {
-		vals := []float64{}
-		cur := ""
-		for _, l := range req.Listings {
-			if l.Amount > 0 {
-				vals = append(vals, l.Amount)
-				if cur == "" {
-					cur = currencyTW(l.Currency)
-					if cur == "" {
-						cur = l.Currency
-					}
-				}
-			}
-		}
-		if len(vals) > 0 && (!found || len(req.Listings) >= best.count) {
-			med := medianFloat(vals)
+		vals, cur, reliable := initialListingAnchor(req.Listings, rates)
+		// Initial listings may only replace an existing anchor when they are
+		// homogeneous themselves (single currency or fully converted) and at
+		// least as representative (>= the anchor's count, bait excluded).
+		if len(vals) > 0 && (!found || (reliable && len(vals) >= best.count)) {
 			low := vals[0]
 			for _, v := range vals {
 				if v < low {
@@ -257,9 +337,9 @@ func bestCompAnchor(req EvaluateRequest, steps []SearchStep) (compAnchor, bool) 
 				}
 			}
 			best = compAnchor{
-				count:    len(req.Listings),
+				count:    len(vals),
 				lowest:   low,
-				median:   med,
+				median:   medianFloat(vals),
 				trimmed:  trimmedMeanFloat(vals),
 				currency: cur,
 				source:   "目前查價結果",
@@ -281,8 +361,8 @@ func formatPrice(amount float64, currency string) string {
 	return fmt.Sprintf("%g %s", rounded, currency)
 }
 
-func deterministicVerdict(req EvaluateRequest, steps []SearchStep) *Advice {
-	anchor, ok := bestCompAnchor(req, steps)
+func deterministicVerdict(req EvaluateRequest, steps []SearchStep, rates CurrencyRates) *Advice {
+	anchor, ok := bestCompAnchor(req, steps, rates)
 	if !ok || anchor.median <= 0 {
 		return nil
 	}

@@ -51,6 +51,9 @@ func lookupAscendancySpec(name string) (ascendancySpec, bool) {
 		return ascendancySpec{}, false
 	}
 	raw := strings.ToLower(orig)
+	// Some aliases are stored in simplified forms that tradify does not
+	// convert (e.g. 宝石军团兵), so also match the unconverted name.
+	trimmed := strings.TrimSpace(name)
 	for _, spec := range poe2Ascendancies {
 		if strings.EqualFold(orig, spec.En) || orig == spec.ZhTw || strings.EqualFold(raw, strings.ToLower(spec.En)) {
 			return spec, true
@@ -59,7 +62,7 @@ func lookupAscendancySpec(name string) (ascendancySpec, bool) {
 			if a == "" {
 				continue
 			}
-			if orig == a || strings.EqualFold(raw, strings.ToLower(a)) {
+			if orig == a || trimmed == a || strings.EqualFold(raw, strings.ToLower(a)) {
 				return spec, true
 			}
 		}

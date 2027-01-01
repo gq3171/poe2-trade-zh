@@ -1259,7 +1259,9 @@ func (c *Client) EvaluateAgent(ctx context.Context, s Settings, req EvaluateRequ
 			if len(syn.KeyMods) > 0 {
 				verdictKeys = syn.KeyMods
 			}
-		} else if det := deterministicVerdict(req, steps); det != nil {
+		} else if det := deterministicVerdict(req, steps, c.FetchCurrencyRatesStruct(ctx, searcher, req.League)); det != nil {
+			// Rates are already cached per league (warmed by FetchCurrencyRates above),
+			// so this fallback adds no extra network request.
 			verdict = det
 		}
 	}
