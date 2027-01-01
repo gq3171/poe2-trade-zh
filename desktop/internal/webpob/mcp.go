@@ -650,6 +650,12 @@ func (s *MCPSession) Call(name string, args map[string]any) (map[string]any, err
 		compactRejectedWrite(out)
 		s.attachParkedOffEndgame(out)
 	}
+	if s.calcNeedsRefresh() {
+		markStaleSpiritFeedback(out)
+		if rb, ok := out["readBack"].(map[string]any); ok {
+			markStaleSpiritFeedback(rb)
+		}
+	}
 	return out, nil
 }
 

@@ -154,19 +154,20 @@ type BossHitCheck struct {
 // BossTierEvaluation is the objective factual comparison attached to webpob_apply,
 // webpob_calc, webpob_audit_build, webpob_read_build, and webpob_boss_benchmarks.
 type BossTierEvaluation struct {
-	CharacterLevel   int             `json:"characterLevel"`
-	TierID           string          `json:"tierId"`
-	TierNameTw       string          `json:"tierNameTw"`
-	Category         string          `json:"category"`
-	AreaLevelRange   string          `json:"areaLevelRange"`
-	ResistPenalty    int             `json:"resistPenalty"`
-	WebPoBEnemyNote  string          `json:"webpobEnemyNote"`
-	CalcAvailable    bool            `json:"calcAvailable"`
-	HitChecks        []BossHitCheck  `json:"hitChecks,omitempty"`
-	OneShotRisks     []string        `json:"oneShotRisks,omitempty"`
-	OffenseRefTw     string          `json:"offenseRefTw,omitempty"`
-	SurvivalSummary  string          `json:"survivalSummary,omitempty"`
-	Sources          []string        `json:"sources"`
+	CharacterLevel  int            `json:"characterLevel"`
+	TierID          string         `json:"tierId"`
+	TierNameTw      string         `json:"tierNameTw"`
+	Category        string         `json:"category"`
+	AreaLevelRange  string         `json:"areaLevelRange"`
+	ResistPenalty   int            `json:"resistPenalty"`
+	WebPoBEnemyNote string         `json:"webpobEnemyNote"`
+	CalcAvailable   bool           `json:"calcAvailable"`
+	HitChecks       []BossHitCheck `json:"hitChecks,omitempty"`
+	OneShotRisks    []string       `json:"oneShotRisks,omitempty"`
+	OffenseRefTw    string         `json:"offenseRefTw,omitempty"`
+	SurvivalSummary string         `json:"survivalSummary,omitempty"`
+	SurvivalGaps    []string       `json:"survivalGaps,omitempty"`
+	Sources         []string       `json:"sources"`
 }
 
 const webpobCalcSource = "WebPoB embedded calc.worker (PoE2 1.0.1.1.2 / ggg-cdn:1.0.1.1.2)"
@@ -253,7 +254,7 @@ var poe2PinnacleBosses = []PinnacleBossProfile{
 		NameTw: "灰燼仲裁者", NameEn: "The Arbiter of Ash", AreaTw: "燃燒豐碑", ContentTw: "先驅要塞／危機碎片",
 		RegularLevel: 82, UberLevel: 84, BaseLevel: 74, BaseLife: 147381,
 		BaseLifeNote: "poe2db.tw 任務版 Lv.74 未含地圖／難度加成的基礎生命；一般版 Lv.82 與難度 T0–T4 會大幅倍率放大",
-		LifeMultPct: 990, DamageMultPct: 450, KeyDamageTw: "物理、高額火焰（含無法格擋／無法閃避重擊）",
+		LifeMultPct:  990, DamageMultPct: 450, KeyDamageTw: "物理、高額火焰（含無法格擋／無法閃避重擊）",
 		PresetIDs: []string{"poe2_arbiter_flame_corridor", "poe2_arbiter_falling_sword", "poe2_arbiter_orb_barrage", "poe2_uber_arbiter_flame_corridor"},
 		Source:    "https://poe2db.tw/tw/The_Arbiter_of_Ash & https://www.poe2wiki.net/wiki/The_Arbiter_of_Ash",
 	},
@@ -266,7 +267,7 @@ var poe2PinnacleBosses = []PinnacleBossProfile{
 		NameTw: "萬眾歸一．烈許", NameEn: "Xesht, We That Are One", AreaTw: "扭曲領域", ContentTw: "裂痕",
 		RegularLevel: 82, UberLevel: 84, BaseLevel: 79, BaseLife: 357869, BaseES: 17893,
 		BaseLifeNote: "poe2db.tw 任務版 Lv.79 未含難度加成的基礎生命與護盾；Lv.82 與難度 T0–T4 會再倍率放大",
-		LifeMultPct: 1440, DamageMultPct: 300, KeyDamageTw: "物理、混沌、閃電",
+		LifeMultPct:  1440, DamageMultPct: 300, KeyDamageTw: "物理、混沌、閃電",
 		PresetIDs: []string{"poe2_xesht_hand_slam", "poe2_xesht_breach_bolts", "poe2_uber_xesht_hand_slam"},
 		Source:    "https://poe2db.tw/tw/Xesht%2C_We_That_Are_One & https://www.poe2wiki.net/wiki/Xesht,_We_That_Are_One",
 	},
@@ -274,7 +275,7 @@ var poe2PinnacleBosses = []PinnacleBossProfile{
 		NameTw: "墮落起源．奧爾羅斯", NameEn: "Olroth, Origin of the Fall", AreaTw: "幽隱島嶼／卡爾葛陵墓", ContentTw: "探險日誌",
 		RegularLevel: 82, BaseLevel: 80, BaseLife: 109349,
 		BaseLifeNote: "poe2db.tw Lv.80 未含難度與遺跡詞綴加成的基礎生命（基礎護甲 8,645、冰冷抗性 45%）",
-		LifeMultPct: 352, DamageMultPct: 300, KeyDamageTw: "物理、高額冰冷",
+		LifeMultPct:  352, DamageMultPct: 300, KeyDamageTw: "物理、高額冰冷",
 		PresetIDs: []string{"poe2_olroth_runic_cleave"},
 		Source:    "https://poe2db.tw/tw/Olroth%2C_Origin_of_the_Fall",
 	},
@@ -294,7 +295,7 @@ var poe2PinnacleBosses = []PinnacleBossProfile{
 		NameTw: "天譴啟示．科賽斯", NameEn: "Kosis, The Revelation", AreaTw: "幻象異界", ContentTw: "譫妄／幻象異界",
 		RegularLevel: 82, BaseLevel: 68, BaseLife: 10321, BaseES: 1032,
 		BaseLifeNote: "poe2db.tw Lv.68 野外基準值（+15% 生命轉總能量護盾、傷害倍率 375%）；幻象異界高波次隨區域等級與譫妄層數放大",
-		LifeMultPct: 125, DamageMultPct: 375, KeyDamageTw: "物理、元素、高頻爆發與無法被連續暈眩",
+		LifeMultPct:  125, DamageMultPct: 375, KeyDamageTw: "物理、元素、高頻爆發與無法被連續暈眩",
 		Source: "https://poe2db.tw/tw/Kosis%2C_The_Revelation",
 	},
 }
@@ -306,7 +307,7 @@ var poe2BossTiers = []BossTier{
 		ID: "campaign_act1", Category: "campaign", NameTw: "劇情戰役 第 1 章",
 		CharLevelMin: 1, CharLevelMax: 15, AreaLevelMin: 1, AreaLevelMax: 15, ResistPenalty: 0,
 		MonsterDamageNote: "低於第 2 章基準（<1×）",
-		PoiseBaselineMin: poe2MonsterPoiseBaseline[0], PoiseBaselineMax: poe2MonsterPoiseBaseline[14],
+		PoiseBaselineMin:  poe2MonsterPoiseBaseline[0], PoiseBaselineMax: poe2MonsterPoiseBaseline[14],
 		SummaryTw: "開荒起步階段：無章節抗性懲罰，重點是即時升級武器底材與連好基礎主動＋輔助寶石。",
 		Source:    "https://allthings.how/path-of-exile-2-difficulty-levels/ & WebPoB calc.worker j3",
 	},
@@ -314,7 +315,7 @@ var poe2BossTiers = []BossTier{
 		ID: "campaign_act2", Category: "campaign", NameTw: "劇情戰役 第 2 章",
 		CharLevelMin: 16, CharLevelMax: 31, AreaLevelMin: 16, AreaLevelMax: 31, ResistPenalty: -10,
 		MonsterDamageNote: "第 2 章基準（1×）",
-		PoiseBaselineMin: poe2MonsterPoiseBaseline[15], PoiseBaselineMax: poe2MonsterPoiseBaseline[30],
+		PoiseBaselineMin:  poe2MonsterPoiseBaseline[15], PoiseBaselineMax: poe2MonsterPoiseBaseline[30],
 		SummaryTw: "元素抗性懲罰 -10%，解鎖第 1 次昇華（2/8 點）；開始透過戒指、符文與裝備補元素抗性。",
 		Source:    "https://allthings.how/path-of-exile-2-difficulty-levels/ & WebPoB calc.worker j3",
 	},
@@ -322,7 +323,7 @@ var poe2BossTiers = []BossTier{
 		ID: "campaign_act3", Category: "campaign", NameTw: "劇情戰役 第 3 章",
 		CharLevelMin: 32, CharLevelMax: 45, AreaLevelMin: 33, AreaLevelMax: 45, ResistPenalty: -20,
 		MonsterDamageNote: "約第 2 章基準 2.3×",
-		PoiseBaselineMin: poe2MonsterPoiseBaseline[32], PoiseBaselineMax: poe2MonsterPoiseBaseline[44],
+		PoiseBaselineMin:  poe2MonsterPoiseBaseline[32], PoiseBaselineMax: poe2MonsterPoiseBaseline[44],
 		SummaryTw: "元素抗性懲罰 -20%，解鎖第 2 次昇華（4/8 點）；怪物傷害顯著上升，需保持武器與生命／防禦同步換裝。",
 		Source:    "https://allthings.how/path-of-exile-2-difficulty-levels/ & WebPoB calc.worker j3",
 	},
@@ -330,7 +331,7 @@ var poe2BossTiers = []BossTier{
 		ID: "campaign_act4", Category: "campaign", NameTw: "劇情戰役 第 4 章",
 		CharLevelMin: 46, CharLevelMax: 53, AreaLevelMin: 46, AreaLevelMax: 53, ResistPenalty: -30,
 		MonsterDamageNote: "約第 2 章基準 3.8×",
-		PoiseBaselineMin: poe2MonsterPoiseBaseline[45], PoiseBaselineMax: poe2MonsterPoiseBaseline[52],
+		PoiseBaselineMin:  poe2MonsterPoiseBaseline[45], PoiseBaselineMax: poe2MonsterPoiseBaseline[52],
 		SummaryTw: "元素抗性懲罰 -30%，核心技能與精魂光環／之捷應已成形，避免仍穿低等骨架裝。",
 		Source:    "https://allthings.how/path-of-exile-2-difficulty-levels/ & WebPoB calc.worker j3",
 	},
@@ -338,7 +339,7 @@ var poe2BossTiers = []BossTier{
 		ID: "campaign_act5", Category: "campaign", NameTw: "劇情戰役 第 5 章",
 		CharLevelMin: 54, CharLevelMax: 60, AreaLevelMin: 54, AreaLevelMax: 60, ResistPenalty: -40,
 		MonsterDamageNote: "約第 2 章基準 5×（區域 Lv.60 抗性懲罰升至 -50%）",
-		PoiseBaselineMin: poe2MonsterPoiseBaseline[53], PoiseBaselineMax: poe2MonsterPoiseBaseline[59],
+		PoiseBaselineMin:  poe2MonsterPoiseBaseline[53], PoiseBaselineMax: poe2MonsterPoiseBaseline[59],
 		SummaryTw: "元素抗性懲罰 -40%（Lv.60 區 -50%），解鎖第 3 次昇華（6/8 點）；戰役後段需穩住三元素抗與足夠生命池。",
 		Source:    "https://allthings.how/path-of-exile-2-difficulty-levels/ & WebPoB calc.worker j3",
 	},
@@ -346,7 +347,7 @@ var poe2BossTiers = []BossTier{
 		ID: "campaign_act6", Category: "campaign", NameTw: "劇情戰役 第 6 章",
 		CharLevelMin: 61, CharLevelMax: 64, AreaLevelMin: 61, AreaLevelMax: 64, ResistPenalty: -50,
 		MonsterDamageNote: "約第 2 章基準 6.3×",
-		PoiseBaselineMin: poe2MonsterPoiseBaseline[60], PoiseBaselineMax: poe2MonsterPoiseBaseline[63],
+		PoiseBaselineMin:  poe2MonsterPoiseBaseline[60], PoiseBaselineMax: poe2MonsterPoiseBaseline[63],
 		SummaryTw: "元素抗性懲罰 -50%，進入異界地圖前的最後戰役檢定；建議為異界 -60% 抗性懲罰提前留抗性空間。",
 		Source:    "https://allthings.how/path-of-exile-2-difficulty-levels/ & WebPoB calc.worker j3",
 	},
@@ -354,7 +355,7 @@ var poe2BossTiers = []BossTier{
 		ID: "atlas_t1_t5", Category: "atlas", NameTw: "異界地圖 T1–T5",
 		CharLevelMin: 65, CharLevelMax: 69, AreaLevelMin: 65, AreaLevelMax: 69, ResistPenalty: -60,
 		MonsterDamageNote: "T1 約第 2 章基準 7.1×；怪物生命與異常門檻在 Lv.65 階梯跳升",
-		PoiseBaselineMin: poe2MonsterPoiseBaseline[64], PoiseBaselineMax: poe2MonsterPoiseBaseline[68],
+		PoiseBaselineMin:  poe2MonsterPoiseBaseline[64], PoiseBaselineMax: poe2MonsterPoiseBaseline[68],
 		SummaryTw: "異界開圖期：元素抗性懲罰固定為 -60%（需累計 135% 達 75% 上限），解鎖第 4 次昇華（8/8 點）。",
 		Source:    "https://www.poe2wiki.net/wiki/Monster_level & https://allthings.how/path-of-exile-2-difficulty-levels/",
 	},
@@ -362,7 +363,7 @@ var poe2BossTiers = []BossTier{
 		ID: "atlas_t6_t10", Category: "atlas", NameTw: "異界地圖 T6–T10",
 		CharLevelMin: 70, CharLevelMax: 74, AreaLevelMin: 70, AreaLevelMax: 74, ResistPenalty: -60,
 		MonsterDamageNote: "中階異界；Lv.70 起怪物異常／生命基準再翻倍跳升",
-		PoiseBaselineMin: poe2MonsterPoiseBaseline[69], PoiseBaselineMax: poe2MonsterPoiseBaseline[73],
+		PoiseBaselineMin:  poe2MonsterPoiseBaseline[69], PoiseBaselineMax: poe2MonsterPoiseBaseline[73],
 		SummaryTw: "中階異界：需要穩定的清圖範圍、續航與三元素滿抗，並開始補混沌抗性與主技能 5 連。",
 		Source:    "https://www.poe2wiki.net/wiki/Monster_level & WebPoB calc.worker j3",
 	},
@@ -370,7 +371,7 @@ var poe2BossTiers = []BossTier{
 		ID: "atlas_t11_t14", Category: "atlas", NameTw: "異界地圖 T11–T14",
 		CharLevelMin: 75, CharLevelMax: 78, AreaLevelMin: 75, AreaLevelMax: 78, ResistPenalty: -60,
 		MonsterDamageNote: "高階異界；Lv.75 起怪物異常／生命基準再度跳升",
-		PoiseBaselineMin: poe2MonsterPoiseBaseline[74], PoiseBaselineMax: poe2MonsterPoiseBaseline[77],
+		PoiseBaselineMin:  poe2MonsterPoiseBaseline[74], PoiseBaselineMax: poe2MonsterPoiseBaseline[77],
 		SummaryTw: "高階異界：地圖詞綴與稀有怪爆發威脅加大，單純堆面板輸出而缺物理減傷／閃避／格擋／混抗容易暴斃。",
 		Source:    "https://www.poe2wiki.net/wiki/Monster_level & WebPoB calc.worker j3",
 	},
@@ -378,7 +379,7 @@ var poe2BossTiers = []BossTier{
 		ID: "atlas_t15_t16", Category: "atlas", NameTw: "異界地圖 T15–T16（含輻射／腐化 +2）",
 		CharLevelMin: 79, CharLevelMax: 89, AreaLevelMin: 79, AreaLevelMax: 82, ResistPenalty: -60,
 		MonsterDamageNote: "T16 約第 2 章基準 11.1×，普通怪物生命近 T1 的 5 倍；T15 地圖重擊基準 3,200 物理",
-		PoiseBaselineMin: poe2MonsterPoiseBaseline[78], PoiseBaselineMax: poe2MonsterPoiseBaseline[81],
+		PoiseBaselineMin:  poe2MonsterPoiseBaseline[78], PoiseBaselineMax: poe2MonsterPoiseBaseline[81],
 		PresetIDs: []string{"poe2_t15_rare_slam"},
 		SummaryTw: "終局刷圖核心層（T15 Lv.79、瓦爾 T16 Lv.80，輻射+1 與腐化/淨化+1 可疊至 Lv.82）；需能穩吃 T15 重擊並快速處理地圖頭目。",
 		Source:    "https://www.poe2wiki.net/wiki/Monster_level & " + webpobCalcSource,
@@ -387,7 +388,7 @@ var poe2BossTiers = []BossTier{
 		ID: "pinnacle_t0_t1", Category: "pinnacle", NameTw: "巔峰頭目 T0–T1（難度 0–1）",
 		CharLevelMin: 90, CharLevelMax: 94, AreaLevelMin: 79, AreaLevelMax: 82, ResistPenalty: -60,
 		MonsterDamageNote: "Lv.82 巔峰頭目基準：物理重擊 6,500（無法閃避）、元素新星 4,500×3、混沌爆破 3,800、灰燼仲裁者烈焰迴廊 8,200（無法格擋）",
-		PoiseBaselineMin: poe2MonsterPoiseBaseline[78], PoiseBaselineMax: poe2MonsterPoiseBaseline[81],
+		PoiseBaselineMin:  poe2MonsterPoiseBaseline[78], PoiseBaselineMax: poe2MonsterPoiseBaseline[81],
 		Respawns:        "T0 5 次復活／T1 4 次復活",
 		DamageTakenNote: "WebPoB 巔峰頭目預設：50% 元素抗、0% 混沌抗、8,063 護甲、1,175 閃避、詛咒與曝曬效果 -50% MORE",
 		PresetIDs: []string{
@@ -408,23 +409,23 @@ var poe2BossTiers = []BossTier{
 		ID: "pinnacle_t2_t3", Category: "pinnacle", NameTw: "巔峰頭目 T2–T3（難度 2–3）",
 		CharLevelMin: 95, CharLevelMax: 96, AreaLevelMin: 82, AreaLevelMax: 83, ResistPenalty: -60,
 		MonsterDamageNote: "隨難度節點提升頭目生命與傷害倍率，容錯進一步收緊",
-		PoiseBaselineMin: poe2MonsterPoiseBaseline[81], PoiseBaselineMax: poe2MonsterPoiseBaseline[82],
+		PoiseBaselineMin:  poe2MonsterPoiseBaseline[81], PoiseBaselineMax: poe2MonsterPoiseBaseline[82],
 		Respawns:        "T2 3 次復活／T3 2 次復活",
 		DamageTakenNote: "頭目生命與傷害隨難度持續拉升，對單體持續輸出、防禦層厚度與回復手段要求更高",
 		PresetIDs:       []string{"poe2_pinnacle_slam", "poe2_arbiter_flame_corridor", "poe2_xesht_hand_slam", "poe2_pinnacle_chaos_blast"},
-		SummaryTw: "中高難度巔峰頭目攻堅：需要高階詞綴裝備、完整珠寶與精魂防禦／增傷層。",
-		Source:    "https://allthings.how/path-of-exile-2-difficulty-levels/ & " + webpobCalcSource,
+		SummaryTw:       "中高難度巔峰頭目攻堅：需要高階詞綴裝備、完整珠寶與精魂防禦／增傷層。",
+		Source:          "https://allthings.how/path-of-exile-2-difficulty-levels/ & " + webpobCalcSource,
 	},
 	{
 		ID: "pinnacle_t4_uber", Category: "pinnacle", NameTw: "巔峰頭目 T4（終極難度 4）",
 		CharLevelMin: 97, CharLevelMax: 100, AreaLevelMin: 84, AreaLevelMax: 84, ResistPenalty: -60,
 		MonsterDamageNote: "Lv.84 終極巔峰基準：終極灰燼仲裁者烈焰迴廊 13,200 火焰（無法格擋）、終極烈許巨掌拍擊 8,800 物理 + 2,900 混沌（無法閃避）",
-		PoiseBaselineMin: poe2MonsterPoiseBaseline[83], PoiseBaselineMax: poe2MonsterPoiseBaseline[83],
+		PoiseBaselineMin:  poe2MonsterPoiseBaseline[83], PoiseBaselineMax: poe2MonsterPoiseBaseline[83],
 		Respawns:        "僅 1 次復活（難度 4 為上限）",
 		DamageTakenNote: "WebPoB 終極巔峰頭目修正：-70% MORE DamageTaken（相當於普通巔峰 3.33× 耐久度）",
 		PresetIDs:       []string{"poe2_uber_arbiter_flame_corridor", "poe2_uber_xesht_hand_slam", "poe2_pinnacle_slam", "poe2_pinnacle_ele_nova", "poe2_pinnacle_chaos_blast"},
-		SummaryTw: "PoE2 1.0 最高難度終局考驗（T4 終極灰燼仲裁者、終極烈許、神聖仲裁者等）：輸出與多層防禦都要推到該機制天花板。",
-		Source:    "https://allthings.how/path-of-exile-2-difficulty-levels/ & " + webpobCalcSource,
+		SummaryTw:       "PoE2 1.0 最高難度終局考驗（T4 終極灰燼仲裁者、終極烈許、神聖仲裁者等）：輸出與多層防禦都要推到該機制天花板。",
+		Source:          "https://allthings.how/path-of-exile-2-difficulty-levels/ & " + webpobCalcSource,
 	},
 }
 
@@ -605,6 +606,20 @@ func evaluateBuildAgainstBossTier(snap Snapshot, calc LiveCalc) BossTierEvaluati
 		}
 	}
 
+	for _, pid := range presetIDs {
+		p, ok := presetByID(pid)
+		if !ok {
+			continue
+		}
+		chk := evaluatePresetHit(p, calc)
+		if chk.CanSurvive {
+			continue
+		}
+		if gap := lethalHitGapTw(p, chk, calc); gap != "" {
+			eval.SurvivalGaps = append(eval.SurvivalGaps, gap)
+		}
+	}
+
 	if len(eval.HitChecks) > 0 {
 		eval.SurvivalSummary = fmt.Sprintf("目前血盾 %.0f（護甲 %.0f、火／冰／電／混抗 %.0f/%.0f/%.0f/%.0f%%）：%d/%d 組該梯度實戰頭目擊中可硬吃存活。",
 			calc.Life+calc.EnergyShield, calc.Armour, calc.FireRes, calc.ColdRes, calc.LightningRes, calc.ChaosRes,
@@ -655,6 +670,12 @@ func attachBossBenchmark(out map[string]any, snap Snapshot, calc LiveCalc) {
 		}
 		if eval.OffenseRefTw != "" {
 			block["offenseRefTw"] = eval.OffenseRefTw
+		}
+		if len(eval.SurvivalGaps) > 0 {
+			block["survivalGaps"] = eval.SurvivalGaps
+		}
+		if gap := offenseGapTw(snap, calc); gap != "" {
+			block["offenseGapTw"] = gap
 		}
 	}
 	out["bossBenchmark"] = block
@@ -740,4 +761,56 @@ func (s *MCPSession) toolBossBenchmarks(args map[string]any) map[string]any {
 		"hitPresets":        presets,
 		"hint":              "這是唯讀的 PoE2 1.0 真實怪物／頭目梯度參考表（戰役第 1–6 章 → 異界 T1–T16 → 巔峰頭目 T0–T4），無任何硬性門檻。請依玩家目標與 currentEvaluation 自行判斷目前輸出與防禦是否足以應對目標內容。",
 	}
+}
+
+// lethalHitGapTw states the concrete defensive shortfall for one lethal preset hit.
+// Pure physical hits also get the armour that would bring the mitigated hit down to
+// the current life+ES pool, using the same PoE2 armour formula. Diagnostic only.
+func lethalHitGapTw(p BossHitPreset, chk BossHitCheck, calc LiveCalc) string {
+	pool := math.Max(0, calc.Life) + math.Max(0, calc.EnergyShield)
+	if p.Chaos > 0 && p.Physical == 0 && p.Fire == 0 && p.Cold == 0 && p.Lightning == 0 && calc.EnergyShield > 0 {
+		pool = math.Max(0, calc.Life) + calc.EnergyShield/2
+	}
+	if pool <= 0 || chk.DamageTaken <= pool {
+		return ""
+	}
+	msg := fmt.Sprintf("%s「%s」減傷後約 %.0f，目前生命+能量護盾 %.0f，還差約 %.0f 才能硬吃這一擊。",
+		p.BossNameTw, p.SkillNameTw, chk.DamageTaken, pool, chk.DamageTaken-pool)
+	physOnly := p.Physical > 0 && p.Fire == 0 && p.Cold == 0 && p.Lightning == 0 && p.Chaos == 0
+	if !physOnly {
+		return msg
+	}
+	needDR := 1 - pool/p.Physical
+	curDR := poe2ArmourMitigation(calc.Armour, p.Physical)
+	if needDR >= poe2MaxPhysReduction {
+		return msg + fmt.Sprintf(" 這一擊需要 %.1f%% 物理減傷才不會超過血盾，已達或超過護甲 %.0f%% 上限，單靠護甲不夠，需要更多生命／能量護盾或其他物理減傷。",
+			needDR*100, poe2MaxPhysReduction*100)
+	}
+	if needDR <= 0 {
+		return msg
+	}
+	needArmour := needDR / (1 - needDR) * poe2ArmourFormulaFactor * p.Physical
+	return msg + fmt.Sprintf(" 以目前護甲 %.0f（物理減傷 %.1f%%）計，若血盾不變，護甲要約 %.0f（物理減傷 %.1f%%）才能把這一擊壓到血盾以內；或在護甲不變時把生命+能量護盾提高到約 %.0f。",
+		calc.Armour, curDR*100, needArmour, needDR*100, chk.DamageTaken)
+}
+
+// offenseGapTw compares measured window DPS with the unbuffed pinnacle base life
+// already used by offenseRefTw, and states the measured attack/cast rate. It is a
+// comparison, not a pass/fail threshold.
+func offenseGapTw(snap Snapshot, calc LiveCalc) string {
+	if snap.Level < 90 || !calcLooksLive(calc) || calc.DPS <= 0 {
+		return ""
+	}
+	arbiter := 147381.0 / calc.DPS
+	xesht := 357869.0 / calc.DPS
+	msg := fmt.Sprintf("目前視窗 DPS %.0f", calc.DPS)
+	if calc.Speed > 0 {
+		msg += fmt.Sprintf("，攻擊／施放速率 %.2f/s", calc.Speed)
+	}
+	if calc.AverageHit > 0 {
+		msg += fmt.Sprintf("，平均單次擊中 %.0f", calc.AverageHit)
+	}
+	msg += fmt.Sprintf("。以此 DPS 對未加成基礎生命：灰燼仲裁者 Lv.74 147,381 要約 %.1f 秒，萬眾歸一．烈許 Lv.79 357,869 要約 %.1f 秒；實戰生命更高。若速率明顯偏低，DPS 會被每次擊中的間隔限制，請用 calc 比較能提高擊中頻率或單次擊中的改動。",
+		arbiter, xesht)
+	return msg
 }

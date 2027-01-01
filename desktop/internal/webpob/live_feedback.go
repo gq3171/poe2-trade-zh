@@ -2,6 +2,7 @@ package webpob
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"strconv"
@@ -2057,8 +2058,42 @@ func campaignCombatGaps(snap Snapshot, calc LiveCalc) []string {
 	return gaps
 }
 
+func thinCampaignAffixSlots(snap Snapshot) []string {
+	var out []string
+	for _, row := range snapshotGearTiers(snap) {
+		slot := asString(row["slot"])
+		if slot == "" || skipAffixSlot(normalizeEquipmentSlot(slot)) {
+			continue
+		}
+		affixes, _ := row["affixes"].([]map[string]any)
+		n := len(affixes)
+		if n == 0 {
+			if raw, ok := row["affixes"].([]any); ok {
+				n = len(raw)
+			}
+		}
+		if n < 1 || n > 2 {
+			continue
+		}
+		base := asString(row["base"])
+		if tw := asString(row["zhTw"]); tw != "" {
+			base = tw
+		}
+		out = append(out, fmt.Sprintf("%s %s（%d 詞綴）", slot, base, n))
+	}
+	return out
+}
+
 func campaignStageGaps(snap Snapshot, calc LiveCalc) []string {
 	gaps := campaignCombatGaps(snap, calc)
+	if snap.Level >= 1 && snap.Level < 90 {
+		if calc.Available && hitChanceLow(calc) {
+			gaps = append(gaps, fmt.Sprintf("命中率只有 %.0f%%，這個階段打不中的比例偏高。可補命中值（Accuracy）詞綴、命中天賦或提高敏捷，再用 calc 比較。", calc.HitChance))
+		}
+		if thin := thinCampaignAffixSlots(snap); len(thin) > 0 {
+			gaps = append(gaps, "只有 1–2 條詞綴的戰役裝備："+strings.Join(thin, "、")+"。這個階段可把這些欄位補到該等級能骰的更多詞綴（生命、抗性、命中、傷害），再用 calc 比較。")
+		}
+	}
 	if snap.Level >= 20 && snap.Level < 90 {
 		if unset := unsetAttributeChoiceNodeIDs(snap); len(unset) > 0 {
 			gaps = append(gaps, "屬性旅行節點尚未覆蓋："+joinInts(unset, "、")+"。請一次 webpob_edit_attribute 傳 nodeIds 設成 str 或 dex")
@@ -4128,6 +4163,81 @@ func attachEquippedSpiritSkillEffects(out map[string]any, snap Snapshot) {
 	out["equippedSpiritSkillEffects"] = rows
 }
 
+// spiritReservationBreakdown itemizes every enabled gem whose catalog entry reserves
+// Spirit: persistent Spirit skills and Spirit-reserving support gems (catalog field sr).
+// Values come only from the gem catalog; nothing is estimated.
+func spiritReservationBreakdown(snap Snapshot) ([]map[string]any, float64) {
+	var rows []map[string]any
+	sum := 0.0
+	for _, grp := range snap.Skills {
+		if grp.Disabled {
+			continue
+		}
+		parent := ""
+		for _, g := range grp.Gems {
+			if g.Disabled || isSupportGem(g) {
+				continue
+			}
+			parent = gemDisplayTW(g)
+			break
+		}
+		for _, g := range grp.Gems {
+			if g.Disabled {
+				continue
+			}
+			info := LookupGem(g.SkillID)
+			if info == nil {
+				info = LookupGem(g.NameSpec)
+			}
+			support := isSupportGem(g)
+			if support {
+				if info == nil || info.SpiritReserve <= 0 {
+					continue
+				}
+			} else if !gemIsSpiritSkill(g, info) && (info == nil || info.SpiritReserve <= 0) {
+				continue
+			}
+			row := map[string]any{"zhTw": gemDisplayTW(g)}
+			if info != nil && strings.TrimSpace(info.En) != "" {
+				row["en"] = strings.TrimSpace(info.En)
+			}
+			if support {
+				row["kind"] = "support"
+				if parent != "" {
+					row["supports"] = parent
+				}
+			} else {
+				row["kind"] = "skill"
+			}
+			if info != nil {
+				row["spiritReserve"] = info.SpiritReserve
+				sum += float64(info.SpiritReserve)
+			}
+			rows = append(rows, row)
+		}
+	}
+	return rows, sum
+}
+
+func gemDisplayTW(g Gem) string {
+	info := LookupGem(g.SkillID)
+	if info == nil {
+		info = LookupGem(g.NameSpec)
+	}
+	if info != nil {
+		if tw := strings.TrimSpace(displayNameTW(info)); tw != "" {
+			return tw
+		}
+		if info.En != "" {
+			return info.En
+		}
+	}
+	if n := strings.TrimSpace(g.NameSpec); n != "" {
+		return n
+	}
+	return strings.TrimSpace(g.SkillID)
+}
+
 func attachSpiritSummary(out map[string]any, snap Snapshot, calc LiveCalc) {
 	if out == nil || !calc.Available || !calcLooksLive(calc) {
 		return
@@ -4139,19 +4249,17 @@ func attachSpiritSummary(out map[string]any, snap Snapshot, calc LiveCalc) {
 		"unreserved": calc.UnreservedSpirit,
 		"labelTw":    fmt.Sprintf("已保留 %.0f / 上限 %.0f（未保留 %.0f）", reserved, calc.Spirit, calc.UnreservedSpirit),
 	}
-	if effects := equippedSpiritSkillEffects(snap); len(effects) > 0 {
-		skills := make([]map[string]any, 0, len(effects))
-		for _, e := range effects {
-			row := map[string]any{"zhTw": e["zhTw"]}
-			if en := asString(e["en"]); en != "" {
-				row["en"] = en
-			}
-			if sr, ok := e["spiritReserve"]; ok {
-				row["spiritReserve"] = sr
-			}
-			skills = append(skills, row)
+	if rows, itemized := spiritReservationBreakdown(snap); len(rows) > 0 {
+		summary["skills"] = rows
+		summary["itemizedReserved"] = itemized
+		if diff := reserved - itemized; math.Abs(diff) > 0.5 {
+			summary["unitemizedReserved"] = diff
+			summary["note"] = fmt.Sprintf("逐項列出的精魂保留合計 %.0f，與視窗實算已保留 %.0f 相差 %.0f；差額來自未列出的來源（例如裝備、天賦或目錄未標精魂的寶石），不要把差額算到已列出的技能上。", itemized, reserved, diff)
 		}
-		summary["skills"] = skills
+	} else if reserved > 0.5 {
+		summary["itemizedReserved"] = 0
+		summary["unitemizedReserved"] = reserved
+		summary["note"] = fmt.Sprintf("視窗實算已保留 %.0f，但目前啟用的技能與輔助在目錄中沒有列出精魂保留；這 %.0f 來自未列出的來源。", reserved, reserved)
 	}
 	out["spiritReserved"] = reserved
 	out["spiritUnreserved"] = calc.UnreservedSpirit
@@ -7376,4 +7484,46 @@ func shouldDecorateLiveFeedback(name string) bool {
 	default:
 		return false
 	}
+}
+
+// markStaleSpiritFeedback runs after a write that has not been recalculated.
+// Spirit totals from the previous calculation are kept only as explicitly stale
+// pre-edit values, never as a current over-reservation alarm. It does not block writes.
+func markStaleSpiritFeedback(out map[string]any) {
+	if out == nil {
+		return
+	}
+	stale := map[string]any{}
+	for _, k := range []string{"spiritReserved", "spiritUnreserved", "spiritRemaining"} {
+		if v, ok := out[k]; ok {
+			stale[k] = v
+			delete(out, k)
+		}
+	}
+	if v, ok := out["spiritOverReserved"]; ok {
+		stale["spiritOverReserved"] = v
+		delete(out, "spiritOverReserved")
+	}
+	if v, ok := out["spiritReservationRisk"]; ok {
+		stale["spiritReservationRisk"] = v
+		delete(out, "spiritReservationRisk")
+	}
+	if v, ok := out["spiritSummary"]; ok {
+		stale["spiritSummary"] = v
+		delete(out, "spiritSummary")
+	}
+	hint := asString(out["hint"])
+	if strings.Contains(hint, "精魂超額保留：") {
+		hint = strings.ReplaceAll(hint, "精魂超額保留：", "修改前計算的精魂（stale，非目前值）：")
+		out["hint"] = hint
+	}
+	if len(stale) == 0 && !strings.Contains(asString(out["hint"]), "修改前計算的精魂") {
+		return
+	}
+	if len(stale) > 0 {
+		stale["stale"] = true
+		stale["noteTw"] = "這些精魂數字是最後一次計算（修改前）的值，不是這次寫入後的目前視窗。請 webpob_apply 再看 spiritSummary，不要據此停用或移除精魂技能。"
+		out["staleSpirit"] = stale
+	}
+	out["spiritStale"] = true
 }
