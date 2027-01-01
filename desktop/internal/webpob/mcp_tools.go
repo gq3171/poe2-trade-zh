@@ -151,7 +151,11 @@ func (s *MCPSession) toolReadBuild() map[string]any {
 	out["ok"] = true
 	out["operation"] = OpRefresh
 	out["replaced"] = false
-	attachBossBenchmark(out, live, sessionCalc(s))
+	calc := sessionCalc(s)
+	if !s.calcNeedsRefresh() {
+		attachSpiritSummary(out, live, calc)
+	}
+	attachBossBenchmark(out, live, calc)
 	return out
 }
 
@@ -1403,6 +1407,15 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 		return out
 	}
 	it := itemFromModel(args)
+	omittedBase := false
+	preservedBase := ""
+	if reused, omitted := equipmentArgsWithCurrentBase(live, args); omitted {
+		omittedBase = true
+		preservedBase = asString(reused["base"])
+		if preservedBase != "" {
+			it = itemFromModel(reused)
+		}
+	}
 	if len(it.Lines) == 0 {
 		items := itemsFromModel(firstPresent(args, "item", "equipment"))
 		if len(items) > 0 {
@@ -1424,6 +1437,24 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 			out["emptySlots"] = emptyCoreSlots(live)
 			return out
 		}
+	}
+	if omittedBase && preservedBase == "" {
+		current := slotItem(live, it.Slot)
+		out := toolFail("webpob_edit_equipment refused: base was omitted and this slot has no current non-unique base to reuse.")
+		out["reason"] = "missingBase"
+		detail := "這次只提供了詞綴，沒有提供底材，也無法沿用目前裝備，所以沒有寫入。請明確指定一個真實底材。"
+		if base := itemBaseOf(current); base != nil {
+			detail += "目前這格的底材是 " + base.Name + "。"
+		}
+		suggestions := suggestWearableBases(baseHint{Slot: it.Slot, Class: live.ClassName, Skill: LookupGem(mainSkillID(live)), Level: live.Level}, 5)
+		if len(suggestions) > 0 {
+			out["suggestedBases"] = suggestions
+			detail += "可選底材例如 " + suggestedBasesWithLevels(suggestions) + "。"
+		}
+		out["slot"] = it.Slot
+		out["detailTw"] = detail
+		out["hint"] = detail
+		return out
 	}
 	fixed, resolved, itemWarns := resolveItemsForWrite([]Item{it}, baseHint{
 		Class:         live.ClassName,
@@ -1544,7 +1575,7 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 			if n > 1 {
 				hint += " 同一底材已拒絕 " + strconv.Itoa(n) + " 次，再送也不會寫入。"
 			}
-			hint += " 這次呼叫沒有被擋住。請用 suggestedBases 裡目前等級可穿的英文底材，不要再用這個不存在的名字或戰役 lv0–16 手套。"
+			hint += " 這次呼叫沒有寫入。請用 suggestedBases 裡目前等級可穿的英文底材，不要再用這個不存在的名字或戰役 lv0–16 手套。"
 			out["hint"] = hint
 		} else if asString(out["reason"]) == "tooManyPrefixes" || asString(out["reason"]) == "tooManySuffixes" {
 			hint := asString(out["detailTw"])
@@ -2608,6 +2639,7 @@ func (s *MCPSession) applyLiveWindow(waitCalc bool) map[string]any {
 	s.attachStaleBuildNotes(out, live, calc)
 	attachAllocatedAscendancyNotables(out, live)
 	attachEquippedSpiritSkillEffects(out, live)
+	attachSpiritSummary(out, live, calc)
 	attachSocketedJewelFacts(out, live)
 	attachEquippedActiveSkillsTW(out, live)
 	attachBossBenchmark(out, live, calc)
@@ -3096,11 +3128,20 @@ func itemFromModel(v any) Item {
 		return Item{Slot: "Weapon 1", Lines: rewritePrefixedItemLines(splitItemLines(block))}
 	case map[string]any:
 		slot := normalizeEquipmentSlot(asString(t["slot"]))
-		if raw := strings.TrimSpace(asString(t["item"])); raw != "" {
-			if slot == "" {
-				slot = "Weapon 1"
+		if nested, ok := t["item"].(map[string]any); ok {
+			it := itemFromModel(nested)
+			if it.Slot == "" {
+				it.Slot = slot
 			}
-			return Item{Slot: slot, Lines: rewritePrefixedItemLines(splitItemLines(raw))}
+			return it
+		}
+		if raw, ok := t["item"].(string); ok {
+			if raw = strings.TrimSpace(raw); raw != "" {
+				if slot == "" {
+					slot = "Weapon 1"
+				}
+				return Item{Slot: slot, Lines: rewritePrefixedItemLines(splitItemLines(raw))}
+			}
 		}
 		name := strings.TrimSpace(asString(firstPresent(t, "name", "title")))
 		base := strings.TrimSpace(asString(firstPresent(t, "base", "baseType")))

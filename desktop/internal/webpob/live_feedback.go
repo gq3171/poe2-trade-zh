@@ -1189,6 +1189,7 @@ func liveWindowCalcJSON(snap Snapshot, c LiveCalc) map[string]any {
 		"averageHit":       c.AverageHit,
 		"hitChance":        c.HitChance,
 		"spirit":           c.Spirit,
+		"spiritReserved":   spiritReservedAmount(c),
 		"spiritUnreserved": c.UnreservedSpirit,
 		"spiritRemaining":  c.UnreservedSpirit,
 		"str":              c.Str,
@@ -1243,7 +1244,7 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 	calc := sessionCalc(s)
 	calcJSON := liveWindowCalcJSON(snap, calc)
 	if s != nil && s.calcNeedsRefresh() {
-		for _, k := range []string{"dps", "life", "energyShield", "effectiveHP", "fireRes", "coldRes", "lightningRes", "chaosRes", "armour", "evasion", "block", "speed", "hitDps", "averageHit", "hitChance", "spirit", "spiritUnreserved", "str", "dex", "int", "resGaps"} {
+		for _, k := range []string{"dps", "life", "energyShield", "effectiveHP", "fireRes", "coldRes", "lightningRes", "chaosRes", "armour", "evasion", "block", "speed", "hitDps", "averageHit", "hitChance", "spirit", "spiritReserved", "spiritUnreserved", "spiritRemaining", "spiritSummary", "str", "dex", "int", "resGaps"} {
 			delete(out, k)
 			delete(calcJSON, k)
 		}
@@ -1282,6 +1283,9 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 	out["unspentAscendancy"] = unspentAscendancyCount(snap)
 	attachAllocatedAscendancyNotables(out, snap)
 	attachEquippedSpiritSkillEffects(out, snap)
+	if s == nil || !s.calcNeedsRefresh() {
+		attachSpiritSummary(out, snap, calc)
+	}
 	attachSocketedJewelFacts(out, snap)
 	attachEquippedActiveSkillsTW(out, snap)
 	if s != nil {
@@ -4099,6 +4103,7 @@ func equippedSpiritSkillEffects(snap Snapshot) []map[string]any {
 				row["en"] = en
 			}
 			if info != nil {
+				row["spiritReserve"] = info.SpiritReserve
 				if sum := gemCatalogSummary(info); sum != "" {
 					row["summary"] = sum
 				}
@@ -4121,6 +4126,36 @@ func attachEquippedSpiritSkillEffects(out map[string]any, snap Snapshot) {
 		return
 	}
 	out["equippedSpiritSkillEffects"] = rows
+}
+
+func attachSpiritSummary(out map[string]any, snap Snapshot, calc LiveCalc) {
+	if out == nil || !calc.Available || !calcLooksLive(calc) {
+		return
+	}
+	reserved := spiritReservedAmount(calc)
+	summary := map[string]any{
+		"total":      calc.Spirit,
+		"reserved":   reserved,
+		"unreserved": calc.UnreservedSpirit,
+		"labelTw":    fmt.Sprintf("已保留 %.0f / 上限 %.0f（未保留 %.0f）", reserved, calc.Spirit, calc.UnreservedSpirit),
+	}
+	if effects := equippedSpiritSkillEffects(snap); len(effects) > 0 {
+		skills := make([]map[string]any, 0, len(effects))
+		for _, e := range effects {
+			row := map[string]any{"zhTw": e["zhTw"]}
+			if en := asString(e["en"]); en != "" {
+				row["en"] = en
+			}
+			if sr, ok := e["spiritReserve"]; ok {
+				row["spiritReserve"] = sr
+			}
+			skills = append(skills, row)
+		}
+		summary["skills"] = skills
+	}
+	out["spiritReserved"] = reserved
+	out["spiritUnreserved"] = calc.UnreservedSpirit
+	out["spiritSummary"] = summary
 }
 
 func socketedJewelsFacts(snap Snapshot) (int, []map[string]any) {
