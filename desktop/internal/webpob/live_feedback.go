@@ -1417,6 +1417,7 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 				out["hint"] = prev + " " + extra
 			}
 		}
+		s.attachStaleBuildNotes(out, snap, calc)
 	}
 	attachSupportLimitFix(out, snap, calc)
 	if h := asString(out["hint"]); h != "" {
@@ -3874,6 +3875,9 @@ func spiritReservationCandidates(snap Snapshot, leftover float64) []map[string]a
 		if c.cost > 0 {
 			row["spirit"] = c.cost
 		}
+		if sum := gemCatalogSummary(c.g); sum != "" {
+			row["summary"] = sum
+		}
 		out = append(out, row)
 	}
 	return out
@@ -3931,12 +3935,121 @@ func formatSpiritCandidates(cands []map[string]any) string {
 			continue
 		}
 		if n := asInt(c["spirit"]); n > 0 {
-			parts = append(parts, fmt.Sprintf("%s（%d 精魂）", tw, n))
-		} else {
-			parts = append(parts, tw)
+			tw = fmt.Sprintf("%s（%d 精魂）", tw, n)
 		}
+		if sum := strings.TrimSpace(asString(c["summary"])); sum != "" {
+			tw += "：" + sum
+		}
+		parts = append(parts, tw)
 	}
 	return strings.Join(parts, "、")
+}
+
+func gemCatalogSummary(g *GemInfo) string {
+	if g == nil {
+		return ""
+	}
+	raw := strings.TrimSpace(g.DescZhTw)
+	if raw == "" {
+		raw = strings.TrimSpace(g.Desc)
+	}
+	raw = strings.Join(strings.Fields(strings.ReplaceAll(raw, "\n", " ")), " ")
+	if raw == "" {
+		return ""
+	}
+	cut := raw
+	sentences := 0
+	for i, r := range raw {
+		if r == '。' || r == '！' || r == '!' || r == '？' || r == '?' {
+			sentences++
+			end := i + len(string(r))
+			cut = strings.TrimSpace(raw[:end])
+			if sentences >= 2 {
+				break
+			}
+		}
+	}
+	runes := []rune(cut)
+	const maxSummaryRunes = 96
+	if len(runes) > maxSummaryRunes {
+		cut = string(runes[:maxSummaryRunes]) + "…"
+	}
+	return strings.TrimSpace(cut)
+}
+
+func buildNotesFingerprint(snap Snapshot, calc LiveCalc) string {
+	var skills []string
+	for _, grp := range snap.Skills {
+		if grp.Disabled {
+			continue
+		}
+		for _, g := range grp.Gems {
+			if g.Disabled {
+				continue
+			}
+			name := gemNameTW(g)
+			if name == "" {
+				name = strings.TrimSpace(g.NameSpec)
+			}
+			if name == "" {
+				name = strings.TrimSpace(g.SkillID)
+			}
+			if name != "" {
+				skills = append(skills, name)
+			}
+		}
+	}
+	sort.Strings(skills)
+	return fmt.Sprintf("%.2f|%.0f|%.0f|%.0f|%s", calc.DPS, calc.EffectiveHP, calc.Armour, calc.Evasion, strings.Join(skills, ","))
+}
+
+func (s *MCPSession) notesWindowCalc() LiveCalc {
+	if s == nil {
+		return LiveCalc{}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.hasAppliedWindow && s.appliedCalc.Available {
+		return s.appliedCalc
+	}
+	return s.lastCalc
+}
+
+func (s *MCPSession) rememberNotesFingerprint(snap Snapshot) {
+	if s == nil {
+		return
+	}
+	fp := buildNotesFingerprint(snap, s.notesWindowCalc())
+	s.mu.Lock()
+	s.notesFingerprint = fp
+	s.hasNotesFingerprint = true
+	s.mu.Unlock()
+}
+
+func (s *MCPSession) attachStaleBuildNotes(out map[string]any, snap Snapshot, calc LiveCalc) {
+	if s == nil || out == nil || strings.TrimSpace(snap.Notes) == "" || !calcLooksLive(calc) {
+		return
+	}
+	s.mu.Lock()
+	has := s.hasNotesFingerprint
+	old := s.notesFingerprint
+	s.mu.Unlock()
+	if !has {
+		return
+	}
+	fp := buildNotesFingerprint(snap, calc)
+	if fp == old {
+		return
+	}
+	out["staleBuildNotes"] = true
+	detail := "staleBuildNotes：筆記還是更早一次 apply 的數字／技能，目前視窗已變。請 webpob_edit_notes 改成最後一次 webpob_apply 的 live 快照。"
+	out["staleBuildNotesDetail"] = detail
+	prev := strings.TrimSpace(asString(out["hint"]))
+	if prev == "" {
+		out["hint"] = detail
+	} else if !strings.Contains(prev, "staleBuildNotes") {
+		out["hint"] = prev + " " + detail
+	}
 }
 
 func mainSkillSupportUsage(snap Snapshot) (used, limit int, skillTw string) {
@@ -4469,6 +4582,58 @@ func severelyOvercappedResLine(snap Snapshot, calc LiveCalc) string {
 	return strings.Join(parts, ", ") + fmt.Sprintf("，多餘約 %.0f%%，可換成生命／混沌抗／傷害。", waste)
 }
 
+func overcappedResistBudgetNote(snap Snapshot, calc LiveCalc) string {
+	if snap.Level < 90 || !calcLooksLive(calc) || !calc.ResOverCapKnown {
+		return ""
+	}
+	uncapped := []float64{
+		calc.FireRes + calc.FireResOverCap,
+		calc.ColdRes + calc.ColdResOverCap,
+		calc.LightningRes + calc.LightningResOverCap,
+	}
+	heavy := false
+	var named []string
+	labels := []string{"火", "冰", "電"}
+	for i, v := range uncapped {
+		if v > 110 {
+			heavy = true
+			named = append(named, fmt.Sprintf("%s %.0f%%", labels[i], v))
+		}
+	}
+	if !heavy {
+		return ""
+	}
+	openRares := false
+	for _, it := range snap.Items {
+		slot := normalizeEquipmentSlot(it.Slot)
+		if skipAffixSlot(slot) || !itemSlotFilled(it) {
+			continue
+		}
+		if itemRarityKind(it.Lines) != "rare" {
+			continue
+		}
+		nP, nS, total := itemPrefixSuffixCounts(it)
+		filled := nP + nS
+		if filled == 0 {
+			filled = total
+		}
+		maxP, maxS := affixCountLimits(it, itemBaseOf(it))
+		maxTotal := maxP + maxS
+		if maxTotal <= 0 {
+			maxTotal = 6
+		}
+		if filled < maxTotal {
+			openRares = true
+			break
+		}
+	}
+	chaosLow := calc.ChaosRes < 75
+	if !openRares && !chaosLow {
+		return ""
+	}
+	return "元素抗已超額（" + strings.Join(named, "／") + "）同時稀有欄未滿 6 詞綴或混沌抗未到 75% 或護甲／閃避偏低。可把多餘元素抗換成混沌抗、護甲／閃避、攻速、暴擊或 +Projectile／Attack Skills，再用 calc 比較 T1 稀有主手與慢速傳奇。"
+}
+
 func equipmentSlotEN(slot string) string {
 	switch normalizeEquipmentSlot(slot) {
 	case "Weapon 1":
@@ -4667,8 +4832,13 @@ func endgameHeadroomLines(snap Snapshot, calc LiveCalc) []map[string]any {
 		detail += "請平行 webpob_edit_equipment 一次改成這些 T1 成品，不要對玩家或 buildNotes 說「全 T1 詞綴」。"
 		add("lowTierRares", detail)
 	}
-	if over := severelyOvercappedResLine(snap, calc); over != "" {
-		add("overcappedElementalRes", over)
+	if calcLooksLive(calc) {
+		if over := severelyOvercappedResLine(snap, calc); over != "" {
+			add("overcappedElementalRes", over)
+		}
+	}
+	if note := overcappedResistBudgetNote(snap, calc); note != "" {
+		add("overcappedResistBudget", note)
 	}
 	if calc.Available && calc.HitChance >= 99 {
 		if slots := redundantAccuracyAffixSlots(snap); len(slots) > 0 {
@@ -4681,10 +4851,19 @@ func endgameHeadroomLines(snap Snapshot, calc LiveCalc) []map[string]any {
 		add("unspentPassives", fmt.Sprintf("已配置天賦 %d/%d，還剩 %d 點未花。這是視窗現在的天賦事實，請繼續 webpob_edit_passives 把剩餘點花掉。", used, budget, n))
 	}
 	emptyJewels := emptyJewelSocketCount(snap)
+	jewelEx := jewelT1ExampleHint(snap.Level)
 	if emptyJewels > 0 {
-		add("emptyJewelSockets", fmt.Sprintf("珠寶插槽尚有 %d 個空位。請用 webpob_socket_jewel 鑲入真實珠寶（Ruby／Emerald／Sapphire／Diamond）後再 calc。", emptyJewels))
+		detail := fmt.Sprintf("珠寶插槽尚有 %d 個空位。請用 webpob_socket_jewel 鑲入真實珠寶（Ruby／Emerald／Sapphire／Diamond，紅玉／翡翠／藍玉）後再 calc。", emptyJewels)
+		if jewelEx != "" {
+			detail += "T1 詞綴例如：" + jewelEx + "。"
+		}
+		add("emptyJewelSockets", detail)
 	} else if len(allocatedJewelSocketIDs(snap)) == 0 {
-		add("emptyJewelSockets", "還沒點珠寶孔、也沒鑲珠寶。請 webpob_read_description kind=passive query=Jewel Socket，把回傳的 nodeId 用 webpob_edit_passives add 點上，再用 webpob_socket_jewel 鑲 Ruby／Emerald／Sapphire／Diamond。")
+		detail := "還沒點珠寶孔、也沒鑲珠寶。請 webpob_read_description kind=passive query=Jewel Socket，把回傳的 nodeId 用 webpob_edit_passives add 點上，再用 webpob_socket_jewel 鑲 Ruby／Emerald／Sapphire／Diamond（紅玉／翡翠／藍玉）。"
+		if jewelEx != "" {
+			detail += "T1 詞綴例如：" + jewelEx + "。"
+		}
+		add("emptyJewelSockets", detail)
 	}
 	if equippedUniqueCount(snap) == 0 {
 		uniq := uniqueExamplesForWeapon(snap, 4)

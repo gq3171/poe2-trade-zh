@@ -4929,6 +4929,34 @@ func TestLeftoverSpiritAttachesWearableCandidates(t *testing.T) {
 	if !strings.Contains(detail, "精魂") {
 		t.Fatalf("detail must name Spirit cost, got %q", detail)
 	}
+	var thunder, dancer map[string]any
+	for _, c := range cands {
+		switch asString(c["zhTw"]) {
+		case "閃電之捷":
+			thunder = c
+		case "風魔舞者":
+			dancer = c
+		}
+	}
+	if thunder == nil {
+		t.Fatalf("spiritCandidates must include 閃電之捷 row, got %s", blob)
+	}
+	if !strings.Contains(asString(thunder["summary"]), "感電") {
+		t.Fatalf("閃電之捷 summary must include Shock kill trigger from catalog, got %#v", thunder)
+	}
+	if dancer == nil {
+		t.Fatalf("spiritCandidates must include 風魔舞者 row, got %s", blob)
+	}
+	dsum := asString(dancer["summary"])
+	if !strings.Contains(dsum, "閃避") {
+		t.Fatalf("風魔舞者 summary must include More Evasion from catalog, got %#v", dancer)
+	}
+	if !strings.Contains(dsum, "擊中") && !strings.Contains(dsum, "擊退") {
+		t.Fatalf("風魔舞者 summary must include hit counterattack from catalog, got %#v", dancer)
+	}
+	if strings.Contains(dsum, "攻速") {
+		t.Fatalf("風魔舞者 must not be described as attack speed, got %#v", dancer)
+	}
 }
 
 func TestEndgameDPSBelowMeasuredLv90IsWarned(t *testing.T) {
@@ -5302,6 +5330,12 @@ func TestEndgameHeadroomFlagsMissingJewelsCharmsAndSpirit(t *testing.T) {
 	if calcWarningHas(warns, "overcappedElementalRes") {
 		t.Fatalf("must not invent overcap on this fixture, got %s", blob)
 	}
+	if !calcWarningHas(warns, "emptyJewelSockets") {
+		t.Fatalf("0 jewels at Lv.99 must flag emptyJewelSockets, got %s", blob)
+	}
+	if !strings.Contains(blob, "紅玉") || !strings.Contains(blob, "翡翠") || !strings.Contains(blob, "藍玉") {
+		t.Fatalf("emptyJewelSockets must attach 紅玉／翡翠／藍玉 T1 examples, got %s", blob)
+	}
 }
 
 func TestResistHeadroomLineScopesSeventyFiveToCampaign(t *testing.T) {
@@ -5432,5 +5466,174 @@ func TestEndgameHeadroomFlagsUnspentPassives(t *testing.T) {
 	blob := fmt.Sprintf("%v", warns)
 	if !strings.Contains(blob, fmt.Sprintf("%d/%d", used, budget)) {
 		t.Fatalf("must name remaining passives %d/%d, got %s", used, budget, blob)
+	}
+}
+
+func TestStaleBuildNotesAfterLaterApply(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	snap := mercenaryGrenadeSnap()
+	snap.Notes = "eHP 9,015 / Armour 1,614 / Evasion 1,154"
+	sess.setSnap(snap)
+	sess.noteAppliedWindow(snap, LiveCalc{
+		Available: true, DPS: 7250.25, EffectiveHP: 9015, Armour: 1614, Evasion: 1154,
+	})
+	notesOut, err := sess.Call(ToolEditNotes, map[string]any{"notes": snap.Notes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asBool(notesOut["ok"]) {
+		t.Fatalf("edit_notes must succeed, got %#v", notesOut)
+	}
+	later := cloneSnap(sess.live())
+	later.Skills = append(later.Skills, SkillGroup{Gems: []Gem{
+		{SkillID: "HeraldOfThunderPlayer", NameSpec: "Herald of Thunder"},
+	}})
+	laterCalc := LiveCalc{
+		Available: true, DPS: 7250.25, EffectiveHP: 9170, Armour: 1733, Evasion: 1211,
+	}
+	out := map[string]any{}
+	sess.attachStaleBuildNotes(out, later, laterCalc)
+	if !asBool(out["staleBuildNotes"]) {
+		t.Fatalf("later apply with new skill/stats must set staleBuildNotes, got %#v", out)
+	}
+	hint := asString(out["hint"]) + asString(out["staleBuildNotesDetail"])
+	if !strings.Contains(hint, "webpob_edit_notes") || !strings.Contains(hint, "webpob_apply") {
+		t.Fatalf("staleBuildNotes must tell the agent to refresh notes, got %s", hint)
+	}
+
+	same := map[string]any{}
+	sess.attachStaleBuildNotes(same, sess.live(), LiveCalc{
+		Available: true, DPS: 7250.25, EffectiveHP: 9015, Armour: 1614, Evasion: 1154,
+	})
+	if asBool(same["staleBuildNotes"]) {
+		t.Fatalf("unchanged live snapshot must not flag staleBuildNotes, got %#v", same)
+	}
+
+	staleCalc := map[string]any{}
+	sess.attachStaleBuildNotes(staleCalc, later, LiveCalc{})
+	if asBool(staleCalc["staleBuildNotes"]) {
+		t.Fatalf("calcStale/empty calc must not emit staleBuildNotes, got %#v", staleCalc)
+	}
+}
+
+func TestStaleCalcSkipsUncalibratedOvercapRes(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	snap := mercenaryGrenadeSnap()
+	snap.Level = 99
+	snap.Items = []Item{
+		{Slot: "Helmet", Lines: assembleItemLines("RARE", "", "Gladiatorial Helm", []string{"+70% to Fire Resistance", "+70% to Fire Resistance"})},
+		{Slot: "Gloves", Lines: assembleItemLines("RARE", "", "Blacksteel Gauntlets", []string{"+56% to Fire Resistance"})},
+		{Slot: "Boots", Lines: assembleItemLines("RARE", "", "Steeltoe Boots", []string{"+56% to Fire Resistance"})},
+	}
+	h := NewHub()
+	sess := h.ensureMCP()
+	sess.setSnap(snap)
+	sess.markWrotePage()
+	sess.markBuildDirty()
+	out := map[string]any{}
+	sess.attachLiveFeedback(out, snap)
+	if !asBool(out["calcStale"]) {
+		t.Fatalf("dirty session must set calcStale, got %#v", out)
+	}
+	warns := warningMaps(out["calcWarnings"])
+	if calcWarningHas(warns, "overcappedElementalRes") {
+		t.Fatalf("calcStale must skip uncalibrated overcap numbers, got %#v", out["calcWarnings"])
+	}
+	blob := fmt.Sprint(out["calcWarnings"]) + asString(out["hint"])
+	if strings.Contains(blob, "Fire Res uncapped") || strings.Contains(blob, "322%") {
+		t.Fatalf("stale edit must not print fallback overcap percents, got %s", blob)
+	}
+
+	live := calcWarnings(snap, LiveCalc{
+		Available: true, DPS: 3000, Life: 2500, Speed: 1.1,
+		FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 0,
+		Spirit: 100, UnreservedSpirit: 0,
+	})
+	if !calcWarningHas(live, "overcappedElementalRes") {
+		t.Fatalf("live calc without OverCapKnown must still use gear-sum overcap, got %#v", live)
+	}
+}
+
+func TestOvercappedResistBudgetHeadroom(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gems: %v", err)
+	}
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	snap := mercenaryGrenadeSnap()
+	snap.Level = 99
+	snap.Items = []Item{
+		{Slot: "Helmet", Lines: assembleItemLines("RARE", "頭盔", "Gladiatorial Helm", []string{
+			"+80 to maximum Life", "+70% to Fire Resistance", "+40 to Armour", "+12% to Fire Resistance",
+		})},
+		{Slot: "Gloves", Lines: assembleItemLines("RARE", "手套", "Blacksteel Gauntlets", []string{
+			"+80 to maximum Life", "+56% to Fire Resistance", "+30 to Armour",
+		})},
+		{Slot: "Boots", Lines: assembleItemLines("RARE", "鞋子", "Steeltoe Boots", []string{
+			"+80 to maximum Life", "+56% to Lightning Resistance", "+30 to Evasion Rating",
+		})},
+	}
+	calc := LiveCalc{
+		Available: true, DPS: 7250.25, Life: 2500, Speed: 1.1,
+		FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 25,
+		FireResOverCap: 182, ColdResOverCap: 182, LightningResOverCap: 227,
+		ResOverCapKnown: true, Armour: 1733, Evasion: 1211, EffectiveHP: 9170,
+		Spirit: 100, UnreservedSpirit: 10,
+	}
+	warns := calcWarnings(snap, calc)
+	if !calcWarningHas(warns, "overcappedResistBudget") {
+		t.Fatalf("Lua overcap >110%% with open rares and chaos <75%% must be a fact, got %#v", warns)
+	}
+	blob := fmt.Sprintf("%v", warns)
+	if !strings.Contains(blob, "混沌抗") || !strings.Contains(blob, "護甲") || !strings.Contains(blob, "攻速") {
+		t.Fatalf("budget note must suggest replacing redundant ele res, got %s", blob)
+	}
+	if !strings.Contains(blob, "T1 稀有主手") {
+		t.Fatalf("budget note must mention comparing a T1 rare weapon, got %s", blob)
+	}
+	for _, p := range stageSetupProblems(snap) {
+		if strings.Contains(p, "overcappedResistBudget") || strings.Contains(p, "110%") {
+			t.Fatalf("overcap budget must not be a compliance gate, got %v", stageSetupProblems(snap))
+		}
+	}
+}
+
+func TestJewelT1ExamplesMixOffenseAndDefense(t *testing.T) {
+	if err := LoadBaseCatalogFromDisk(); err != nil {
+		t.Fatalf("load bases: %v", err)
+	}
+	lines := jewelT1ExampleLines(99)
+	if len(lines) < 3 {
+		t.Fatalf("need 3–4 T1 jewel examples, got %v", lines)
+	}
+	blob := strings.Join(lines, "；")
+	if !strings.Contains(blob, "紅玉") || !(strings.Contains(blob, "翡翠") || strings.Contains(blob, "翠綠")) || !strings.Contains(blob, "藍玉") {
+		t.Fatalf("examples must name 紅玉／翡翠／藍玉, got %s", blob)
+	}
+	hasDmg, hasDef := false, false
+	for _, line := range lines {
+		mod := line
+		if _, rest, ok := strings.Cut(line, "："); ok {
+			mod = rest
+		}
+		switch affixRoleBucket(mod) {
+		case "damage":
+			hasDmg = true
+		case "defense", "resist":
+			hasDef = true
+		}
+	}
+	if !hasDmg || !hasDef {
+		t.Fatalf("T1 jewel examples must mix offence and defense, got %v", lines)
 	}
 }

@@ -641,14 +641,14 @@ func rareJewelAffixCountRefuse(it Item, charLevel int, sockets []int, base *Item
 	case n > 4 || (kind == "magic" && n > 2):
 		reason = "tooManyJewelAffixes"
 	}
-	examples := jewelAffixExamples(charLevel)
+	examples := jewelT1ExampleHint(charLevel)
 	baseName := ""
 	if base != nil {
 		baseName = base.Name
 	}
-	detail := fmt.Sprintf("稀有珠寶必須有 2–4 條能骰的珠寶詞綴，這次只有 %d 條，沒有寫入。不要存空的「稀有珠寶」。請寫 Ruby／Emerald／Sapphire 的成品詞綴，例如 %s。", n, examples)
+	detail := fmt.Sprintf("稀有珠寶必須有 2–4 條能骰的珠寶詞綴，這次只有 %d 條，沒有寫入。不要存空的「稀有珠寶」。請寫 Ruby／Emerald／Sapphire（紅玉／翡翠／藍玉）的 T1 成品詞綴，例如 %s。", n, examples)
 	if kind == "magic" {
-		detail = fmt.Sprintf("魔法珠寶必須有 1–2 條能骰的珠寶詞綴，這次只有 %d 條，沒有寫入。請寫 Ruby／Emerald／Sapphire 的成品詞綴，例如 %s。", n, examples)
+		detail = fmt.Sprintf("魔法珠寶必須有 1–2 條能骰的珠寶詞綴，這次只有 %d 條，沒有寫入。請寫 Ruby／Emerald／Sapphire 的 T1 成品詞綴，例如 %s。", n, examples)
 	}
 	out := toolFail("webpob_socket_jewel refused: " + detail)
 	out["reason"] = reason
@@ -656,46 +656,115 @@ func rareJewelAffixCountRefuse(it Item, charLevel int, sockets []int, base *Item
 	out["affixCount"] = n
 	out["base"] = baseName
 	out["allocatedJewelSockets"] = sockets
-	out["legalRolled"] = jewelAffixExampleLines(charLevel)
+	out["legalRolled"] = jewelT1ExampleLines(charLevel)
 	out["detailTw"] = detail
 	out["hint"] = detail
 	return out
 }
 
-func jewelAffixExampleLines(charLevel int) []string {
+func jewelBaseTW(name string, base *ItemBase) string {
+	if base != nil {
+		if tw := strings.TrimSpace(base.ZhTw); tw != "" {
+			return tw
+		}
+	}
+	switch name {
+	case "Ruby":
+		return "紅玉"
+	case "Emerald":
+		return "翡翠"
+	case "Sapphire":
+		return "藍玉"
+	default:
+		return name
+	}
+}
+
+func jewelT1ExampleLines(charLevel int) []string {
 	if charLevel <= 0 {
 		charLevel = 99
 	}
-	var out []string
+	type pick struct {
+		label string
+		dmg   string
+		def   string
+	}
+	var picks []pick
+	seen := map[string]bool{}
 	for _, name := range []string{"Ruby", "Emerald", "Sapphire"} {
-		rolls := legalRolledAffixesOnBaseAtLevel(LookupItemBase(name), "", 2, charLevel)
-		out = append(out, rolls...)
-		if len(out) >= 6 {
-			break
+		base := LookupItemBase(name)
+		label := jewelBaseTW(name, base)
+		row := pick{label: label}
+		for _, r := range legalRolledAffixesOnBaseAtLevel(base, "", 8, charLevel) {
+			r = strings.TrimSpace(r)
+			if r == "" || seen[r] {
+				continue
+			}
+			switch affixRoleBucket(r) {
+			case "damage":
+				if row.dmg == "" {
+					row.dmg = r
+				}
+			case "defense", "resist":
+				if row.def == "" {
+					row.def = r
+				}
+			}
+		}
+		picks = append(picks, row)
+	}
+	var out []string
+	add := func(label, line string) {
+		line = strings.TrimSpace(line)
+		if label == "" || line == "" || seen[line] || len(out) >= 4 {
+			return
+		}
+		seen[line] = true
+		out = append(out, label+"："+line)
+	}
+	// One roll per jewel base first so 紅玉／翡翠／藍玉 all appear, then a second mix of offence/defence.
+	for i, p := range picks {
+		if i%2 == 0 {
+			add(p.label, p.dmg)
+			if p.dmg == "" {
+				add(p.label, p.def)
+			}
+		} else {
+			add(p.label, p.def)
+			if p.def == "" {
+				add(p.label, p.dmg)
+			}
 		}
 	}
-	if len(out) > 6 {
-		out = out[:6]
+	for _, p := range picks {
+		add(p.label, p.def)
+		add(p.label, p.dmg)
+	}
+	if len(out) < 3 {
+		for _, name := range []string{"Ruby", "Emerald", "Sapphire"} {
+			base := LookupItemBase(name)
+			label := jewelBaseTW(name, base)
+			for _, r := range legalRolledAffixesOnBaseAtLevel(base, "", 4, charLevel) {
+				add(label, r)
+			}
+		}
 	}
 	return out
 }
 
+func jewelT1ExampleHint(charLevel int) string {
+	return strings.Join(jewelT1ExampleLines(charLevel), "；")
+}
+
+func jewelAffixExampleLines(charLevel int) []string {
+	return jewelT1ExampleLines(charLevel)
+}
+
 func jewelAffixExamples(charLevel int) string {
-	if charLevel <= 0 {
-		charLevel = 99
+	if hint := jewelT1ExampleHint(charLevel); hint != "" {
+		return hint
 	}
-	var parts []string
-	for _, name := range []string{"Ruby", "Emerald", "Sapphire"} {
-		rolls := legalRolledAffixesOnBaseAtLevel(LookupItemBase(name), "", 2, charLevel)
-		if len(rolls) == 0 {
-			continue
-		}
-		parts = append(parts, name+"："+strings.Join(rolls, "；"))
-	}
-	if len(parts) == 0 {
-		return "+12% to Fire Resistance；12% increased Magnitude of Damaging Ailments you inflict；+8% to Cold Resistance"
-	}
-	return strings.Join(parts, "。")
+	return "+12% to Fire Resistance；12% increased Magnitude of Damaging Ailments you inflict；+8% to Cold Resistance"
 }
 
 func firstNonEmptyLine(lines []string) string {

@@ -2064,6 +2064,7 @@ func (s *MCPSession) toolEditNotes(args map[string]any) map[string]any {
 		next.Notes = clean
 	}
 	s.setSnap(next)
+	s.rememberNotesFingerprint(next)
 	s.noteTitle("筆記")
 	out := compactBuild(next)
 	out["ok"] = true
@@ -2558,6 +2559,7 @@ func (s *MCPSession) applyLiveWindow(waitCalc bool) map[string]any {
 	s.attachSameLevelEndgameDelta(out, live, calc, prevSameLevelCalc, prevSameLevelSnap)
 	attachGearTiers(out, live)
 	s.attachMeasuredWorkNotes(out, live.Level >= 90 || len(s.measuredLevelList()) > 0)
+	s.attachStaleBuildNotes(out, live, calc)
 	return out
 }
 

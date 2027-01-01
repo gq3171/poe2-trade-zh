@@ -147,6 +147,8 @@ type MCPSession struct {
 	hasBestEndgameSnap        bool
 	bestEndgameDefense        LiveCalc
 	droppedOffhand            []string
+	notesFingerprint          string
+	hasNotesFingerprint       bool
 }
 
 // passiveOp is one webpob_edit_passives attempt. Add 11366 then remove 14934

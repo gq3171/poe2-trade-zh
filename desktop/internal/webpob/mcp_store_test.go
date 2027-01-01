@@ -615,9 +615,16 @@ func TestSocketJewelRejectsAttributeNodeAndFakeBase(t *testing.T) {
 	if asInt(empty["affixCount"]) != 0 {
 		t.Fatalf("affixCount must be 0, got %#v", empty)
 	}
-	hint := asString(empty["hint"]) + asString(empty["detailTw"])
+	hint := asString(empty["hint"]) + asString(empty["detailTw"]) + strings.Join(jsonStrings(empty["legalRolled"]), "；")
 	if !strings.Contains(hint, "Ruby") && !strings.Contains(hint, "Emerald") && !strings.Contains(hint, "Sapphire") {
 		t.Fatalf("0-affix jewel refuse must show legal Ruby/Emerald/Sapphire mods, got %s", hint)
+	}
+	if !strings.Contains(hint, "紅玉") || !strings.Contains(hint, "翡翠") || !strings.Contains(hint, "藍玉") {
+		t.Fatalf("emptyJewelAffixes must attach 紅玉／翡翠／藍玉 T1 examples, got %s", hint)
+	}
+	rolled := jsonStrings(empty["legalRolled"])
+	if len(rolled) < 3 {
+		t.Fatalf("emptyJewelAffixes legalRolled must list T1 jewel examples, got %#v", empty["legalRolled"])
 	}
 
 	rolls := legalRolledAffixesOnBaseAtLevel(LookupItemBase("Ruby"), "", 2, 99)

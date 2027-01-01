@@ -83,6 +83,11 @@ func TestAgentPreFinishSelfCheckPrompt(t *testing.T) {
 		"女巫殺手",
 		"Concentration",
 		"strongerStageDiff",
+		"staleBuildNotes",
+		"spiritCandidates",
+		"emptyJewelAffixes",
+		"紅玉",
+		"風魔舞者是更多閃避",
 	} {
 		if !strings.Contains(modelSystemPrompt, want) {
 			t.Errorf("pre-finish self-check missing %q", want)
