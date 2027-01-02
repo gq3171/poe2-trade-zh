@@ -76,6 +76,8 @@ const wrapUpSpeakGuard = "結尾禁止問「要我繼續」或請玩家再說一
 // einoMaxIterations. Tools stay off so this turn cannot eat the explanation.
 const speakOnceMaxAttempts = 3
 
+var speakOnceTurnTimeout = ai.ChatTurnTimeout
+
 const afterCapUnfinishedNudge = "工具仍然可用。由你自己判斷這套是否已經做到這次請求的天花板；沒有固定輪次上限要你停。不要再寫同一件已裝備物品（progress=false／noop 不是進度；看 currentItem）。對玩家說明時用目前視窗 items 標籤（含稀有名）與 ascendancyTw，不要引用對話裡更早一次終局 apply 的數字，不要只唸底材官方譯名。"
 
 func isTimeoutErr(err error) bool {
@@ -87,7 +89,8 @@ func isTimeoutErr(err error) bool {
 	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "deadline exceeded") || strings.Contains(msg, "context deadline") ||
-		strings.Contains(msg, "timed out") || strings.Contains(msg, "timeout")
+		strings.Contains(msg, "timed out") || strings.Contains(msg, "timeout") ||
+		strings.Contains(msg, "逾時")
 }
 
 func isMaxIterationsErr(err error) bool {
@@ -1294,6 +1297,7 @@ func (s *MCPSession) runEinoAgent(ctx context.Context, model ai.ChatModel, setti
 		ToolsConfig: adk.ToolsConfig{
 			ToolsNodeConfig: compose.ToolsNodeConfig{
 				Tools:               s.adkTools(message),
+				UnknownToolsHandler: s.unknownToolHandler(message),
 				ExecuteSequentially: true,
 			},
 		},
@@ -1502,11 +1506,22 @@ func (s *MCPSession) speakOnceAboutLiveWindow(ctx context.Context, model ai.Chat
 		if i < len(attempts) {
 			ask = attempts[i]
 		}
-		turn, err := model.ChatTurn(ctx, settings, ask, nil)
+		callCtx := ctx
+		var cancel context.CancelFunc
+		if _, hasDeadline := callCtx.Deadline(); !hasDeadline && speakOnceTurnTimeout > 0 {
+			callCtx, cancel = context.WithTimeout(callCtx, speakOnceTurnTimeout)
+		}
+		turn, err := model.ChatTurn(callCtx, settings, ask, nil)
+		if cancel != nil {
+			cancel()
+		}
 		if blankModelTurn(err) {
 			continue
 		}
 		if err != nil {
+			if isTransientModelErr(err) && ctx.Err() == nil {
+				continue
+			}
 			return ""
 		}
 		if len(turn.ToolCalls) > 0 && strings.TrimSpace(turn.Content) == "" {
@@ -1525,4 +1540,122 @@ func (s *MCPSession) speakOnceAboutLiveWindow(ctx context.Context, model ai.Chat
 		}
 	}
 	return ""
+}
+
+func (s *MCPSession) unknownToolHandler(message string) func(ctx context.Context, name, input string) (string, error) {
+	tools := s.adkTools(message)
+	available := make([]string, 0, len(tools))
+	for _, t := range tools {
+		if t == nil {
+			continue
+		}
+		info, err := t.Info(context.Background())
+		if err == nil && info != nil && strings.TrimSpace(info.Name) != "" {
+			available = append(available, info.Name)
+		}
+	}
+	return func(_ context.Context, name, _ string) (string, error) {
+		req := strings.TrimSpace(name)
+		suggested := suggestClosestTool(req, available)
+		hint := fmt.Sprintf("工具名稱「%s」不存在，本機 WebPoB 工具都以 webpob_ 開頭。", req)
+		if suggested != "" {
+			hint = fmt.Sprintf("工具名稱「%s」不存在，本機 WebPoB 工具都以 webpob_ 開頭；你大概想呼叫「%s」。請改用正確工具名稱重試，不需要重頭來過。", req, suggested)
+		}
+		out := map[string]any{
+			"ok":             false,
+			"error":          "unknown tool: " + req,
+			"requestedTool":  req,
+			"availableTools": available,
+			"hint":           hint,
+		}
+		if suggested != "" {
+			out["suggestedTool"] = suggested
+		}
+		raw, err := json.Marshal(out)
+		if err != nil {
+			return fmt.Sprintf(`{"ok":false,"error":"unknown tool: %s","suggestedTool":%q}`, req, suggested), nil
+		}
+		return string(raw), nil
+	}
+}
+
+func suggestClosestTool(name string, available []string) string {
+	req := strings.ToLower(strings.TrimSpace(name))
+	if req == "" || len(available) == 0 {
+		return ""
+	}
+	prefixed := "webpob_" + strings.TrimPrefix(req, "webpob_")
+	for _, cand := range available {
+		if strings.ToLower(cand) == prefixed {
+			return cand
+		}
+	}
+	reqBare := strings.TrimPrefix(req, "webpob_")
+	best := ""
+	bestDist := 999
+	for _, cand := range available {
+		cl := strings.ToLower(cand)
+		cbare := strings.TrimPrefix(cl, "webpob_")
+		if cbare == reqBare {
+			return cand
+		}
+		if strings.Contains(cbare, reqBare) || strings.Contains(reqBare, cbare) {
+			d := len(cbare) - len(reqBare)
+			if d < 0 {
+				d = -d
+			}
+			if d < bestDist {
+				bestDist = d
+				best = cand
+			}
+			continue
+		}
+		d := toolEditDistance(reqBare, cbare)
+		if d < bestDist {
+			bestDist = d
+			best = cand
+		}
+	}
+	if best != "" && bestDist <= 6 {
+		return best
+	}
+	return ""
+}
+
+func toolEditDistance(a, b string) int {
+	ra, rb := []rune(a), []rune(b)
+	na, nb := len(ra), len(rb)
+	if na == 0 {
+		return nb
+	}
+	if nb == 0 {
+		return na
+	}
+	prev := make([]int, nb+1)
+	curr := make([]int, nb+1)
+	for j := 0; j <= nb; j++ {
+		prev[j] = j
+	}
+	for i := 1; i <= na; i++ {
+		curr[0] = i
+		for j := 1; j <= nb; j++ {
+			cost := 1
+			if ra[i-1] == rb[j-1] {
+				cost = 0
+			}
+			del := prev[j] + 1
+			ins := curr[j-1] + 1
+			sub := prev[j-1] + cost
+			m := del
+			if ins < m {
+				m = ins
+			}
+			if sub < m {
+				m = sub
+			}
+			curr[j] = m
+		}
+		prev, curr = curr, prev
+	}
+	return prev[nb]
 }

@@ -2161,6 +2161,7 @@ func (s *MCPSession) toolEditLevel(args map[string]any) map[string]any {
 		}
 	}
 	s.attachMeasuredWorkNotes(out, n >= 90)
+	attachPassiveFrontiers(out, next)
 	return out
 }
 

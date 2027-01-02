@@ -91,6 +91,14 @@ func (c *Client) ChatTurn(ctx context.Context, s Settings, messages []TurnMessag
 	if c == nil {
 		return TurnResult{}, fmt.Errorf("no AI client")
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, ChatTurnTimeout)
+		defer cancel()
+	}
 	maxTok := SpeakMaxTokens
 	if len(tools) > 0 {
 		maxTok = ChatTurnTokenBudget(s)

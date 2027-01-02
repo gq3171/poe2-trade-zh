@@ -1428,12 +1428,14 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 				out["hint"] = prev + " " + extra
 			}
 		}
-		if extra := s.missingLevel1RouteNote(); extra != "" {
-			prev := strings.TrimSpace(asString(out["hint"]))
-			if prev == "" {
-				out["hint"] = extra
-			} else if !strings.Contains(prev, extra) {
-				out["hint"] = prev + " " + extra
+		if !s.endgameNeedsPhase1Work() {
+			if extra := s.missingLevel1RouteNote(); extra != "" {
+				prev := strings.TrimSpace(asString(out["hint"]))
+				if prev == "" {
+					out["hint"] = extra
+				} else if !strings.Contains(prev, extra) {
+					out["hint"] = prev + " " + extra
+				}
 			}
 		}
 		if extra := endgameWindowWorkHint(snap, calc); extra != "" {
@@ -3158,8 +3160,40 @@ func (s *MCPSession) attachInspectWork(out map[string]any) {
 	s.attachSessionProgress(out)
 }
 
+func (s *MCPSession) endgameNeedsPhase1Work() bool {
+	if s == nil || !s.wroteNewPage() {
+		return false
+	}
+	snap := s.live()
+	calc := sessionCalc(s)
+	if snap.Level < 90 {
+		if saved, ok := s.loadStageSnap(99); ok {
+			snap = saved
+			calc, _ = s.loadStageCalc(99)
+		} else if saved, ok := s.loadStageSnap(100); ok {
+			snap = saved
+			calc, _ = s.loadStageCalc(100)
+		} else {
+			return false
+		}
+	}
+	if !calcLooksLive(calc) {
+		return false
+	}
+	for _, w := range endgameSynergyHeadroomWarnings(snap, calc) {
+		r := asString(w["reason"])
+		if r == "endgameOffenseWeak" || r == "bossOneShotRisk" {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *MCPSession) missingRouteWorkNote() string {
 	if s == nil || s.hasLevelingRoute() || !s.wroteNewPage() {
+		return ""
+	}
+	if s.endgameNeedsPhase1Work() {
 		return ""
 	}
 	return "1–99 路線尚未寫入。"
@@ -3236,7 +3270,11 @@ func (s *MCPSession) inspectWorkHint() string {
 		parts = append(parts, "終局草稿還沒套用到本機視窗。請立刻 webpob_apply 再 webpob_calc，不要把草稿當成視窗上的配裝。")
 	}
 	if liveWindow && !hasRoute {
-		parts = append(parts, "終局已在本機視窗。1–99 路線尚未寫入。edit_level 次數="+strconv.Itoa(nLevel)+"。")
+		if s.endgameNeedsPhase1Work() {
+			parts = append(parts, "終局已在本機視窗，但目前終局仍有輸出偏弱或頭目致命風險：請先完成第一階段（拉高終局 DPS 與防禦，必要時用 webpob_edit_active + webpob_apply 實算對比其他候選主動技能），達標後再進入 1–99 升級路線。")
+		} else {
+			parts = append(parts, "終局已在本機視窗。1–99 路線尚未寫入。edit_level 次數="+strconv.Itoa(nLevel)+"。")
+		}
 	}
 	if wrote && hasRoute {
 		levels := s.routeLevelList()
@@ -3254,7 +3292,7 @@ func (s *MCPSession) inspectWorkHint() string {
 	if wrote && nEquip >= 8 && nLevel == 0 && nCalc == 0 {
 		parts = append(parts, "已 webpob_edit_equipment "+strconv.Itoa(nEquip)+" 次。已量測等級："+joinInts(s.measuredLevelList(), "／")+"。")
 	}
-	if wrote && nCalc > 0 && nStudy > 0 && nLevel == 0 && !hasRoute {
+	if wrote && nCalc > 0 && nStudy > 0 && nLevel == 0 && !hasRoute && !s.endgameNeedsPhase1Work() {
 		parts = append(parts, "已有 live 視窗與 calc。1–99 路線尚未寫入。已量測等級："+joinInts(s.measuredLevelList(), "／")+"。")
 	}
 	if s.calcNeedsRefresh() {
@@ -3269,8 +3307,10 @@ func (s *MCPSession) inspectWorkHint() string {
 	if extra := s.stageEHPWorkHint(); extra != "" {
 		parts = append(parts, extra)
 	}
-	if extra := s.missingLevel1RouteNote(); extra != "" {
-		parts = append(parts, extra)
+	if !s.endgameNeedsPhase1Work() {
+		if extra := s.missingLevel1RouteNote(); extra != "" {
+			parts = append(parts, extra)
+		}
 	}
 	if extra := endgameWindowWorkHint(s.live(), sessionCalc(s)); extra != "" {
 		parts = append(parts, extra)

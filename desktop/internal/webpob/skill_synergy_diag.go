@@ -299,10 +299,28 @@ func endgameSynergyHeadroomWarnings(snap Snapshot, calc LiveCalc) []map[string]a
 		if lvl <= 0 {
 			lvl = 20
 		}
-		add("skillLevelGearHeadroom", fmt.Sprintf(
+		examples := legalSkillLevelExamplesForSnapshot(snap)
+		detail := fmt.Sprintf(
 			"目前主技能寶石為 Lv.%d，但武器／護符／手套均沒有「+N 技能等級」詞綴（目前視窗 DPS %.0f）。《流亡黯道 2》中裝備上的 +投射物／攻擊／近戰／法術／召喚物技能等級是核心傷害乘區之一，建議在主手、護符或手套補上對應 +技能等級詞綴並與輔助／聯動技能一起 webpob_apply 實算對比。",
 			lvl, calc.DPS,
-		))
+		)
+		row := map[string]any{
+			"reason":   "skillLevelGearHeadroom",
+			"detailTw": detail,
+		}
+		if len(examples) > 0 {
+			var parts []string
+			for _, slot := range []string{"Weapon 1", "Weapon 2", "Amulet", "Gloves", "Helmet"} {
+				if ex := examples[slot]; len(ex) > 0 {
+					parts = append(parts, slot+": "+strings.Join(ex, " / "))
+				}
+			}
+			if len(parts) > 0 {
+				row["detailTw"] = detail + " 目前已裝備底材可合法骰出的 +技能等級詞綴（請直接照抄英文詞綴原文，不要自造 Crossbow Skill Gems）：" + strings.Join(parts, "；") + "。"
+				row["legalSkillLevelExamples"] = examples
+			}
+		}
+		out = append(out, row)
 	}
 
 	// 2. Weak endgame offense relative to PoE2 boss baseline (non-gating).
@@ -337,5 +355,70 @@ func endgameSynergyHeadroomWarnings(snap Snapshot, calc LiveCalc) []map[string]a
 		add("bossOneShotRisk", detail)
 	}
 
+	return out
+}
+
+func mainSkillLevelKeywords(snap Snapshot) []string {
+	var kw []string
+	seen := map[string]bool{}
+	add := func(s string) {
+		s = strings.ToLower(strings.TrimSpace(s))
+		if s != "" && !seen[s] {
+			seen[s] = true
+			kw = append(kw, s)
+		}
+	}
+	for _, g := range snap.Skills {
+		for _, gem := range g.Gems {
+			if isSupportGem(gem) {
+				continue
+			}
+			info := LookupGem(gem.SkillID)
+			if info == nil {
+				info = LookupGem(gem.NameSpec)
+			}
+			if info == nil || info.Kind == KindSupport {
+				continue
+			}
+			blob := strings.ToLower(strings.Join(append(append([]string{info.En, info.Desc}, info.Tags...), info.StatLines...), " "))
+			for _, tag := range []string{"projectile", "melee", "spell", "minion", "trap", "fire", "cold", "lightning", "chaos", "physical"} {
+				if strings.Contains(blob, tag) {
+					add(tag)
+				}
+			}
+			if strings.Contains(blob, "crossbow") || strings.Contains(blob, "bow") || strings.Contains(blob, "bolt") || strings.Contains(blob, "arrow") {
+				add("projectile")
+			}
+			break
+		}
+		if len(kw) > 0 {
+			break
+		}
+	}
+	return kw
+}
+
+func legalSkillLevelExamplesForSnapshot(snap Snapshot) map[string][]string {
+	kw := mainSkillLevelKeywords(snap)
+	out := map[string][]string{}
+	wantSlots := map[string]bool{
+		"Weapon 1": true,
+		"Weapon 2": true,
+		"Amulet":   true,
+		"Gloves":   true,
+		"Helmet":   true,
+	}
+	for _, it := range snap.Items {
+		if !wantSlots[it.Slot] || !itemSlotFilled(it) {
+			continue
+		}
+		base := itemBaseOf(it)
+		if base == nil {
+			continue
+		}
+		if ex := legalPlusSkillLevelExamplesOnBase(base, snap.Level, kw, 2); len(ex) > 0 {
+			out[it.Slot] = ex
+		}
+	}
 	return out
 }

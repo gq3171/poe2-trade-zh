@@ -1892,9 +1892,9 @@ func TestMissingRouteFactsLeadEquipmentAndAfterCap(t *testing.T) {
 	h := NewHub()
 	h.UseHonestWindow()
 	h.ReportLiveCalc(0, 1, LiveCalc{
-		Available: true, DPS: 5544.82, Life: 2581, EnergyShield: 137,
-		Armour: 4227, Evasion: 806, Block: 0, EffectiveHP: 4054,
-		FireRes: -11, ColdRes: -26, LightningRes: -2, ChaosRes: 54,
+		Available: true, DPS: 5544.82, Life: 8000, EnergyShield: 2000,
+		Armour: 30000, Evasion: 5000, Block: 0, EffectiveHP: 80000,
+		FireRes: 75, ColdRes: 75, LightningRes: 75, ChaosRes: 75,
 	})
 	sess := h.ensureMCP()
 	sess.setSnap(filledMercenarySnap())

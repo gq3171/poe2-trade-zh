@@ -608,6 +608,17 @@ func affixRelatedScore(refused, candidate string) int {
 		if stripped != rt && stripped != "" && (ct == stripped || strings.Contains(ct, stripped) || strings.Contains(stripped, ct)) {
 			score = 100
 		}
+		if affixLooksSkillLevel(rt) && affixLooksSkillLevel(ct) {
+			score += 120
+			for _, sub := range []string{"projectile", "melee", "spell", "minion", "trap", "fire", "cold", "lightning", "chaos", "physical"} {
+				if strings.Contains(rt, sub) && strings.Contains(ct, sub) {
+					score += 60
+				}
+			}
+			if (strings.Contains(rt, "crossbow") || strings.Contains(rt, "bow") || strings.Contains(rt, "quiver")) && strings.Contains(ct, "projectile") {
+				score += 60
+			}
+		}
 		for _, kw := range []string{"firedamage", "colddamage", "lightningdamage", "physicaldamage", "chaosdamage", "maximumlife", "fireresistance", "coldresistance", "lightningresistance", "attackspeed", "armour", "evasion"} {
 			if strings.Contains(rt, kw) && strings.Contains(ct, kw) {
 				score += 80
@@ -639,7 +650,8 @@ func affixRoleBucket(rolled string) string {
 		strings.Contains(t, "physicaldamage"), strings.Contains(t, "chaosdamage"), strings.Contains(t, "increaseddamage"),
 		strings.Contains(t, "attackspeed"), strings.Contains(t, "castspeed"), strings.Contains(t, "criticalstrikemultiplier"),
 		strings.Contains(t, "criticalstrikechance"), strings.Contains(t, "criticalhitchance"),
-		strings.Contains(t, "criticaldamagebonus"), strings.Contains(t, "accuracy"):
+		strings.Contains(t, "criticaldamagebonus"), strings.Contains(t, "accuracy"),
+		strings.Contains(t, "levelofall"):
 		return "damage"
 	case strings.Contains(t, "maximumlife"), strings.Contains(t, "maximumenergyshield"), strings.Contains(t, "toarmour"),
 		strings.Contains(t, "toevasion"), strings.Contains(t, "increasedarmour"), strings.Contains(t, "increasedevasion"),
@@ -2230,6 +2242,114 @@ func itemAffixWarningsWithCalc(snap Snapshot, calc LiveCalc) []map[string]any {
 			continue
 		}
 		out = append(out, itemAffixWarningsForLevel(it, snap.Level, calc)...)
+	}
+	return out
+}
+
+func affixLooksSkillLevel(tpl string) bool {
+	if tpl == "" {
+		return false
+	}
+	return strings.Contains(tpl, "levelofall") ||
+		(strings.Contains(tpl, "levelof") && (strings.Contains(tpl, "skill") || strings.Contains(tpl, "gem")))
+}
+
+// legalPlusSkillLevelExamplesOnBase returns highest-tier legal rolled
+// "+N to Level of all ... Skills" lines that actually spawn on base at charLevel.
+func legalPlusSkillLevelExamplesOnBase(base *ItemBase, charLevel int, preferredKeywords []string, limit int) []string {
+	if base == nil || limit <= 0 {
+		return nil
+	}
+	ensureItemModCatalog()
+	tags := itemSpawnTags(base)
+	type hit struct {
+		group  string
+		rolled string
+		score  int
+		lvl    int
+		val    float64
+	}
+	best := map[string]hit{}
+	itemModMu.Lock()
+	mods := itemModCatalog
+	itemModMu.Unlock()
+	for _, m := range mods {
+		if m == nil {
+			continue
+		}
+		k := strings.ToUpper(strings.TrimSpace(m.Kind))
+		if k != "P" && k != "S" {
+			continue
+		}
+		if charLevel > 0 && m.Level > charLevel {
+			continue
+		}
+		if !modSpawnsOn(m, tags) {
+			continue
+		}
+		stat := ""
+		for _, s := range m.Stats {
+			if rePlusSkillLevelAffix.MatchString(s) {
+				stat = s
+				break
+			}
+		}
+		if stat == "" {
+			continue
+		}
+		rolled := rollCatalogStat(stat)
+		if rolled == "" || affixLineIsCatalogRange(rolled) {
+			continue
+		}
+		low := strings.ToLower(rolled)
+		score := 0
+		for _, kw := range preferredKeywords {
+			if kw != "" && strings.Contains(low, strings.ToLower(kw)) {
+				score += 10
+			}
+		}
+		if strings.Contains(low, "all skills") {
+			score += 5
+		}
+		val := 0.0
+		for _, r := range extractAffixRanges(stat) {
+			if r[1] > val {
+				val = r[1]
+			}
+		}
+		g := strings.TrimSpace(m.Group)
+		if g == "" {
+			g = m.ID
+		}
+		prev, ok := best[g]
+		if !ok || m.Level > prev.lvl || (m.Level == prev.lvl && val > prev.val) {
+			best[g] = hit{group: g, rolled: rolled, score: score, lvl: m.Level, val: val}
+		}
+	}
+	rows := make([]hit, 0, len(best))
+	for _, h := range best {
+		rows = append(rows, h)
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		if rows[i].score != rows[j].score {
+			return rows[i].score > rows[j].score
+		}
+		if rows[i].val != rows[j].val {
+			return rows[i].val > rows[j].val
+		}
+		if rows[i].lvl != rows[j].lvl {
+			return rows[i].lvl > rows[j].lvl
+		}
+		return rows[i].rolled < rows[j].rolled
+	})
+	out := make([]string, 0, limit)
+	seen := map[string]bool{}
+	for _, h := range rows {
+		if len(out) >= limit || seen[h.rolled] {
+			continue
+		}
+		seen[h.rolled] = true
+		out = append(out, h.rolled)
 	}
 	return out
 }

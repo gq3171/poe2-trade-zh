@@ -102,7 +102,7 @@ func mapEinoErr(err error, apiKey string) error {
 		return nil
 	}
 	if errors.Is(err, context.DeadlineExceeded) || strings.Contains(strings.ToLower(err.Error()), "timeout") {
-		return errors.New("AI 服務連線逾時（35 秒），請檢查網路或更換模型")
+		return errors.New("AI 服務連線逾時，請檢查網路或更換模型")
 	}
 	code := 0
 	detail := ""
