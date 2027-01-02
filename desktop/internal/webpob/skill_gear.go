@@ -39,7 +39,9 @@ func skillGearSynergyWarnings(snap Snapshot) []map[string]any {
 		}
 		need := factsOf(sk.info)
 		have := factsFromOthers(skills, sk, blob)
+		addSelfProvidedConditions(have, need)
 		unmatched := unmatchedRequires(need, have)
+		unmatched = dropSelfCreatedConditions(sk.info, unmatched)
 		for _, tok := range unmatched {
 			if ailmentAvailableFromHits(tok, sk, skills, haveHits, contrib, need.Cannot[tok]) {
 				continue
@@ -624,4 +626,71 @@ func uniqueStrings(in []string) []string {
 		out = append(out, s)
 	}
 	return out
+}
+
+// addSelfProvidedConditions counts conditions the skill or support itself produces.
+// A support that breaks armour itself is a source of broken armour for its own payoff.
+// Conditions the gem says it cannot inflict are not counted.
+func addSelfProvidedConditions(have, need *Facts) {
+	if have == nil || need == nil {
+		return
+	}
+	if have.Produce == nil {
+		have.Produce = map[token]quoteSpan{}
+	}
+	for t, q := range need.Produce {
+		if need.Cannot[t] {
+			continue
+		}
+		if _, ok := have.Produce[t]; !ok {
+			have.Produce[t] = q
+		}
+	}
+}
+
+// dropSelfCreatedConditions removes requirements that name an effect the same gem
+// creates (for example a support that creates Chilled Ground, or one that culls).
+func dropSelfCreatedConditions(info *GemInfo, toks []token) []token {
+	if info == nil || len(toks) == 0 {
+		return toks
+	}
+	blob := strings.ToLower(info.Desc + "\n" + info.DescZhTw + "\n" + strings.Join(info.StatLines, "\n"))
+	var out []token
+	for _, t := range toks {
+		if gemCreatesCondition(blob, t) {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+func gemCreatesCondition(blob string, t token) bool {
+	name := strings.ReplaceAll(strings.ToLower(string(t)), "_", " ")
+	if name == "" {
+		return false
+	}
+	// Creation verbs immediately governing the named effect.
+	for _, verb := range []string{"create ", "creates ", "creating ", "generate ", "generates ", "causing it to create ", "leave ", "leaves "} {
+		if strings.Contains(blob, verb) && strings.Contains(blob, name) {
+			// The phrase itself may be the created effect.
+			if strings.Contains(name, "create") || strings.Contains(blob, verb+name) || strings.Contains(name, "ground") {
+				return true
+			}
+		}
+	}
+	if strings.Contains(name, "chilled ground") || strings.Contains(name, "ground") {
+		if strings.Contains(blob, "create") && strings.Contains(blob, "ground") {
+			return true
+		}
+		if strings.Contains(blob, "創造") && strings.Contains(blob, "地面") {
+			return true
+		}
+	}
+	if name == "cull" {
+		if strings.Contains(blob, "to cull") || strings.Contains(blob, "causing") && strings.Contains(blob, "cull") || strings.Contains(blob, "撲殺") {
+			return true
+		}
+	}
+	return false
 }

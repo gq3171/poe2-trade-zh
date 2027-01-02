@@ -496,6 +496,11 @@ func extractGenericTokens(f *Facts, en, tw string, q quoteSpan) {
 	}
 	skipProduce := exceptionSentence(el, tl)
 	addReq := func(raw string) {
+		// "causing it to create patches of Chilled Ground around Frozen enemies":
+		// the captured phrase is what the skill creates, not a condition it needs.
+		if createdEffectPhrase(raw) {
+			return
+		}
 		tok := normalizeToken(raw)
 		if tok == "" {
 			return
@@ -615,6 +620,27 @@ func extractGenericTokens(f *Facts, en, tw string, q quoteSpan) {
 		!strings.Contains(tl, "加劇") && !containsAny(el, "aggravate") {
 		addProd("bleeding")
 	}
+}
+
+// createdEffectPhrase reports whether a regex capture after "to"/"against" is an
+// effect the skill produces ("create ...", "causing ... to deal ...") rather than
+// a state the target must already be in.
+func createdEffectPhrase(raw string) bool {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if s == "" {
+		return false
+	}
+	first := strings.Fields(s)
+	if len(first) == 0 {
+		return false
+	}
+	// Only creation verbs. Captures such as "deal more damage to frozen" still name
+	// a real target state later in the phrase and must stay requirements.
+	switch first[0] {
+	case "create", "creates", "creating", "generate", "generates":
+		return true
+	}
+	return strings.Contains(s, " create ") || strings.HasPrefix(s, "create")
 }
 
 func normalizeToken(raw string) token {

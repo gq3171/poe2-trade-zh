@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"poe2-price-checker/internal/ai"
 )
@@ -1406,6 +1407,7 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 	out["allocatedPassives"] = displayedPassiveCount(snap)
 	out["passiveBudget"] = displayedPassiveBudget(snap.Level)
 	out["unspentPassives"] = unspentPassiveCount(snap)
+	attachStageCompletenessFacts(out, snap, calc)
 	out["ascendancyUsed"] = displayedAscendancyCount(snap)
 	out["ascendancyBudget"] = maxAscendancyForLevel(snap.Level)
 	out["unspentAscendancy"] = unspentAscendancyCount(snap)
@@ -2547,6 +2549,48 @@ func compatibleSupportRecord(g *GemInfo) map[string]any {
 	}
 }
 
+const supportSummaryBudget = 220
+
+// bareSupportOpener reports whether a sentence only says which skills a support
+// gem supports ("輔助攻擊。", "Supports Attacks.") and carries no effect.
+func bareSupportOpener(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if unicode.IsDigit(r) {
+			return false
+		}
+	}
+	if strings.HasPrefix(s, "輔助") || strings.HasPrefix(s, "辅助") {
+		body := strings.TrimRight(s, "。.!！")
+		if len([]rune(body)) > 16 {
+			return false
+		}
+		for _, mark := range []string{"，", ",", "使", "造成", "更多", "增加", "提高", "獲得", "但"} {
+			if strings.Contains(body, mark) {
+				return false
+			}
+		}
+		return true
+	}
+	low := strings.ToLower(s)
+	if strings.HasPrefix(low, "supports ") {
+		body := strings.TrimRight(low, ".!")
+		if len(strings.Fields(body)) > 6 || strings.Contains(body, ",") {
+			return false
+		}
+		for _, mark := range []string{"causing", "which", "more", "increased", "grant", "deal"} {
+			if strings.Contains(body, mark) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
 func supportEffectSummary(g *GemInfo) string {
 	if g == nil {
 		return ""
@@ -2563,7 +2607,25 @@ func supportEffectSummary(g *GemInfo) string {
 	}
 	var kept []string
 	if len(ss) > 0 {
-		kept = append(kept, strings.TrimSpace(ss[0]))
+		first := strings.TrimSpace(ss[0])
+		kept = append(kept, first)
+		if bareSupportOpener(first) {
+			// "輔助攻擊。" / "Supports Attacks." only names what is supported.
+			// Keep reading so the actual effect sentences are not dropped.
+			budget := len([]rune(first))
+			for _, sent := range ss[1:] {
+				sent = strings.TrimSpace(sent)
+				if sent == "" || supportRestrictionSentence(sent) {
+					continue
+				}
+				n := len([]rune(sent))
+				if budget+n > supportSummaryBudget {
+					break
+				}
+				kept = append(kept, sent)
+				budget += n
+			}
+		}
 	}
 	for _, sent := range ss[1:] {
 		if supportRestrictionSentence(sent) {
@@ -4553,12 +4615,35 @@ func mainSkillBaseFacts(snap Snapshot) map[string]any {
 	if info.AttackSpeedMult > 0 {
 		row["attackSpeedMultiplier"] = info.AttackSpeedMult
 	}
-	if info.AttackMult > 0 {
-		row["attackDamageMultiplierPct"] = info.AttackMult
+	statSource := info.StatLines
+	var activePart *GemPartInfo
+	if len(info.Parts) > 1 {
+		for i := range info.Parts {
+			if info.Parts[i].Index == curPart {
+				activePart = &info.Parts[i]
+				break
+			}
+		}
+		if activePart == nil && curPart >= 1 && curPart <= len(info.Parts) {
+			activePart = &info.Parts[curPart-1]
+		}
+	}
+	mult := info.AttackMult
+	if activePart != nil && activePart.AttackMultiplier > 0 {
+		mult = activePart.AttackMultiplier
+		if info.AttackMult > 0 && info.AttackMult != activePart.AttackMultiplier {
+			row["skillAttackDamageMultiplierPct"] = info.AttackMult
+		}
+	}
+	if mult > 0 {
+		row["attackDamageMultiplierPct"] = mult
+	}
+	if activePart != nil {
+		statSource = activePartStatLines(info, activePart)
 	}
 	var conversions []string
 	var keyStats []string
-	for _, st := range info.StatLines {
+	for _, st := range statSource {
 		s := strings.TrimSpace(st)
 		if s == "" {
 			continue
@@ -4584,6 +4669,97 @@ func mainSkillBaseFacts(snap Snapshot) map[string]any {
 		}
 	}
 	return row
+}
+
+// activePartStatLines returns the stat lines that apply to the selected skill part:
+// the part's own lines, plus skill-wide lines that are not specific to another part.
+// Top-level StatLines merge every part's level stats, so a conversion that only
+// exists on another part must not be reported for the active part.
+func activePartStatLines(info *GemInfo, active *GemPartInfo) []string {
+	if info == nil || active == nil {
+		return nil
+	}
+	own := map[string]bool{}
+	var out []string
+	for _, st := range active.StatLines {
+		st = strings.TrimSpace(st)
+		if st == "" || own[st] {
+			continue
+		}
+		own[st] = true
+		out = append(out, st)
+	}
+	other := map[string]bool{}
+	for _, p := range info.Parts {
+		if p.Index == active.Index {
+			continue
+		}
+		for _, st := range p.StatLines {
+			st = strings.TrimSpace(st)
+			if st != "" && !own[st] {
+				other[st] = true
+			}
+		}
+	}
+	for _, st := range info.StatLines {
+		st = strings.TrimSpace(st)
+		if st == "" || own[st] || other[st] {
+			continue
+		}
+		own[st] = true
+		out = append(out, st)
+	}
+	return out
+}
+
+// attachStageCompletenessFacts reports objective stage state that compliant=true
+// does not cover: compliant only means the current setup can be worn and used at
+// this level. Significant unspent passive points and empty core equipment slots
+// are listed as plain facts. This never blocks a tool and never changes compliant.
+func attachStageCompletenessFacts(out map[string]any, snap Snapshot, calc LiveCalc) {
+	if out == nil {
+		return
+	}
+	facts := map[string]any{}
+	var notes []string
+	if n := unspentPassiveCount(snap); n >= 5 {
+		used := displayedPassiveCount(snap)
+		budget := displayedPassiveBudget(snap.Level)
+		facts["unspentPassives"] = n
+		facts["allocatedPassives"] = used
+		facts["passiveBudget"] = budget
+		notes = append(notes, fmt.Sprintf("天賦 %d/%d，未分配 %d 點", used, budget, n))
+	}
+	if snap.Level >= 30 {
+		var empty []string
+		for _, slot := range emptyCoreSlots(snap) {
+			empty = append(empty, slot)
+		}
+		if len(empty) > 0 {
+			facts["emptyCoreSlots"] = empty
+			notes = append(notes, "空的核心裝備欄："+strings.Join(empty, "、"))
+		}
+	}
+	if calc.Available {
+		if rem := spiritRemainingOf(calc); rem >= 30 {
+			facts["spiritRemaining"] = rem
+			notes = append(notes, fmt.Sprintf("精魂剩餘 %.0f", rem))
+		}
+	}
+	if len(notes) == 0 {
+		delete(out, "stageCompleteness")
+		return
+	}
+	facts["level"] = snap.Level
+	facts["noteTw"] = fmt.Sprintf("Lv.%d 目前狀態：%s。compliant=true 只代表這套在這個等級能穿能用，不代表這些欄位已配置。這是視窗現在的客觀狀態。", snap.Level, strings.Join(notes, "；"))
+	out["stageCompleteness"] = facts
+}
+
+func spiritRemainingOf(calc LiveCalc) float64 {
+	if calc.UnreservedSpirit > 0 {
+		return calc.UnreservedSpirit
+	}
+	return 0
 }
 
 func attachMainSkillBaseFacts(out map[string]any, snap Snapshot) {
