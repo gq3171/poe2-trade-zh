@@ -15,12 +15,18 @@ import (
 	"poe2-price-checker/internal/ai"
 	"poe2-price-checker/internal/arbitrage"
 	"poe2-price-checker/internal/bases"
+	"poe2-price-checker/internal/buywatch"
 	"poe2-price-checker/internal/config"
 	"poe2-price-checker/internal/experience"
 	"poe2-price-checker/internal/meta"
+	"poe2-price-checker/internal/tablet"
 	"poe2-price-checker/internal/trade"
 	"poe2-price-checker/internal/version"
+	"poe2-price-checker/internal/waystone"
+	"poe2-price-checker/internal/webpob"
+	"poe2-price-checker/internal/whisper"
 	"poe2-price-checker/web"
+	webpobapp "poe2-price-checker/web/webpob"
 )
 
 const leaguesCacheTTL = 30 * time.Minute
@@ -35,6 +41,11 @@ type Server struct {
 	ArbitrageLedger *arbitrage.LedgerStore
 	ArbitrageRuns   *arbitrage.RunStore
 	Bases           *bases.Service
+	Tablet          *tablet.Service
+	Waystone        *waystone.Service
+	Whisper         *whisper.Service
+	BuyWatch        *buywatch.Service
+	WebPoB          *webpob.Hub
 	ln              net.Listener
 	srv             *http.Server
 	addr            string
@@ -48,6 +59,7 @@ type Server struct {
 
 	autoExp  *autoExpState
 	arbWatch *arbWatchState
+	buyWatch *buyWatchState
 
 	leaguesMu   sync.Mutex
 	leaguesBody []byte
@@ -83,9 +95,16 @@ func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
 		ArbitrageLedger: arbitrage.NewLedgerStore(config.Dir()),
 		ArbitrageRuns:   arbitrage.NewRunStore(config.Dir()),
 		Bases:           bases.NewService(config.Dir()),
+		Tablet:          tablet.NewService(config.Dir()),
+		Waystone:        waystone.NewService(),
+		Whisper:         whisper.NewService(),
+		BuyWatch:        buywatch.NewService(config.Dir()),
+		WebPoB:          webpob.NewHub(),
 		ln:              ln,
 		addr:            ln.Addr().String(),
 	}
+	s.bindWebPoBAI()
+	_ = webpob.LoadDescribedCatalogFS(webpobapp.Assets())
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/status", s.handleStatus)
@@ -112,7 +131,19 @@ func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
 	mux.HandleFunc("/api/arbitrage/runs", s.handleArbitrageRuns)
 	mux.HandleFunc("/api/bases/radar", s.handleBasesRadar)
 	mux.HandleFunc("/api/bases/decide", s.handleBasesDecide)
+	mux.HandleFunc("/api/tablet/decide", s.handleTabletDecide)
+	mux.HandleFunc("/api/tablet/batch", s.handleTabletBatch)
+	mux.HandleFunc("/api/waystone/decide", s.handleWaystoneDecide)
+	mux.HandleFunc("/api/whisper/context", s.handleWhisperContext)
+	mux.HandleFunc("/api/whisper/poll", s.handleWhisperPoll)
+	mux.HandleFunc("/api/buypick", s.handleBuyPick)
+	mux.HandleFunc("/api/buywatch", s.handleBuyWatch)
 	mux.HandleFunc("/api/trade2/", s.handleTradeProxy)
+	mux.HandleFunc("/api/webpob/", s.handleWebPoBAPI)
+	mux.HandleFunc("/api/webpob", s.handleWebPoBAPI)
+	mux.HandleFunc("/webpob/", s.serveWebPoB)
+	mux.HandleFunc("/webpob", s.serveWebPoB)
+	mux.HandleFunc("/data/", s.serveWebPoBData)
 	mux.Handle("/", noStoreStatic(http.FileServer(http.FS(web.Assets()))))
 
 	s.srv = &http.Server{
@@ -126,8 +157,21 @@ func StartOn(client *trade.Client, listenAddr string) (*Server, error) {
 	}()
 	s.startExperienceAutoWatch()
 	s.startArbitrageAutoWatch()
+	s.startBuyWatchLoop()
 
 	return s, nil
+}
+
+func (s *Server) bindWebPoBAI() {
+	if s == nil || s.WebPoB == nil {
+		return
+	}
+	if s.WebPoB.AI == nil && s.AIClient != nil {
+		s.WebPoB.AI = s.AIClient
+	}
+	if s.WebPoB.AISettings == nil {
+		s.WebPoB.AISettings = func() ai.Settings { return ai.FromConfig(config.LoadConfig()) }
+	}
 }
 
 // URL returns the local HTTP base URL (e.g. "http://127.0.0.1:54321").
@@ -139,6 +183,7 @@ func (s *Server) URL() string {
 func (s *Server) Close() error {
 	s.stopExperienceAutoWatch()
 	s.stopArbitrageAutoWatch()
+	s.stopBuyWatchLoop()
 	if s.srv != nil {
 		return s.srv.Close()
 	}
@@ -215,10 +260,14 @@ func (s *Server) handleWindowAction(w http.ResponseWriter, r *http.Request) {
 	action := strings.TrimPrefix(r.URL.Path, "/api/window/")
 	action = strings.Trim(action, "/")
 	switch action {
-	case "drag-start", "hide", "open-auth", "open-url", "check-clipboard":
+	case "drag-start", "hide", "open-auth", "open-url", "check-clipboard", "open-webpob":
 	default:
 		writeJSONErr(w, http.StatusNotFound, "未知的視窗操作", false)
 		return
+	}
+
+	if action == "open-webpob" && s.WebPoB != nil {
+		s.WebPoB.EnsureBootstrap()
 	}
 
 	rawURL := ""
@@ -251,6 +300,17 @@ func (s *Server) handleWindowAction(w http.ResponseWriter, r *http.Request) {
 		"action":  action,
 		"handled": handled,
 	})
+}
+
+func keepOrSetSecret(current string, incoming *string) string {
+	if incoming == nil {
+		return current
+	}
+	trimmed := strings.TrimSpace(*incoming)
+	if trimmed == "" || strings.Contains(trimmed, "****") {
+		return current
+	}
+	return trimmed
 }
 
 func maskAPIKey(key string) string {
@@ -399,24 +459,35 @@ func applyArbCapital(snap *arbitrage.SnapshotResponse) {
 
 func configResponseMap(cfg config.Config, includeVersion bool) map[string]any {
 	m := map[string]any{
-		"ok":                     true,
-		"hotkey":                 cfg.Hotkey,
-		"opacity":                cfg.Opacity,
-		"aiProvider":             cfg.AIProvider,
-		"aiBaseURL":              cfg.AIBaseURL,
-		"aiAPIKey":               "",
-		"aiAPIKeyMasked":         maskAPIKey(cfg.AIAPIKey),
-		"aiAPIKeyConfigured":     strings.TrimSpace(cfg.AIAPIKey) != "",
-		"aiModel":                cfg.AIModel,
-		"aiConfigured":           cfg.IsAIConfigured(),
-		"aiAutoSelectMods":       cfg.AutoSelectModsEnabled(),
-		"arbWatchMinutes":        config.ClampArbWatchMinutes(cfg.ArbWatchMinutes),
-		"arbWatchMinMinutes":     config.MinArbWatchMinutes,
-		"arbWatchDefaultMinutes": config.DefaultArbWatchMinutes,
-		"arbCapitalExalted":      cfg.ArbCapitalExalted,
-		"arbCapitalChaos":        cfg.ArbCapitalChaos,
-		"arbCapitalDivine":       cfg.ArbCapitalDivine,
-		"presets":                config.Presets,
+		"ok":                       true,
+		"hotkey":                   cfg.Hotkey,
+		"opacity":                  cfg.Opacity,
+		"aiProvider":               cfg.AIProvider,
+		"aiBaseURL":                cfg.AIBaseURL,
+		"aiAPIKey":                 "",
+		"aiAPIKeyMasked":           maskAPIKey(cfg.AIAPIKey),
+		"aiAPIKeyConfigured":       strings.TrimSpace(cfg.AIAPIKey) != "",
+		"aiModel":                  cfg.AIModel,
+		"aiConfigured":             cfg.IsAIConfigured(),
+		"aiAccessKeyMasked":        maskAPIKey(cfg.AIAccessKey),
+		"aiAccessKeyConfigured":    strings.TrimSpace(cfg.AIAccessKey) != "",
+		"aiSecretKeyConfigured":    strings.TrimSpace(cfg.AISecretKey) != "",
+		"aiSessionTokenConfigured": strings.TrimSpace(cfg.AISessionToken) != "",
+		"aiRegion":                 cfg.AIRegion,
+		"aiAPIVersion":             cfg.AIAPIVersion,
+		"aiVertexProject":          cfg.AIVertexProject,
+		"aiVertexRegion":           cfg.AIVertexRegion,
+		"aiVertexJSONConfigured":   strings.TrimSpace(cfg.AIVertexJSON) != "",
+		"aiReasoningEffort":        cfg.AIReasoningEffort,
+		"aiAutoSelectMods":         cfg.AutoSelectModsEnabled(),
+		"arbWatchMinutes":          config.ClampArbWatchMinutes(cfg.ArbWatchMinutes),
+		"arbWatchMinMinutes":       config.MinArbWatchMinutes,
+		"arbWatchDefaultMinutes":   config.DefaultArbWatchMinutes,
+		"arbCapitalExalted":        cfg.ArbCapitalExalted,
+		"arbCapitalChaos":          cfg.ArbCapitalChaos,
+		"arbCapitalDivine":         cfg.ArbCapitalDivine,
+		"poeLogPath":               cfg.PoeLogPath,
+		"presets":                  config.Presets,
 	}
 	if includeVersion {
 		m["version"] = version.AppVersion
@@ -445,13 +516,23 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		AIAPIKey          *string         `json:"aiAPIKey"`
 		ClearAPIKey       bool            `json:"clearApiKey"`
 		AIModel           *string         `json:"aiModel"`
+		AIAccessKey       *string         `json:"aiAccessKey"`
+		AISecretKey       *string         `json:"aiSecretKey"`
+		AISessionToken    *string         `json:"aiSessionToken"`
+		AIRegion          *string         `json:"aiRegion"`
+		AIAPIVersion      *string         `json:"aiAPIVersion"`
+		AIVertexProject   *string         `json:"aiVertexProject"`
+		AIVertexRegion    *string         `json:"aiVertexRegion"`
+		AIVertexJSON      *string         `json:"aiVertexJSON"`
+		AIReasoningEffort *string         `json:"aiReasoningEffort"`
 		AIAutoSelectMods  *bool           `json:"aiAutoSelectMods"`
 		ArbWatchMinutes   *int            `json:"arbWatchMinutes"`
+		PoeLogPath        *string         `json:"poeLogPath"`
 		ArbCapitalExalted json.RawMessage `json:"arbCapitalExalted"`
 		ArbCapitalChaos   json.RawMessage `json:"arbCapitalChaos"`
 		ArbCapitalDivine  json.RawMessage `json:"arbCapitalDivine"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&payload); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&payload); err != nil {
 		writeJSONErr(w, http.StatusBadRequest, "設定格式錯誤", false)
 		return
 	}
@@ -492,6 +573,25 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	if payload.AIModel != nil {
 		cur.AIModel = *payload.AIModel
 	}
+	cur.AIAccessKey = keepOrSetSecret(cur.AIAccessKey, payload.AIAccessKey)
+	cur.AISecretKey = keepOrSetSecret(cur.AISecretKey, payload.AISecretKey)
+	cur.AISessionToken = keepOrSetSecret(cur.AISessionToken, payload.AISessionToken)
+	if payload.AIRegion != nil {
+		cur.AIRegion = strings.TrimSpace(*payload.AIRegion)
+	}
+	if payload.AIAPIVersion != nil {
+		cur.AIAPIVersion = strings.TrimSpace(*payload.AIAPIVersion)
+	}
+	if payload.AIVertexProject != nil {
+		cur.AIVertexProject = strings.TrimSpace(*payload.AIVertexProject)
+	}
+	if payload.AIVertexRegion != nil {
+		cur.AIVertexRegion = strings.TrimSpace(*payload.AIVertexRegion)
+	}
+	cur.AIVertexJSON = keepOrSetSecret(cur.AIVertexJSON, payload.AIVertexJSON)
+	if payload.AIReasoningEffort != nil {
+		cur.AIReasoningEffort = strings.TrimSpace(*payload.AIReasoningEffort)
+	}
 	if payload.AIAutoSelectMods != nil {
 		v := *payload.AIAutoSelectMods
 		cur.AIAutoSelectMods = &v
@@ -499,6 +599,9 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	if payload.ArbWatchMinutes != nil {
 		cur.ArbWatchMinutes = config.ClampArbWatchMinutes(*payload.ArbWatchMinutes)
 		watchChanged = cur.ArbWatchMinutes != prevWatch
+	}
+	if payload.PoeLogPath != nil {
+		cur.PoeLogPath = strings.TrimSpace(*payload.PoeLogPath)
 	}
 	if ptr, ok := optionalCapitalJSON(payload.ArbCapitalExalted); ok {
 		cur.ArbCapitalExalted = ptr
@@ -528,6 +631,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	if watchChanged {
 		s.kickArbitrageWatchInterval()
+		s.kickBuyWatch()
 	}
 
 	_ = json.NewEncoder(w).Encode(configResponseMap(cur, false))
@@ -553,14 +657,27 @@ func (s *Server) handleAITest(w http.ResponseWriter, r *http.Request) {
 	settings := ai.FromConfig(config.LoadConfig())
 	savedBaseURL := settings.BaseURL
 	var override struct {
-		Provider string `json:"provider"`
-		BaseURL  string `json:"baseURL"`
-		APIKey   string `json:"apiKey"`
-		Model    string `json:"model"`
-		HasKey   bool   `json:"hasKeyOverride"`
+		Provider        string `json:"provider"`
+		BaseURL         string `json:"baseURL"`
+		APIKey          string `json:"apiKey"`
+		Model           string `json:"model"`
+		HasKey          bool   `json:"hasKeyOverride"`
+		AccessKey       string `json:"accessKey"`
+		SecretKey       string `json:"secretKey"`
+		SessionToken    string `json:"sessionToken"`
+		Region          string `json:"region"`
+		APIVersion      string `json:"apiVersion"`
+		VertexProject   string `json:"vertexProject"`
+		VertexRegion    string `json:"vertexRegion"`
+		VertexJSON      string `json:"vertexJSON"`
+		ReasoningEffort string `json:"reasoningEffort"`
+		HasAccessKey    bool   `json:"hasAccessKeyOverride"`
+		HasSecretKey    bool   `json:"hasSecretKeyOverride"`
+		HasSession      bool   `json:"hasSessionTokenOverride"`
+		HasVertexJSON   bool   `json:"hasVertexJSONOverride"`
 	}
 	if r.Body != nil {
-		body, _ := io.ReadAll(io.LimitReader(r.Body, 16<<10))
+		body, _ := io.ReadAll(io.LimitReader(r.Body, 64<<10))
 		if len(body) > 0 && json.Unmarshal(body, &override) == nil {
 			if override.Provider != "" {
 				settings.Provider = override.Provider
@@ -570,12 +687,41 @@ func (s *Server) handleAITest(w http.ResponseWriter, r *http.Request) {
 					settings.APIKey = ""
 				}
 				settings.BaseURL = override.BaseURL
+			} else if override.Provider != "" {
+				settings.BaseURL = strings.TrimSpace(override.BaseURL)
 			}
 			if override.APIKey != "" || override.HasKey {
 				settings.APIKey = override.APIKey
 			}
 			if override.Model != "" {
 				settings.Model = override.Model
+			}
+			if override.AccessKey != "" || override.HasAccessKey {
+				settings.AccessKey = override.AccessKey
+			}
+			if override.SecretKey != "" || override.HasSecretKey {
+				settings.SecretKey = override.SecretKey
+			}
+			if override.SessionToken != "" || override.HasSession {
+				settings.SessionToken = override.SessionToken
+			}
+			if override.Region != "" {
+				settings.Region = override.Region
+			}
+			if override.APIVersion != "" {
+				settings.APIVersion = override.APIVersion
+			}
+			if override.VertexProject != "" {
+				settings.VertexProject = override.VertexProject
+			}
+			if override.VertexRegion != "" {
+				settings.VertexRegion = override.VertexRegion
+			}
+			if override.VertexJSON != "" || override.HasVertexJSON {
+				settings.VertexJSON = override.VertexJSON
+			}
+			if override.ReasoningEffort != "" {
+				settings.ReasoningEffort = override.ReasoningEffort
 			}
 		}
 	}
@@ -657,6 +803,7 @@ func (s *Server) handleAIEvaluate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	decision := ai.MergePriceAdvice(ai.DecidePrice(req), adv, req)
+	s.rememberAIDecision(req, decision)
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"ok":       true,
 		"advice":   adv,
@@ -680,6 +827,7 @@ func (s *Server) handlePriceDecide(w http.ResponseWriter, r *http.Request) {
 	s.injectLearnedMarket(&req)
 	decision := ai.DecidePrice(req)
 	s.ingestAndLearnAsync(req, nil)
+	s.rememberAIDecision(req, decision)
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"ok":       true,
 		"decision": decision,

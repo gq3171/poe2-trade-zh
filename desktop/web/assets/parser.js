@@ -290,6 +290,7 @@
   function stripRollRanges(line) {
     return line
       .replace(/\(\s*[+-]?\d+(?:\.\d+)?\s*[-–—~]\s*[+-]?\d+(?:\.\d+)?\s*%?\s*\)/g, '')
+      .replace(/\s*[（(]\s*(?:最高階級|最高阶级|max(?:imum)?\s*tier)\s*[)）]/gi, '')
       .replace(/\s*[—–-]\s*(?:Unscalable Value|無法變動的值)\s*$/i, '')
       .replace(/\s+/g, ' ')
       .trim();
@@ -463,8 +464,8 @@
     '精魂寶石': 'gem.metagem', 'spirit gems': 'gem.metagem', 'meta gems': 'gem.metagem',
     '寶石': 'gem', 'gems': 'gem',
     '珠寶': 'jewel', 'jewels': 'jewel',
-    '換界石': 'map.waystone', 'waystones': 'map.waystone',
-    '碑牌': 'map.tablet', '先驅者碑牌': 'map.tablet', 'tablets': 'map.tablet', 'precursor tablets': 'map.tablet',
+    '換界石': 'map.waystone', '换界石': 'map.waystone', 'waystones': 'map.waystone',
+    '碑牌': 'map.tablet', '石板': 'map.tablet', '先驅者碑牌': 'map.tablet', 'tablets': 'map.tablet', 'precursor tablets': 'map.tablet',
     '護符': 'flask.charm', 'charms': 'flask.charm',
     '生命藥劑': 'flask.life', 'life flasks': 'flask.life',
     '魔力藥劑': 'flask.mana', 'mana flasks': 'flask.mana',
@@ -476,6 +477,21 @@
     '裂痕石': 'map.breachstone', 'breachstones': 'map.breachstone',
     '地圖碎片': 'map.fragment', 'map fragments': 'map.fragment',
   };
+
+  function isTabletItem(it) {
+    if (!it) return false;
+    const cls = String(it.itemClass || '');
+    const cat = String(tradeCategoryFor(cls) || it.tradeCategory || '').toLowerCase();
+    if (it.tabletUses != null) return true;
+    return cat === 'map.tablet' || /碑牌|石板|tablet/i.test(cls);
+  }
+  function isWaystoneItem(it) {
+    if (!it) return false;
+    const cls = String(it.itemClass || '');
+    const cat = String(tradeCategoryFor(cls) || it.tradeCategory || '').toLowerCase();
+    if (it.waystoneTier != null) return true;
+    return cat === 'map.waystone' || /換界石|换界石|waystone/i.test(cls);
+  }
 
   function tradeCategoryFor(itemClass) {
     const key = String(itemClass || '').trim().toLowerCase();
@@ -903,7 +919,7 @@
     let nameLines = [];
     let seenRarity = false;
     for (const l of head) {
-      let m = /^(?:物品種類|Item Class)\s*[:：]\s*(.*)$/i.exec(l);
+      let m = /^(?:物品種類|物品类别|Item Class)\s*[:：]\s*(.*)$/i.exec(l) || /^(?:物品種類|Item Class)\s*[:：]\s*(.*)$/i.exec(s2t(l));
       if (m) { res.itemClass = m[1].trim(); continue; }
       m = /^(?:稀有度|Rarity)\s*[:：]\s*(.*)$/i.exec(l);
       if (m) { const r = m[1].trim(); res.rarity = RARITY[r.toLowerCase()] || RARITY[s2t(r)] || r; seenRarity = true; continue; }
@@ -959,7 +975,7 @@
       if (m) res.mapBonus = parseInt(m[1], 10);
       const delM = /(\d+)%\s*(?:譫妄|Delirious)/i.exec(l) || /譫妄.*?(\d+)%/i.exec(l);
       if (delM) res.waystoneDeliriumPct = parseInt(delM[1], 10);
-      m = /^(?:剩餘(?:使用)?次數|Uses Remaining)\s*[:：]\s*(\d+)/i.exec(l) || /^(\d+)\s*次(?:剩餘)?使用(?:次數)?$/i.exec(l);
+      m = /^(?:剩餘(?:使用)?次數|剩余次数|剩余使用次数|Uses Remaining)\s*[:：]\s*(\d+)/i.exec(l) || /^(\d+)\s*次(?:剩餘|剩余)?使用(?:次數|次数)?$/i.exec(l);
       if (m) res.tabletUses = parseInt(m[1], 10);
       m = /^(?:護符欄位|Charm Slots?)\s*[:：]\s*(\d+)/i.exec(l);
       if (m) res.charmSlots = parseInt(m[1], 10);
@@ -1556,7 +1572,7 @@
     const cat = String(tradeCategoryFor(it.itemClass || '') || '').toLowerCase();
     const rarity = String(it.rarity || '').toLowerCase();
     if (rarity === 'currency' || rarity === 'gem') return true;
-    const kws = ['currency', '通貨', 'gem', '寶石', 'waystone', '換界石', 'tablet', '碑牌', 'relic', '聖物', 'flask', '藥劑', 'charm', '護符', 'omen', '預兆', 'rune', '符文', 'soul core', '靈魂核心', 'catalyst', '催化劑'];
+    const kws = ['currency', '通貨', 'gem', '寶石', 'waystone', '換界石', 'tablet', '碑牌', '石板', 'relic', '聖物', 'flask', '藥劑', 'charm', '護符', 'omen', '預兆', 'rune', '符文', 'soul core', '靈魂核心', 'catalyst', '催化劑'];
     if (kws.some((k) => cls.includes(k) || cat.includes(k))) return true;
     if (it.waystoneTier != null || it.tabletUses != null || it.gemLevel != null) return true;
     return false;
@@ -1876,6 +1892,8 @@
     translateModLine,
     buildReverseIndex,
     tradeCategoryFor,
+    isTabletItem,
+    isWaystoneItem,
     parseMetricNumber,
     isSkillLevelMod,
     isExactValueMod,

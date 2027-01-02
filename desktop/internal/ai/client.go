@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -19,20 +19,44 @@ import (
 
 const RequestTimeout = 35 * time.Second
 
+// ChatTurnTimeout is the HTTP client deadline for one Eino Generate used by
+// WebPoB ReAct. A 96k-token intranet call can exceed RequestTimeout; that
+// must not abort the whole build. Price-checker calls still use
+// RequestTimeout via generateTurn when the caller did not set a deadline.
+const ChatTurnTimeout = 3 * time.Minute
+
 // Settings holds the effective LLM connection parameters for a single call.
 type Settings struct {
-	Provider string `json:"provider"`
-	BaseURL  string `json:"baseURL"`
-	APIKey   string `json:"apiKey"`
-	Model    string `json:"model"`
+	Provider        string `json:"provider"`
+	BaseURL         string `json:"baseURL"`
+	APIKey          string `json:"apiKey"`
+	Model           string `json:"model"`
+	AccessKey       string `json:"accessKey,omitempty"`
+	SecretKey       string `json:"secretKey,omitempty"`
+	SessionToken    string `json:"sessionToken,omitempty"`
+	Region          string `json:"region,omitempty"`
+	APIVersion      string `json:"apiVersion,omitempty"`
+	VertexProject   string `json:"vertexProject,omitempty"`
+	VertexRegion    string `json:"vertexRegion,omitempty"`
+	VertexJSON      string `json:"vertexJSON,omitempty"`
+	ReasoningEffort string `json:"reasoningEffort,omitempty"`
 }
 
 func FromConfig(c config.Config) Settings {
 	return Settings{
-		Provider: c.AIProvider,
-		BaseURL:  c.AIBaseURL,
-		APIKey:   c.AIAPIKey,
-		Model:    c.AIModel,
+		Provider:        c.AIProvider,
+		BaseURL:         c.AIBaseURL,
+		APIKey:          c.AIAPIKey,
+		Model:           c.AIModel,
+		AccessKey:       c.AIAccessKey,
+		SecretKey:       c.AISecretKey,
+		SessionToken:    c.AISessionToken,
+		Region:          c.AIRegion,
+		APIVersion:      c.AIAPIVersion,
+		VertexProject:   c.AIVertexProject,
+		VertexRegion:    c.AIVertexRegion,
+		VertexJSON:      c.AIVertexJSON,
+		ReasoningEffort: config.NormalizeReasoningEffort(c.AIReasoningEffort),
 	}
 }
 
@@ -278,23 +302,108 @@ type SelectedMod struct {
 }
 
 type chatMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role             string         `json:"role"`
+	Content          string         `json:"content"`
+	ToolCalls        []chatToolCall `json:"tool_calls,omitempty"`
+	ToolCallID       string         `json:"tool_call_id,omitempty"`
+	ReasoningContent string         `json:"reasoning_content,omitempty"`
+}
+
+func (m *chatMessage) UnmarshalJSON(raw []byte) error {
+	type wire struct {
+		Role             string          `json:"role"`
+		Content          json.RawMessage `json:"content"`
+		ToolCalls        []chatToolCall  `json:"tool_calls"`
+		ToolCallID       string          `json:"tool_call_id"`
+		ReasoningContent string          `json:"reasoning_content"`
+	}
+	var w wire
+	if err := json.Unmarshal(raw, &w); err != nil {
+		return err
+	}
+	m.Role = w.Role
+	m.ToolCalls = w.ToolCalls
+	m.ToolCallID = w.ToolCallID
+	m.ReasoningContent = w.ReasoningContent
+	m.Content = decodeMessageContent(w.Content)
+	return nil
+}
+
+func decodeMessageContent(raw json.RawMessage) string {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	if raw[0] == '"' {
+		var s string
+		if json.Unmarshal(raw, &s) != nil {
+			return ""
+		}
+		return s
+	}
+	if raw[0] != '[' {
+		return ""
+	}
+	var parts []json.RawMessage
+	if json.Unmarshal(raw, &parts) != nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, p := range parts {
+		p = bytes.TrimSpace(p)
+		if len(p) == 0 || string(p) == "null" {
+			continue
+		}
+		if p[0] == '"' {
+			var s string
+			if json.Unmarshal(p, &s) == nil {
+				b.WriteString(s)
+			}
+			continue
+		}
+		var obj map[string]any
+		if json.Unmarshal(p, &obj) != nil {
+			continue
+		}
+		if s, ok := obj["text"].(string); ok {
+			b.WriteString(s)
+		}
+	}
+	return b.String()
+}
+
+type chatToolCall struct {
+	ID       string `json:"id"`
+	Type     string `json:"type,omitempty"`
+	Function struct {
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
+	} `json:"function"`
+	ExtraContent json.RawMessage `json:"extra_content,omitempty"`
 }
 
 type chatRequest struct {
 	Model       string        `json:"model"`
 	Messages    []chatMessage `json:"messages"`
+	Tools       []chatToolDef `json:"tools,omitempty"`
+	ToolChoice  string        `json:"tool_choice,omitempty"`
 	MaxTokens   int           `json:"max_tokens,omitempty"`
 	Temperature float64       `json:"temperature,omitempty"`
+}
+
+type chatToolDef struct {
+	Type     string `json:"type"`
+	Function struct {
+		Name        string         `json:"name"`
+		Description string         `json:"description,omitempty"`
+		Parameters  map[string]any `json:"parameters"`
+	} `json:"function"`
 }
 
 type chatResponse struct {
 	Model   string `json:"model"`
 	Choices []struct {
-		Message struct {
-			Content string `json:"content"`
-		} `json:"message"`
+		Message chatMessage `json:"message"`
 	} `json:"choices"`
 	Error *struct {
 		Message string `json:"message"`
@@ -302,10 +411,11 @@ type chatResponse struct {
 	} `json:"error,omitempty"`
 }
 
-// Client invokes any OpenAI-compatible /chat/completions endpoint.
+// Client invokes configured LLM providers through Eino model components.
 type Client struct {
 	HTTPClient *http.Client
 	Logf       func(format string, args ...any)
+	extra      *extraStore
 }
 
 func NewClient() *Client {
@@ -314,6 +424,7 @@ func NewClient() *Client {
 			Timeout:   RequestTimeout,
 			Transport: meta.NewSystemProxyTransport(10 * time.Second),
 		},
+		extra: newExtraStore(),
 	}
 }
 
@@ -321,15 +432,47 @@ func isLocalEndpoint(provider, baseURL string) bool {
 	if strings.EqualFold(strings.TrimSpace(provider), "ollama") {
 		return true
 	}
-	low := strings.ToLower(strings.TrimSpace(baseURL))
-	return strings.HasPrefix(low, "http://127.0.0.1") ||
-		strings.HasPrefix(low, "http://localhost") ||
-		strings.HasPrefix(low, "http://[::1]")
+	parsed, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil {
+		return false
+	}
+	if !strings.EqualFold(parsed.Scheme, "http") {
+		return false
+	}
+	return isPrivateOrLocalHostname(parsed.Hostname())
 }
 
 func isLoopbackHostname(host string) bool {
 	h := strings.ToLower(strings.TrimSpace(host))
+	h = strings.Trim(h, "[]")
 	return h == "localhost" || h == "127.0.0.1" || h == "::1"
+}
+
+func isPrivateOrLocalHostname(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	h = strings.Trim(h, "[]")
+	if h == "" {
+		return false
+	}
+	if isLoopbackHostname(h) {
+		return true
+	}
+	for _, suf := range []string{".local", ".ts.net", ".lan", ".internal"} {
+		if strings.HasSuffix(h, suf) {
+			return true
+		}
+	}
+	ip := net.ParseIP(h)
+	if ip == nil {
+		return false
+	}
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() {
+		return true
+	}
+	if ip4 := ip.To4(); ip4 != nil && ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127 {
+		return true
+	}
+	return false
 }
 
 func buildEndpoint(baseURL string) (string, error) {
@@ -345,8 +488,8 @@ func buildEndpoint(baseURL string) (string, error) {
 	if scheme != "http" && scheme != "https" {
 		return "", errors.New("Base URL 必須以 http:// 或 https:// 開頭")
 	}
-	if scheme == "http" && !isLoopbackHostname(parsed.Hostname()) {
-		return "", errors.New("基於憑證安全，非本機 AI 服務必須使用 https://（僅 localhost / 127.0.0.1 / ::1 允許 http://）")
+	if scheme == "http" && !isPrivateOrLocalHostname(parsed.Hostname()) {
+		return "", errors.New("基於憑證安全，非本機 AI 服務必須使用 https://（僅 localhost / 區網 / Tailscale 允許 http://）")
 	}
 	u = strings.TrimRight(u, "/")
 	if strings.HasSuffix(strings.ToLower(u), "/chat/completions") {
@@ -355,99 +498,105 @@ func buildEndpoint(baseURL string) (string, error) {
 	return u + "/chat/completions", nil
 }
 
-func validateSettings(s Settings) (string, error) {
-	ep, err := buildEndpoint(s.BaseURL)
-	if err != nil {
-		return "", err
-	}
+func validateSettings(s Settings) error {
 	if strings.TrimSpace(s.Model) == "" {
-		return "", errors.New("請先在設定中填寫模型名稱 (Model)")
+		return errors.New("請先在設定中填寫模型名稱 (Model)")
 	}
-	if !isLocalEndpoint(s.Provider, s.BaseURL) && strings.TrimSpace(s.APIKey) == "" {
-		return "", errors.New("請先在設定中填寫 API Key（本地 Ollama 除外）")
+	p := strings.ToLower(strings.TrimSpace(s.Provider))
+	switch p {
+	case "ollama":
+		if strings.TrimSpace(s.BaseURL) == "" {
+			return errors.New("請先在設定中填寫 AI Base URL")
+		}
+		_, err := buildEndpoint(s.BaseURL)
+		return err
+	case "qianfan":
+		if strings.TrimSpace(s.AccessKey) == "" || strings.TrimSpace(s.SecretKey) == "" {
+			return errors.New("請先在設定中填寫百度千帆 Access Key 與 Secret Key")
+		}
+		return nil
+	case "claude":
+		if strings.TrimSpace(s.APIKey) == "" {
+			return errors.New("請先在設定中填寫 API Key")
+		}
+		return nil
+	case "claude-bedrock":
+		if strings.TrimSpace(s.AccessKey) == "" || strings.TrimSpace(s.SecretKey) == "" {
+			return errors.New("請先在設定中填寫 AWS Access Key 與 Secret Access Key")
+		}
+		return nil
+	case "claude-vertex":
+		if strings.TrimSpace(s.VertexProject) == "" {
+			return errors.New("請先在設定中填寫 Google Cloud 專案 ID")
+		}
+		return nil
+	case "azure":
+		if strings.TrimSpace(s.APIKey) == "" {
+			return errors.New("請先在設定中填寫 API Key")
+		}
+		_, err := buildAzureEndpoint(s.BaseURL)
+		return err
+	case "ark", "arkbot":
+		if strings.TrimSpace(s.APIKey) == "" && (strings.TrimSpace(s.AccessKey) == "" || strings.TrimSpace(s.SecretKey) == "") {
+			return errors.New("請先在設定中填寫 Ark API Key，或 Access Key 與 Secret Key")
+		}
+		return nil
+	default:
+		if _, err := buildEndpoint(s.BaseURL); err != nil {
+			return err
+		}
+		if !isLocalEndpoint(s.Provider, s.BaseURL) && strings.TrimSpace(s.APIKey) == "" {
+			return errors.New("請先在設定中填寫 API Key（本地 Ollama 除外）")
+		}
+		return nil
 	}
-	return ep, nil
 }
 
-func (c *Client) doChat(ctx context.Context, s Settings, reqBody chatRequest) (string, string, int64, error) {
-	ep, err := validateSettings(s)
-	if err != nil {
-		return "", s.Model, 0, err
+func buildAzureEndpoint(baseURL string) (string, error) {
+	u := strings.TrimSpace(baseURL)
+	if u == "" {
+		return "", errors.New("請先在設定中填寫 Azure OpenAI 端點（例如 https://your-resource.openai.azure.com）")
 	}
-
-	raw, err := json.Marshal(reqBody)
-	if err != nil {
-		return "", s.Model, 0, err
+	parsed, err := url.Parse(u)
+	if err != nil || parsed.Host == "" {
+		return "", errors.New("Base URL 格式錯誤，請填寫完整網址")
 	}
-
-	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, RequestTimeout)
-		defer cancel()
+	if strings.ToLower(parsed.Scheme) != "https" {
+		return "", errors.New("Azure OpenAI 必須使用 https://")
 	}
+	return u, nil
+}
 
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, ep, bytes.NewReader(raw))
-	if err != nil {
-		return "", s.Model, 0, fmt.Errorf("建立請求失敗：%w", err)
+type httpStatusError struct {
+	code int
+	msg  string
+}
+
+func (e *httpStatusError) Error() string {
+	if e == nil {
+		return ""
 	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Accept", "application/json")
-	if key := strings.TrimSpace(s.APIKey); key != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+key)
+	return e.msg
+}
+
+func isTransientHTTPStatus(err error) bool {
+	if err == nil {
+		return false
 	}
-
-	hc := c.HTTPClient
-	if hc == nil {
-		hc = &http.Client{Timeout: RequestTimeout}
+	var se *httpStatusError
+	if errors.As(err, &se) && se != nil {
+		return se.code >= 500 && se.code <= 599
 	}
-
-	start := time.Now()
-	resp, err := hc.Do(httpReq)
-	latency := time.Since(start).Milliseconds()
-	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) || strings.Contains(strings.ToLower(err.Error()), "timeout") {
-			return "", s.Model, latency, errors.New("AI 服務連線逾時（35 秒），請檢查網路或更換模型")
-		}
-		return "", s.Model, latency, fmt.Errorf("無法連線至 AI 服務：%v", sanitizeErr(err, s.APIKey))
-	}
-	defer resp.Body.Close()
-
-	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	if err != nil {
-		return "", s.Model, latency, fmt.Errorf("讀取 AI 回應失敗：%v", err)
-	}
-
-	var parsed chatResponse
-	_ = json.Unmarshal(respBytes, &parsed)
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		detail := ""
-		if parsed.Error != nil && parsed.Error.Message != "" {
-			detail = "：" + truncate(sanitizeString(parsed.Error.Message, s.APIKey), 140)
-		}
-		switch resp.StatusCode {
-		case http.StatusUnauthorized:
-			return "", s.Model, latency, errors.New("API Key 無效或未授權 (HTTP 401)" + detail)
-		case http.StatusForbidden:
-			return "", s.Model, latency, errors.New("無權限存取此模型或區域受限 (HTTP 403)" + detail)
-		case http.StatusNotFound:
-			return "", s.Model, latency, errors.New("找不到指定的模型或端點，請確認 Base URL 與 Model 名稱 (HTTP 404)" + detail)
-		case http.StatusTooManyRequests:
-			return "", s.Model, latency, errors.New("API 請求頻率超限或帳戶餘額不足 (HTTP 429)" + detail)
-		default:
-			return "", s.Model, latency, fmt.Errorf("AI 服務回傳 HTTP %d%s", resp.StatusCode, detail)
+	msg := err.Error()
+	for _, code := range []string{
+		"HTTP 500", "HTTP 502", "HTTP 503", "HTTP 504",
+		"status code: 500", "status code: 502", "status code: 503", "status code: 504",
+	} {
+		if strings.Contains(msg, code) {
+			return true
 		}
 	}
-
-	if len(parsed.Choices) == 0 {
-		return "", s.Model, latency, errors.New("AI 服務未回傳任何內容 (choices 為空)")
-	}
-
-	modelUsed := parsed.Model
-	if modelUsed == "" {
-		modelUsed = s.Model
-	}
-	return parsed.Choices[0].Message.Content, modelUsed, latency, nil
+	return false
 }
 
 // CompleteText runs a single system+user completion for auxiliary tasks such as experience distillation.

@@ -1,0 +1,1 @@
+import{ay as d}from"./index-CEAQjb0w.js";let f=0,o=null;const a=new Set;function l(n,t,r){const e={build:d(n),label:t,nonce:++f,...r&&{importDiagnostics:Object.freeze({...r})}};return o=e,a.forEach(c=>c(e)),e}function s(){const n=o;return o=null,n}function i(n){return a.add(n),()=>{a.delete(n)}}export{s as c,l as h,i as s};

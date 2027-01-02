@@ -34,7 +34,17 @@ type Config struct {
 	AIBaseURL         string   `json:"aiBaseURL,omitempty"`
 	AIAPIKey          string   `json:"aiAPIKey,omitempty"`
 	AIModel           string   `json:"aiModel,omitempty"`
+	AIAccessKey       string   `json:"aiAccessKey,omitempty"`
+	AISecretKey       string   `json:"aiSecretKey,omitempty"`
+	AISessionToken    string   `json:"aiSessionToken,omitempty"`
+	AIRegion          string   `json:"aiRegion,omitempty"`
+	AIAPIVersion      string   `json:"aiAPIVersion,omitempty"`
+	AIVertexProject   string   `json:"aiVertexProject,omitempty"`
+	AIVertexRegion    string   `json:"aiVertexRegion,omitempty"`
+	AIVertexJSON      string   `json:"aiVertexJSON,omitempty"`
+	AIReasoningEffort string   `json:"aiReasoningEffort,omitempty"`
 	AIAutoSelectMods  *bool    `json:"aiAutoSelectMods,omitempty"`
+	PoeLogPath        string   `json:"poeLogPath,omitempty"`
 }
 
 // File is kept as an alias for compatibility.
@@ -123,18 +133,63 @@ func Normalize(c Config) Config {
 	c.AIBaseURL = strings.TrimSpace(c.AIBaseURL)
 	c.AIAPIKey = strings.TrimSpace(c.AIAPIKey)
 	c.AIModel = strings.TrimSpace(c.AIModel)
+	c.AIAccessKey = strings.TrimSpace(c.AIAccessKey)
+	c.AISecretKey = strings.TrimSpace(c.AISecretKey)
+	c.AISessionToken = strings.TrimSpace(c.AISessionToken)
+	c.AIRegion = strings.TrimSpace(c.AIRegion)
+	c.AIAPIVersion = strings.TrimSpace(c.AIAPIVersion)
+	c.AIVertexProject = strings.TrimSpace(c.AIVertexProject)
+	c.AIVertexRegion = strings.TrimSpace(c.AIVertexRegion)
+	c.AIVertexJSON = strings.TrimSpace(c.AIVertexJSON)
+	c.AIReasoningEffort = NormalizeReasoningEffort(c.AIReasoningEffort)
+	c.PoeLogPath = strings.TrimSpace(c.PoeLogPath)
 	return c
+}
+
+// NormalizeReasoningEffort keeps OpenAI-compatible reasoning_effort values.
+// Empty means omit the field so default users are unchanged.
+func NormalizeReasoningEffort(s string) string {
+	switch v := strings.ToLower(strings.TrimSpace(s)); v {
+	case "", "none", "minimal", "low", "medium", "high", "xhigh":
+		return v
+	default:
+		return ""
+	}
 }
 
 // IsAIConfigured reports whether the config has enough info to invoke an LLM.
 func (c Config) IsAIConfigured() bool {
-	if strings.TrimSpace(c.AIBaseURL) == "" || strings.TrimSpace(c.AIModel) == "" {
+	if strings.TrimSpace(c.AIModel) == "" {
 		return false
 	}
-	if strings.EqualFold(c.AIProvider, "ollama") || isLocalBaseURL(c.AIBaseURL) {
-		return true
+	p := strings.ToLower(strings.TrimSpace(c.AIProvider))
+	switch p {
+	case "ollama":
+		return strings.TrimSpace(c.AIBaseURL) != ""
+	case "qianfan":
+		return strings.TrimSpace(c.AIAccessKey) != "" && strings.TrimSpace(c.AISecretKey) != ""
+	case "claude":
+		return strings.TrimSpace(c.AIAPIKey) != ""
+	case "claude-bedrock":
+		return strings.TrimSpace(c.AIAccessKey) != "" && strings.TrimSpace(c.AISecretKey) != ""
+	case "claude-vertex":
+		return strings.TrimSpace(c.AIVertexProject) != ""
+	case "azure":
+		return strings.TrimSpace(c.AIAPIKey) != "" && strings.TrimSpace(c.AIBaseURL) != ""
+	case "ark", "arkbot":
+		if strings.TrimSpace(c.AIAPIKey) != "" {
+			return true
+		}
+		return strings.TrimSpace(c.AIAccessKey) != "" && strings.TrimSpace(c.AISecretKey) != ""
+	default:
+		if strings.TrimSpace(c.AIBaseURL) == "" {
+			return false
+		}
+		if strings.EqualFold(c.AIProvider, "ollama") || isLocalBaseURL(c.AIBaseURL) {
+			return true
+		}
+		return strings.TrimSpace(c.AIAPIKey) != ""
 	}
-	return strings.TrimSpace(c.AIAPIKey) != ""
 }
 
 func isLocalBaseURL(u string) bool {

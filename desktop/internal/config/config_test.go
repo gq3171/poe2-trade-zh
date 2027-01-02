@@ -82,6 +82,23 @@ func TestFullConfigPersistAndOpacityClamp(t *testing.T) {
 		t.Fatal("ollama without API key should count as configured")
 	}
 
+	qianfan := Config{
+		Hotkey:      "Ctrl+3",
+		Opacity:     93,
+		AIProvider:  "qianfan",
+		AIModel:     "ernie-4.0-8k",
+		AIAccessKey: "ak",
+		AISecretKey: "sk",
+	}
+	if !qianfan.IsAIConfigured() {
+		t.Fatal("qianfan with access/secret and no base URL should count as configured")
+	}
+	deepseek := Default()
+	deepseek.AIAPIKey = "sk-keep"
+	if !deepseek.IsAIConfigured() {
+		t.Fatal("default DeepSeek with API key must stay configured")
+	}
+
 	// File permission check (0600)
 	info, err := os.Stat(filepath.Join(dir, "config.json"))
 	if err != nil {
@@ -181,5 +198,34 @@ func TestArbCapitalPersistAndUnknown(t *testing.T) {
 	got = LoadConfig()
 	if got.ArbCapitalDivine != nil {
 		t.Fatalf("negative capital should sanitize to unknown, got %v", *got.ArbCapitalDivine)
+	}
+}
+
+func TestNormalizeReasoningEffort(t *testing.T) {
+	if got := NormalizeReasoningEffort(" HIGH "); got != "high" {
+		t.Fatalf("got %q", got)
+	}
+	if got := NormalizeReasoningEffort("xhigh"); got != "xhigh" {
+		t.Fatalf("got %q", got)
+	}
+	if got := NormalizeReasoningEffort(""); got != "" {
+		t.Fatalf("empty must stay empty, got %q", got)
+	}
+	if got := NormalizeReasoningEffort("bogus"); got != "" {
+		t.Fatalf("unknown effort must omit, got %q", got)
+	}
+}
+
+func TestAIReasoningEffortPersists(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("POE2_CONFIG_DIR", dir)
+	cfg := Default()
+	cfg.AIReasoningEffort = "xhigh"
+	if err := SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	got := LoadConfig()
+	if got.AIReasoningEffort != "xhigh" {
+		t.Fatalf("AIReasoningEffort=%q want xhigh", got.AIReasoningEffort)
 	}
 }

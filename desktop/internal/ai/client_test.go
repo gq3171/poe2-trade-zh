@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"poe2-price-checker/internal/config"
 )
 
 func TestEvaluateCleanJSON(t *testing.T) {
@@ -257,11 +259,11 @@ func TestAgentNoCompsHardOverride(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !adv.NoComps || adv.QuickSell != "無可比樣本" || adv.Recommended != "無法直接報價" || adv.HighBall != "建議試探掛價" || adv.Confidence != "無參考" {
-		t.Fatalf("expected hard no-comps override, got %+v", adv)
+	if !adv.NoComps {
+		t.Fatalf("expected NoComps when the market returned nothing, got %+v", adv)
 	}
-	if strings.Contains(adv.Summary, "15 崇高石") || strings.Contains(adv.Recommended, "15") {
-		t.Fatalf("fabricated price leaked: %+v", adv)
+	if adv.QuickSell != "8 崇高石" || adv.Recommended != "15 崇高石" || adv.HighBall != "25 崇高石" {
+		t.Fatalf("must keep the model's own quotes when there are no comparables, got %+v", adv)
 	}
 }
 
@@ -408,6 +410,18 @@ func TestSelectModsHappyPath(t *testing.T) {
 	}
 }
 
+func TestChatTurnTimeoutIsLongerThanRequestTimeout(t *testing.T) {
+	if RequestTimeout != 35*time.Second {
+		t.Fatalf("RequestTimeout=%s want 35s for non-ReAct calls", RequestTimeout)
+	}
+	if ChatTurnTimeout < 2*time.Minute {
+		t.Fatalf("ChatTurnTimeout=%s is too short for a 96k-token ReAct Generate", ChatTurnTimeout)
+	}
+	if ChatTurnTimeout <= RequestTimeout {
+		t.Fatalf("ChatTurnTimeout=%s must exceed RequestTimeout=%s", ChatTurnTimeout, RequestTimeout)
+	}
+}
+
 func TestSelectModsTimeoutGraceful(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(200 * time.Millisecond)
@@ -504,5 +518,57 @@ func TestSelectModsVendorTrash(t *testing.T) {
 	}
 	if !res.OK || !res.VendorTrash {
 		t.Fatalf("expected vendorTrash select result, got %+v", res)
+	}
+}
+
+func TestBuildEndpointAllowsPrivateAndTailscaleHTTP(t *testing.T) {
+	allowed := []string{
+		"http://localhost:8080/v1",
+		"http://127.0.0.1:8080/v1",
+		"http://100.80.0.8:8080/v1",
+		"http://10.0.0.5:8080/v1",
+		"http://192.168.1.10:8080/v1",
+		"http://172.16.0.2:8080/v1",
+		"http://home-ai.ts.net/v1",
+		"http://box.local/v1",
+		"http://nas.lan/v1",
+		"http://ai.internal/v1",
+		"http://[fd12:3456::1]:8080/v1",
+		"http://[fe80::1]:8080/v1",
+	}
+	for _, u := range allowed {
+		if _, err := buildEndpoint(u); err != nil {
+			t.Fatalf("private/intranet http %s must be allowed, got %v", u, err)
+		}
+	}
+	if _, err := buildEndpoint("http://api.openai.com/v1"); err == nil {
+		t.Fatal("public internet http:// must be rejected")
+	} else if !strings.Contains(err.Error(), "https://") {
+		t.Fatalf("public http:// error must mention https://, got %v", err)
+	}
+}
+
+func TestTailscaleHTTPDoesNotRequireAPIKey(t *testing.T) {
+	err := validateSettings(Settings{
+		Provider: "openai",
+		BaseURL:  "http://100.80.0.8:8080/v1",
+		Model:    "qwen4-35b-a3b-iq4r",
+	})
+	if err != nil {
+		t.Fatalf("intranet Tailscale HTTP must not require an API key, got %v", err)
+	}
+	if !isLocalEndpoint("openai", "http://100.80.0.8:8080/v1") {
+		t.Fatal("100.80.0.8 must count as a local/private endpoint")
+	}
+}
+
+func TestFromConfigMapsReasoningEffort(t *testing.T) {
+	s := FromConfig(config.Config{AIReasoningEffort: " HIGH "})
+	if s.ReasoningEffort != "high" {
+		t.Fatalf("FromConfig ReasoningEffort=%q want high", s.ReasoningEffort)
+	}
+	empty := FromConfig(config.Config{})
+	if empty.ReasoningEffort != "" {
+		t.Fatalf("empty config must omit ReasoningEffort, got %q", empty.ReasoningEffort)
 	}
 }

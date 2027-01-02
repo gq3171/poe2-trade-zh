@@ -8,7 +8,7 @@
   const ARB_UI_POLL_MS = 60 * 1000;
 
   const arbState = {
-    mode: 'price', // 'price' | 'arbitrage' | 'bases'
+    mode: 'price', // 'price' | 'arbitrage' | 'bases' | 'tablet' | 'waystone' | 'buy' | 'whisper'
     subtab: 'routes', // 'routes' | 'calc' | 'radar' | 'ledger' | 'runs'
     loading: false,
     error: null,
@@ -83,6 +83,19 @@
     },
   };
 
+  // True while the route-search input is mid IME composition; re-renders wait
+  // for compositionend so the input method is not interrupted (see renderScanList).
+  // arbSearchComposingEl remembers that input: if it leaves the DOM without a
+  // compositionend (mode switch, panel replacement), the guard is stale and
+  // must not block re-renders forever.
+  let arbSearchComposing = false;
+  let arbSearchComposingEl = null;
+
+  function resetArbSearchComposition() {
+    arbSearchComposing = false;
+    arbSearchComposingEl = null;
+  }
+
   function looksLikeInternalItemId(s) {
     const t = String(s || '').trim();
     if (!t) return false;
@@ -156,31 +169,32 @@
     }
   }
 
-  function switchMode(mode) {
-    if (mode !== 'arbitrage' && mode !== 'bases') mode = 'price';
-    arbState.mode = mode;
-    const priceBody = document.getElementById('main-body');
-    const arbBody = document.getElementById('arbitrage-body');
-    const basesBody = document.getElementById('bases-body');
-    const tabPrice = document.getElementById('mode-tab-price');
-    const tabArb = document.getElementById('mode-tab-arbitrage');
-    const tabBases = document.getElementById('mode-tab-bases');
+  const MODE_TAB = {
+    price: { tab: 'mode-tab-price', body: 'main-body' },
+    bases: { tab: 'mode-tab-bases', body: 'bases-body' },
+    tablet: { tab: 'mode-tab-tablet', body: 'tablet-body' },
+    waystone: { tab: 'mode-tab-waystone', body: 'waystone-body' },
+    buy: { tab: 'mode-tab-buy', body: 'buy-body' },
+    whisper: { tab: 'mode-tab-whisper', body: 'whisper-body' },
+    arbitrage: { tab: 'mode-tab-arbitrage', body: 'arbitrage-body' },
+  };
 
-    if (priceBody) priceBody.style.display = arbState.mode === 'price' ? '' : 'none';
-    if (arbBody) arbBody.style.display = arbState.mode === 'arbitrage' ? '' : 'none';
-    if (basesBody) basesBody.style.display = arbState.mode === 'bases' ? '' : 'none';
-    if (tabPrice) {
-      tabPrice.classList.toggle('active', arbState.mode === 'price');
-      tabPrice.setAttribute('aria-selected', String(arbState.mode === 'price'));
-    }
-    if (tabArb) {
-      tabArb.classList.toggle('active', arbState.mode === 'arbitrage');
-      tabArb.setAttribute('aria-selected', String(arbState.mode === 'arbitrage'));
-    }
-    if (tabBases) {
-      tabBases.classList.toggle('active', arbState.mode === 'bases');
-      tabBases.setAttribute('aria-selected', String(arbState.mode === 'bases'));
-    }
+  function switchMode(mode) {
+    if (!MODE_TAB[mode]) mode = 'price';
+    arbState.mode = mode;
+    if (mode !== 'arbitrage') resetArbSearchComposition(); // leaving the panel ends any composition
+    const arbBody = document.getElementById('arbitrage-body');
+    Object.keys(MODE_TAB).forEach((key) => {
+      const spec = MODE_TAB[key];
+      const body = document.getElementById(spec.body);
+      const tab = document.getElementById(spec.tab);
+      const on = arbState.mode === key;
+      if (body) body.style.display = on ? '' : 'none';
+      if (tab) {
+        tab.classList.toggle('active', on);
+        tab.setAttribute('aria-selected', String(on));
+      }
+    });
 
     if (arbState.mode !== 'arbitrage' && arbState.kline) {
       arbState.kline.open = false;
@@ -203,6 +217,18 @@
     }
     if (arbState.mode === 'bases' && typeof window.__POE2_RENDER_BASES__ === 'function') {
       window.__POE2_RENDER_BASES__();
+    }
+    if (arbState.mode === 'tablet' && typeof window.__POE2_RENDER_TABLET__ === 'function') {
+      window.__POE2_RENDER_TABLET__();
+    }
+    if (arbState.mode === 'waystone' && typeof window.__POE2_RENDER_WAYSTONE__ === 'function') {
+      window.__POE2_RENDER_WAYSTONE__();
+    }
+    if (arbState.mode === 'buy' && typeof window.__POE2_RENDER_BUY__ === 'function') {
+      window.__POE2_RENDER_BUY__();
+    }
+    if (arbState.mode === 'whisper' && typeof window.__POE2_RENDER_WHISPER__ === 'function') {
+      window.__POE2_RENDER_WHISPER__();
     }
   }
 
@@ -380,10 +406,9 @@
     el.style.display = 'block';
     el.onclick = () => {
       el.style.display = 'none';
-      arbState.mode = 'arbitrage';
-      arbState.subtab = 'runs';
       if (rem) applyRunReminders([rem].concat(arbState.runs.reminders || []));
-      renderArbitrage();
+      arbState.subtab = 'runs';
+      switchMode('arbitrage');
     };
     clearTimeout(el._arbToastTimer);
     const urgent = rem && (rem.action === 'sell' || rem.action === 'stop' || rem.action === 'wait');
@@ -1242,9 +1267,27 @@
         h('input', {
           className: 'arb-input-sm',
           type: 'text',
+          id: 'arb-route-search',
           placeholder: '搜尋物品或分類…',
           value: arbState.routeSearch,
-          onInput: (e) => { arbState.routeSearch = e.target.value; renderArbitrage(); },
+          onInput: (e) => {
+            arbState.routeSearch = e.target.value;
+            if (e.isComposing || arbSearchComposing) return; // IME composition: re-render on compositionend instead
+            renderArbitrage();
+          },
+          onCompositionStart: (e) => {
+            arbSearchComposing = true;
+            arbSearchComposingEl = e.target;
+          },
+          onCompositionEnd: (e) => {
+            // A late compositionend from a removed input must not clear a
+            // composition that started on a different (current) input.
+            if (arbSearchComposingEl && e.target !== arbSearchComposingEl) return;
+            resetArbSearchComposition();
+            arbState.routeSearch = e.target.value;
+            renderArbitrage();
+          },
+          onBlur: () => { resetArbSearchComposition(); },
         }),
       ),
     ));
@@ -1864,10 +1907,64 @@
     return nodes;
   }
 
+  // Save focus + caret of an input/textarea inside the arbitrage panel so a
+  // full re-render (typing, timer refresh) does not drop focus.
+  function captureArbFocus(container) {
+    const el = document.activeElement;
+    if (!el || el === container || !container.contains(el)) return null;
+    const tag = el.tagName;
+    if (tag !== 'INPUT' && tag !== 'TEXTAREA') return null;
+    const snap = {
+      tag,
+      id: el.id || '',
+      type: String(el.type || '').toLowerCase(),
+      className: el.className || '',
+      placeholder: el.placeholder || '',
+      start: null,
+      end: null,
+      direction: 'none',
+    };
+    try {
+      snap.start = el.selectionStart;
+      snap.end = el.selectionEnd;
+      snap.direction = el.selectionDirection || 'none';
+    } catch (_) { /* some input types (e.g. number) have no selection */ }
+    return snap;
+  }
+
+  function restoreArbFocus(container, snap) {
+    if (!snap) return;
+    let el = null;
+    if (snap.id) {
+      const byId = document.getElementById(snap.id);
+      if (byId && container.contains(byId)) el = byId;
+    }
+    if (!el) {
+      const matches = [];
+      for (const cand of container.querySelectorAll('input, textarea')) {
+        if (cand.tagName === snap.tag &&
+          String(cand.type || '').toLowerCase() === snap.type &&
+          (cand.className || '') === snap.className &&
+          (cand.placeholder || '') === snap.placeholder) matches.push(cand);
+      }
+      if (matches.length === 1) el = matches[0];
+    }
+    if (!el) return;
+    try { el.focus(); } catch (_) { /* ignore */ }
+    if (snap.start != null && typeof el.setSelectionRange === 'function') {
+      try { el.setSelectionRange(snap.start, snap.end == null ? snap.start : snap.end, snap.direction || 'none'); } catch (_) { /* ignore */ }
+    }
+  }
+
   function renderArbitrage() {
     const container = document.getElementById('arbitrage-body');
     if (!container || arbState.mode !== 'arbitrage') return;
+    if (arbSearchComposing && (!arbSearchComposingEl || !arbSearchComposingEl.isConnected)) {
+      resetArbSearchComposition(); // composing input was removed mid-composition
+    }
+    if (arbSearchComposing) return; // don't rebuild the panel mid IME composition
     destroyKlineChart();
+    const focusSnap = captureArbFocus(container);
     container.innerHTML = '';
     container.appendChild(renderHeader());
     container.appendChild(renderSubtabs());
@@ -1884,23 +1981,16 @@
     for (const n of contentNodes) {
       if (n) container.appendChild(n);
     }
+    restoreArbFocus(container, focusSnap);
   }
 
   function initArbitrageUI() {
-    const tabPrice = document.getElementById('mode-tab-price');
-    const tabArb = document.getElementById('mode-tab-arbitrage');
-    const tabBases = document.getElementById('mode-tab-bases');
-    tabPrice?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      switchMode('price');
-    });
-    tabArb?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      switchMode('arbitrage');
-    });
-    tabBases?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      switchMode('bases');
+    Object.keys(MODE_TAB).forEach((mode) => {
+      const tab = document.getElementById(MODE_TAB[mode].tab);
+      tab?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        switchMode(mode);
+      });
     });
     window.addEventListener('poe2:switch-mode', (e) => {
       if (e && e.detail && e.detail.mode) {

@@ -44,6 +44,7 @@ var (
 	procGetForegroundWindow           = modUser32.NewProc("GetForegroundWindow")
 	procGetParent                     = modUser32.NewProc("GetParent")
 	procIsWindow                      = modUser32.NewProc("IsWindow")
+	procIsIconic                      = modUser32.NewProc("IsIconic")
 	procSetForegroundWindow           = modUser32.NewProc("SetForegroundWindow")
 	procBringWindowToTop              = modUser32.NewProc("BringWindowToTop")
 	procGetWindowTextW                = modUser32.NewProc("GetWindowTextW")
@@ -171,6 +172,8 @@ const (
 	wmAppVerifyLayout = 0x8000 + 11
 	wmAppVerifyPos    = 0x8000 + 12
 	wmAppVerifyShown  = 0x8000 + 13
+	wmAppOpenWebPoB   = 0x8000 + 14
+	wmAppWebPoBPush   = 0x8000 + 15
 
 	htCaption = 2
 

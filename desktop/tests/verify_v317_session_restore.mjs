@@ -219,7 +219,12 @@ try {
 
   console.log('PASS v317 session restore visibility');
 } finally {
-  ws.close();
-  chrome.kill('SIGKILL');
-  fs.rmSync(userDataDir, { recursive: true, force: true });
+  try { ws.close(); } catch {}
+  try { chrome.kill('SIGKILL'); } catch {}
+  await sleep(400);
+  try {
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  } catch {
+    /* Chrome can leave the profile dir busy; the assertions already ran. */
+  }
 }

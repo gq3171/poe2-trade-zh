@@ -36,6 +36,7 @@ var win32ProcDLL = map[string]string{
 	"GetForegroundWindow":           "user32.dll",
 	"GetParent":                     "user32.dll",
 	"IsWindow":                      "user32.dll",
+	"IsIconic":                      "user32.dll",
 	"SetForegroundWindow":           "user32.dll",
 	"BringWindowToTop":              "user32.dll",
 	"GetWindowTextW":                "user32.dll",

@@ -137,7 +137,7 @@ func loadFromFS(fsys fs.FS) *bundle {
 		}
 		group := strings.Split(id, ".")[0]
 		c := modCand{id: id, group: group, template: text}
-		for _, k := range []string{indexKey(text), MatchKey(text)} {
+		for _, k := range []string{indexKey(text), MatchKey(text), particleFold(text)} {
 			if k == "" {
 				continue
 			}
@@ -166,6 +166,30 @@ func loadFromFS(fsys fs.FS) *bundle {
 		}
 	}
 	return b
+}
+
+// StatMatch is a Trade2 stat resolved from a clipboard or template line.
+type StatMatch struct {
+	ID       string
+	TW       string
+	Template string
+	Matched  string
+	// Flipped is true when the line was matched after swapping
+	// increase/decrease polarity onto a single bidirectional stat.
+	Flipped bool
+}
+
+// LookupStat resolves a mod line or official template to a Trade2 stat id
+// and Traditional Chinese display text. Unknown input returns empty strings.
+func LookupStat(text string) (id, tw, template string) {
+	m := LookupStatMatch(text)
+	return m.ID, m.TW, m.Template
+}
+
+// LookupStatMatch is LookupStat plus whether polarity was flipped to hit the id.
+func LookupStatMatch(text string) StatMatch {
+	id, tw, tmpl, matched, flipped := lookupStat(text)
+	return StatMatch{ID: id, TW: tw, Template: tmpl, Matched: matched, Flipped: flipped}
 }
 
 // CanonicalBaseEN returns the official English base type, or empty if unknown.
@@ -361,7 +385,7 @@ func pickCand(cands []modCand) modCand {
 
 func lookupVariants(text string) []string {
 	seen := map[string]bool{}
-	out := make([]string, 0, 12)
+	out := make([]string, 0, 16)
 	add := func(s string) {
 		s = strings.TrimSpace(s)
 		if s == "" || seen[s] {
@@ -371,16 +395,119 @@ func lookupVariants(text string) []string {
 		out = append(out, s)
 	}
 	add(text)
-	add(swapPolarity(text))
+	add(rewriteTrailingPolarity(text))
+	add(synonymMods(text))
+	add(synonymMods(rewriteTrailingPolarity(text)))
+	add(compactAllSpaces(synonymMods(rewriteTrailingPolarity(text))))
 	add(stripLocalMarker(text))
-	add(swapPolarity(stripLocalMarker(text)))
+	add(rewriteTrailingPolarity(stripLocalMarker(text)))
 	n := len(out)
 	for i := 0; i < n; i++ {
 		add(englishSingular(out[i]))
 		add(collapseIncreasedAllAttributes(out[i]))
 		add(englishSingular(collapseIncreasedAllAttributes(out[i])))
+		add(raiseToIncrease(out[i]))
+		add(compactNumericSpaces(out[i]))
+		add(compactAllSpaces(out[i]))
+		add(compactNumericSpaces(raiseToIncrease(out[i])))
+		add(synonymMods(out[i]))
+		add(synonymMods(compactAllSpaces(raiseToIncrease(out[i]))))
 	}
 	return out
+}
+
+var (
+	reTrailRaise = regexp.MustCompile(`^(.+?)(?:提高|增加)\s*([+-]?\d+(?:\.\d+)?)%\s*$`)
+	reTrailLower = regexp.MustCompile(`^(.+?)(?:降低|減少)\s*([+-]?\d+(?:\.\d+)?)%\s*$`)
+	reLessWord   = regexp.MustCompile(`(?i)\bless\b`)
+)
+
+func rewriteTrailingPolarity(s string) string {
+	s = strings.TrimSpace(s)
+	if m := reTrailLower.FindStringSubmatch(s); m != nil {
+		return "減少" + m[2] + "%" + m[1]
+	}
+	if m := reTrailRaise.FindStringSubmatch(s); m != nil {
+		return "增加" + m[2] + "%" + m[1]
+	}
+	return s
+}
+
+func synonymMods(s string) string {
+	t := s
+	repl := [][2]string{
+		{"怪物群落規模", "怪物群大小"},
+		{"怪物群落规模", "怪物群大小"},
+		{"怪物群落大小", "怪物群大小"},
+		{"怪物群規模", "怪物群大小"},
+		{"怪物群规模", "怪物群大小"},
+		{"群落規模", "群大小"},
+		{"群落规模", "群大小"},
+		{"群落大小", "群大小"},
+		{"規模", "大小"},
+		{"规模", "大小"},
+		{"裂隙", "裂痕"},
+		{"地图", "地圖"},
+		{"地圖內的物品數量", "地圖內找到的物品數量"},
+		{"地图内的物品数量", "地圖內找到的物品數量"},
+	}
+	for _, p := range repl {
+		t = strings.ReplaceAll(t, p[0], p[1])
+	}
+	return t
+}
+
+func compactAllSpaces(s string) string {
+	return strings.Join(strings.Fields(s), "")
+}
+
+var particleRunes = map[rune]bool{
+	'的': true, '之': true, '中': true, '內': true, '内': true, '里': true, '裡': true, '在': true,
+}
+
+func particleFold(s string) string {
+	t := MatchKey(s)
+	if t == "" {
+		return ""
+	}
+	var b strings.Builder
+	for _, r := range t {
+		if particleRunes[r] {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// DecreaseLine reports a reduced/less clipboard line (not the swapped lookup form).
+func DecreaseLine(s string) bool {
+	low := strings.ToLower(s)
+	if strings.Contains(s, "減少") || strings.Contains(s, "降低") {
+		return true
+	}
+	if strings.Contains(low, "reduced") || reLessWord.MatchString(low) {
+		return true
+	}
+	return false
+}
+
+func raiseToIncrease(s string) string {
+	t := s
+	t = strings.ReplaceAll(t, "提高", "增加")
+	t = strings.ReplaceAll(t, "降低", "減少")
+	return t
+}
+
+var (
+	reSpaceNum = regexp.MustCompile(`\s*([+-]?\d+(?:\.\d+)?)\s*`)
+	reSpacePct = regexp.MustCompile(`\s*%\s*`)
+)
+
+func compactNumericSpaces(s string) string {
+	s = reSpaceNum.ReplaceAllString(s, "$1")
+	s = reSpacePct.ReplaceAllString(s, "%")
+	return s
 }
 
 func swapPolarity(s string) string {
@@ -391,6 +518,12 @@ func swapPolarity(s string) string {
 	}
 	if strings.Contains(t, "減少") {
 		t = strings.ReplaceAll(t, "減少", "增加")
+	}
+	if strings.Contains(t, "降低") {
+		t = strings.ReplaceAll(t, "降低", "增加")
+	}
+	if strings.Contains(t, "提高") {
+		t = strings.ReplaceAll(t, "提高", "增加")
 	}
 	if strings.Contains(low, "less") {
 		t = strings.ReplaceAll(strings.ReplaceAll(t, "less", "more"), "Less", "More")
@@ -421,21 +554,39 @@ func collapseIncreasedAllAttributes(s string) string {
 	return reAllAttr.ReplaceAllString(s, "$1 attributes")
 }
 
-func lookupStat(text string) (id, tw, tmpl, matched string) {
-	b := get()
-	srcEN := !HasCJK(text)
+func lookupStat(text string) (id, tw, tmpl, matched string, flipped bool) {
+	if hit := lookupStatVariants(text, lookupVariants(text), false); hit.ID != "" {
+		return hit.ID, hit.TW, hit.Template, hit.Matched, false
+	}
+	var swapped []string
 	for _, t := range lookupVariants(text) {
+		sw := swapPolarity(t)
+		if sw != t {
+			swapped = append(swapped, sw)
+		}
+	}
+	if hit := lookupStatVariants(text, swapped, true); hit.ID != "" {
+		return hit.ID, hit.TW, hit.Template, hit.Matched, true
+	}
+	return "", "", "", "", false
+}
+
+func lookupStatVariants(source string, variants []string, flipped bool) StatMatch {
+	b := get()
+	srcEN := !HasCJK(source)
+	for _, t := range variants {
 		var cands []modCand
 		cands = append(cands, b.modIndex[indexKey(t)]...)
 		cands = append(cands, b.modIndex[MatchKey(t)]...)
+		cands = append(cands, b.modIndex[particleFold(t)]...)
 		cands = filterTemplateMatch(cands, t, srcEN)
 		if len(cands) == 0 {
 			continue
 		}
 		c := pickCand(cands)
-		return c.id, b.byId[c.id], c.template, t
+		return StatMatch{ID: c.id, TW: b.byId[c.id], Template: c.template, Matched: t, Flipped: flipped}
 	}
-	return "", "", "", ""
+	return StatMatch{}
 }
 
 func filterTemplateMatch(cands []modCand, source string, preferEN bool) []modCand {
@@ -474,11 +625,32 @@ func filterTemplateMatch(cands []modCand, source string, preferEN bool) []modCan
 }
 
 func templateMatches(tmpl, foldedSrc string) bool {
-	re := templateRegex(tmpl)
-	if re == nil {
+	if re := templateRegex(tmpl); re != nil && re.MatchString(foldedSrc) {
+		return true
+	}
+	if !HasCJK(tmpl) && !HasCJK(foldedSrc) {
 		return false
 	}
-	return re.MatchString(foldedSrc)
+	t2 := stripParticles(tmpl)
+	s2 := stripParticles(foldedSrc)
+	if t2 == "" || (t2 == tmpl && s2 == foldedSrc) {
+		return false
+	}
+	if re := templateRegex(t2); re != nil && re.MatchString(s2) {
+		return true
+	}
+	return false
+}
+
+func stripParticles(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if particleRunes[r] {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 func templateRegex(tmpl string) *regexp.Regexp {
@@ -492,12 +664,18 @@ func templateRegex(tmpl string) *regexp.Regexp {
 		if t[i] == '#' {
 			// Accept a filled magnitude or another "#" placeholder so
 			// English Trade2 templates match Traditional Chinese clipboard lines.
-			b.WriteString(`([+-]?(?:\d+(?:\.\d+)?|#))`)
+			// Game text often has spaces around the number and % (「增加 30% 地圖…」).
+			b.WriteString(`\s*([+-]?(?:\d+(?:\.\d+)?|#))\s*`)
+			i++
+			continue
+		}
+		if t[i] == '%' {
+			b.WriteString(`\s*%\s*`)
 			i++
 			continue
 		}
 		j := i + 1
-		for j < len(t) && t[j] != '#' {
+		for j < len(t) && t[j] != '#' && t[j] != '%' {
 			j++
 		}
 		b.WriteString(regexp.QuoteMeta(t[i:j]))
@@ -569,7 +747,7 @@ func ModLineTW(line string) string {
 	if HasCJK(s) {
 		return s
 	}
-	id, tw, tmpl, matched := lookupStat(s)
+	id, tw, tmpl, matched, _ := lookupStat(s)
 	if tw == "" {
 		return s
 	}

@@ -1195,9 +1195,14 @@ func (c *Client) EvaluateAgent(ctx context.Context, s Settings, req EvaluateRequ
 				select {
 				case <-ctx.Done():
 					timer.Stop()
-					break
+					if ctx.Err() != nil {
+						break
+					}
 				case <-timer.C:
 				}
+			}
+			if ctx.Err() != nil {
+				break
 			}
 			searches++
 			step, fb := c.runCompareTiers(ctx, searcher, req.League, req, act, searches)
@@ -1254,7 +1259,9 @@ func (c *Client) EvaluateAgent(ctx context.Context, s Settings, req EvaluateRequ
 			if len(syn.KeyMods) > 0 {
 				verdictKeys = syn.KeyMods
 			}
-		} else if det := deterministicVerdict(req, steps); det != nil {
+		} else if det := deterministicVerdict(req, steps, c.FetchCurrencyRatesStruct(ctx, searcher, req.League)); det != nil {
+			// Rates are already cached per league (warmed by FetchCurrencyRates above),
+			// so this fallback adds no extra network request.
 			verdict = det
 		}
 	}
@@ -1278,14 +1285,6 @@ func (c *Client) EvaluateAgent(ctx context.Context, s Settings, req EvaluateRequ
 
 	if totalComps == 0 {
 		verdict.NoComps = true
-		if !verdict.VendorTrash {
-			verdict.QuickSell = "無可比樣本"
-			verdict.Recommended = "無法直接報價"
-			verdict.HighBall = "建議試探掛價"
-			verdict.Confidence = "無參考"
-			verdict.Summary = stripFabricatedPrices(verdict.Summary)
-			verdict.PriceFixerWarning = ""
-		}
 	}
 
 	normalizeVerdictPrices(verdict, req, steps)

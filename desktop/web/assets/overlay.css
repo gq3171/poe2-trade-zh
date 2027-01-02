@@ -53,7 +53,8 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
   padding: 8px 12px;
   background: linear-gradient(180deg, #1d1812 0%, #15120e 100%);
   border-bottom: 1px solid var(--border);
@@ -70,7 +71,8 @@ html, body {
   display: flex;
   align-items: center;
   gap: 7px;
-  min-width: 0;
+  flex: 0 0 auto;
+  min-width: max-content;
 }
 
 .brand-dot {
@@ -92,6 +94,8 @@ html, body {
   font-weight: 700;
   color: var(--gold-bright);
   letter-spacing: 0.4px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .ver-pill {
@@ -102,6 +106,8 @@ html, body {
   border-radius: 999px;
   padding: 0 6px;
   line-height: 1.5;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .topbar-actions {
@@ -895,6 +901,208 @@ html, body {
   gap: 6px;
 }
 
+.webpob-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0 6px;
+}
+
+.webpob-fields label {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.webpob-fields input,
+.webpob-fields textarea,
+.webpob-chat-compose textarea,
+.webpob-import-details textarea {
+  width: 100%;
+  padding: 7px;
+  background: #12100e;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--text);
+  font-size: 12px;
+}
+
+.webpob-fields textarea,
+.webpob-import-details textarea {
+  min-height: 48px;
+  resize: vertical;
+}
+
+.webpob-chat-log {
+  margin: 8px 0 6px;
+  max-height: 160px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px;
+  background: #12100e;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+
+.webpob-chat-empty {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.webpob-msg {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 95%;
+}
+
+.webpob-msg.user {
+  align-self: flex-end;
+}
+
+.webpob-msg.agent {
+  align-self: flex-start;
+}
+
+.webpob-msg-role {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--gold);
+}
+
+.webpob-msg.user .webpob-msg-role {
+  text-align: right;
+  color: var(--blue);
+}
+
+.webpob-msg-text {
+  font-size: 12px;
+  color: var(--text);
+  line-height: 1.45;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #1a1714;
+  border: 1px solid var(--border);
+}
+
+.webpob-msg.agent .webpob-msg-text {
+  border-color: var(--border-gold);
+}
+
+.webpob-live {
+  display: none;
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  background: #12100e;
+  border: 1px solid var(--border-gold);
+  border-radius: 6px;
+}
+
+.webpob-live.active {
+  display: block;
+}
+
+.webpob-live-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.webpob-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--blue);
+  box-shadow: 0 0 6px 2px rgba(122, 179, 255, 0.45);
+  animation: webpob-live-pulse 1.2s ease-out infinite;
+  flex: 0 0 auto;
+}
+
+.webpob-live-status {
+  flex: 1;
+  font-size: 12.5px;
+  color: var(--blue);
+  line-height: 1.4;
+}
+
+.webpob-live-elapsed {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.webpob-live-activity {
+  margin: 6px 0 0 16px;
+  padding: 0;
+  list-style: disc;
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.webpob-chat-compose {
+  display: flex;
+  gap: 6px;
+  align-items: flex-end;
+  margin-bottom: 6px;
+}
+
+.webpob-chat-compose textarea {
+  flex: 1;
+  min-height: 44px;
+  resize: vertical;
+}
+
+.webpob-import-details {
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.webpob-import-details summary {
+  cursor: pointer;
+}
+
+.webpob-card .webpob-progress {
+  margin-top: 4px;
+}
+
+.webpob-kicker {
+  font-size: 11px;
+  color: var(--gold);
+  font-weight: 700;
+}
+
+.webpob-current {
+  font-size: 12.5px;
+  color: var(--blue);
+}
+
+.webpob-steps {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--text-soft);
+}
+
+.webpob-steps li.done {
+  color: var(--green);
+}
+
+.webpob-steps li.now {
+  color: var(--gold-bright);
+  font-weight: 700;
+}
+
+.webpob-note {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
 /* Manual Paste Details */
 .paste-box {
   background: var(--bg-surface);
@@ -1055,6 +1263,15 @@ html, body {
 .input-ctrl:focus {
   outline: none;
   border-color: var(--gold);
+}
+
+.ai-json-input {
+  height: 72px;
+  padding: 6px 8px;
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.35;
 }
 
 .key-input-wrap {
@@ -1845,14 +2062,20 @@ html, body {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  margin-left: 4px;
+  margin-left: 0;
   padding: 2px;
   background: rgba(12, 10, 8, 0.75);
   border: 1px solid var(--border);
   border-radius: 7px;
-  flex-shrink: 1;
+  flex: 1 1 100%;
   min-width: 0;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.mode-switch::-webkit-scrollbar {
+  display: none;
 }
 
 .mode-tab {
@@ -2844,4 +3067,18 @@ html, body {
 .arb-run-card.status-done,
 .arb-run-card.status-abandoned {
   opacity: 0.78;
+}
+.decisions-input {
+  width: 100%;
+  min-height: 72px;
+  resize: vertical;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text);
+  background: rgba(12, 10, 8, 0.7);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px;
+  box-sizing: border-box;
 }
