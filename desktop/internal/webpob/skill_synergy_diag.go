@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -323,6 +324,38 @@ func endgameSynergyHeadroomWarnings(snap Snapshot, calc LiveCalc) []map[string]a
 		out = append(out, row)
 	}
 
+	// 1b. Multi-part active skill still calculated on default Part 1 when another part has much higher scaling (non-gating, class-agnostic).
+	if _, mainInfo, curPart := mainSkillPartInfo(snap); mainInfo != nil && len(mainInfo.Parts) > 1 && curPart <= 1 {
+		part1 := mainInfo.Parts[0]
+		var altDescs []string
+		hasHigherAlt := false
+		for _, p := range mainInfo.Parts[1:] {
+			if p.AttackMultiplier > 0 && (part1.AttackMultiplier <= 0 || p.AttackMultiplier >= part1.AttackMultiplier*1.5) {
+				hasHigherAlt = true
+			}
+			desc := fmt.Sprintf("skillPart=%d（%s", p.Index, p.Name)
+			if p.AttackMultiplier > 0 {
+				desc += fmt.Sprintf("，倍率 %.0f%%", p.AttackMultiplier)
+			}
+			if len(p.StatLines) > 0 {
+				desc += "，" + p.StatLines[0]
+			}
+			desc += "）"
+			altDescs = append(altDescs, desc)
+		}
+		if hasHigherAlt && len(altDescs) > 0 {
+			p1Desc := part1.Name
+			if part1.AttackMultiplier > 0 {
+				p1Desc = fmt.Sprintf("%s，倍率 %.0f%%", part1.Name, part1.AttackMultiplier)
+			}
+			skillTw := displayNameTW(mainInfo)
+			add("alternateSkillPartAvailable", fmt.Sprintf(
+				"目前主技能「%s」WebPoB 正在計算預設 skillPart=1（%s），但此技能另有高倍率計算分段：%s。若你的技能組已實際裝備對應觸發／前置技能（切勿在未裝備前置技能時虛構觸發），可用 webpob_edit_gem({skill: %q, skillPart: N}) 切換到實戰觸發分段再 webpob_apply 實算。",
+				skillTw, p1Desc, strings.Join(altDescs, "；"), skillTw,
+			))
+		}
+	}
+
 	// 2. Weak endgame offense relative to PoE2 boss baseline (non-gating).
 	if calc.DPS >= 100 && calc.DPS < 3000 {
 		arbSec := 147381.0 / calc.DPS
@@ -332,7 +365,7 @@ func endgameSynergyHeadroomWarnings(snap Snapshot, calc LiveCalc) []map[string]a
 			projNote = fmt.Sprintf("（目前投射物 %.0f，視窗顯示為單發／單次命中 DPS）", calc.Projectiles)
 		}
 		add("endgameOffenseWeak", fmt.Sprintf(
-			"Lv.%d 終局視窗 DPS 僅 %.0f（單擊 %.0f、速率 %.2f/s）%s：對未加成任務版灰燼仲裁者需約 %.0f 秒、萬眾歸一．烈許需約 %.0f 秒，實戰巔峰頭目將明顯偏慢。請不要只看單一裸技能就停手，先系統檢查：(1) 寶石等級／品質與裝備 +技能等級；(2) 輔助是否滿槽且互不衝突、避免多格浪費在重複或未觸發條件的功能輔助；(3) 搭配鋪墊／觸發／引爆／詛咒／印記／精魂之捷的綜合聯動；(4) 若配齊後綜合輸出依然偏弱，請實際用 webpob_edit_active + webpob_apply 實測對比另外 2–3 個不同候選主動技能，再定版終局。",
+			"Lv.%d 終局視窗 DPS 僅 %.0f（單擊 %.0f、速率 %.2f/s）%s：對未加成任務版灰燼仲裁者需約 %.0f 秒、萬眾歸一．烈許需約 %.0f 秒，實戰巔峰頭目將明顯偏慢。請不要只看單一裸技能就停手，先系統檢查：(1) 若主技能有多個計算分段（mainSkillParts）且已裝好觸發前置，先用 webpob_edit_gem 切換對應 skillPart；(2) 寶石等級／品質與裝備 +技能等級；(3) 輔助是否滿槽且互不衝突、搭配鋪墊／觸發／引爆／詛咒／印記／精魂之捷的綜合聯動；(4) 若配齊後綜合輸出依然偏弱，請直接用 webpob_edit_skill 換成目錄裡另外 1–2 顆候選主動技能配輔助做 webpob_apply 實算對比，擇優保留再定版終局。",
 			snap.Level, calc.DPS, calc.AverageHit, calc.Speed, projNote, arbSec, xeshtSec,
 		))
 	}
@@ -396,6 +429,176 @@ func mainSkillLevelKeywords(snap Snapshot) []string {
 		}
 	}
 	return kw
+}
+
+func mainSkillPartInfo(snap Snapshot) (Gem, *GemInfo, int) {
+	idx := mainSkillGroupIdx(snap)
+	if idx < 0 || idx >= len(snap.Skills) {
+		return Gem{}, nil, 0
+	}
+	for _, g := range snap.Skills[idx].Gems {
+		if g.Disabled || isSupportGem(g) {
+			continue
+		}
+		info := LookupGem(g.SkillID)
+		if info == nil {
+			info = LookupGem(g.NameSpec)
+		}
+		part := g.SkillPart
+		if part <= 0 {
+			part = 1
+		}
+		return g, info, part
+	}
+	return Gem{}, nil, 0
+}
+
+func attachMainSkillParts(out map[string]any, snap Snapshot) {
+	if out == nil {
+		return
+	}
+	_, info, curPart := mainSkillPartInfo(snap)
+	parts := gemPartsPayload(info)
+	if len(parts) == 0 {
+		return
+	}
+	out["mainSkillPart"] = curPart
+	out["mainSkillParts"] = parts
+}
+
+func (s *MCPSession) noteTestedEndgameSkill(snap Snapshot, calc LiveCalc) {
+	if s == nil || snap.Level < 90 || !calc.Available || !calcLooksLive(calc) {
+		return
+	}
+	gem, info, curPart := mainSkillPartInfo(snap)
+	skillID := strings.TrimSpace(gem.SkillID)
+	if skillID == "" && info != nil {
+		skillID = strings.TrimSpace(info.ID)
+	}
+	if skillID == "" {
+		skillID = strings.TrimSpace(gem.NameSpec)
+	}
+	if skillID == "" {
+		return
+	}
+	key := strings.ToLower(skillID)
+	skillTW := gemDisplayTW(gem)
+	if info != nil && strings.TrimSpace(displayNameTW(info)) != "" {
+		skillTW = displayNameTW(info)
+	}
+	partName := ""
+	if info != nil && curPart >= 1 && curPart <= len(info.Parts) {
+		partName = info.Parts[curPart-1].Name
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.testedEndgameSkills == nil {
+		s.testedEndgameSkills = map[string]*testedEndgameSkill{}
+	}
+	entry, ok := s.testedEndgameSkills[key]
+	if !ok {
+		s.testedEndgameSkills[key] = &testedEndgameSkill{
+			SkillID:   skillID,
+			SkillTW:   skillTW,
+			SkillPart: curPart,
+			PartName:  partName,
+			BestDPS:   calc.DPS,
+			BestEHP:   calc.EffectiveHP,
+			Level:     snap.Level,
+			Count:     1,
+		}
+		return
+	}
+	entry.Count++
+	if calc.DPS > entry.BestDPS || (calc.DPS == entry.BestDPS && calc.EffectiveHP > entry.BestEHP) {
+		entry.BestDPS = calc.DPS
+		entry.BestEHP = calc.EffectiveHP
+		entry.SkillPart = curPart
+		entry.PartName = partName
+		entry.Level = snap.Level
+		if skillTW != "" {
+			entry.SkillTW = skillTW
+		}
+	}
+}
+
+func (s *MCPSession) testedEndgameSkillsPayload() []map[string]any {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.testedEndgameSkills) == 0 {
+		return nil
+	}
+	list := make([]*testedEndgameSkill, 0, len(s.testedEndgameSkills))
+	for _, e := range s.testedEndgameSkills {
+		cp := *e
+		list = append(list, &cp)
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].BestDPS != list[j].BestDPS {
+			return list[i].BestDPS > list[j].BestDPS
+		}
+		return list[i].SkillID < list[j].SkillID
+	})
+	rows := make([]map[string]any, 0, len(list))
+	for _, e := range list {
+		row := map[string]any{
+			"skillId": e.SkillID,
+			"skillTw": e.SkillTW,
+			"bestDps": math.Round(e.BestDPS*100) / 100,
+			"bestEhp": math.Round(e.BestEHP),
+			"level":   e.Level,
+			"runs":    e.Count,
+		}
+		if e.SkillPart > 0 {
+			row["skillPart"] = e.SkillPart
+		}
+		if e.PartName != "" {
+			row["partName"] = e.PartName
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+func annotateTestedEndgameSkills(out map[string]any, tested []map[string]any) {
+	if out == nil || len(tested) == 0 {
+		return
+	}
+	out["testedEndgameSkills"] = tested
+	warns := warningMaps(out["calcWarnings"])
+	if len(warns) == 0 {
+		return
+	}
+	var parts []string
+	for _, row := range tested {
+		label := asString(row["skillTw"])
+		if label == "" {
+			label = asString(row["skillId"])
+		}
+		if pn := asString(row["partName"]); pn != "" {
+			label += fmt.Sprintf("（part %d: %s）", asInt(row["skillPart"]), pn)
+		}
+		parts = append(parts, fmt.Sprintf("%s %.0f DPS", label, asFloat(row["bestDps"])))
+	}
+	var suffix string
+	if len(tested) == 1 {
+		suffix = fmt.Sprintf(" 目前終局僅實算過 1 顆主技能（%s）；若這顆配齊等級、計算分段與輔助後仍偏弱，請直接用 webpob_edit_skill 換另一顆目錄裡的候選主動技能做 webpob_apply 實算對比，擇優保留。", parts[0])
+	} else {
+		suffix = fmt.Sprintf(" 目前終局已實算對比 %d 顆主技能：%s。", len(tested), strings.Join(parts, "；"))
+	}
+	changed := false
+	for i := range warns {
+		if asString(warns[i]["reason"]) == "endgameOffenseWeak" {
+			warns[i]["detailTw"] = asString(warns[i]["detailTw"]) + suffix
+			changed = true
+		}
+	}
+	if changed {
+		out["calcWarnings"] = warns
+	}
 }
 
 func legalSkillLevelExamplesForSnapshot(snap Snapshot) map[string][]string {

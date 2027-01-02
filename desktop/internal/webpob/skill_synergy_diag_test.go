@@ -197,3 +197,147 @@ func TestPromptTeachesCombinedSkillSynergyWithoutAnchoring(t *testing.T) {
 		}
 	}
 }
+
+func TestGemCatalogPreservesMultiPartSkillMetadata(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gem catalog: %v", err)
+	}
+	frag := LookupGem("Fragmentation Rounds")
+	if frag == nil {
+		t.Fatalf("expected Fragmentation Rounds in catalog")
+	}
+	if len(frag.Parts) < 2 {
+		t.Fatalf("expected Fragmentation Rounds to have >=2 parts, got %d", len(frag.Parts))
+	}
+	if frag.Parts[0].Index != 1 || frag.Parts[0].Name != "Projectile" || frag.Parts[0].AttackMultiplier <= 0 {
+		t.Errorf("unexpected part 1: %+v", frag.Parts[0])
+	}
+	if frag.Parts[1].Index != 2 || frag.Parts[1].Name != "Vs Frozen" || frag.Parts[1].AttackMultiplier < 1000 {
+		t.Errorf("unexpected part 2: %+v", frag.Parts[1])
+	}
+
+	// Verify decorateSkillDescription exposes skillParts and skillPartsNote.
+	descOut := map[string]any{}
+	decorateSkillDescription(descOut, frag, 0, 6)
+	parts, ok := descOut["skillParts"].([]map[string]any)
+	if !ok || len(parts) < 2 {
+		t.Fatalf("decorateSkillDescription missing skillParts: %#v", descOut["skillParts"])
+	}
+	if !strings.Contains(asString(descOut["skillPartsNote"]), "skillPart") {
+		t.Errorf("expected skillPartsNote to mention skillPart, got: %v", descOut["skillPartsNote"])
+	}
+
+	// Cross-class check: Boneshatter (melee) also has multiple parts.
+	bone := LookupGem("Boneshatter")
+	if bone == nil || len(bone.Parts) < 2 {
+		t.Errorf("expected Boneshatter to also preserve >=2 parts, got %+v", bone)
+	}
+}
+
+func TestAlternateSkillPartDiagnosticAndEndgameSkillTracking(t *testing.T) {
+	if err := LoadGemCatalogFromDisk(); err != nil {
+		t.Fatalf("load gem catalog: %v", err)
+	}
+	snap := Snapshot{
+		Level:          99,
+		ClassName:      "Mercenary",
+		MainSkillGroup: 1,
+		Skills: []SkillGroup{
+			{
+				Gems: []Gem{
+					{NameSpec: "Fragmentation Rounds", SkillID: "FragmentationRoundsAmmoPlayer", Level: 20, Quality: 20},
+				},
+			},
+		},
+		Items: []Item{
+			{
+				Slot: "Weapon 1",
+				Lines: []string{
+					"Rarity: RARE",
+					"鍛造圍城十字弓",
+					"Siege Crossbow",
+					"+5 to Level of all Projectile Skills",
+				},
+			},
+		},
+	}
+	calc := LiveCalc{
+		Available:  true,
+		DPS:        922,
+		AverageHit: 1263,
+		Speed:      0.73,
+		Life:       3668,
+		EffectiveHP: 22563,
+		FireRes:    75,
+		ColdRes:    75,
+		LightningRes: 75,
+		ChaosRes:   75,
+	}
+
+	warns := endgameSynergyHeadroomWarnings(snap, calc)
+	if !calcWarningHas(warns, "alternateSkillPartAvailable") {
+		t.Fatalf("expected alternateSkillPartAvailable on default Part 1, got %#v", warns)
+	}
+	if !calcWarningHas(warns, "endgameOffenseWeak") {
+		t.Fatalf("expected endgameOffenseWeak at 922 DPS, got %#v", warns)
+	}
+	for _, w := range warns {
+		if asString(w["reason"]) == "endgameOffenseWeak" {
+			detail := asString(w["detailTw"])
+			if !strings.Contains(detail, "webpob_edit_skill") {
+				t.Errorf("endgameOffenseWeak should point to webpob_edit_skill, got: %s", detail)
+			}
+			if strings.Contains(detail, "webpob_edit_active") {
+				t.Errorf("endgameOffenseWeak must NOT tell agent to use webpob_edit_active for main skill swap: %s", detail)
+			}
+		}
+	}
+
+	// Switching to SkillPart=2 clears alternateSkillPartAvailable.
+	snap.Skills[0].Gems[0].SkillPart = 2
+	warnsPart2 := endgameSynergyHeadroomWarnings(snap, calc)
+	if calcWarningHas(warnsPart2, "alternateSkillPartAvailable") {
+		t.Errorf("expected SkillPart=2 to clear alternateSkillPartAvailable, got %#v", warnsPart2)
+	}
+
+	// Session tracking of distinct endgame main active skills.
+	sess := &MCPSession{snap: snap}
+	sess.noteTestedEndgameSkill(snap, calc)
+	tested1 := sess.testedEndgameSkillsPayload()
+	if len(tested1) != 1 || asString(tested1[0]["skillTw"]) != "分裂彈藥" {
+		t.Fatalf("unexpected tested1: %#v", tested1)
+	}
+	out1 := map[string]any{"calcWarnings": warns}
+	annotateTestedEndgameSkills(out1, tested1)
+	for _, w := range warningMaps(out1["calcWarnings"]) {
+		if asString(w["reason"]) == "endgameOffenseWeak" && !strings.Contains(asString(w["detailTw"]), "僅實算過 1 顆主技能") {
+			t.Errorf("expected 1-skill factual reminder on endgameOffenseWeak, got: %s", asString(w["detailTw"]))
+		}
+	}
+
+	// Add a 2nd tested endgame skill with higher DPS -> sorted descending and annotated as 2 skills.
+	snap2 := cloneSnap(snap)
+	snap2.Skills[0].Gems[0] = Gem{NameSpec: "Galvanic Shards", SkillID: "GalvanicShardsAmmoPlayer", Level: 20, Quality: 20}
+	calc2 := calc
+	calc2.DPS = 18500
+	sess.noteTestedEndgameSkill(snap2, calc2)
+	tested2 := sess.testedEndgameSkillsPayload()
+	if len(tested2) != 2 {
+		t.Fatalf("expected 2 tested endgame skills, got %#v", tested2)
+	}
+	if asFloat(tested2[0]["bestDps"]) != 18500 {
+		t.Errorf("expected highest-DPS skill first, got %#v", tested2)
+	}
+
+	// toolEditGem rejects out-of-range skillPart and accepts valid skillPart=2.
+	sess.snap = cloneSnap(snap)
+	sess.snap.Skills[0].Gems[0].SkillPart = 0
+	bad := sess.toolEditGem(map[string]any{"skill": "分裂彈藥", "skillPart": 9})
+	if asBool(bad["ok"]) || asString(bad["reason"]) != "invalidSkillPart" {
+		t.Errorf("expected invalidSkillPart error for skillPart=9, got %#v", bad)
+	}
+	good := sess.toolEditGem(map[string]any{"skill": "分裂彈藥", "skillPart": 2})
+	if !asBool(good["ok"]) || asInt(good["skillPart"]) != 2 {
+		t.Errorf("expected skillPart=2 success, got %#v", good)
+	}
+}

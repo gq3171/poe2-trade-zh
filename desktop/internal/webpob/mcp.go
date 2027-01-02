@@ -150,6 +150,18 @@ type MCPSession struct {
 	droppedOffhand            []string
 	notesFingerprint          string
 	hasNotesFingerprint       bool
+	testedEndgameSkills       map[string]*testedEndgameSkill
+}
+
+type testedEndgameSkill struct {
+	SkillID   string
+	SkillTW   string
+	SkillPart int
+	PartName  string
+	BestDPS   float64
+	BestEHP   float64
+	Level     int
+	Count     int
 }
 
 // passiveOp is one webpob_edit_passives attempt. Add 11366 then remove 14934

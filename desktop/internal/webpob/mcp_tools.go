@@ -1019,6 +1019,9 @@ func (s *MCPSession) toolEditSkill(args map[string]any) map[string]any {
 	out["kind"] = string(ChangeLocal)
 	out["part"] = string(partSkill)
 	out["skillTw"] = displayNameTW(info)
+	if parts := gemPartsPayload(info); len(parts) > 0 {
+		out["skillParts"] = parts
+	}
 	return out
 }
 
@@ -1969,7 +1972,19 @@ func (s *MCPSession) toolEditGem(args map[string]any) map[string]any {
 		next.Skills[grpIdx].Gems[gemIdx].StageCount = asInt(args["stage"])
 	}
 	if hasPart {
-		next.Skills[grpIdx].Gems[gemIdx].SkillPart = asInt(args["skillPart"])
+		part := asInt(args["skillPart"])
+		g := next.Skills[grpIdx].Gems[gemIdx]
+		info := LookupGem(g.SkillID)
+		if info == nil {
+			info = LookupGem(g.NameSpec)
+		}
+		if info != nil && len(info.Parts) > 1 && (part < 1 || part > len(info.Parts)) {
+			out := toolFail(fmt.Sprintf("webpob_edit_gem refused: skillPart %d out of range for %s (valid: 1..%d).", part, displayNameTW(info), len(info.Parts)))
+			out["reason"] = "invalidSkillPart"
+			out["skillParts"] = gemPartsPayload(info)
+			return out
+		}
+		next.Skills[grpIdx].Gems[gemIdx].SkillPart = part
 	}
 	if hasStat {
 		next.Skills[grpIdx].Gems[gemIdx].StatSet = asInt(args["statSet"])
@@ -1995,6 +2010,9 @@ func (s *MCPSession) toolEditGem(args map[string]any) map[string]any {
 	out["part"] = string(partSkill)
 	out["level"] = next.Skills[grpIdx].Gems[gemIdx].Level
 	out["quality"] = next.Skills[grpIdx].Gems[gemIdx].Quality
+	if next.Skills[grpIdx].Gems[gemIdx].SkillPart > 0 {
+		out["skillPart"] = next.Skills[grpIdx].Gems[gemIdx].SkillPart
+	}
 	s.attachSpiritReservation(out, next)
 	return out
 }
@@ -2557,6 +2575,7 @@ func (s *MCPSession) toolCalc() map[string]any {
 		s.noteMeasuredStage(live.Level, calc.DPS)
 		if calcLooksLive(calc) {
 			s.saveStageCalc(live.Level, calc)
+			s.noteTestedEndgameSkill(live, calc)
 		}
 	}
 	out := liveWindowCalcJSON(live, calc)
@@ -2610,6 +2629,10 @@ func (s *MCPSession) toolCalc() map[string]any {
 	attachCampaignStageGaps(out, live, calc)
 	attachGearTiers(out, live)
 	s.attachSameLevelEndgameDelta(out, live, calc, prevSameLevelCalc, prevSameLevelSnap)
+	attachMainSkillParts(out, live)
+	if s != nil && live.Level >= 90 {
+		annotateTestedEndgameSkills(out, s.testedEndgameSkillsPayload())
+	}
 	attachBossBenchmark(out, live, calc)
 	return out
 }
@@ -2663,6 +2686,7 @@ func (s *MCPSession) applyLiveWindow(waitCalc bool) map[string]any {
 	s.saveStageSnap(live.Level, live)
 	if calcLooksLive(calc) {
 		s.saveStageCalc(live.Level, calc)
+		s.noteTestedEndgameSkill(live, calc)
 	}
 	s.noteAppliedWindow(live, calc)
 	if waitCalc {
@@ -2720,6 +2744,10 @@ func (s *MCPSession) applyLiveWindow(waitCalc bool) map[string]any {
 	attachSpiritSummary(out, live, calc)
 	attachSocketedJewelFacts(out, live)
 	attachEquippedActiveSkillsTW(out, live)
+	attachMainSkillParts(out, live)
+	if live.Level >= 90 {
+		annotateTestedEndgameSkills(out, s.testedEndgameSkillsPayload())
+	}
 	attachBossBenchmark(out, live, calc)
 	return out
 }

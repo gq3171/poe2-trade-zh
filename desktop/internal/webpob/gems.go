@@ -37,6 +37,18 @@ type GemInfo struct {
 	AttrDex       int
 	AttrInt       int
 	SpiritReserve int
+	Parts         []GemPartInfo
+}
+
+// GemPartInfo describes one calculation part (skillPart) of a multi-part PoE2 skill.
+type GemPartInfo struct {
+	Index            int
+	Name             string
+	AttackMultiplier float64
+	Attack           bool
+	Projectile       bool
+	Area             bool
+	StatLines        []string
 }
 
 type gemFile struct {
@@ -53,8 +65,14 @@ type gemLevelStatsJSON struct {
 }
 
 type gemPartJSON struct {
-	Cmods []gemCmodJSON                `json:"cmods"`
-	Ls    map[string]gemLevelStatsJSON `json:"ls"`
+	Idx        int                          `json:"idx"`
+	Name       string                       `json:"name"`
+	Am         float64                      `json:"am"`
+	Attack     bool                         `json:"attack"`
+	Projectile bool                         `json:"projectile"`
+	Area       bool                         `json:"area"`
+	Cmods      []gemCmodJSON                `json:"cmods"`
+	Ls         map[string]gemLevelStatsJSON `json:"ls"`
 }
 
 type gemJSON struct {
@@ -160,6 +178,7 @@ func setGemCatalog(raw []byte) error {
 			Cls:           append([]string(nil), src.Cls...),
 			Color:         strings.ToLower(strings.TrimSpace(src.Color)),
 			SpiritReserve: int(src.Sr),
+			Parts:         harvestGemParts(src.Parts),
 		}
 		if len(src.Attr) > 0 {
 			g.AttrStr = int(src.Attr[0])
@@ -193,6 +212,97 @@ func setGemCatalog(raw []byte) error {
 	gemCatalog = out
 	gemByKey = idx
 	return nil
+}
+
+func harvestGemParts(src []gemPartJSON) []GemPartInfo {
+	if len(src) <= 1 {
+		return nil
+	}
+	out := make([]GemPartInfo, 0, len(src))
+	for i, p := range src {
+		idx := p.Idx
+		if idx <= 0 {
+			idx = i + 1
+		}
+		name := strings.TrimSpace(p.Name)
+		if name == "" {
+			name = "Part " + string(rune('0'+idx))
+		}
+		var stats []string
+		seen := map[string]bool{}
+		// Prefer Lv.20 stat lines if available, else Lv.1, else first non-empty level.
+		var chosen *gemLevelStatsJSON
+		if lv, ok := p.Ls["20"]; ok && len(lv.St) > 0 {
+			chosen = &lv
+		} else if lv, ok := p.Ls["1"]; ok && len(lv.St) > 0 {
+			chosen = &lv
+		} else {
+			for _, lv := range p.Ls {
+				if len(lv.St) > 0 {
+					copyLv := lv
+					chosen = &copyLv
+					break
+				}
+			}
+		}
+		if chosen != nil {
+			for _, st := range chosen.St {
+				st = strings.TrimSpace(st)
+				if st == "" || seen[st] {
+					continue
+				}
+				seen[st] = true
+				stats = append(stats, st)
+				if len(stats) >= 4 {
+					break
+				}
+			}
+		}
+		out = append(out, GemPartInfo{
+			Index:            idx,
+			Name:             name,
+			AttackMultiplier: p.Am,
+			Attack:           p.Attack,
+			Projectile:       p.Projectile,
+			Area:             p.Area,
+			StatLines:        stats,
+		})
+	}
+	return out
+}
+
+func gemPartsPayload(info *GemInfo) []map[string]any {
+	if info == nil || len(info.Parts) <= 1 {
+		return nil
+	}
+	rows := make([]map[string]any, 0, len(info.Parts))
+	for _, p := range info.Parts {
+		row := map[string]any{
+			"skillPart": p.Index,
+			"name":      p.Name,
+		}
+		if p.AttackMultiplier > 0 {
+			row["attackMultiplierPct"] = p.AttackMultiplier
+		}
+		var tags []string
+		if p.Attack {
+			tags = append(tags, "attack")
+		}
+		if p.Projectile {
+			tags = append(tags, "projectile")
+		}
+		if p.Area {
+			tags = append(tags, "area")
+		}
+		if len(tags) > 0 {
+			row["tags"] = tags
+		}
+		if len(p.StatLines) > 0 {
+			row["statLines"] = append([]string(nil), p.StatLines...)
+		}
+		rows = append(rows, row)
+	}
+	return rows
 }
 
 func harvestGemStatExtras(src gemJSON) []string {

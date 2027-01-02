@@ -2628,6 +2628,10 @@ func decorateSkillDescription(out map[string]any, info *GemInfo, offset, limit i
 	if weap := weaponRequirementTypes(info); len(weap) > 0 {
 		out["weaponRequirements"] = weap
 	}
+	if parts := gemPartsPayload(info); len(parts) > 0 {
+		out["skillParts"] = parts
+		out["skillPartsNote"] = fmt.Sprintf("此技能有 %d 個計算分段（skillPart），WebPoB 預設只計算第 1 段；若技能組已實際裝備對應觸發／前置技能，可用 webpob_edit_gem({skill, skillPart}) 切換對應分段實算。", len(parts))
+	}
 	if info.Kind == KindSkill && !strings.EqualFold(info.Cat, "support") && info.Kind != KindItem {
 		attachCompatibleSupportPage(out, info, "", offset, limit)
 	}
