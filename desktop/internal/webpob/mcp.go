@@ -2175,6 +2175,7 @@ func compactBuild(s Snapshot) map[string]any {
 	}
 	attachAllocatedAscendancyNotables(out, s)
 	attachEquippedSpiritSkillEffects(out, s)
+	attachEquippedSupportEffects(out, s)
 	attachGearTiers(out, s)
 	return out
 }

@@ -239,6 +239,9 @@ func skillGemUnlockTooHigh(info *GemInfo, charLevel int) bool {
 	if info == nil || charLevel < 1 {
 		return false
 	}
+	if gemCatalogRequiredLevel(info) > charLevel {
+		return true
+	}
 	if strings.EqualFold(info.Cat, "support") || info.Kind == KindSupport {
 		return false
 	}
@@ -246,6 +249,60 @@ func skillGemUnlockTooHigh(info *GemInfo, charLevel int) bool {
 		return false
 	}
 	return gemUnlockCharacterLevel(info.Tier) > charLevel
+}
+
+// lineageSupportCharacterLevel is the PoE2 character level required by lineage
+// support gems. Most catalog rows leave reqLv as [0, 0], so the lineage tag is
+// the reliable signal that the gem is an endgame support.
+const lineageSupportCharacterLevel = 65
+
+func gemIsLineageSupport(info *GemInfo) bool {
+	if info == nil {
+		return false
+	}
+	if !strings.EqualFold(info.Cat, "support") && info.Kind != KindSupport {
+		return false
+	}
+	return hasTag(info, "lineage")
+}
+
+// gemCatalogRequiredLevel is the character level a gem needs according to
+// catalog reqLv, or 65 for a lineage support whose reqLv was left unset.
+func gemCatalogRequiredLevel(info *GemInfo) int {
+	if info == nil {
+		return 0
+	}
+	need := 0
+	if len(info.ReqLv) > 0 && info.ReqLv[0] > 1 {
+		need = info.ReqLv[0]
+	}
+	if gemIsLineageSupport(info) && need < lineageSupportCharacterLevel {
+		need = lineageSupportCharacterLevel
+	}
+	return need
+}
+
+func gemRequiredLevelForCharacter(info *GemInfo) int {
+	if info == nil {
+		return 0
+	}
+	need := gemCatalogRequiredLevel(info)
+	if !strings.EqualFold(info.Cat, "support") && info.Kind != KindSupport && info.Tier >= 2 {
+		if tierNeed := gemUnlockCharacterLevel(info.Tier); tierNeed > need {
+			need = tierNeed
+		}
+	}
+	return need
+}
+
+func charLevelOrTier(info *GemInfo) int {
+	if info == nil {
+		return 0
+	}
+	if strings.EqualFold(info.Cat, "support") || info.Kind == KindSupport || info.Tier < 2 {
+		return 0
+	}
+	return gemUnlockCharacterLevel(info.Tier)
 }
 
 func lookupSkillGem(g Gem) *GemInfo {
@@ -264,8 +321,11 @@ func overTierSkillNames(snap Snapshot) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, grp := range snap.Skills {
+		if grp.Disabled {
+			continue
+		}
 		for _, g := range grp.Gems {
-			if isSupportGem(g) || g.Disabled {
+			if g.Disabled {
 				continue
 			}
 			info := lookupSkillGem(g)
@@ -282,8 +342,11 @@ func overTierSkillNames(snap Snapshot) []string {
 			if label == "" {
 				label = strings.TrimSpace(g.SkillID)
 			}
-			need := gemUnlockCharacterLevel(info.Tier)
+			need := gemRequiredLevelForCharacter(info)
 			line := fmt.Sprintf("技能 %s 是寶石階層 %d（約需角色等級 %d），目前只有 %d", label, info.Tier, need, lv)
+			if gemCatalogRequiredLevel(info) > charLevelOrTier(info) {
+				line = fmt.Sprintf("技能 %s 需要角色等級 %d，目前只有 %d", label, need, lv)
+			}
 			if seen[line] {
 				continue
 			}
@@ -435,8 +498,11 @@ func stageCannotUseSkills(snap Snapshot) []map[string]any {
 	var out []map[string]any
 	seen := map[string]bool{}
 	for _, grp := range snap.Skills {
+		if grp.Disabled {
+			continue
+		}
 		for _, g := range grp.Gems {
-			if isSupportGem(g) || g.Disabled {
+			if g.Disabled {
 				continue
 			}
 			info := lookupSkillGem(g)
@@ -459,7 +525,7 @@ func stageCannotUseSkills(snap Snapshot) []map[string]any {
 				id = info.ID
 				tier = info.Tier
 			}
-			need := gemUnlockCharacterLevel(info.Tier)
+			need := gemRequiredLevelForCharacter(info)
 			key := id + "|" + label + "|" + strconv.Itoa(need)
 			if seen[key] {
 				continue
@@ -1284,6 +1350,7 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 	out["unspentAscendancy"] = unspentAscendancyCount(snap)
 	attachAllocatedAscendancyNotables(out, snap)
 	attachEquippedSpiritSkillEffects(out, snap)
+	attachEquippedSupportEffects(out, snap)
 	if s == nil || !s.calcNeedsRefresh() {
 		attachSpiritSummary(out, snap, calc)
 	}
@@ -2418,16 +2485,83 @@ func supportEffectSummary(g *GemInfo) string {
 	if g == nil {
 		return ""
 	}
-	s := firstSentence(g.DescZhTw)
-	if strings.TrimSpace(s) == "" {
-		s = firstSentence(g.Desc)
+	raw := strings.TrimSpace(g.DescZhTw)
+	zh := true
+	if raw == "" {
+		raw = strings.TrimSpace(g.Desc)
+		zh = false
 	}
-	s = strings.TrimSpace(scrubForbidden(s))
+	ss := sentences(raw, zh)
+	if len(ss) == 0 {
+		ss = []string{raw}
+	}
+	var kept []string
+	if len(ss) > 0 {
+		kept = append(kept, strings.TrimSpace(ss[0]))
+	}
+	for _, sent := range ss[1:] {
+		if supportRestrictionSentence(sent) {
+			kept = append(kept, strings.TrimSpace(sent))
+		}
+	}
+	// If the Traditional text dropped a restriction that the English text still has, keep that clause too.
+	if zh && strings.TrimSpace(g.Desc) != "" {
+		for _, sent := range sentences(g.Desc, false) {
+			if supportRestrictionSentence(sent) && !summaryHasRestriction(kept) {
+				kept = append(kept, strings.TrimSpace(sent))
+			}
+		}
+	}
+	s := strings.TrimSpace(scrubForbidden(strings.Join(kept, "")))
+	if !zh {
+		s = strings.TrimSpace(scrubForbidden(strings.Join(kept, " ")))
+	}
 	runes := []rune(s)
-	if len(runes) > 96 {
-		return string(runes[:96]) + "…"
+	if len(runes) > 220 {
+		// Keep restriction clauses even if the lead sentence is long.
+		var restr []string
+		for _, sent := range kept[1:] {
+			if supportRestrictionSentence(sent) {
+				restr = append(restr, sent)
+			}
+		}
+		head := []rune(strings.TrimSpace(kept[0]))
+		if len(head) > 96 {
+			head = append(head[:96], '…')
+		}
+		s = string(head)
+		if len(restr) > 0 {
+			sep := ""
+			if !zh {
+				sep = " "
+			}
+			s += sep + strings.Join(restr, sep)
+		}
 	}
-	return s
+	return strings.TrimSpace(s)
+}
+
+func supportRestrictionSentence(s string) bool {
+	low := strings.ToLower(s)
+	for _, mark := range []string{
+		"cannot support", "cannot inflict", "cannot cause", "cannot apply",
+		"無法輔助", "無法造成", "不能輔助", "不能造成", "無法施加",
+		"不會累積", "cannot inflict", "cannot cause",
+	} {
+		if strings.Contains(low, mark) || strings.Contains(s, mark) {
+			return true
+		}
+	}
+	return false
+}
+
+func summaryHasRestriction(parts []string) bool {
+	for _, p := range parts {
+		if supportRestrictionSentence(p) {
+			return true
+		}
+	}
+	return false
 }
 
 func supportMatchesQuery(g *GemInfo, query string) bool {
@@ -4213,6 +4347,70 @@ func equippedSpiritSkillEffects(snap Snapshot) []map[string]any {
 	return out
 }
 
+// equippedSupportEffects lists every enabled support gem currently socketed,
+// grouped by the active skill it supports, with the catalog's own effect text.
+// Restriction clauses (Cannot support / 無法輔助 / Cannot inflict / 無法造成) are kept.
+func equippedSupportEffects(snap Snapshot) []map[string]any {
+	var out []map[string]any
+	for _, grp := range snap.Skills {
+		if grp.Disabled {
+			continue
+		}
+		parent := ""
+		for _, g := range grp.Gems {
+			if g.Disabled || isSupportGem(g) {
+				continue
+			}
+			parent = gemDisplayTW(g)
+			break
+		}
+		for _, g := range grp.Gems {
+			if g.Disabled || !isSupportGem(g) {
+				continue
+			}
+			info := LookupGem(g.SkillID)
+			if info == nil {
+				info = LookupGem(g.NameSpec)
+			}
+			zhTw := gemDisplayTW(g)
+			if zhTw == "" {
+				zhTw = strings.TrimSpace(g.NameSpec)
+			}
+			if zhTw == "" {
+				zhTw = strings.TrimSpace(g.SkillID)
+			}
+			row := map[string]any{"zhTw": zhTw}
+			if info != nil {
+				if tw := strings.TrimSpace(displayNameTW(info)); tw != "" {
+					row["zhTw"] = tw
+				}
+				if en := strings.TrimSpace(info.En); en != "" {
+					row["en"] = en
+				}
+				if sum := supportEffectSummary(info); sum != "" {
+					row["summary"] = sum
+				}
+			}
+			if parent != "" {
+				row["supports"] = parent
+			}
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
+func attachEquippedSupportEffects(out map[string]any, snap Snapshot) {
+	if out == nil {
+		return
+	}
+	rows := equippedSupportEffects(snap)
+	if len(rows) == 0 {
+		return
+	}
+	out["equippedSupportEffects"] = rows
+}
+
 func attachEquippedSpiritSkillEffects(out map[string]any, snap Snapshot) {
 	if out == nil {
 		return
@@ -5893,11 +6091,7 @@ func endgameHeadroomLines(snap Snapshot, calc LiveCalc) []map[string]any {
 		add("openJewelAffixes", note)
 	}
 	if equippedUniqueCount(snap) == 0 {
-		uniq := uniqueExamplesForWeapon(snap, 4)
 		detail := "還沒試過任何傳奇，也還沒用 calculate 驗證技能對技能、異常狀態或球的倍率。請 webpob_study_builds／read_description 找能放大這套的傳奇與協同，寫入後再 calc 比較輸出與防禦。"
-		if uniq != "" {
-			detail = "還沒試過任何傳奇。這套主手可查 " + uniq + "；精魂可查冰霜之捷／閃電之捷／風魔舞者。請 webpob_study_builds／read_description 後寫入再 calc 比較輸出與防禦。"
-		}
 		add("uniquesUnexplored", detail)
 	}
 	if equippedFlaskCount(snap) == 0 {

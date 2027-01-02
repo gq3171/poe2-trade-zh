@@ -230,8 +230,8 @@ func gemUnlockRefuse(info *GemInfo, charLevel int) map[string]any {
 	if !skillGemUnlockTooHigh(info, charLevel) {
 		return nil
 	}
-	need := gemUnlockCharacterLevel(info.Tier)
-	label := strings.TrimSpace(info.ZhTw)
+	need := gemRequiredLevelForCharacter(info)
+	label := strings.TrimSpace(displayNameTW(info))
 	if label == "" {
 		label = strings.TrimSpace(info.En)
 	}
@@ -1154,6 +1154,9 @@ func (s *MCPSession) toolEditSupport(args map[string]any) map[string]any {
 				"supportTw": name,
 				"detailTw":  "輔助「" + name + "」已經插在另一個技能組。PoE2 同一顆輔助寶石不能同時插在兩個技能組（除非資料允許重複）。這次沒有寫入。",
 			}
+		}
+		if refused := gemUnlockRefuse(info, live.Level); refused != nil {
+			return refused
 		}
 		if !groupHasGem(live.Skills[idx], g.SkillID) {
 			if mismatch := supportIncompatibleWith(info, active); mismatch != "" {
@@ -2741,6 +2744,7 @@ func (s *MCPSession) applyLiveWindow(waitCalc bool) map[string]any {
 	s.attachStaleBuildNotes(out, live, calc)
 	attachAllocatedAscendancyNotables(out, live)
 	attachEquippedSpiritSkillEffects(out, live)
+	attachEquippedSupportEffects(out, live)
 	attachSpiritSummary(out, live, calc)
 	attachSocketedJewelFacts(out, live)
 	attachEquippedActiveSkillsTW(out, live)

@@ -18,6 +18,7 @@ type GemInfo struct {
 	Tier          int
 	Tags          []string
 	Stypes        []string
+	ReqLv         []int
 	ReqTypes      []string
 	ExcTypes      []string
 	AltIDs        []string
@@ -64,8 +65,15 @@ type gemLevelStatsJSON struct {
 	Cmods []gemCmodJSON `json:"cmods"`
 }
 
+type gemAstypeJSON struct {
+	ID string   `json:"id"`
+	St []string `json:"st"`
+}
+
 type gemPartJSON struct {
 	Idx        int                          `json:"idx"`
+	Stypes     []string                     `json:"stypes"`
+	Astypes    []gemAstypeJSON              `json:"astypes"`
 	Name       string                       `json:"name"`
 	Am         float64                      `json:"am"`
 	Attack     bool                         `json:"attack"`
@@ -84,6 +92,8 @@ type gemJSON struct {
 	Tier     int                          `json:"tier"`
 	Tags     []string                     `json:"tags"`
 	Stypes   []string                     `json:"stypes"`
+	Astypes  []gemAstypeJSON              `json:"astypes"`
+	ReqLv    []int                        `json:"reqLv"`
 	ReqTypes []string                     `json:"reqTypes"`
 	ExcTypes []string                     `json:"excTypes"`
 	AltIDs   []string                     `json:"altIds"`
@@ -168,7 +178,8 @@ func setGemCatalog(raw []byte) error {
 			Tier:          src.Tier,
 			Kind:          kind,
 			Tags:          append([]string(nil), src.Tags...),
-			Stypes:        append([]string(nil), src.Stypes...),
+			Stypes:        mergeGemSkillTypes(src),
+			ReqLv:         append([]int(nil), src.ReqLv...),
 			ReqTypes:      append([]string(nil), src.ReqTypes...),
 			ExcTypes:      append([]string(nil), src.ExcTypes...),
 			AltIDs:        append([]string(nil), src.AltIDs...),
@@ -523,6 +534,40 @@ func suggestActiveSkillCandidates(query string, limit int) []map[string]any {
 		})
 		if len(out) >= limit {
 			break
+		}
+	}
+	return out
+}
+
+// mergeGemSkillTypes keeps the gem's own stypes and adds granted-effect types
+// from astypes (and any part stypes/astypes). PoE2 stores types such as
+// SkillConsumesFreeze only on astypes for some skills, and support exclusion
+// checks read GemInfo.Stypes.
+func mergeGemSkillTypes(src gemJSON) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(vals []string) {
+		for _, v := range vals {
+			v = strings.TrimSpace(v)
+			if v == "" {
+				continue
+			}
+			key := strings.ToLower(v)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, v)
+		}
+	}
+	add(src.Stypes)
+	for _, a := range src.Astypes {
+		add(a.St)
+	}
+	for _, p := range src.Parts {
+		add(p.Stypes)
+		for _, a := range p.Astypes {
+			add(a.St)
 		}
 	}
 	return out
