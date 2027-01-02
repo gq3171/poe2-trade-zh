@@ -679,6 +679,11 @@ func attachBossBenchmark(out map[string]any, snap Snapshot, calc LiveCalc) {
 		}
 	}
 	out["bossBenchmark"] = block
+	if eval.CalcAvailable && snap.Level >= 85 && len(eval.OneShotRisks) > 0 {
+		if hint, ok := out["hint"].(string); ok && strings.TrimSpace(hint) != "" && !strings.Contains(hint, "頭目單擊致命風險") {
+			out["hint"] = hint + fmt.Sprintf(" 頭目存活檢查（%s）：%s 仍有 %d 組頭目單擊致命風險，請看 bossBenchmark.oneShotRisks 與 survivalGaps。", eval.TierNameTw, eval.SurvivalSummary, len(eval.OneShotRisks))
+		}
+	}
 }
 
 // toolBossBenchmarks implements the read-only webpob_boss_benchmarks MCP tool.

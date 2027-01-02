@@ -1981,6 +1981,9 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 	for _, w := range skillGearSynergyWarnings(snap) {
 		out = append(out, w)
 	}
+	for _, w := range endgameSynergyHeadroomWarnings(snap, calc) {
+		out = append(out, w)
+	}
 	if snap.Level >= 20 && snap.Level < 90 {
 		if n := unspentPassiveCount(snap); n > 0 {
 			add("stageUnspentPassives", fmt.Sprintf("Lv.%d 已配置天賦 %d/%d，未花 %d 點。這是視窗現在的天賦事實。", snap.Level, displayedPassiveCount(snap), displayedPassiveBudget(snap.Level), n))
