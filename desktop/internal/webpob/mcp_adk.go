@@ -927,7 +927,7 @@ func (s *MCPSession) runMCPTool(name string, args map[string]any, userMessage st
 	if callErr != nil {
 		text = callErr.Error()
 	} else {
-		raw, _ := json.Marshal(slimToolOut(out))
+		raw, _ := json.Marshal(modelFacingToolOut(name, out))
 		text = string(raw)
 	}
 	rejectedWrite := callErr == nil && out != nil && !asBool(out["ok"]) && toolDirtiesCalc(name)

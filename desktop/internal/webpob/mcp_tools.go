@@ -2025,7 +2025,10 @@ func (s *MCPSession) toolEditGem(args map[string]any) map[string]any {
 	out["operation"] = OpLocal
 	out["kind"] = string(ChangeLocal)
 	out["part"] = string(partSkill)
-	out["level"] = next.Skills[grpIdx].Gems[gemIdx].Level
+	// Top-level "level" stays the character level from compactBuild; the gem's
+	// own level is reported separately so the two never collide.
+	out["level"] = next.Level
+	out["gemLevel"] = next.Skills[grpIdx].Gems[gemIdx].Level
 	out["quality"] = next.Skills[grpIdx].Gems[gemIdx].Quality
 	if next.Skills[grpIdx].Gems[gemIdx].SkillPart > 0 {
 		out["skillPart"] = next.Skills[grpIdx].Gems[gemIdx].SkillPart

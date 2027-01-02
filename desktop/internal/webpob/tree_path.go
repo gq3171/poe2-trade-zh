@@ -666,6 +666,92 @@ func inBudgetFrontier(snap Snapshot, remaining, limit int) []map[string]any {
 			break
 		}
 	}
+	if len(out) == 0 {
+		// No notable/keystone/socket is affordable within the remaining points
+		// (typically 1-2 points left). Fall back to the adjacent connectable
+		// nodes themselves (small passives, attribute travel nodes, ...) so the
+		// frontier is never empty while points remain and a node can be reached.
+		return adjacentInBudgetFrontier(snap, remaining, limit)
+	}
+	return out
+}
+
+// adjacentInBudgetFrontier lists unallocated regular-tree nodes reachable from
+// the allocated tree within remaining points, nearest first. Unlike
+// connectablePassiveCandidates it does not filter to highlights.
+func adjacentInBudgetFrontier(snap Snapshot, remaining, limit int) []map[string]any {
+	if remaining <= 0 {
+		return nil
+	}
+	if limit <= 0 {
+		limit = connectableCandidateLimit
+	}
+	ensureTreeIndex()
+	allocated := map[int]bool{}
+	for _, id := range snap.Nodes {
+		allocated[id] = true
+	}
+	ok := regularTreeEdgeOK(snap.Ascendancy)
+	dist := distancesFromAllocated(snap, ok)
+	treeIdxMu.Lock()
+	var hits []connectableHit
+	if treeByID != nil {
+		for id, n := range treeByID {
+			if allocated[id] || n.asc != "" || n.kind == "S" || !ok(n) {
+				continue
+			}
+			d, reach := dist[id]
+			if !reach || d <= 0 || d > remaining {
+				continue
+			}
+			hits = append(hits, connectableHit{
+				id:    id,
+				steps: d,
+				kind:  n.kind,
+				en:    n.en,
+				st:    append([]string(nil), n.st...),
+			})
+		}
+	}
+	treeIdxMu.Unlock()
+	sort.SliceStable(hits, func(i, j int) bool {
+		if hits[i].steps != hits[j].steps {
+			return hits[i].steps < hits[j].steps
+		}
+		pi, pj := highlightPriority(hits[i].kind, hits[i].en), highlightPriority(hits[j].kind, hits[j].en)
+		if pi != pj {
+			return pi < pj
+		}
+		return hits[i].id < hits[j].id
+	})
+	if len(hits) > limit {
+		hits = hits[:limit]
+	}
+	out := make([]map[string]any, 0, len(hits))
+	for _, h := range hits {
+		row := map[string]any{
+			"nodeId": h.id,
+			"steps":  h.steps,
+			"cat":    highlightCat(h.kind, h.en),
+		}
+		zh, stats := highlightNameAndStats(h)
+		if zh == "" {
+			zh = stats
+		}
+		if stats == "" {
+			stats = zh
+		}
+		if zh != "" {
+			row["zhTw"] = zh
+		}
+		if h.en != "" {
+			row["en"] = h.en
+		}
+		if stats != "" {
+			row["stats"] = stats
+		}
+		out = append(out, row)
+	}
 	return out
 }
 
