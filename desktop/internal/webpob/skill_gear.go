@@ -74,6 +74,9 @@ func skillGearSynergyWarnings(snap Snapshot) []map[string]any {
 	for _, w := range supportDamageConflictWarnings(snap) {
 		out = append(out, w)
 	}
+	for _, w := range missingSkillPartEnablerWarning(snap) {
+		out = append(out, w)
+	}
 	return out
 }
 

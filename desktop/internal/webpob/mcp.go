@@ -151,6 +151,10 @@ type MCPSession struct {
 	notesFingerprint          string
 	hasNotesFingerprint       bool
 	testedEndgameSkills       map[string]*testedEndgameSkill
+	// testedUniqueItems records every Rarity: UNIQUE item that was actually
+	// equipped in the window during this session (even if later swapped back
+	// to a stronger rare), so uniquesUnexplored does not fire falsely.
+	testedUniqueItems map[string]bool
 }
 
 type testedEndgameSkill struct {

@@ -600,9 +600,18 @@ func evaluateBuildAgainstBossTier(snap Snapshot, calc LiveCalc) BossTierEvaluati
 		if chk.CanSurvive {
 			surviveCount++
 		} else {
-			eval.OneShotRisks = append(eval.OneShotRisks,
-				fmt.Sprintf("%s「%s」減傷後約 %.0f（佔血盾 %.1f%%）", chk.BossNameTw, chk.SkillNameTw, chk.DamageTaken, chk.PoolPct),
-			)
+			risk := fmt.Sprintf("%s「%s」減傷後約 %.0f（佔血盾 %.1f%%）", chk.BossNameTw, chk.SkillNameTw, chk.DamageTaken, chk.PoolPct)
+			var flags []string
+			if chk.CannotBeEvaded {
+				flags = append(flags, "無法閃避")
+			}
+			if chk.CannotBeBlocked {
+				flags = append(flags, "無法格擋")
+			}
+			if len(flags) > 0 {
+				risk += "〔" + strings.Join(flags, "、") + "〕"
+			}
+			eval.OneShotRisks = append(eval.OneShotRisks, risk)
 		}
 	}
 

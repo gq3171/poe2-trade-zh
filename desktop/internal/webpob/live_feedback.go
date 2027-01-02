@@ -1323,6 +1323,10 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 		}
 	}
 	cwarns := calcWarnings(snap, calc)
+	if s != nil {
+		s.noteTestedUniqueItems(snap)
+		cwarns = s.dropExploredUniquesWarning(cwarns)
+	}
 	if s != nil && s.endgameWeakerThanMeasuredStage() {
 		cmp := s.stageDPSComparison()
 		warn := map[string]any{
@@ -4363,6 +4367,7 @@ func socketedJewelsFacts(snap Snapshot) (int, []map[string]any) {
 			"nodeId":     nodeID,
 			"base":       label,
 			"affixCount": len(itemExplicitModLines(it.Lines)),
+			"affixes":    append([]string{}, itemExplicitModLines(it.Lines)...),
 		})
 	}
 	return len(rows), rows
