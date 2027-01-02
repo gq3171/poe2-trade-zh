@@ -231,7 +231,58 @@ func supportDamageConflictWarnings(snap Snapshot) []map[string]any {
 			}
 		}
 
-		// 2. Check redundant Pierce support on a skill whose description already pierces.
+		// 2. Check same-skill ailment-block vs ailment-inflict-dependent support conflicts
+		// (e.g. Immolate "unable to Ignite" + Wildfire "Spreading Ignites it inflicts" on the same skill).
+		type ailmentInfo struct {
+			tok token
+			tw  string
+		}
+		ailments := []ailmentInfo{
+			{tokIgnite, "點燃"},
+			{tokFreeze, "冰凍"},
+			{tokShock, "感電"},
+			{tokBleed, "流血"},
+			{tokPoison, "中毒"},
+		}
+		for _, ai := range ailments {
+			var blockers []string
+			var dependents []string
+			for _, sp := range supports {
+				f := factsOf(sp.info)
+				if f.Cannot[ai.tok] {
+					blockers = append(blockers, displayNameTW(sp.info))
+					continue
+				}
+				if supportRequiresOwnAilmentInflict(sp.info, ai.tok) {
+					dependents = append(dependents, displayNameTW(sp.info))
+				}
+			}
+			if len(blockers) > 0 && len(dependents) > 0 {
+				activeLabel := "該技能組"
+				if len(actives) > 0 {
+					activeLabel = "「" + displayNameTW(actives[0].info) + "」"
+				}
+				detail := fmt.Sprintf(
+					"%s 同時掛了「%s」（使該技能無法造成%s）與「%s」（依賴該技能自身造成%s才會觸發或增幅），兩者在同一技能組上自相矛盾，導致「%s」完全失效。請二選一：拿掉「%s」讓該技能正常觸發%s，或把「%s」換成不依賴自身造成%s的增傷輔助，再 webpob_apply 實算。",
+					activeLabel,
+					strings.Join(uniqueStrings(blockers), "、"),
+					ai.tw,
+					strings.Join(uniqueStrings(dependents), "、"),
+					ai.tw,
+					strings.Join(uniqueStrings(dependents), "、"),
+					strings.Join(uniqueStrings(blockers), "、"),
+					ai.tw,
+					strings.Join(uniqueStrings(dependents), "、"),
+					ai.tw,
+				)
+				out = append(out, map[string]any{
+					"reason":   "ailmentSupportConflict",
+					"detailTw": detail,
+				})
+			}
+		}
+
+		// 3. Check redundant Pierce support on a skill whose description already pierces.
 		for _, act := range actives {
 			if !activeSkillInherentPierce(act.info) {
 				continue
@@ -324,14 +375,20 @@ func endgameSynergyHeadroomWarnings(snap Snapshot, calc LiveCalc) []map[string]a
 		out = append(out, row)
 	}
 
-	// 1b. Multi-part active skill still calculated on default Part 1 when another part has much higher scaling (non-gating, class-agnostic).
+	// 1b. Multi-part active skill still calculated on default Part 1 (non-gating, class-agnostic).
+	// Surfaces both high-multiplier conditional payoff parts (e.g. Vs Frozen) AND secondary multi-hit/sub-explosion
+	// parts (e.g. Mini Grenades) so the Agent never underestimates or abandons a multi-part skill from Part 1 alone.
 	if _, mainInfo, curPart := mainSkillPartInfo(snap); mainInfo != nil && len(mainInfo.Parts) > 1 && curPart <= 1 {
 		part1 := mainInfo.Parts[0]
 		var altDescs []string
 		hasHigherAlt := false
+		hasSecondaryDamagePart := false
 		for _, p := range mainInfo.Parts[1:] {
 			if p.AttackMultiplier > 0 && (part1.AttackMultiplier <= 0 || p.AttackMultiplier >= part1.AttackMultiplier*1.5) {
 				hasHigherAlt = true
+			}
+			if p.AttackMultiplier > 0 || len(p.StatLines) > 0 || strings.TrimSpace(p.Name) != "" {
+				hasSecondaryDamagePart = true
 			}
 			desc := fmt.Sprintf("skillPart=%d（%s", p.Index, p.Name)
 			if p.AttackMultiplier > 0 {
@@ -343,16 +400,23 @@ func endgameSynergyHeadroomWarnings(snap Snapshot, calc LiveCalc) []map[string]a
 			desc += "）"
 			altDescs = append(altDescs, desc)
 		}
-		if hasHigherAlt && len(altDescs) > 0 {
+		if (hasHigherAlt || hasSecondaryDamagePart) && len(altDescs) > 0 {
 			p1Desc := part1.Name
 			if part1.AttackMultiplier > 0 {
 				p1Desc = fmt.Sprintf("%s，倍率 %.0f%%", part1.Name, part1.AttackMultiplier)
 			}
 			skillTw := displayNameTW(mainInfo)
-			add("alternateSkillPartAvailable", fmt.Sprintf(
-				"目前主技能「%s」WebPoB 正在計算預設 skillPart=1（%s），但此技能另有高倍率計算分段：%s。若你的技能組已實際裝備對應觸發／前置技能（切勿在未裝備前置技能時虛構觸發），可用 webpob_edit_gem({skill: %q, skillPart: N}) 切換到實戰觸發分段再 webpob_apply 實算。",
-				skillTw, p1Desc, strings.Join(altDescs, "；"), skillTw,
-			))
+			if hasHigherAlt {
+				add("alternateSkillPartAvailable", fmt.Sprintf(
+					"目前主技能「%s」WebPoB 正在計算預設 skillPart=1（%s），但此技能另有高倍率計算分段：%s。若你的技能組已實際裝備對應觸發／前置技能（切勿在未裝備前置技能時虛構觸發），可用 webpob_edit_gem({skill: %q, skillPart: N}) 切換到實戰觸發分段再 webpob_apply 實算。",
+					skillTw, p1Desc, strings.Join(altDescs, "；"), skillTw,
+				))
+			} else {
+				add("alternateSkillPartAvailable", fmt.Sprintf(
+					"目前主技能「%s」WebPoB 僅顯示預設 skillPart=1（%s）的單段數值，但此技能另有次級／多重擊中計算分段：%s。不要只看 skillPart=1 的單段面板就誤判或放棄此技能，請用 webpob_edit_gem({skill: %q, skillPart: N}) 檢視各段傷害，並配齊技能等級、滿槽輔助與聯動技能後評估綜合實戰輸出。",
+					skillTw, p1Desc, strings.Join(altDescs, "；"), skillTw,
+				))
+			}
 		}
 	}
 
@@ -624,4 +688,61 @@ func legalSkillLevelExamplesForSnapshot(snap Snapshot) map[string][]string {
 		}
 	}
 	return out
+}
+
+// supportRequiresOwnAilmentInflict reports whether a support gem relies on the
+// supported skill itself inflicting tok (spreading/triggering/scaling ailments
+// inflicted by that skill), as opposed to merely granting bonus damage against
+// enemies already affected by an ailment from another skill.
+func supportRequiresOwnAilmentInflict(info *GemInfo, tok token) bool {
+	if info == nil {
+		return false
+	}
+	if factsOf(info).Cannot[tok] {
+		return false
+	}
+	blob := gemTextBlobLower(info)
+	switch tok {
+	case tokIgnite:
+		return containsAny(blob,
+			"ignites it inflicts", "ignite it inflicts", "spreading ignites",
+			"when supported skills ignite", "ignited by supported", "on igniting",
+			"chance to ignite", "more likely to ignite",
+			"magnitude of ignite", "ignite magnitude",
+			"其造成的點燃", "將其造成的點燃", "被輔助技能點燃", "點燃機率", "點燃幅度", "更容易點燃",
+		)
+	case tokFreeze:
+		return containsAny(blob,
+			"freezes it inflicts", "freeze it inflicts", "spreading freeze",
+			"when supported skills freeze", "frozen by supported", "on freezing",
+			"chance to freeze", "more likely to freeze", "freeze buildup",
+			"其造成的冰凍", "被輔助技能冰凍", "冰凍累積", "更容易冰凍",
+		)
+	case tokShock:
+		return containsAny(blob,
+			"shocks it inflicts", "shock it inflicts", "spreading shock",
+			"when supported skills shock", "shocked by supported", "on shocking",
+			"chance to shock", "more likely to shock",
+			"magnitude of shock", "shock magnitude",
+			"其造成的感電", "被輔助技能感電", "感電機率", "感電幅度", "更容易感電",
+		)
+	case tokBleed:
+		return containsAny(blob,
+			"bleeding it inflicts", "bleed it inflicts", "bleeding inflicted by",
+			"when supported skills inflict bleed", "bleeding enemies they",
+			"chance to bleed", "more likely to bleed",
+			"magnitude of bleeding", "bleeding magnitude",
+			"其造成的流血", "被輔助技能流血", "流血機率", "流血幅度", "更容易流血",
+		)
+	case tokPoison:
+		return containsAny(blob,
+			"poisons it inflicts", "poison it inflicts", "poison inflicted by",
+			"when supported skills poison", "poisoned by supported",
+			"chance to poison", "more likely to poison",
+			"magnitude of poison", "poison magnitude",
+			"其造成的中毒", "被輔助技能中毒", "中毒機率", "中毒幅度", "更容易中毒",
+		)
+	default:
+		return false
+	}
 }

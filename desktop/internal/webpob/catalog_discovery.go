@@ -492,7 +492,178 @@ func discoverCatalogActiveSkills(class, ascend, playstyle, weapon, query string,
 	return out
 }
 
+var uniqueNoiseTokens = map[string]bool{
+	"unique": true, "uniques": true, "item": true, "items": true,
+	"gear": true, "equipment": true, "傳奇": true, "传奇": true,
+	"裝備": true, "装备": true, "all": true, "list": true, "browse": true,
+}
+
+var uniqueTokenAliases = map[string][]string{
+	"十字弓":   {"crossbow"},
+	"弩":     {"crossbow"},
+	"弓":     {"bow"},
+	"細杖":    {"quarterstaff"},
+	"细杖":    {"quarterstaff"},
+	"長矛":    {"spear"},
+	"长矛":    {"spear"},
+	"錘":     {"mace"},
+	"锤":     {"mace"},
+	"法杖":    {"wand"},
+	"長杖":    {"staff"},
+	"长杖":    {"staff"},
+	"短杖":    {"sceptre"},
+	"頭盔":    {"helmet"},
+	"头盔":    {"helmet"},
+	"胸甲":    {"body armour"},
+	"手套":    {"gloves"},
+	"鞋子":    {"boots"},
+	"腰帶":    {"belt"},
+	"腰带":    {"belt"},
+	"護符":    {"amulet"},
+	"护符":    {"amulet"},
+	"項鍊":    {"amulet"},
+	"项链":    {"amulet"},
+	"戒指":    {"ring"},
+	"珠寶":    {"jewel"},
+	"珠宝":    {"jewel"},
+	"藥劑":    {"flask"},
+	"药剂":    {"flask"},
+	"符咒":    {"charm"},
+	"盾":     {"shield", "buckler"},
+	"箭袋":    {"quiver"},
+	"物理":    {"physical"},
+	"火焰":    {"fire"},
+	"冰冷":    {"cold"},
+	"閃電":    {"lightning"},
+	"闪电":    {"lightning"},
+	"混沌":    {"chaos"},
+	"元素":    {"elemental"},
+	"擲彈":    {"grenade"},
+	"掷弹":    {"grenade"},
+	"投射物":   {"projectile"},
+	"範圍":    {"area"},
+	"范围":    {"area"},
+	"暴擊":    {"critical"},
+	"暴击":    {"critical"},
+	"攻速":    {"attack speed"},
+	"生命":    {"life"},
+	"能量護盾":  {"energy shield"},
+	"護盾":    {"energy shield"},
+	"護甲":    {"armour"},
+	"閃避":    {"evasion"},
+	"精魂":    {"spirit"},
+	"點燃":    {"ignite"},
+	"点燃":    {"ignite"},
+	"冰凍":    {"freeze"},
+	"冰冻":    {"freeze"},
+	"感電":    {"shock"},
+	"感电":    {"shock"},
+	"流血":    {"bleed"},
+	"中毒":    {"poison"},
+	"穿透":    {"penetrat", "pierce"},
+	"冷卻":    {"cooldown"},
+	"冷却":    {"cooldown"},
+	"授予技能":  {"grants skill"},
+	"技能等級":  {"to level of"},
+	"主手":    {"weapon 1"},
+	"副手":    {"weapon 2"},
+	"helm":  {"helmet"},
+	"chest": {"body armour"},
+	"body":  {"body armour"},
+	"main":  {"weapon 1"},
+	"mainhand": {"weapon 1"},
+	"offhand":  {"weapon 2"},
+	"weapon":   {"weapon 1", "weapon 2"},
+}
+
+func tokenizeUniqueQuery(raw string) []string {
+	parts := strings.FieldsFunc(raw, func(r rune) bool {
+		switch r {
+		case ' ', '\t', '\n', '\r', ',', '，', '、', '/', '|', ';', '；', '+', '(', ')', '（', '）':
+			return true
+		}
+		return false
+	})
+	var out []string
+	seen := map[string]bool{}
+	for _, p := range parts {
+		tok := strings.ToLower(strings.TrimSpace(p))
+		if tok == "" || uniqueNoiseTokens[tok] || seen[tok] {
+			continue
+		}
+		seen[tok] = true
+		out = append(out, tok)
+	}
+	return out
+}
+
+func uniqueTokenMatches(blob, rawBlob, tok string) bool {
+	if strings.Contains(blob, tok) || strings.Contains(rawBlob, tok) {
+		return true
+	}
+	if alts, ok := uniqueTokenAliases[tok]; ok {
+		for _, a := range alts {
+			if strings.Contains(blob, a) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func uniqueSlotMatches(g *GemInfo, slotRaw string) bool {
+	s := strings.ToLower(strings.TrimSpace(slotRaw))
+	if s == "" {
+		return true
+	}
+	sBlob := strings.ToLower(g.Slot + " " + g.Base)
+	if strings.Contains(sBlob, s) || strings.Contains(g.Slot+" "+g.Base, slotRaw) {
+		return true
+	}
+	if alts, ok := uniqueTokenAliases[s]; ok {
+		for _, a := range alts {
+			if strings.Contains(sBlob, a) {
+				return true
+			}
+		}
+	}
+	// Handle e.g. "ring" matching "Ring 1", "flask" matching "Flask 1", "charm" matching "Charm 1".
+	for _, tok := range tokenizeUniqueQuery(slotRaw) {
+		if uniqueTokenMatches(sBlob, g.Slot+" "+g.Base, tok) {
+			return true
+		}
+	}
+	return false
+}
+
+func uniqueGrantedSkill(g *GemInfo) string {
+	if g == nil {
+		return ""
+	}
+	for _, line := range g.StatLines {
+		l := strings.TrimSpace(line)
+		if strings.HasPrefix(strings.ToLower(l), "grants skill:") {
+			return strings.TrimSpace(l[len("Grants Skill:"):])
+		}
+	}
+	return ""
+}
+
+func uniqueReqLevel(g *GemInfo) int {
+	if g == nil || strings.TrimSpace(g.Base) == "" {
+		return 0
+	}
+	if b := lookupBaseLoose(g.Base); b != nil && b.Level > 0 {
+		return b.Level
+	}
+	return 0
+}
+
 func browseCatalogItems(query, slot string, offset, limit int) map[string]any {
+	return browseCatalogUniques(query, slot, false, false, offset, limit)
+}
+
+func browseCatalogUniques(query, slot string, grantedSkillOnly, allowEmpty bool, offset, limit int) map[string]any {
 	if offset < 0 {
 		offset = 0
 	}
@@ -502,36 +673,73 @@ func browseCatalogItems(query, slot string, offset, limit int) map[string]any {
 	if limit > maxCatalogLimit {
 		limit = maxCatalogLimit
 	}
-	q := strings.ToLower(strings.TrimSpace(query))
-	slotLow := strings.ToLower(strings.TrimSpace(slot))
-	if q == "" && slotLow == "" {
+	tokens := tokenizeUniqueQuery(query)
+	slotTrim := strings.TrimSpace(slot)
+	if len(tokens) == 0 && slotTrim == "" && !grantedSkillOnly && !allowEmpty {
 		return nil
 	}
-	var hits []*GemInfo
+
+	type scoredUnique struct {
+		g     *GemInfo
+		score int
+	}
+	var strictHits []*GemInfo
+	var partialHits []scoredUnique
+
 	for _, g := range allUniques() {
 		if g == nil || strings.TrimSpace(g.En) == "" {
 			continue
 		}
-		if slotLow != "" {
-			sBlob := strings.ToLower(g.Slot + " " + g.Base)
-			if !strings.Contains(sBlob, slotLow) {
-				continue
+		if slotTrim != "" && !uniqueSlotMatches(g, slotTrim) {
+			continue
+		}
+		granted := uniqueGrantedSkill(g)
+		if grantedSkillOnly && granted == "" {
+			continue
+		}
+		if len(tokens) == 0 {
+			strictHits = append(strictHits, g)
+			continue
+		}
+		rawBlob := g.ID + " " + g.En + " " + g.ZhTw + " " + g.Base + " " + g.Slot + " " + g.Desc + " " + g.DescZhTw
+		blob := strings.ToLower(rawBlob)
+		matched := 0
+		for _, tok := range tokens {
+			if uniqueTokenMatches(blob, rawBlob, tok) {
+				matched++
 			}
 		}
-		if q != "" {
-			blob := strings.ToLower(g.ID + " " + g.En + " " + g.ZhTw + " " + g.Base + " " + g.Slot + " " + g.Desc + " " + g.DescZhTw)
-			if !strings.Contains(blob, q) && !strings.Contains(g.ZhTw, query) && !strings.Contains(g.DescZhTw, query) {
-				continue
-			}
+		if matched == len(tokens) {
+			strictHits = append(strictHits, g)
+		} else if matched > 0 && len(tokens) >= 2 {
+			partialHits = append(partialHits, scoredUnique{g: g, score: matched})
 		}
-		hits = append(hits, g)
+	}
+
+	var hits []*GemInfo
+	matchMode := "all"
+	if len(strictHits) > 0 {
+		sort.Slice(strictHits, func(i, j int) bool {
+			return strictHits[i].En < strictHits[j].En
+		})
+		hits = strictHits
+	} else if len(partialHits) > 0 {
+		matchMode = "partial"
+		sort.Slice(partialHits, func(i, j int) bool {
+			if partialHits[i].score != partialHits[j].score {
+				return partialHits[i].score > partialHits[j].score
+			}
+			return partialHits[i].g.En < partialHits[j].g.En
+		})
+		hits = make([]*GemInfo, 0, len(partialHits))
+		for _, p := range partialHits {
+			hits = append(hits, p.g)
+		}
 	}
 	if len(hits) == 0 {
 		return nil
 	}
-	sort.Slice(hits, func(i, j int) bool {
-		return hits[i].En < hits[j].En
-	})
+
 	total := len(hits)
 	start := offset
 	if start > total {
@@ -550,20 +758,35 @@ func browseCatalogItems(query, slot string, offset, limit int) map[string]any {
 			"base": g.Base,
 			"slot": g.Slot,
 		}
+		if reqLv := uniqueReqLevel(g); reqLv > 0 {
+			row["reqLevel"] = reqLv
+		}
+		if gs := uniqueGrantedSkill(g); gs != "" {
+			row["grantedSkill"] = gs
+		}
 		if desc := trimCatalogDesc(scrubForbidden(g.DescZhTw), catalogDescMaxRunes); desc != "" {
+			row["summary"] = desc
 			row["descZhTw"] = desc
 		}
 		rows = append(rows, row)
 	}
-	return map[string]any{
+	out := map[string]any{
 		"ok":        true,
 		"operation": OpInspect,
-		"kind":      KindItem,
+		"kind":      "unique",
 		"query":     query,
+		"matchMode": matchMode,
 		"matches":   rows,
 		"total":     total,
 		"offset":    start,
 		"limit":     limit,
 		"truncated": end < total,
 	}
+	if slotTrim != "" {
+		out["slot"] = slotTrim
+	}
+	if grantedSkillOnly {
+		out["grantedSkillOnly"] = true
+	}
+	return out
 }

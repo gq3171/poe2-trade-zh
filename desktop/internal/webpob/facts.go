@@ -243,11 +243,31 @@ func extractSentence(f *Facts, en, tw string) {
 	q := quoteSpan{EN: strings.TrimSpace(en), TW: strings.TrimSpace(tw)}
 	applies := appliesFromSentence(el, tl)
 
-	if containsAny(el, "cannot inflict shock", "cannot inflict shock") || strings.Contains(tl, "無法造成感電") || strings.Contains(tl, "無法施加感電") {
+	if containsAny(el, "cannot inflict elemental ailments", "unable to inflict elemental ailments") ||
+		strings.Contains(tl, "無法造成元素異常狀態") || strings.Contains(tl, "無法施加元素異常狀態") {
+		f.Cannot[tokIgnite] = true
+		f.Cannot[tokFreeze] = true
 		f.Cannot[tokShock] = true
 	}
-	if containsAny(el, "cannot ignite") || strings.Contains(tl, "無法點燃") {
+	if containsAny(el, "cannot inflict shock", "cannot shock", "unable to shock", "unable to inflict shock") ||
+		strings.Contains(tl, "無法造成感電") || strings.Contains(tl, "無法施加感電") || strings.Contains(tl, "無法感電") || strings.Contains(tl, "無法再感電") {
+		f.Cannot[tokShock] = true
+	}
+	if containsAny(el, "cannot ignite", "cannot inflict ignite", "unable to ignite", "unable to inflict ignite") ||
+		strings.Contains(tl, "無法點燃") || strings.Contains(tl, "無法再點燃") || strings.Contains(tl, "無法造成點燃") || strings.Contains(tl, "無法施加點燃") {
 		f.Cannot[tokIgnite] = true
+	}
+	if containsAny(el, "cannot freeze", "cannot inflict freeze", "unable to freeze", "unable to inflict freeze") ||
+		strings.Contains(tl, "無法冰凍") || strings.Contains(tl, "無法再冰凍") || strings.Contains(tl, "無法造成冰凍") || strings.Contains(tl, "無法施加冰凍") {
+		f.Cannot[tokFreeze] = true
+	}
+	if containsAny(el, "cannot bleed", "cannot inflict bleed", "unable to bleed", "unable to inflict bleed") ||
+		strings.Contains(tl, "無法流血") || strings.Contains(tl, "無法再流血") || strings.Contains(tl, "無法造成流血") || strings.Contains(tl, "無法施加流血") {
+		f.Cannot[tokBleed] = true
+	}
+	if containsAny(el, "cannot poison", "cannot inflict poison", "unable to poison", "unable to inflict poison") ||
+		strings.Contains(tl, "無法中毒") || strings.Contains(tl, "無法再中毒") || strings.Contains(tl, "無法造成中毒") || strings.Contains(tl, "無法施加中毒") {
+		f.Cannot[tokPoison] = true
 	}
 
 	if containsAny(el, "to shocked enem", "against shocked", "if there is a shocked", "killing shocked") ||

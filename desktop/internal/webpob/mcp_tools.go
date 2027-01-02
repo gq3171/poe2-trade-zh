@@ -2392,12 +2392,35 @@ func (s *MCPSession) toolReadDescription(args map[string]any) map[string]any {
 			return cat
 		}
 	}
+	slotFilter := firstArg(args, "slot", "weapon", "itemType")
+	grantedSkillOnly := asBool(args["grantedSkill"])
+	isUniqueKind := strings.EqualFold(kind, "unique") || strings.EqualFold(kind, "uniques") ||
+		(strings.EqualFold(kind, KindItem) && strings.EqualFold(firstArg(args, "rarity"), "unique"))
 	info := LookupDescribed(query)
 	if info == nil {
 		info = LookupGem(query)
 	}
+	if isUniqueKind {
+		// If the caller asked for an exact unique by name without extra browse filters,
+		// fall through to the detailed single-item card; otherwise browse the local unique catalog.
+		if info == nil || info.Kind != KindUnique || slotFilter != "" || grantedSkillOnly || query == "" {
+			if browsed := browseCatalogUniques(query, slotFilter, grantedSkillOnly, true, offset, limit); browsed != nil {
+				return browsed
+			}
+			return map[string]any{
+				"ok":        true,
+				"operation": OpInspect,
+				"kind":      "unique",
+				"query":     query,
+				"slot":      slotFilter,
+				"matches":   []map[string]any{},
+				"total":     0,
+				"hint":      "本機傳奇目錄沒有同時符合這些條件的傳奇。請放寬 query 關鍵字，或只傳 slot（如 Weapon 1 / Crossbow / Amulet / Helmet / Body Armour / Gloves / Boots / Ring / Belt / Jewel）再瀏覽。",
+			}
+		}
+	}
 	if info == nil && strings.EqualFold(kind, KindItem) {
-		if browsed := browseCatalogItems(query, firstArg(args, "slot", "weapon"), offset, limit); browsed != nil {
+		if browsed := browseCatalogUniques(query, slotFilter, grantedSkillOnly, slotFilter != "" || grantedSkillOnly, offset, limit); browsed != nil {
 			return browsed
 		}
 	}

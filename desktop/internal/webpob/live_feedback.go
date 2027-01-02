@@ -235,6 +235,26 @@ func gemUnlockCharacterLevel(tier int) int {
 	return 1 + (tier-1)*4
 }
 
+// supportGemUnlockCharacterLevel maps ordinary PoE2 support gem tiers (1..5 in
+// poe2-gems.json, corresponding to Uncut Support Gem Level I..V) to the
+// character level at which that tier unlocks during campaign progression:
+// Tier 1 (Act 1): Lv.1, Tier 2 (Act 2): Lv.16, Tier 3 (Act 3): Lv.31,
+// Tier 4 (Act 4 / Cruel): Lv.46, Tier 5 (Late Campaign / Endgame): Lv.58.
+func supportGemUnlockCharacterLevel(tier int) int {
+	switch {
+	case tier <= 1:
+		return 1
+	case tier == 2:
+		return 16
+	case tier == 3:
+		return 31
+	case tier == 4:
+		return 46
+	default:
+		return 58
+	}
+}
+
 func skillGemUnlockTooHigh(info *GemInfo, charLevel int) bool {
 	if info == nil || charLevel < 1 {
 		return false
@@ -243,7 +263,10 @@ func skillGemUnlockTooHigh(info *GemInfo, charLevel int) bool {
 		return true
 	}
 	if strings.EqualFold(info.Cat, "support") || info.Kind == KindSupport {
-		return false
+		if info.Tier < 2 {
+			return false
+		}
+		return supportGemUnlockCharacterLevel(info.Tier) > charLevel
 	}
 	if info.Tier < 2 {
 		return false
@@ -287,8 +310,14 @@ func gemRequiredLevelForCharacter(info *GemInfo) int {
 		return 0
 	}
 	need := gemCatalogRequiredLevel(info)
-	if !strings.EqualFold(info.Cat, "support") && info.Kind != KindSupport && info.Tier >= 2 {
-		if tierNeed := gemUnlockCharacterLevel(info.Tier); tierNeed > need {
+	if info.Tier >= 2 {
+		var tierNeed int
+		if strings.EqualFold(info.Cat, "support") || info.Kind == KindSupport {
+			tierNeed = supportGemUnlockCharacterLevel(info.Tier)
+		} else {
+			tierNeed = gemUnlockCharacterLevel(info.Tier)
+		}
+		if tierNeed > need {
 			need = tierNeed
 		}
 	}
@@ -296,11 +325,11 @@ func gemRequiredLevelForCharacter(info *GemInfo) int {
 }
 
 func charLevelOrTier(info *GemInfo) int {
-	if info == nil {
+	if info == nil || info.Tier < 2 {
 		return 0
 	}
-	if strings.EqualFold(info.Cat, "support") || info.Kind == KindSupport || info.Tier < 2 {
-		return 0
+	if strings.EqualFold(info.Cat, "support") || info.Kind == KindSupport {
+		return supportGemUnlockCharacterLevel(info.Tier)
 	}
 	return gemUnlockCharacterLevel(info.Tier)
 }
@@ -2055,6 +2084,9 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 		out = append(out, w)
 	}
 	for _, w := range endgameSynergyHeadroomWarnings(snap, calc) {
+		out = append(out, w)
+	}
+	for _, w := range lowLevelGemProgressionWarnings(snap) {
 		out = append(out, w)
 	}
 	if snap.Level >= 20 && snap.Level < 90 {
@@ -4379,7 +4411,13 @@ func equippedSupportEffects(snap Snapshot) []map[string]any {
 			if zhTw == "" {
 				zhTw = strings.TrimSpace(g.SkillID)
 			}
-			row := map[string]any{"zhTw": zhTw}
+			row := map[string]any{
+				"zhTw":    zhTw,
+				"quality": g.Quality,
+			}
+			if g.Level > 0 {
+				row["level"] = g.Level
+			}
 			if info != nil {
 				if tw := strings.TrimSpace(displayNameTW(info)); tw != "" {
 					row["zhTw"] = tw
@@ -6091,7 +6129,7 @@ func endgameHeadroomLines(snap Snapshot, calc LiveCalc) []map[string]any {
 		add("openJewelAffixes", note)
 	}
 	if equippedUniqueCount(snap) == 0 {
-		detail := "還沒試過任何傳奇，也還沒用 calculate 驗證技能對技能、異常狀態或球的倍率。請 webpob_study_builds／read_description 找能放大這套的傳奇與協同，寫入後再 calc 比較輸出與防禦。"
+		detail := `還沒試過任何傳奇，也還沒用 calculate 驗證技能對技能、異常狀態或球的倍率。請呼叫 webpob_read_description({kind: "unique", slot: "Weapon 1" / "Amulet" / "Helmet" / "Body Armour" / "Gloves" / "Boots" / "Ring" / "Belt", query: "關鍵字"}) 瀏覽本機完整傳奇目錄，挑選 1–2 件可能放大這套機制的傳奇寫入後再 webpob_apply 實算比較（若稀有裝更強可再換回稀有裝，此提示會在實測過傳奇後自動消除）。`
 		add("uniquesUnexplored", detail)
 	}
 	if equippedFlaskCount(snap) == 0 {
@@ -7782,4 +7820,70 @@ func markStaleSpiritFeedback(out map[string]any) {
 		out["staleSpirit"] = stale
 	}
 	out["spiritStale"] = true
+}
+
+// lowLevelGemProgressionWarnings emits read-only progression realism feedback
+// for early campaign stages (e.g. Lv.1 socketing 4-5 supports or Q20 gems).
+func lowLevelGemProgressionWarnings(snap Snapshot) []map[string]any {
+	lv := snap.Level
+	if lv <= 0 || lv >= 90 {
+		return nil
+	}
+	var notes []string
+	maxRealisticSupports := 5
+	if lv <= 15 {
+		maxRealisticSupports = 2
+	} else if lv <= 30 {
+		maxRealisticSupports = 3
+	} else if lv <= 50 {
+		maxRealisticSupports = 4
+	}
+	var overSocketed []string
+	var highQuality []string
+	for _, grp := range snap.Skills {
+		if grp.Disabled {
+			continue
+		}
+		activeName := ""
+		supCount := 0
+		for _, g := range grp.Gems {
+			if g.Disabled {
+				continue
+			}
+			if isSupportGem(g) {
+				supCount++
+			} else if activeName == "" {
+				activeName = gemDisplayTW(g)
+			}
+			if lv <= 15 && g.Quality > 0 {
+				name := gemDisplayTW(g)
+				if name == "" {
+					name = g.NameSpec
+				}
+				highQuality = append(highQuality, fmt.Sprintf("%s(Q%d)", name, g.Quality))
+			}
+		}
+		if supCount > maxRealisticSupports {
+			if activeName == "" {
+				activeName = "技能組"
+			}
+			overSocketed = append(overSocketed, fmt.Sprintf("%s(%d 顆輔助)", activeName, supCount))
+		}
+	}
+	if len(overSocketed) > 0 {
+		notes = append(notes, fmt.Sprintf("Lv.%d 戰役初期每顆技能建議最多 %d 顆輔助（目前：%s）", lv, maxRealisticSupports, strings.Join(overSocketed, "、")))
+	}
+	if len(highQuality) > 0 {
+		if len(highQuality) > 4 {
+			highQuality = append(highQuality[:4], fmt.Sprintf("等共 %d 顆", len(highQuality)))
+		}
+		notes = append(notes, fmt.Sprintf("Lv.%d 戰役初期寶石通常為 Q0（目前帶品質：%s），可用 webpob_edit_gem 設為 quality=0 讓開荒數字更貼近實戰", lv, strings.Join(highQuality, "、")))
+	}
+	if len(notes) == 0 {
+		return nil
+	}
+	return []map[string]any{{
+		"reason":   "lowLevelProgression",
+		"detailTw": strings.Join(notes, "；") + "。",
+	}}
 }
