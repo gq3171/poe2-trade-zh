@@ -244,7 +244,7 @@ func gemUnlockRefuse(info *GemInfo, charLevel int) map[string]any {
 	out["gemTier"] = info.Tier
 	out["unlockLevel"] = need
 	out["characterLevel"] = charLevel
-	out["hint"] = fmt.Sprintf("技能「%s」是寶石階層 %d，約需角色等級 %d，目前只有 %d。戰役階段請用較低階技能（例如爆炸擲彈），回到 99 再換燃油擲彈這類高階技能。", label, info.Tier, need, charLevel)
+	out["hint"] = fmt.Sprintf("技能「%s」是寶石階層 %d，約需角色等級 %d，目前只有 %d。戰役階段請改用這個等級能裝備的較低階技能（用 webpob_read_description 查解鎖階層），回到 99 再換高階技能。", label, info.Tier, need, charLevel)
 	return out
 }
 

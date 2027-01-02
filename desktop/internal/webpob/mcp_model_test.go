@@ -2,6 +2,7 @@ package webpob
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -64,8 +65,6 @@ func TestAgentPreFinishSelfCheckPrompt(t *testing.T) {
 		"lowTierRares",
 		"WebPoB 真的算不到",
 		"改寫「合規」",
-		"火藥疾行",
-		"計妥引線",
 		"三系都已 75%",
 		"不要再每格疊 Fire／Cold／Lightning Resistance",
 		"webpob_set_route 前",
@@ -93,7 +92,6 @@ func TestAgentPreFinishSelfCheckPrompt(t *testing.T) {
 		"一般多詞綴",
 		"+10% to Fire Resistance",
 		"skillGroups",
-		"燃油擲彈",
 		"女巫殺手",
 		"Concentration",
 		"strongerStageDiff",
@@ -118,6 +116,49 @@ func TestAgentPreFinishSelfCheckPrompt(t *testing.T) {
 	}
 	if !strings.Contains(modelSystemPrompt, "禁止使用：藏身处战神、藏身處戰神、Hideout Warrior") {
 		t.Error("prompt must keep the 藏身處戰神 / Hideout Warrior ban")
+	}
+}
+
+// TestStaticPromptsDoNotAnchorMercenaryGrenadePackage checks that the static
+// system prompt, nudges and tool descriptions no longer name the
+// 爆炸擲彈 / 計妥引線 package (or other specific Mercenary grenade and
+// crossbow examples) as the thing to pick. Dynamic runtime checks that fire
+// only when the live snapshot really has such a skill stay untouched.
+func TestStaticPromptsDoNotAnchorMercenaryGrenadePackage(t *testing.T) {
+	anchors := []string{
+		"爆炸擲彈", "Explosive Grenade", "ExplosiveGrenade",
+		"計妥引線", "Timed Fuse", "TimedFuse",
+		"火藥疾行", "Black Powder Blitz",
+		"爆炸箭矢", "Explosive Shot",
+		"燃油擲彈", "Oil Grenade",
+		"臨終悲歌", "先祖鋼弩", "雙重視界", "迷霧低語者",
+		"同一主技能可以留",
+	}
+	texts := map[string]string{
+		"modelSystemPrompt":   modelSystemPrompt,
+		"lastRoundSpeakNudge": lastRoundSpeakNudge,
+		"allocateTreeNudge":   allocateTreeNudge,
+		"autonomousActNudge":  autonomousActNudge,
+	}
+	for _, tool := range MCPTools() {
+		name, _ := tool["name"].(string)
+		b, err := json.Marshal(tool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		texts["tool "+name] = string(b)
+	}
+	for where, text := range texts {
+		for _, a := range anchors {
+			if strings.Contains(text, a) {
+				t.Errorf("%s still anchors on %q", where, a)
+			}
+		}
+	}
+	for _, want := range []string{"webpob_read_description", "webpob_calc", "阻止自我引爆"} {
+		if !strings.Contains(modelSystemPrompt, want) {
+			t.Errorf("general build-agnostic rule %q must stay in the system prompt", want)
+		}
 	}
 }
 

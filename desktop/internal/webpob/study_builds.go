@@ -698,7 +698,7 @@ func studyAnalysisFromSamples(samples []map[string]any) map[string]any {
 		"supportsHurt":       hurts,
 		"differences":        "每個樣本的核心技能、輔助連繫與防禦層都可能不同。把差異當研究材料，不要把其中一個的技能＋輔助＋裝備套餐整組複製。",
 		"unusedInteractions": unused,
-		"instruction":        "這些是分析用參考，不是可匯入成品，沒有 PoB 碼。結果 BD 的主技能＋輔助＋裝備組合不應整套複製其中一個樣本。同一主技能可以留，但必須自己組機制與輔助。",
+		"instruction":        "這些是分析用參考，不是可匯入成品，沒有 PoB 碼。結果 BD 的主技能＋輔助＋裝備組合不應整套複製其中一個樣本。不要把樣本的主技能當成預設答案；比較不同機制後自己選主技能，並自己組機制與輔助。",
 	}
 }
 

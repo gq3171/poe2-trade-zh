@@ -1691,7 +1691,7 @@ func skillWarnings(snap Snapshot) []map[string]any {
 			"skillTw":  displayNameTW(main),
 			"class":    snap.ClassName,
 			"reason":   "classMismatch",
-			"detailTw": displayNameTW(main) + " 只能給 " + strings.Join(main.Cls, "、") + " 用，不是 " + snap.ClassName + " 的技能。傭兵範圍攻擊請改用傭兵能用的範圍技能（擲彈、弩彈藥），不要用戰士錘擊（例如大地震擊／震地）。",
+			"detailTw": displayNameTW(main) + " 只能給 " + strings.Join(main.Cls, "、") + " 用，不是 " + snap.ClassName + " 的技能。傭兵範圍攻擊請改用傭兵能用的範圍技能（用 webpob_read_description 查傭兵可用的範圍技能再比較），不要用戰士錘擊（例如大地震擊／震地）。",
 		})
 	}
 	out = append(out, duplicateSupportWarnings(snap)...)
@@ -2003,7 +2003,7 @@ func calcWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
 			add("mainGemTooLow", fmt.Sprintf("主技能寶石只有 Lv.%d，角色已是 %d 級（可裝備上限 %d）。請 webpob_edit_gem 把主技能升到 %d（品質 20），不要用戰役等級 1 的寶石當終局。", mainLv, snap.Level, wear, wear))
 		}
 		if ammo, label := mainSkillIsWeakAmmunition(snap); ammo {
-			add("ammunitionAsMain", fmt.Sprintf("主技能「%s」是彈藥技能，視窗平均擊中／DPS 會偏低（常見只有兩三百擊中、五百 DPS）。請把主技能換成 分裂彈藥、電漿強擊矢、電能彈藥、爆炸箭矢或冰川弩箭，並把技能寶石維持 Lv.20／品質 20；同時確認裝填（reload）與多重弩箭，不要把永凍弩箭當終局主 DPS。", label))
+			add("ammunitionAsMain", fmt.Sprintf("主技能「%s」是彈藥技能，視窗平均擊中／DPS 會偏低（常見只有兩三百擊中、五百 DPS）。請用 webpob_read_description 查其他可用的弩技能並用 webpob_calc 比較後換主技能，並把技能寶石維持 Lv.20／品質 20；同時確認裝填（reload）與多重弩箭，不要把永凍弩箭當終局主 DPS。", label))
 		}
 	}
 	var blank []string
@@ -3023,7 +3023,7 @@ func incompleteBuildNudge(s *MCPSession) string {
 				if detail == "" {
 					detail = "主技能與職業不符。"
 				}
-				parts = append(parts, detail+" 請立刻用 webpob_edit_skill 或 webpob_new_build 換成該職業能用、也符合玩家要求（例如傭兵範圍攻擊用擲彈／弩彈藥）的技能。")
+				parts = append(parts, detail+" 請立刻用 webpob_edit_skill 或 webpob_new_build 換成該職業能用、也符合玩家要求的技能（用 webpob_read_description 查該職業可用的技能再比較）。")
 			case "copiedSample":
 			case "areaReduced":
 				detail := asString(w["detailTw"])
@@ -3405,7 +3405,7 @@ func weaponTypeMismatchWarnings(snap Snapshot) []map[string]any {
 					"skill":    g.SkillID,
 					"skillTw":  skillTw,
 					"weapon":   base.Name,
-					"detailTw": "技能「" + skillTw + "」需要弓，但主手是十字弓（" + base.Name + "）。請換成弓，或把技能改成擲彈／弩彈藥。",
+					"detailTw": "技能「" + skillTw + "」需要弓，但主手是十字弓（" + base.Name + "）。請換成弓，或把技能改成這把十字弓能用的技能（用 webpob_read_description 查 weaponRequirements）。",
 				})
 			}
 			if needXbow && !needBow && hasBow {
@@ -5855,7 +5855,7 @@ func endgameHeadroomLines(snap Snapshot, calc LiveCalc) []map[string]any {
 		add("missingEndgameLayers", layers)
 	}
 	if calc.Available && calc.Speed > 0 && calc.Speed < 0.5 {
-		add("endgameApsLow", fmt.Sprintf("主技能每秒攻擊／施放只有 %.2f（低於 0.5/s）。這通常是冷卻鎖定的擲彈（例如爆炸擲彈掛計妥引線卻沒有引爆技能）。終局請用 calculate 比較可連射的弩彈藥／多重擊中／真實技能對技能引爆，不要停在 0.26/s 的兩三千 DPS。", calc.Speed))
+		add("endgameApsLow", fmt.Sprintf("主技能每秒攻擊／施放只有 %.2f（低於 0.5/s）。頻率偏低通常代表技能被冷卻或引爆條件限制。終局請用 webpob_read_description 查主技能與輔助的冷卻／引爆機制，並用 calculate 比較可連射、多重擊中或更高倍率的技能與輔助，不要停在低頻率的低輸出。", calc.Speed))
 	}
 	if it := slotItem(snap, "Weapon 1"); itemSlotFilled(it) && weaponWantsLocalPhysPercent(it) && !weaponHasLocalPhysPercent(it.Lines) {
 		add("weaponMissingLocalPhys", "主手沒有本地 #% increased Physical Damage（物理／轉傷攻擊的第一傷害倍率）。請用 legalRolled 寫入該底材的本地增加物理傷害前綴，並把寶石升到 20／品質 20，再 calc。")

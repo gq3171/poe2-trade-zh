@@ -68,8 +68,11 @@ func TestCalcFlagsMainGemTooLowAndPermafrostAmmo(t *testing.T) {
 	if !got["spiritOverReserved"] {
 		t.Fatalf("Spirit 150/100 must flag spiritOverReserved, got %#v", warns)
 	}
-	if !strings.Contains(blob, "分裂彈藥") || !strings.Contains(blob, "Lv.20") {
-		t.Fatalf("ammo warning must suggest real main DPS skills and gem 20, got %s", blob)
+	if !strings.Contains(blob, "webpob_calc") || !strings.Contains(blob, "Lv.20") {
+		t.Fatalf("ammo warning must point at comparing other skills with calc and gem 20, got %s", blob)
+	}
+	if strings.Contains(blob, "爆炸箭矢") || strings.Contains(blob, "分裂彈藥") {
+		t.Fatalf("ammo warning must not name specific replacement skills, got %s", blob)
 	}
 }
 
