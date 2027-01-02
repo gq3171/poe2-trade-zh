@@ -156,6 +156,7 @@ func (s *MCPSession) toolReadBuild() map[string]any {
 		attachSpiritSummary(out, live, calc)
 	}
 	attachBossBenchmark(out, live, calc)
+	attachPassiveFrontiers(out, live)
 	return out
 }
 
@@ -547,7 +548,49 @@ func (s *MCPSession) toolEditPassives(args map[string]any) map[string]any {
 			out["hint"] = prev + " " + note
 		}
 	}
+	attachPassiveFrontiers(out, next)
 	return out
+}
+
+// attachPassiveFrontiers adds deduplicated, concise in-budget reachable passive
+// and ascendancy frontiers to successful build reads / passive edits whenever
+// points remain, so the Agent never needs to probe with bogus node IDs.
+func attachPassiveFrontiers(out map[string]any, snap Snapshot) {
+	if out == nil {
+		return
+	}
+	used := displayedPassiveCount(snap)
+	budget := displayedPassiveBudget(snap.Level)
+	remaining := budget - used
+	if remaining < 0 {
+		remaining = 0
+	}
+	if remaining > 0 {
+		out["passivesUsed"] = used
+		out["passivesBudget"] = budget
+		out["passivesRemaining"] = remaining
+		if _, ok := out["frontier"]; !ok {
+			if frontier := inBudgetFrontier(snap, remaining, connectableCandidateLimit); len(frontier) > 0 {
+				out["frontier"] = frontier
+			}
+		}
+	}
+	ascUsed := displayedAscendancyCount(snap)
+	ascBudget := maxAscendancyForLevel(snap.Level)
+	ascRem := ascBudget - ascUsed
+	if ascRem < 0 {
+		ascRem = 0
+	}
+	if ascRem > 0 {
+		out["ascendancyUsed"] = ascUsed
+		out["ascendancyBudget"] = ascBudget
+		out["ascendancyRemaining"] = ascRem
+		if _, ok := out["ascendancyFrontier"]; !ok {
+			if frontier := inBudgetAscendancyFrontier(snap, ascRem, connectableAscendancyLimit); len(frontier) > 0 {
+				out["ascendancyFrontier"] = frontier
+			}
+		}
+	}
 }
 
 func attachInBudgetFrontiers(out map[string]any, snap Snapshot) {
@@ -2304,9 +2347,37 @@ func (s *MCPSession) toolReadDescription(args map[string]any) map[string]any {
 	if isAscendancyDescKind(kind) {
 		return s.readAscendancyDescription(query, total, firstArg(args, "class"))
 	}
+	classFilter := firstArg(args, "class", "className")
+	playstyleFilter := firstArg(args, "playstyle", "tag", "style")
+	weaponFilter := firstArg(args, "weapon", "weaponType")
+	if strings.EqualFold(kind, "skill") || strings.EqualFold(kind, "active") {
+		exact := LookupGem(query)
+		browseRequested := query == "" || playstyleFilter != "" || weaponFilter != "" || (classFilter != "" && exact == nil) || (exact == nil)
+		if browseRequested {
+			asc := ""
+			if classFilter == "" && s != nil {
+				live := s.live()
+				if live.ClassName != "" && s.windowHoldsDraft() {
+					classFilter = live.ClassName
+					asc = live.Ascendancy
+				}
+			}
+			cat := discoverCatalogActiveSkills(classFilter, asc, playstyleFilter, weaponFilter, query, offset, limit)
+			cat["ok"] = true
+			cat["operation"] = OpInspect
+			cat["kind"] = "skill"
+			cat["query"] = query
+			return cat
+		}
+	}
 	info := LookupDescribed(query)
 	if info == nil {
 		info = LookupGem(query)
+	}
+	if info == nil && strings.EqualFold(kind, KindItem) {
+		if browsed := browseCatalogItems(query, firstArg(args, "slot", "weapon"), offset, limit); browsed != nil {
+			return browsed
+		}
 	}
 	treeKind := isTreeDescKind(kind) || (info != nil && (info.Kind == KindPassive || info.Kind == KindAscendancy))
 	if treeKind {

@@ -626,11 +626,14 @@ func inBudgetAscendancyFrontier(snap Snapshot, remaining, limit int) []map[strin
 	}
 	raw := connectableAscendancyCandidates(snap, 32)
 	out := make([]map[string]any, 0, limit)
+	seen := make(map[int]bool, limit)
 	for _, row := range raw {
+		id := asInt(row["nodeId"])
 		steps := asInt(row["steps"])
-		if steps <= 0 || steps > remaining {
+		if id <= 0 || seen[id] || steps <= 0 || steps > remaining {
 			continue
 		}
+		seen[id] = true
 		out = append(out, row)
 		if len(out) >= limit {
 			break
@@ -650,11 +653,14 @@ func inBudgetFrontier(snap Snapshot, remaining, limit int) []map[string]any {
 	}
 	raw := connectablePassiveCandidates(snap, 64)
 	out := make([]map[string]any, 0, limit)
+	seen := make(map[int]bool, limit)
 	for _, row := range raw {
+		id := asInt(row["nodeId"])
 		steps := asInt(row["steps"])
-		if steps <= 0 || steps > remaining {
+		if id <= 0 || seen[id] || steps <= 0 || steps > remaining {
 			continue
 		}
+		seen[id] = true
 		out = append(out, row)
 		if len(out) >= limit {
 			break

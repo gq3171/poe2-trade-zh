@@ -114,7 +114,8 @@ func (s *MCPSession) toolStudyBuilds(args map[string]any) map[string]any {
 	class := strings.TrimSpace(firstArg(args, "class", "className"))
 	ascend := strings.TrimSpace(firstArg(args, "ascendancy", "ascend"))
 	skill := strings.TrimSpace(firstArg(args, "skill", "mainSkill", "skillId"))
-	playstyle := strings.TrimSpace(firstArg(args, "playstyle", "style"))
+	playstyle := strings.TrimSpace(firstArg(args, "playstyle", "style", "tag"))
+	weapon := strings.TrimSpace(firstArg(args, "weapon", "weaponType"))
 	direction := strings.TrimSpace(firstArg(args, "direction", "query", "request"))
 	if class == "" || skill == "" {
 		if s != nil {
@@ -130,12 +131,12 @@ func (s *MCPSession) toolStudyBuilds(args map[string]any) map[string]any {
 			}
 		}
 	}
-	if class == "" && skill == "" && playstyle == "" && direction == "" {
+	if class == "" && skill == "" && playstyle == "" && weapon == "" && direction == "" {
 		return toolFail("webpob_study_builds requires a research direction you chose (class, ascendancy, skill, or playstyle).")
 	}
 	ensureGemCatalog()
 
-	key := strings.ToLower(strings.Join([]string{class, ascend, skill, playstyle, direction}, "|"))
+	key := strings.ToLower(strings.Join([]string{class, ascend, skill, playstyle, weapon, direction}, "|"))
 	now := time.Now()
 	studyMu.Lock()
 	if ent, ok := studyCache[key]; ok && now.Sub(ent.at) < studyCacheTTL {
@@ -158,6 +159,7 @@ func (s *MCPSession) toolStudyBuilds(args map[string]any) map[string]any {
 			"ascendancy": ascend,
 			"skill":      skill,
 			"playstyle":  playstyle,
+			"weapon":     weapon,
 			"text":       direction,
 		},
 		"hint": "這不是可匯入的成品，也沒有 PoB 碼。樣本只是分析用參考，不要整組複製其中一個的技能套餐，也不要從天梯共識當起點。先比較兩個以上機制方向、選 unusedInteractions，呼叫 webpob_set_blueprint，再組 BD。不要呼叫 webpob_import_build 套樣本。",
@@ -246,7 +248,7 @@ func (s *MCPSession) toolStudyBuilds(args map[string]any) map[string]any {
 				reason = "poe.ninja 公開頁沒有配裝列表。"
 			}
 		}
-		cleaned := studyUnavailableResult(out, key, class, ascend, skill, playstyle, direction, reason, lastStat)
+		cleaned := studyUnavailableResult(out, key, class, ascend, skill, playstyle, weapon, direction, reason, lastStat)
 		s.rememberStudyFrom(cleaned)
 		return cleaned
 	}
@@ -261,24 +263,30 @@ func (s *MCPSession) toolStudyBuilds(args map[string]any) map[string]any {
 	return cleaned
 }
 
-func studyUnavailableResult(out map[string]any, key, class, ascend, skill, playstyle, direction, reason string, status int) map[string]any {
+func studyUnavailableResult(out map[string]any, key, class, ascend, skill, playstyle, weapon, direction, reason string, status int) map[string]any {
 	out["reachable"] = false
+	out["cached"] = false
 	out["httpStatus"] = status
-	if rec := recordedStudyForDirection(class, ascend, skill, playstyle, direction); len(rec) > 0 {
-		out["cached"] = true
-		out["captured"] = recordedStudyCaptured
-		out["source"] = "cached poe.ninja observations from " + recordedStudyCaptured
-		out["samples"] = rec
-		out["analysis"] = recordedStudyAnalysis()
-		out["error"] = strings.TrimSpace(reason) + fmt.Sprintf("以下是 %s 記錄的公開頁觀察，不是即時抓取。沒有 PoB 碼，不要 import 或複製這些角色。理解機制後請自己組一套新 BD。", recordedStudyCaptured)
-		out["hint"] = "這不是可匯入的成品，也沒有 PoB 碼。三個 Witchhunter 樣本機制不同，不要整套複製其中一個的技能／輔助／裝備套餐。用 webpob_read_description 與 webpob_calc 自己組新 BD。"
-		return cacheStudy(key, stripImportableCodes(out).(map[string]any))
+	out["source"] = "embedded PoE2 skill catalog (poe.ninja unavailable)"
+	out["error"] = strings.TrimSpace(reason) + " 目前無法取得即時 poe.ninja 樣本，也沒有預設套裝樣本；改提供內嵌《流亡黯道 2》真實技能目錄候選（catalogCandidates），請自行挑選多種不同機制並用 webpob_calc 實算比較。"
+	catalog := discoverCatalogActiveSkills(class, ascend, playstyle, weapon, direction, 0, defaultCatalogLimit)
+	if rows, ok := catalog["candidates"].([]map[string]any); ok && len(rows) > 0 {
+		out["catalogCandidates"] = rows
+		out["catalogTotal"] = catalog["total"]
+		out["catalogTruncated"] = catalog["truncated"]
+		out["catalogTags"] = catalog["availableTags"]
+		if matched, ok := catalog["matchedTags"].([]string); ok && len(matched) > 0 {
+			out["catalogMatchedTags"] = matched
+		}
 	}
-	out["error"] = strings.TrimSpace(reason) + "觀察快取沒有符合這個研究方向的樣本。不要發明其他職業的天梯樣本。請用內嵌寶石敘述繼續設計新 BD。內嵌敘述不是 poe.ninja 樣本。"
-	if local := localMechanicStudy(class, ascend, skill, playstyle); local != nil {
-		local["source"] = "embedded gem descriptions — not poe.ninja samples"
-		out["localMechanics"] = local
+	if skill != "" {
+		if local := localMechanicStudy(class, ascend, skill, playstyle); local != nil {
+			local["source"] = "embedded gem descriptions — not poe.ninja samples"
+			out["localMechanics"] = local
+		}
 	}
+	out["hint"] = "即時 poe.ninja 不可用，已回傳符合此職業／玩法標籤的真實內嵌主動技能目錄（catalogCandidates）。不要預設綁定第一個技能；請挑出兩個以上不同機制方向（例如高頻／連發彈藥或快速施法 vs 冷卻／爆發／圖騰／異常觸發），用 webpob_read_description 查相容輔助與傳奇，再用 webpob_calc 實算比較後選出最強方案。"
+	out["next"] = "Inspect diverse candidates from catalogCandidates (or browse more via webpob_read_description kind=skill), compare at least two distinct mechanisms in webpob_set_blueprint, and benchmark them with webpob_calc before committing."
 	return cacheStudy(key, stripImportableCodes(out).(map[string]any))
 }
 

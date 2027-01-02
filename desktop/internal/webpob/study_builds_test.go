@@ -143,13 +143,20 @@ func TestStudyEmpty200ShellFallsBackToCache(t *testing.T) {
 	if asBool(out["reachable"]) {
 		t.Fatalf("empty 200 shell must be unavailable: %#v", out)
 	}
-	if !asBool(out["cached"]) {
-		t.Fatalf("empty 200 must return cached:true: %#v", out)
+	if asBool(out["cached"]) {
+		t.Fatalf("empty 200 must not return hardcoded cached samples: %#v", out)
+	}
+	if _, ok := out["samples"]; ok {
+		t.Fatalf("empty 200 must not return preset ladder samples: %#v", out["samples"])
+	}
+	cands := studySampleMaps(out["catalogCandidates"])
+	if len(cands) < 5 {
+		t.Fatalf("empty 200 must return embedded catalogCandidates, got %d: %#v", len(cands), out)
 	}
 	blob, _ := json.Marshal(out)
 	text := strings.ToLower(string(blob))
-	if !strings.Contains(text, "zensaki_cow") || !strings.Contains(text, "explosive grenade") {
-		t.Fatalf("empty 200 must return recorded skill names: %s", blob)
+	if strings.Contains(text, "zensaki_cow") {
+		t.Fatalf("empty 200 must not force hardcoded Zensaki_CoW sample: %s", blob)
 	}
 	if strings.Contains(string(blob), fakeStudyPoB) || strings.Contains(string(blob), "eNq") {
 		t.Fatalf("leaked PoB: %s", blob)
@@ -183,11 +190,8 @@ func TestStudyBuildsCloudflareLeavesNoInventedBuilds(t *testing.T) {
 	if asBool(out["reachable"]) {
 		t.Fatalf("403 must not claim a live reachable fetch: %#v", out)
 	}
-	if !asBool(out["cached"]) {
-		t.Fatalf("blocked Witchhunter study must return cached:true: %#v", out)
-	}
-	if asString(out["captured"]) != "2026-12-30" {
-		t.Fatalf("captured = %q", out["captured"])
+	if asBool(out["cached"]) {
+		t.Fatalf("blocked study must not return hardcoded cached samples: %#v", out)
 	}
 	if asBool(out["importable"]) {
 		t.Fatal("blocked study must not be importable")
@@ -196,44 +200,28 @@ func TestStudyBuildsCloudflareLeavesNoInventedBuilds(t *testing.T) {
 	if !strings.Contains(errText, "poe.ninja") || !strings.Contains(errText, "擋住") {
 		t.Fatalf("must say live fetch was blocked: %s", errText)
 	}
-	if !strings.Contains(errText, "2026-12-30") {
-		t.Fatalf("must label cached date: %s", errText)
+	if _, ok := out["samples"]; ok {
+		t.Fatalf("blocked study must not return hardcoded preset samples, got %#v", out["samples"])
 	}
-	samples := studySampleMaps(out["samples"])
-	if len(samples) == 0 {
-		t.Fatalf("blocked Witchhunter fetch must return recorded observations, got %#v", out)
+	cands := studySampleMaps(out["catalogCandidates"])
+	if len(cands) < 5 {
+		t.Fatalf("blocked study must return diverse embedded catalogCandidates, got %d: %#v", len(cands), out)
 	}
 	blob, err := json.Marshal(out)
 	if err != nil {
 		t.Fatal(err)
 	}
 	text := strings.ToLower(string(blob))
-	for _, want := range []string{"zensaki_cow", "explosive grenade", "elemental armament", "botiaraaaa", "permafrost bolts", "guobaoqing", "cyclone"} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("cached observations missing %q: %s", want, blob)
-		}
+	if strings.Contains(text, "zensaki_cow") {
+		t.Fatalf("blocked study must not return hardcoded Zensaki_CoW sample: %s", blob)
 	}
 	for _, bad := range []string{fakeStudyPoB, "eNq", `"pob"`, `"importCode"`, "pob://", "<build"} {
 		if strings.Contains(text, strings.ToLower(bad)) {
-			t.Fatalf("cached observations leaked importable material %q: %s", bad, blob)
+			t.Fatalf("catalog fallback leaked importable material %q: %s", bad, blob)
 		}
 	}
 	if _, ok := out["xml"]; ok {
 		t.Fatal("must not return xml")
-	}
-	analysis, _ := out["analysis"].(map[string]any)
-	if analysis == nil || !strings.Contains(asString(analysis["instruction"]), "不要") {
-		t.Fatalf("must instruct not to copy: %#v", out["analysis"])
-	}
-	if !strings.Contains(asString(analysis["instruction"]), "參考") && !strings.Contains(asString(analysis["instruction"]), "分析") {
-		t.Fatalf("analysis must say samples are references: %#v", analysis)
-	}
-	if !strings.Contains(asString(analysis["differences"]), "Zensaki") && !strings.Contains(asString(analysis["differences"]), "連擊") {
-		t.Fatalf("analysis must compare samples: %#v", analysis["differences"])
-	}
-	unused := studyStringList(analysis["unusedInteractions"])
-	if len(unused) == 0 {
-		t.Fatalf("analysis must point out unused interactions: %#v", analysis)
 	}
 }
 
@@ -267,8 +255,11 @@ func TestStudyBlockedUnrelatedClassHasNoCache(t *testing.T) {
 		t.Fatalf("must not invent other-class builds: %#v", out["samples"])
 	}
 	errText := asString(out["error"])
-	if !strings.Contains(errText, "沒有符合") && !strings.Contains(errText, "觀察快取") {
-		t.Fatalf("must say cache has no matching sample: %s", errText)
+	if !strings.Contains(errText, "poe.ninja") || !strings.Contains(errText, "catalogCandidates") {
+		t.Fatalf("must say live poe.ninja unavailable and return catalogCandidates: %s", errText)
+	}
+	if cands := studySampleMaps(out["catalogCandidates"]); len(cands) == 0 {
+		t.Fatalf("unrelated class should still get real embedded catalogCandidates: %#v", out)
 	}
 	blob, _ := json.Marshal(out)
 	if strings.Contains(string(blob), fakeStudyPoB) || strings.Contains(string(blob), "eNq") {
@@ -416,11 +407,11 @@ func TestStudyLivePublicPage(t *testing.T) {
 		t.Log("reachable but no samples — empty public shell")
 	}
 	if !asBool(out["reachable"]) {
-		if !asBool(out["cached"]) {
-			t.Fatalf("blocked live fetch must fall back to dated cache or say none: %#v", out)
+		if asBool(out["cached"]) {
+			t.Fatalf("blocked live fetch must not return hardcoded cached samples: %#v", out)
 		}
-		if len(samples) == 0 {
-			t.Fatalf("Witchhunter blocked fetch must return recorded samples: %#v", out)
+		if cands := studySampleMaps(out["catalogCandidates"]); len(cands) == 0 {
+			t.Fatalf("blocked live fetch must return embedded catalogCandidates: %#v", out)
 		}
 	}
 }
