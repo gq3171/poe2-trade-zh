@@ -255,6 +255,33 @@ func supportGemUnlockCharacterLevel(tier int) int {
 	}
 }
 
+// effectiveSupportTier returns a support gem's catalog tier, or infers tiers
+// II-V from the English Roman-numeral suffix when poe2-gems.json omits tier.
+func effectiveSupportTier(info *GemInfo) int {
+	if info == nil {
+		return 0
+	}
+	if info.Tier > 0 {
+		return info.Tier
+	}
+	if !strings.EqualFold(info.Cat, "support") && info.Kind != KindSupport {
+		return 0
+	}
+	en := strings.TrimSpace(info.En)
+	switch {
+	case strings.HasSuffix(en, " V"):
+		return 5
+	case strings.HasSuffix(en, " IV"):
+		return 4
+	case strings.HasSuffix(en, " III"):
+		return 3
+	case strings.HasSuffix(en, " II"):
+		return 2
+	default:
+		return 0
+	}
+}
+
 func skillGemUnlockTooHigh(info *GemInfo, charLevel int) bool {
 	if info == nil || charLevel < 1 {
 		return false
@@ -263,10 +290,11 @@ func skillGemUnlockTooHigh(info *GemInfo, charLevel int) bool {
 		return true
 	}
 	if strings.EqualFold(info.Cat, "support") || info.Kind == KindSupport {
-		if info.Tier < 2 {
+		tier := effectiveSupportTier(info)
+		if tier < 2 {
 			return false
 		}
-		return supportGemUnlockCharacterLevel(info.Tier) > charLevel
+		return supportGemUnlockCharacterLevel(tier) > charLevel
 	}
 	if info.Tier < 2 {
 		return false
@@ -310,12 +338,16 @@ func gemRequiredLevelForCharacter(info *GemInfo) int {
 		return 0
 	}
 	need := gemCatalogRequiredLevel(info)
-	if info.Tier >= 2 {
+	tier := info.Tier
+	if strings.EqualFold(info.Cat, "support") || info.Kind == KindSupport {
+		tier = effectiveSupportTier(info)
+	}
+	if tier >= 2 {
 		var tierNeed int
 		if strings.EqualFold(info.Cat, "support") || info.Kind == KindSupport {
-			tierNeed = supportGemUnlockCharacterLevel(info.Tier)
+			tierNeed = supportGemUnlockCharacterLevel(tier)
 		} else {
-			tierNeed = gemUnlockCharacterLevel(info.Tier)
+			tierNeed = gemUnlockCharacterLevel(tier)
 		}
 		if tierNeed > need {
 			need = tierNeed
@@ -1380,6 +1412,8 @@ func (s *MCPSession) attachLiveFeedback(out map[string]any, snap Snapshot) map[s
 	attachAllocatedAscendancyNotables(out, snap)
 	attachEquippedSpiritSkillEffects(out, snap)
 	attachEquippedSupportEffects(out, snap)
+	attachEquippedUniqueEffects(out, snap)
+	attachMainSkillBaseFacts(out, snap)
 	if s == nil || !s.calcNeedsRefresh() {
 		attachSpiritSummary(out, snap, calc)
 	}
@@ -4447,6 +4481,120 @@ func attachEquippedSupportEffects(out map[string]any, snap Snapshot) {
 		return
 	}
 	out["equippedSupportEffects"] = rows
+}
+
+func equippedUniqueEffects(snap Snapshot) []map[string]any {
+	var out []map[string]any
+	for _, it := range snap.Items {
+		if !itemSlotFilled(it) || !itemRarityIsUnique(it.Lines) {
+			continue
+		}
+		slot := normalizeEquipmentSlot(it.Slot)
+		g := uniqueCatalogIdentity(it)
+		var mods []string
+		nameTw := strings.TrimSpace(itemRareName(it.Lines))
+		nameEn := ""
+		base := itemCatalogBase(it)
+		if g != nil {
+			if tw := strings.TrimSpace(displayNameTW(g)); tw != "" {
+				nameTw = tw
+			}
+			nameEn = strings.TrimSpace(g.En)
+			if strings.TrimSpace(g.Base) != "" {
+				base = strings.TrimSpace(g.Base)
+			}
+			mods = officialUniqueModLines(g)
+		}
+		if len(mods) == 0 {
+			mods = itemExplicitModLines(it.Lines)
+		}
+		row := map[string]any{
+			"slot": slot,
+			"zhTw": nameTw,
+			"base": base,
+			"mods": mods,
+		}
+		if nameEn != "" {
+			row["en"] = nameEn
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+func attachEquippedUniqueEffects(out map[string]any, snap Snapshot) {
+	if out == nil {
+		return
+	}
+	rows := equippedUniqueEffects(snap)
+	if len(rows) == 0 {
+		return
+	}
+	out["equippedUniqueEffects"] = rows
+}
+
+func mainSkillBaseFacts(snap Snapshot) map[string]any {
+	gem, info, curPart := mainSkillPartInfo(snap)
+	if info == nil {
+		return nil
+	}
+	row := map[string]any{
+		"zhTw":    displayNameTW(info),
+		"en":      strings.TrimSpace(info.En),
+		"level":   gem.Level,
+		"quality": gem.Quality,
+	}
+	if info.Cooldown > 0 {
+		row["baseCooldownSec"] = info.Cooldown
+	}
+	if info.CastTime > 0 {
+		row["baseCastTimeSec"] = info.CastTime
+	}
+	if info.AttackSpeedMult > 0 {
+		row["attackSpeedMultiplier"] = info.AttackSpeedMult
+	}
+	if info.AttackMult > 0 {
+		row["attackDamageMultiplierPct"] = info.AttackMult
+	}
+	var conversions []string
+	var keyStats []string
+	for _, st := range info.StatLines {
+		s := strings.TrimSpace(st)
+		if s == "" {
+			continue
+		}
+		low := strings.ToLower(s)
+		if strings.Contains(low, "converted to") || strings.Contains(s, "轉換為") {
+			conversions = append(conversions, s)
+		}
+		if len(keyStats) < 5 {
+			keyStats = append(keyStats, s)
+		}
+	}
+	if len(conversions) > 0 {
+		row["damageConversions"] = conversions
+	}
+	if len(keyStats) > 0 {
+		row["keyStatLines"] = keyStats
+	}
+	if len(info.Parts) > 1 {
+		row["selectedPart"] = curPart
+		if pname := selectedPartName(info, curPart); pname != "" {
+			row["selectedPartName"] = pname
+		}
+	}
+	return row
+}
+
+func attachMainSkillBaseFacts(out map[string]any, snap Snapshot) {
+	if out == nil {
+		return
+	}
+	facts := mainSkillBaseFacts(snap)
+	if len(facts) == 0 {
+		return
+	}
+	out["mainSkillBaseFacts"] = facts
 }
 
 func attachEquippedSpiritSkillEffects(out map[string]any, snap Snapshot) {
@@ -7855,7 +8003,7 @@ func lowLevelGemProgressionWarnings(snap Snapshot) []map[string]any {
 			} else if activeName == "" {
 				activeName = gemDisplayTW(g)
 			}
-			if lv <= 15 && g.Quality > 0 {
+			if lv <= 60 && g.Quality > 0 {
 				name := gemDisplayTW(g)
 				if name == "" {
 					name = g.NameSpec
@@ -7877,7 +8025,11 @@ func lowLevelGemProgressionWarnings(snap Snapshot) []map[string]any {
 		if len(highQuality) > 4 {
 			highQuality = append(highQuality[:4], fmt.Sprintf("等共 %d 顆", len(highQuality)))
 		}
-		notes = append(notes, fmt.Sprintf("Lv.%d 戰役初期寶石通常為 Q0（目前帶品質：%s），可用 webpob_edit_gem 設為 quality=0 讓開荒數字更貼近實戰", lv, strings.Join(highQuality, "、")))
+		stageLabel := "戰役階段（Lv.60 以下）"
+		if lv <= 15 {
+			stageLabel = "戰役初期"
+		}
+		notes = append(notes, fmt.Sprintf("Lv.%d %s寶石通常為 Q0（目前帶品質：%s），可用 webpob_edit_gem 設為 quality=0 讓開荒數字更貼近實戰", lv, stageLabel, strings.Join(highQuality, "、")))
 	}
 	if len(notes) == 0 {
 		return nil

@@ -452,6 +452,11 @@ func endgameSynergyHeadroomWarnings(snap Snapshot, calc LiveCalc) []map[string]a
 		add("bossOneShotRisk", detail)
 	}
 
+	// 4. Dead defense affixes (e.g. +Evasion on rings when live Evasion is 0).
+	for _, w := range deadDefenseAffixWarnings(snap, calc) {
+		out = append(out, w)
+	}
+
 	return out
 }
 
@@ -694,6 +699,227 @@ func legalSkillLevelExamplesForSnapshot(snap Snapshot) map[string][]string {
 // supported skill itself inflicting tok (spreading/triggering/scaling ailments
 // inflicted by that skill), as opposed to merely granting bonus damage against
 // enemies already affected by an ailment from another skill.
+// heraldRequiredAilment inspects a persistent buff/herald gem's catalog
+// description for an enemy-ailment trigger prerequisite (data-driven from
+// poe2-gems.json, no hardcoded skill names).
+func heraldRequiredAilment(info *GemInfo) (partCondition, bool) {
+	if info == nil {
+		return partCondition{}, false
+	}
+	if !gemHasTag(info, "herald") && !(gemHasTag(info, "persistent") && gemHasTag(info, "buff")) {
+		return partCondition{}, false
+	}
+	desc := strings.ToLower(strings.TrimSpace(info.Desc))
+	if desc == "" {
+		return partCondition{}, false
+	}
+	switch {
+	case containsAny(desc, "killing shocked", "shocked enemies", "shocked enemy") && !containsAny(desc, "inflict shock", "hits shock"):
+		return partCondition{tokShock, "感電", "能穩定造成感電的閃電技能或感電機率來源"}, true
+	case containsAny(desc, "killing a poisoned", "poisoned enemies", "poisoned enemy") && !containsAny(desc, "inflict poison", "hits poison"):
+		return partCondition{tokPoison, "中毒", "能穩定造成中毒的混沌／中毒技能或中毒機率來源"}, true
+	case containsAny(desc, "shattering an enemy", "shattering enemies", "killing a frozen", "frozen enemy", "frozen enemies") && !containsAny(desc, "inflict freeze", "hits freeze"):
+		return partCondition{tokFreeze, "冰凍／碎冰", "能穩定造成冰凍的冰冷技能或冰凍來源"}, true
+	case containsAny(desc, "enemy with blood loss", "enemies with blood loss", "bleeding enemy", "bleeding enemies") && !containsAny(desc, "inflict bleed", "inflict bleeding", "inflict blood loss"):
+		return partCondition{tokBleed, "流血／失血", "能造成流血／失血的物理技能或流血機率來源"}, true
+	case containsAny(desc, "killing an ignited", "ignited enemy", "ignited enemies") && !containsAny(desc, "inflict ignite", "hits ignite"):
+		return partCondition{tokIgnite, "點燃", "能穩定造成點燃的火焰技能或點燃機率來源"}, true
+	}
+	return partCondition{}, false
+}
+
+func supportGrantsAilmentChance(info *GemInfo, cond token) bool {
+	if info == nil || gemForbidsCondition(info, cond) {
+		return false
+	}
+	blob := gemBlobLower(info)
+	switch cond {
+	case tokShock:
+		return containsAny(blob, "chance to shock", "always shock", "inflict shock", "感電機率")
+	case tokPoison:
+		return containsAny(blob, "chance to poison", "always poison", "inflict poison", "中毒機率")
+	case tokFreeze:
+		return containsAny(blob, "chance to freeze", "always freeze", "inflict freeze", "freeze buildup", "冰凍累積", "冰凍機率")
+	case tokBleed:
+		return containsAny(blob, "chance to bleed", "chance to inflict bleeding", "inflict bleed", "流血機率")
+	case tokIgnite:
+		return containsAny(blob, "chance to ignite", "always ignite", "inflict ignite", "點燃機率")
+	}
+	return false
+}
+
+// unfulfilledAilmentBuffWarnings checks whether any enabled persistent buff or
+// herald requires killing/hitting enemies affected by a specific ailment that
+// no other enabled active skill, support, or gear item in the build supplies.
+func unfulfilledAilmentBuffWarnings(snap Snapshot) []map[string]any {
+	var out []map[string]any
+	for bi, bgrp := range snap.Skills {
+		if bgrp.Disabled {
+			continue
+		}
+		for _, bg := range bgrp.Gems {
+			if bg.Disabled || isSupportGem(bg) {
+				continue
+			}
+			binfo := lookupGemOf(bg)
+			cond, ok := heraldRequiredAilment(binfo)
+			if !ok {
+				continue
+			}
+			supplied := gearSuppliesCondition(snap, cond.tok)
+			if !supplied {
+				for gi, grp := range snap.Skills {
+					if grp.Disabled || gi == bi {
+						continue
+					}
+					if len(groupConditionBlockers(grp, cond.tok)) > 0 {
+						continue
+					}
+					hasNonHeraldActive := false
+					for _, g := range grp.Gems {
+						if g.Disabled || isSupportGem(g) {
+							continue
+						}
+						oi := lookupGemOf(g)
+						if oi == nil || oi.Kind == KindSupport || gemHasTag(oi, "herald") {
+							continue
+						}
+						hasNonHeraldActive = true
+						if activeSkillCanSupplyCondition(oi, cond.tok) {
+							supplied = true
+							break
+						}
+					}
+					if !supplied && hasNonHeraldActive {
+						for _, g := range grp.Gems {
+							if g.Disabled || !isSupportGem(g) {
+								continue
+							}
+							if supportGrantsAilmentChance(lookupGemOf(g), cond.tok) {
+								supplied = true
+								break
+							}
+						}
+					}
+					if supplied {
+						break
+					}
+				}
+			}
+			if supplied {
+				continue
+			}
+			buffTw := displayNameTW(binfo)
+			spiritNote := ""
+			if binfo.SpiritReserve > 0 {
+				spiritNote = fmt.Sprintf("（佔用 %d 精魂）", binfo.SpiritReserve)
+			}
+			detail := fmt.Sprintf(
+				"精魂增益「%s」%s需要擊殺／擊中處於「%s」狀態的敵人才能觸發，但目前沒有其他已啟用主動技能、輔助或裝備提供穩定的%s來源。請補上%s，或換成構筑實際能觸發的精魂技能，避免浪費精魂。",
+				buffTw, spiritNote, cond.labelTw, cond.labelTw, cond.hintTw,
+			)
+			out = append(out, map[string]any{
+				"reason":   "unfulfilledAilmentBuff",
+				"skillTw":  buffTw,
+				"need":     string(cond.tok),
+				"detailTw": detail,
+			})
+		}
+	}
+	return out
+}
+
+// deadDefenseAffixWarnings flags pure Evasion / Energy Shield / Armour explicit
+// affixes on rare items when the live WebPoB calculation reports 0 for that
+// defense layer (for example +Evasion on rings while Evasion = 0). Hybrid lines
+// (such as "Armour and Evasion") are ignored when the paired defense is > 0.
+func deadDefenseAffixWarnings(snap Snapshot, calc LiveCalc) []map[string]any {
+	if !calc.Available {
+		return nil
+	}
+	type defCheck struct {
+		labelTw string
+		zero    bool
+		match   func(low string) bool
+	}
+	checks := []defCheck{
+		{
+			labelTw: "閃避（Evasion = 0）",
+			zero:    calc.Evasion <= 0,
+			match: func(low string) bool {
+				if !strings.Contains(low, "evasion") {
+					return false
+				}
+				if strings.Contains(low, "armour") && calc.Armour > 0 {
+					return false
+				}
+				if strings.Contains(low, "energy shield") && calc.EnergyShield > 0 {
+					return false
+				}
+				return strings.Contains(low, "to evasion") || strings.Contains(low, "increased evasion")
+			},
+		},
+		{
+			labelTw: "能量護盾（Energy Shield = 0）",
+			zero:    calc.EnergyShield <= 0,
+			match: func(low string) bool {
+				if !strings.Contains(low, "energy shield") {
+					return false
+				}
+				if strings.Contains(low, "armour") && calc.Armour > 0 {
+					return false
+				}
+				if strings.Contains(low, "evasion") && calc.Evasion > 0 {
+					return false
+				}
+				return strings.Contains(low, "maximum energy shield") || strings.Contains(low, "increased energy shield")
+			},
+		},
+		{
+			labelTw: "護甲（Armour = 0）",
+			zero:    calc.Armour <= 0,
+			match: func(low string) bool {
+				if !strings.Contains(low, "armour") {
+					return false
+				}
+				if strings.Contains(low, "evasion") && calc.Evasion > 0 {
+					return false
+				}
+				if strings.Contains(low, "energy shield") && calc.EnergyShield > 0 {
+					return false
+				}
+				return strings.Contains(low, "to armour") || strings.Contains(low, "increased armour")
+			},
+		},
+	}
+	var out []map[string]any
+	for _, dc := range checks {
+		if !dc.zero {
+			continue
+		}
+		var hits []string
+		for _, it := range snap.Items {
+			if !itemSlotFilled(it) || itemRarityIsUnique(it.Lines) {
+				continue
+			}
+			slot := normalizeEquipmentSlot(it.Slot)
+			for _, line := range itemExplicitModLines(it.Lines) {
+				if dc.match(strings.ToLower(line)) {
+					hits = append(hits, slot+"「"+strings.TrimSpace(line)+"」")
+				}
+			}
+		}
+		if len(hits) == 0 {
+			continue
+		}
+		out = append(out, map[string]any{
+			"reason":   "deadDefenseAffix",
+			"detailTw": fmt.Sprintf("角色目前 %s，但稀有裝備仍帶有純對應防禦詞綴：%s。這些詞綴目前沒有生效，建議改換成生命、有效抗性、護甲或輸出詞綴。", dc.labelTw, strings.Join(hits, "、")),
+		})
+	}
+	return out
+}
+
 func supportRequiresOwnAilmentInflict(info *GemInfo, tok token) bool {
 	if info == nil {
 		return false

@@ -1739,7 +1739,8 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 		}
 	}
 	fp := itemWriteFingerprint(it)
-	if itemWriteFingerprint(slotItem(live, it.Slot)) == fp && fp != "" {
+	curSlotItem := slotItem(live, it.Slot)
+	if itemWriteFingerprint(curSlotItem) == fp && fp != "" && itemDeclaredItemLevel(curSlotItem) == itemDeclaredItemLevel(it) {
 		n := s.noteWrittenItem(fp)
 		out := equipmentUnchangedResult(live, it, n)
 		attachResolvedBases(out, resolved, itemWarns)
@@ -2768,6 +2769,8 @@ func (s *MCPSession) applyLiveWindow(waitCalc bool) map[string]any {
 	attachAllocatedAscendancyNotables(out, live)
 	attachEquippedSpiritSkillEffects(out, live)
 	attachEquippedSupportEffects(out, live)
+	attachEquippedUniqueEffects(out, live)
+	attachMainSkillBaseFacts(out, live)
 	attachSpiritSummary(out, live, calc)
 	attachSocketedJewelFacts(out, live)
 	attachEquippedActiveSkillsTW(out, live)

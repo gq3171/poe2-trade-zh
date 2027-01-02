@@ -37,8 +37,12 @@ type GemInfo struct {
 	AttrStr       int
 	AttrDex       int
 	AttrInt       int
-	SpiritReserve int
-	Parts         []GemPartInfo
+	SpiritReserve   int
+	Cooldown        float64
+	CastTime        float64
+	AttackSpeedMult float64
+	AttackMult      float64
+	Parts           []GemPartInfo
 }
 
 // GemPartInfo describes one calculation part (skillPart) of a multi-part PoE2 skill.
@@ -107,6 +111,10 @@ type gemJSON struct {
 	Parts    []gemPartJSON                `json:"parts"`
 	Ls       map[string]gemLevelStatsJSON `json:"ls"`
 	Sr       float64                      `json:"sr"`
+	Cd       float64                      `json:"cd"`
+	Ct       float64                      `json:"ct"`
+	Asm      float64                      `json:"asm"`
+	Am       float64                      `json:"am"`
 }
 
 var (
@@ -188,8 +196,12 @@ func setGemCatalog(raw []byte) error {
 			StatLines:     append(append([]string(nil), src.St...), harvestGemStatExtras(src)...),
 			Cls:           append([]string(nil), src.Cls...),
 			Color:         strings.ToLower(strings.TrimSpace(src.Color)),
-			SpiritReserve: int(src.Sr),
-			Parts:         harvestGemParts(src.Parts),
+			SpiritReserve:   int(src.Sr),
+			Cooldown:        src.Cd,
+			CastTime:        src.Ct,
+			AttackSpeedMult: src.Asm,
+			AttackMult:      src.Am,
+			Parts:           harvestGemParts(src.Parts),
 		}
 		if len(src.Attr) > 0 {
 			g.AttrStr = int(src.Attr[0])

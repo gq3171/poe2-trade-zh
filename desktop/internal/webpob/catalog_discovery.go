@@ -687,7 +687,7 @@ func browseCatalogUniques(query, slot string, grantedSkillOnly, allowEmpty bool,
 	var partialHits []scoredUnique
 
 	for _, g := range allUniques() {
-		if g == nil || strings.TrimSpace(g.En) == "" {
+		if g == nil || strings.TrimSpace(g.En) == "" || strings.TrimSpace(g.Base) == "" || len(officialUniqueModLines(g)) == 0 {
 			continue
 		}
 		if slotTrim != "" && !uniqueSlotMatches(g, slotTrim) {

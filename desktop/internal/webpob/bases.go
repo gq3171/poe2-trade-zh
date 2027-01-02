@@ -415,6 +415,7 @@ func resolveItemsForWrite(items []Item, hint baseHint) ([]Item, []map[string]any
 	var warns []map[string]any
 	for _, it := range items {
 		it = canonicalizeUniqueItem(it)
+		var canonicalUnique *GemInfo
 		if itemRarityIsUnique(it.Lines) {
 			g := uniqueCatalogIdentity(it)
 			if g == nil || len(officialUniqueModLines(g)) == 0 {
@@ -428,9 +429,49 @@ func resolveItemsForWrite(items []Item, hint baseHint) ([]Item, []map[string]any
 				warns = append(warns, w)
 				continue
 			}
+			canonicalUnique = g
 		}
 		slotHint := hint
 		slotHint.Slot = normalizeEquipmentSlot(it.Slot)
+		canonicalUniqueBase := canonicalUnique != nil &&
+			strings.TrimSpace(canonicalUnique.Base) != "" &&
+			LookupItemBase(canonicalUnique.Base) == nil &&
+			strings.EqualFold(strings.TrimSpace(itemDeclaredBase(it.Lines)), strings.TrimSpace(canonicalUnique.Base))
+		if canonicalUniqueBase {
+			if !canonicalUniqueSlotCompatible(canonicalUnique.Slot, slotHint.Slot) {
+				suggest := suggestWearableBases(slotHint, 5)
+				detail := "傳奇「" + displayNameTW(canonicalUnique) + "」底材「" + canonicalUnique.Base + "」不屬於欄位 " + slotHint.Slot + "（應裝備於 " + canonicalUnique.Slot + "），沒有寫入。"
+				w := map[string]any{
+					"slot":     slotHint.Slot,
+					"from":     canonicalUnique.Base,
+					"to":       "",
+					"reason":   "wrongSlot",
+					"detailTw": detail,
+				}
+				if len(suggest) > 0 {
+					w["suggestedBases"] = suggest
+				}
+				warns = append(warns, w)
+				continue
+			}
+			if hint.Level > 0 {
+				if reqLv := uniqueReqLevel(canonicalUnique); reqLv > hint.Level {
+					warns = append(warns, map[string]any{
+						"slot":           slotHint.Slot,
+						"from":           canonicalUnique.Base,
+						"to":             "",
+						"reason":         "itemReqLevelTooHigh",
+						"requiredLevel":  reqLv,
+						"characterLevel": hint.Level,
+						"detailTw":       fmt.Sprintf("傳奇「%s」需求等級 %d，目前角色只有 %d，不能寫入。", displayNameTW(canonicalUnique), reqLv, hint.Level),
+						"suggestedBases": suggestWearableBases(slotHint, 8),
+					})
+					continue
+				}
+			}
+			out = append(out, ensureDeclaredItemLevel(it, hint.Level))
+			continue
+		}
 		it, res := resolveItemBase(it, slotHint)
 		if res != nil {
 			row := map[string]any{
@@ -516,6 +557,30 @@ func resolveItemsForWrite(items []Item, hint baseHint) ([]Item, []map[string]any
 		out = append(out, ensureDeclaredItemLevel(it, hint.Level))
 	}
 	return out, resolved, warns
+}
+
+func canonicalUniqueSlotCompatible(uniqueSlot, targetSlot string) bool {
+	u := normalizeEquipmentSlot(uniqueSlot)
+	t := normalizeEquipmentSlot(targetSlot)
+	if u == "" || t == "" {
+		return true
+	}
+	if strings.EqualFold(u, t) {
+		return true
+	}
+	if (u == "Ring 1" || u == "Ring 2") && (t == "Ring 1" || t == "Ring 2") {
+		return true
+	}
+	if strings.HasPrefix(u, "Flask") && strings.HasPrefix(t, "Flask") {
+		return true
+	}
+	if strings.HasPrefix(u, "Charm") && strings.HasPrefix(t, "Charm") {
+		return true
+	}
+	if strings.HasPrefix(u, "Jewel") && strings.HasPrefix(t, "Jewel") {
+		return true
+	}
+	return false
 }
 
 func attachResolvedBases(out map[string]any, resolved []map[string]any, warns []map[string]any) {
