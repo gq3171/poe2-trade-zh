@@ -1585,6 +1585,9 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 		if lines := pick["keepSuffixes"]; lines != nil {
 			out["keepSuffixes"] = lines
 		}
+		if facts := pick["defensiveAffixFacts"]; facts != nil {
+			out["defensiveAffixFacts"] = facts
+		}
 		if n := pick["legalCount"]; n != nil {
 			out["legalCount"] = n
 		}
@@ -1644,6 +1647,11 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 				hint += extra
 			}
 			hint += " 立刻刪掉 illegalLines／illegalSuffixes／illegalPrefixes 列出的那幾條，留下 keepPrefixes／keepSuffixes，再用 legalPrefixes／legalSuffixes 的成品一次寫入。host 不會幫你選裝。不要對同一護符／戒指／腰帶重寫幾十次。"
+			if facts, ok := out["defensiveAffixFacts"].(map[string]any); ok {
+				if note := asString(facts["noteTw"]); note != "" && !strings.Contains(hint, "防禦詞綴事實") {
+					hint += " " + note
+				}
+			}
 			out["hint"] = hint
 		} else if asString(out["reason"]) == "unknownUnique" {
 			hint := asString(out["detailTw"])
@@ -1692,6 +1700,11 @@ func (s *MCPSession) toolEditEquipment(args map[string]any) map[string]any {
 				hint += " 請用 legalPrefixes／legalSuffixes 的成品補滿前綴與後綴。"
 			}
 			hint += " 終局稀有請寫滿 3 前綴 + 3 後綴。"
+			if facts, ok := out["defensiveAffixFacts"].(map[string]any); ok {
+				if note := asString(facts["noteTw"]); note != "" && !strings.Contains(hint, "防禦詞綴事實") {
+					hint += " " + note
+				}
+			}
 			if n > 1 {
 				hint += " 同一條已拒絕 " + strconv.Itoa(n) + " 次，再送同一條也不會寫入。"
 			}

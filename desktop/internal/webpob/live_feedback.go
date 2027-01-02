@@ -2565,10 +2565,11 @@ func bareSupportOpener(s string) bool {
 	}
 	if strings.HasPrefix(s, "輔助") || strings.HasPrefix(s, "辅助") {
 		body := strings.TrimRight(s, "。.!！")
-		if len([]rune(body)) > 16 {
-			return false
-		}
-		for _, mark := range []string{"，", ",", "使", "造成", "更多", "增加", "提高", "獲得", "但"} {
+		// No length cutoff: long target clauses such as
+		// 「輔助對一片範圍造成傷害的攻擊技能」 are still only the opener.
+		// A clause after 「，」 or an effect verb means the sentence itself
+		// already describes what the support does.
+		for _, mark := range []string{"，", ",", "使", "更多", "增加", "提高", "獲得", "但"} {
 			if strings.Contains(body, mark) {
 				return false
 			}
@@ -2591,6 +2592,84 @@ func bareSupportOpener(s string) bool {
 	return false
 }
 
+// supportTargetOnlyOpener reports a first sentence that only names which skills
+// are supported, even when it is long or says 「造成傷害」 as part of the target
+// description (「輔助對一片範圍造成傷害的攻擊技能。」). It requires that later
+// sentences exist, so a one-sentence description is never treated as an opener.
+func supportTargetOnlyOpener(first string, rest []string) bool {
+	first = strings.TrimSpace(first)
+	if first == "" || len(rest) == 0 {
+		return false
+	}
+	hasMore := false
+	for _, r := range rest {
+		if strings.TrimSpace(r) != "" {
+			hasMore = true
+			break
+		}
+	}
+	if !hasMore {
+		return false
+	}
+	for _, r := range first {
+		if unicode.IsDigit(r) {
+			return false
+		}
+	}
+	body := strings.TrimRight(first, "。.!！")
+	if strings.HasPrefix(body, "輔助") || strings.HasPrefix(body, "辅助") {
+		if strings.Contains(body, "，") || strings.Contains(body, ",") {
+			return false
+		}
+		for _, mark := range []string{"使", "更多", "增加", "提高", "獲得", "但"} {
+			if strings.Contains(body, mark) {
+				return false
+			}
+		}
+		return strings.HasSuffix(body, "技能") || strings.Contains(body, "技能")
+	}
+	low := strings.ToLower(body)
+	if strings.HasPrefix(low, "supports ") {
+		if strings.Contains(low, ",") {
+			return false
+		}
+		for _, mark := range []string{"causing", "which", "more", "increased", "grant", "deal"} {
+			if strings.Contains(low, mark) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// supportNumericStatLines returns the catalog stat lines of a support gem that
+// carry a number (the actual magnitudes and downsides), skipping lines already
+// quoted in the summary text.
+func supportNumericStatLines(g *GemInfo, summary string) []string {
+	if g == nil {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	lowSum := strings.ToLower(summary)
+	for _, st := range g.StatLines {
+		st = strings.TrimSpace(st)
+		if st == "" || seen[st] || !strings.ContainsAny(st, "0123456789") {
+			continue
+		}
+		seen[st] = true
+		if strings.Contains(lowSum, strings.ToLower(st)) {
+			continue
+		}
+		out = append(out, st)
+		if len(out) >= 6 {
+			break
+		}
+	}
+	return out
+}
+
 func supportEffectSummary(g *GemInfo) string {
 	if g == nil {
 		return ""
@@ -2609,7 +2688,7 @@ func supportEffectSummary(g *GemInfo) string {
 	if len(ss) > 0 {
 		first := strings.TrimSpace(ss[0])
 		kept = append(kept, first)
-		if bareSupportOpener(first) {
+		if bareSupportOpener(first) || supportTargetOnlyOpener(first, ss[1:]) {
 			// "輔助攻擊。" / "Supports Attacks." only names what is supported.
 			// Keep reading so the actual effect sentences are not dropped.
 			budget := len([]rune(first))
@@ -2664,6 +2743,30 @@ func supportEffectSummary(g *GemInfo) string {
 				sep = " "
 			}
 			s += sep + strings.Join(restr, sep)
+		}
+	}
+	s = strings.TrimSpace(s)
+	// Catalog stat lines carry the real numbers (e.g. 40% increased Area of
+	// Effect, 80% less Accuracy Rating, Damage Penetrates 30% Cold Resistance)
+	// that the prose description only paraphrases.
+	if stats := supportNumericStatLines(g, s); len(stats) > 0 {
+		if s != "" && !strings.HasSuffix(s, "。") && !strings.HasSuffix(s, ".") {
+			if zh {
+				s += "。"
+			} else {
+				s += "."
+			}
+		}
+		sep := "；"
+		if !zh {
+			sep = "; "
+		}
+		if s != "" {
+			s += " "
+		}
+		s += "數值：" + strings.Join(stats, sep)
+		if !zh {
+			s = strings.Replace(s, "數值：", "Stats: ", 1)
 		}
 	}
 	return strings.TrimSpace(s)
@@ -4524,6 +4627,9 @@ func equippedSupportEffects(snap Snapshot) []map[string]any {
 				if sum := supportEffectSummary(info); sum != "" {
 					row["summary"] = sum
 				}
+				if stats := supportNumericStatLines(info, ""); len(stats) > 0 {
+					row["statLines"] = stats
+				}
 			}
 			if parent != "" {
 				row["supports"] = parent
@@ -4628,15 +4734,58 @@ func mainSkillBaseFacts(snap Snapshot) map[string]any {
 			activePart = &info.Parts[curPart-1]
 		}
 	}
+	gemLevel := gem.Level
+	if gemLevel <= 0 {
+		gemLevel = 1
+	}
+	bonus, bonusSources := skillLevelBonusForGem(snap, info)
+	effLevel := gemLevel + bonus
+	row["level"] = gemLevel
+	if bonus > 0 {
+		row["bonusLevels"] = bonus
+		row["bonusLevelSources"] = bonusSources
+	}
+	row["effectiveLevel"] = effLevel
+
 	mult := info.AttackMult
+	multLevels := info.LevelAttackMult
 	if activePart != nil && activePart.AttackMultiplier > 0 {
 		mult = activePart.AttackMultiplier
+		if len(activePart.LevelAttackMult) > 0 {
+			multLevels = activePart.LevelAttackMult
+		} else if info.AttackMult > 0 && activePart.AttackMultiplier == info.AttackMult {
+			multLevels = info.LevelAttackMult
+		} else {
+			multLevels = nil
+		}
 		if info.AttackMult > 0 && info.AttackMult != activePart.AttackMultiplier {
-			row["skillAttackDamageMultiplierPct"] = info.AttackMult
+			skillMult := info.AttackMult
+			if activePart.Index == 1 || len(info.Parts) == 0 {
+				skillMult = attackMultiplierAtLevel(info.AttackMult, info.LevelAttackMult, effLevel)
+			} else if p1 := gemPartByIndex(info, 1); p1 != nil && p1.AttackMultiplier > 0 {
+				// skillAttackDamageMultiplierPct is the skill's own (part 1) multiplier.
+				if p1.AttackMultiplier == info.AttackMult || len(p1.LevelAttackMult) > 0 {
+					l1 := p1.LevelAttackMult
+					if len(l1) == 0 {
+						l1 = info.LevelAttackMult
+					}
+					skillMult = attackMultiplierAtLevel(p1.AttackMultiplier, l1, effLevel)
+				}
+			}
+			row["skillAttackDamageMultiplierPct"] = skillMult
 		}
 	}
 	if mult > 0 {
-		row["attackDamageMultiplierPct"] = mult
+		used := effLevel
+		lvlMult := attackMultiplierAtLevel(mult, multLevels, effLevel)
+		if len(multLevels) > 0 {
+			used = clampCatalogLevel(multLevels, effLevel)
+		}
+		row["attackDamageMultiplierPct"] = lvlMult
+		row["attackDamageMultiplierLevel"] = used
+		if mult != lvlMult {
+			row["attackDamageMultiplierLv20Pct"] = mult
+		}
 	}
 	if activePart != nil {
 		statSource = activePartStatLines(info, activePart)
@@ -8214,4 +8363,193 @@ func lowLevelGemProgressionWarnings(snap Snapshot) []map[string]any {
 		"reason":   "lowLevelProgression",
 		"detailTw": strings.Join(notes, "；") + "。",
 	}}
+}
+
+// attackMultiplierAtLevel returns the catalog attack damage multiplier (%) for a
+// gem level. poe2-gems.json stores the Lv.20 value as the default and lists the
+// other levels in ls[level].am. Levels outside the catalog range use the nearest
+// defined level.
+func attackMultiplierAtLevel(def float64, levels map[int]float64, level int) float64 {
+	if len(levels) == 0 {
+		return def
+	}
+	used := clampCatalogLevel(levels, level)
+	if v, ok := levels[used]; ok && v > 0 {
+		return v
+	}
+	return def
+}
+
+func clampCatalogLevel(levels map[int]float64, level int) int {
+	if level <= 0 {
+		level = 1
+	}
+	if len(levels) == 0 {
+		return level
+	}
+	minL, maxL := 0, 0
+	for lv := range levels {
+		if minL == 0 || lv < minL {
+			minL = lv
+		}
+		if lv > maxL {
+			maxL = lv
+		}
+	}
+	// Level 20 is the implicit default between listed levels.
+	if minL > 20 {
+		minL = 20
+	}
+	if maxL < 20 {
+		maxL = 20
+	}
+	if level < minL {
+		return minL
+	}
+	if level > maxL {
+		return maxL
+	}
+	return level
+}
+
+func gemPartByIndex(info *GemInfo, idx int) *GemPartInfo {
+	if info == nil {
+		return nil
+	}
+	for i := range info.Parts {
+		if info.Parts[i].Index == idx {
+			return &info.Parts[i]
+		}
+	}
+	if idx >= 1 && idx <= len(info.Parts) {
+		return &info.Parts[idx-1]
+	}
+	return nil
+}
+
+var rePlusLevelOfSkills = regexp.MustCompile(`(?i)\+\s*(\d+)\s+to Level of (?:all\s+)?(.+?)\s*$`)
+
+// plusSkillLevelScopeMatches reports whether a "+N to Level of ..." scope applies
+// to the given skill, using only the skill's own catalog tags / types / attribute
+// requirements / name.
+func plusSkillLevelScopeMatches(scope string, info *GemInfo) bool {
+	if info == nil {
+		return false
+	}
+	scope = strings.ToLower(strings.TrimSpace(scope))
+	scope = strings.TrimSuffix(scope, ".")
+	scope = strings.TrimSpace(scope)
+	for _, suf := range []string{" skill gems", " skills", " skill", " gems"} {
+		if strings.HasSuffix(scope, suf) {
+			scope = strings.TrimSpace(strings.TrimSuffix(scope, suf))
+			break
+		}
+	}
+	has := func(words ...string) bool {
+		for _, w := range words {
+			w = strings.ToLower(w)
+			for _, t := range info.Tags {
+				if strings.ToLower(strings.TrimSpace(t)) == w {
+					return true
+				}
+			}
+			for _, t := range info.Stypes {
+				lt := strings.ToLower(strings.TrimSpace(t))
+				if lt == w || strings.HasPrefix(lt, w) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	switch scope {
+	case "", "skill", "skills":
+		return true
+	case "corrupted", "corrupted spell":
+		return false
+	case "projectile":
+		return has("projectile")
+	case "attack":
+		return has("attack")
+	case "spell":
+		return has("spell")
+	case "melee":
+		return has("melee")
+	case "minion":
+		return has("minion")
+	case "trap":
+		return has("trap")
+	case "elemental":
+		return has("fire", "cold", "lightning")
+	case "skills with a strength requirement", "with a strength requirement":
+		return info.AttrStr > 0
+	case "skills with a dexterity requirement", "with a dexterity requirement":
+		return info.AttrDex > 0
+	case "skills with an intelligence requirement", "with an intelligence requirement":
+		return info.AttrInt > 0
+	}
+	for _, elem := range []string{"fire", "cold", "lightning", "chaos", "physical"} {
+		if scope == elem {
+			return has(elem)
+		}
+		if scope == elem+" spell" {
+			return has("spell") && has(elem)
+		}
+	}
+	// Tag-named scopes such as grenade / herald / warcry / curse / mark / wind.
+	if !strings.Contains(scope, " ") {
+		return has(scope)
+	}
+	// Named-skill scopes ("temporal chains").
+	return strings.EqualFold(strings.TrimSpace(info.En), scope)
+}
+
+// skillLevelBonusForGem sums "+N to Level of ... Skills" bonuses that apply to the
+// skill from equipped items (including socketed jewels) and allocated passive /
+// ascendancy nodes. It is an objective catalog/window fact, not an estimate of DPS.
+func skillLevelBonusForGem(snap Snapshot, info *GemInfo) (int, []string) {
+	if info == nil {
+		return 0, nil
+	}
+	total := 0
+	var sources []string
+	consider := func(line, source string) {
+		m := rePlusLevelOfSkills.FindStringSubmatch(strings.TrimSpace(line))
+		if m == nil {
+			return
+		}
+		n, err := strconv.Atoi(m[1])
+		if err != nil || n <= 0 {
+			return
+		}
+		if !plusSkillLevelScopeMatches(m[2], info) {
+			return
+		}
+		total += n
+		sources = append(sources, source+": "+strings.TrimSpace(line))
+	}
+	for _, it := range snap.Items {
+		if strings.TrimSpace(it.Slot) == "" || !itemSlotFilled(it) {
+			continue
+		}
+		for _, line := range it.Lines {
+			consider(line, normalizeEquipmentSlot(it.Slot))
+		}
+	}
+	seen := map[int]bool{}
+	nodes := append([]int(nil), snap.Nodes...)
+	for _, id := range nodes {
+		if id == 0 || seen[id] {
+			continue
+		}
+		seen[id] = true
+		n, ok := treeNode(id)
+		if !ok {
+			continue
+		}
+		for _, st := range n.st {
+			consider(st, "passive "+strings.TrimSpace(n.en))
+		}
+	}
+	return total, sources
 }

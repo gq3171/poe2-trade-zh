@@ -2203,6 +2203,9 @@ func itemAffixWarningsForLevel(it Item, charLevel int, calc LiveCalc) []map[stri
 		}
 		seenGroup[g] = line
 	}
+	for _, row := range out {
+		attachDefensiveAffixFeedback(row, it, base, charLevel)
+	}
 	return out
 }
 
@@ -2352,4 +2355,223 @@ func legalPlusSkillLevelExamplesOnBase(base *ItemBase, charLevel int, preferredK
 		out = append(out, h.rolled)
 	}
 	return out
+}
+
+// defensiveAffixFamily classifies a rolled affix line as a defensive family
+// (life / energyShield / armour / evasion / block) or "" when it is not a
+// defensive stat. Classification uses the catalog text only.
+func defensiveAffixFamily(rolled string) string {
+	t := affixTemplate(rolled)
+	if t == "" || affixLooksMinion(t) {
+		return ""
+	}
+	switch {
+	case strings.Contains(t, "energyshield"):
+		return "energyShield"
+	case strings.Contains(t, "maximumlife"), strings.Contains(t, "recoupedaslife"),
+		strings.Contains(t, "lifeonkill"), strings.Contains(t, "liferegeneration"), strings.Contains(t, "tolife"):
+		return "life"
+	case strings.Contains(t, "armour") || strings.Contains(t, "armor"):
+		return "armour"
+	case strings.Contains(t, "evasion"):
+		return "evasion"
+	case strings.Contains(t, "block"):
+		return "block"
+	}
+	return ""
+}
+
+func affixLineIsDefensive(line string) bool {
+	return defensiveAffixFamily(line) != ""
+}
+
+// legalDefensiveAffixesOnBase lists the best legal rolled defensive affixes of
+// one kind ("P" or "S") on base at charLevel: one per defensive family first
+// (Life, Energy Shield, Armour, Evasion, Block), preferring the highest tier.
+// Lines already on the item in the same mod group are skipped so the examples
+// are affixes that can actually be added or swapped in.
+func legalDefensiveAffixesOnBase(base *ItemBase, charLevel int, wantKind string, present []string, limit int) []string {
+	if base == nil || limit <= 0 {
+		return nil
+	}
+	ensureItemModCatalog()
+	tags := itemSpawnTags(base)
+	presentGroups := map[string]bool{}
+	for _, line := range present {
+		if g := affixGroupOnBase(line, tags); g != "" {
+			presentGroups[g] = true
+		}
+	}
+	type hit struct {
+		rolled string
+		family string
+		lvl    int
+	}
+	best := map[string]hit{}
+	itemModMu.Lock()
+	mods := itemModCatalog
+	itemModMu.Unlock()
+	for _, m := range mods {
+		if m == nil {
+			continue
+		}
+		k := strings.ToUpper(strings.TrimSpace(m.Kind))
+		if k != "P" && k != "S" {
+			continue
+		}
+		if wantKind != "" && k != strings.ToUpper(wantKind) {
+			continue
+		}
+		if charLevel > 0 && m.Level > charLevel {
+			continue
+		}
+		if !modSpawnsOn(m, tags) {
+			continue
+		}
+		g := strings.TrimSpace(m.Group)
+		if g == "" {
+			g = m.ID
+		}
+		if presentGroups[g] {
+			continue
+		}
+		stat := ""
+		for _, st := range m.Stats {
+			if strings.TrimSpace(st) != "" {
+				stat = st
+				break
+			}
+		}
+		rolled := rollCatalogStat(stat)
+		if rolled == "" || affixLineIsCatalogRange(rolled) {
+			continue
+		}
+		fam := defensiveAffixFamily(rolled)
+		if fam == "" {
+			continue
+		}
+		prev, ok := best[g]
+		if !ok || m.Level > prev.lvl {
+			best[g] = hit{rolled: rolled, family: fam, lvl: m.Level}
+		}
+	}
+	var rows []hit
+	for _, h := range best {
+		rows = append(rows, h)
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		if rows[i].lvl != rows[j].lvl {
+			return rows[i].lvl > rows[j].lvl
+		}
+		return rows[i].rolled < rows[j].rolled
+	})
+	var out []string
+	seenFam := map[string]bool{}
+	seen := map[string]bool{}
+	for _, fam := range []string{"life", "energyShield", "armour", "evasion", "block"} {
+		for _, h := range rows {
+			if h.family != fam || seenFam[fam] || len(out) >= limit {
+				continue
+			}
+			seenFam[fam] = true
+			seen[h.rolled] = true
+			out = append(out, h.rolled)
+		}
+	}
+	for _, h := range rows {
+		if len(out) >= limit {
+			break
+		}
+		if seen[h.rolled] {
+			continue
+		}
+		seen[h.rolled] = true
+		out = append(out, h.rolled)
+	}
+	return out
+}
+
+// attachDefensiveAffixFeedback adds objective legal defensive affix examples
+// (Life / Energy Shield / Armour / Evasion) for the exact base when a defensive
+// affix write fails, or when a prefix/suffix count failure happens on a write
+// that was trying to add a defensive affix. It also states how many prefix and
+// suffix slots the attempted item leaves open. It never writes the item.
+func attachDefensiveAffixFeedback(row map[string]any, it Item, base *ItemBase, charLevel int) {
+	if row == nil || base == nil {
+		return
+	}
+	reason := asString(row["reason"])
+	switch reason {
+	case "unobtainableAffix", "unrolledAffix", "invalidAffixFormat", "tooManyPrefixes", "tooManySuffixes", "duplicateModGroup", "affixTooHighIlvl":
+	default:
+		return
+	}
+	tags := itemSpawnTags(base)
+	explicits := itemExplicitModLines(it.Lines)
+	var prefixes, suffixes []string
+	defensiveAttempt := affixLineIsDefensive(asString(row["line"]))
+	for _, line := range explicits {
+		switch affixKindOnBase(line, tags) {
+		case "P":
+			prefixes = append(prefixes, line)
+		case "S":
+			suffixes = append(suffixes, line)
+		}
+		if affixLineIsDefensive(line) && (reason == "tooManyPrefixes" || reason == "tooManySuffixes") {
+			// Only count as a defensive attempt when the defensive line is not
+			// one of the plain life/armour lines already typical; any defensive
+			// line still qualifies because the Agent is editing defense here.
+			defensiveAttempt = true
+		}
+	}
+	if !defensiveAttempt {
+		return
+	}
+	maxP, maxS := affixCountLimits(it, base)
+	openP := maxP - len(prefixes)
+	openS := maxS - len(suffixes)
+	if openP < 0 {
+		openP = 0
+	}
+	if openS < 0 {
+		openS = 0
+	}
+	defsP := legalDefensiveAffixesOnBase(base, charLevel, "P", prefixes, 5)
+	defsS := legalDefensiveAffixesOnBase(base, charLevel, "S", suffixes, 5)
+	if len(defsP) == 0 && len(defsS) == 0 {
+		return
+	}
+	facts := map[string]any{
+		"prefixCount":     len(prefixes),
+		"suffixCount":     len(suffixes),
+		"prefixLimit":     maxP,
+		"suffixLimit":     maxS,
+		"openPrefixSlots": openP,
+		"openSuffixSlots": openS,
+	}
+	if len(defsP) > 0 {
+		facts["legalDefensivePrefixes"] = defsP
+	}
+	if len(defsS) > 0 {
+		facts["legalDefensiveSuffixes"] = defsS
+	}
+	var parts []string
+	parts = append(parts, "這次寫入的前綴 "+strconv.Itoa(len(prefixes))+"/"+strconv.Itoa(maxP)+"、後綴 "+strconv.Itoa(len(suffixes))+"/"+strconv.Itoa(maxS)+"（空前綴 "+strconv.Itoa(openP)+"、空後綴 "+strconv.Itoa(openS)+"）")
+	if len(defsP) > 0 {
+		parts = append(parts, base.Name+" 可骰的防禦前綴例如："+strings.Join(defsP, "；"))
+	}
+	if len(defsS) > 0 {
+		parts = append(parts, base.Name+" 可骰的防禦後綴例如："+strings.Join(defsS, "；"))
+	}
+	if openP > 0 && openS == 0 && len(defsP) > 0 {
+		parts = append(parts, "後綴已滿但前綴還有空位，防禦可以加在前綴")
+	} else if openS > 0 && openP == 0 && len(defsS) > 0 {
+		parts = append(parts, "前綴已滿但後綴還有空位，防禦可以加在後綴")
+	}
+	note := "防禦詞綴事實：" + strings.Join(parts, "。") + "。這是該底材的客觀可骰資料，選哪條由你決定。"
+	facts["noteTw"] = note
+	row["defensiveAffixFacts"] = facts
+	if d := asString(row["detailTw"]); !strings.Contains(d, "防禦詞綴事實") {
+		row["detailTw"] = strings.TrimSpace(d + " " + note)
+	}
 }

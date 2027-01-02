@@ -3,6 +3,7 @@ package webpob
 import (
 	"encoding/json"
 	"io/fs"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode"
@@ -10,39 +11,42 @@ import (
 
 // GemInfo is one skill or support as stored in embedded WebPoB poe2-gems.json.
 type GemInfo struct {
-	ID            string
-	En            string
-	Zh            string
-	ZhTw          string
-	Cat           string
-	Tier          int
-	Tags          []string
-	Stypes        []string
-	ReqLv         []int
-	ReqTypes      []string
-	ExcTypes      []string
-	AltIDs        []string
-	Desc          string
-	DescZhTw      string
-	StatLines     []string
-	SkillIDs      []string
-	Kind          string
-	Slot          string
-	NodeID        int
-	Base          string
-	ItemLines     []string
-	Ascendancy    string
-	Cls           []string
-	Color         string
-	AttrStr       int
-	AttrDex       int
-	AttrInt       int
+	ID              string
+	En              string
+	Zh              string
+	ZhTw            string
+	Cat             string
+	Tier            int
+	Tags            []string
+	Stypes          []string
+	ReqLv           []int
+	ReqTypes        []string
+	ExcTypes        []string
+	AltIDs          []string
+	Desc            string
+	DescZhTw        string
+	StatLines       []string
+	SkillIDs        []string
+	Kind            string
+	Slot            string
+	NodeID          int
+	Base            string
+	ItemLines       []string
+	Ascendancy      string
+	Cls             []string
+	Color           string
+	AttrStr         int
+	AttrDex         int
+	AttrInt         int
 	SpiritReserve   int
 	Cooldown        float64
 	CastTime        float64
 	AttackSpeedMult float64
 	AttackMult      float64
 	Parts           []GemPartInfo
+	// LevelAttackMult maps gem level -> attack damage multiplier (%) for levels
+	// whose multiplier differs from the Lv.20 default (AttackMult).
+	LevelAttackMult map[int]float64
 }
 
 // GemPartInfo describes one calculation part (skillPart) of a multi-part PoE2 skill.
@@ -54,6 +58,8 @@ type GemPartInfo struct {
 	Projectile       bool
 	Area             bool
 	StatLines        []string
+	// LevelAttackMult maps gem level -> this part's attack damage multiplier (%).
+	LevelAttackMult map[int]float64
 }
 
 type gemFile struct {
@@ -67,6 +73,7 @@ type gemCmodJSON struct {
 type gemLevelStatsJSON struct {
 	St    []string      `json:"st"`
 	Cmods []gemCmodJSON `json:"cmods"`
+	Am    *float64      `json:"am"`
 }
 
 type gemAstypeJSON struct {
@@ -178,30 +185,31 @@ func setGemCatalog(raw []byte) error {
 			kind = KindSupport
 		}
 		g := &GemInfo{
-			ID:            src.ID,
-			En:            src.En,
-			Zh:            src.Zh,
-			ZhTw:          src.ZhTw,
-			Cat:           src.Cat,
-			Tier:          src.Tier,
-			Kind:          kind,
-			Tags:          append([]string(nil), src.Tags...),
-			Stypes:        mergeGemSkillTypes(src),
-			ReqLv:         append([]int(nil), src.ReqLv...),
-			ReqTypes:      append([]string(nil), src.ReqTypes...),
-			ExcTypes:      append([]string(nil), src.ExcTypes...),
-			AltIDs:        append([]string(nil), src.AltIDs...),
-			Desc:          strings.TrimSpace(src.Desc),
-			DescZhTw:      strings.TrimSpace(src.DescZhTw),
-			StatLines:     append(append([]string(nil), src.St...), harvestGemStatExtras(src)...),
-			Cls:           append([]string(nil), src.Cls...),
-			Color:         strings.ToLower(strings.TrimSpace(src.Color)),
+			ID:              src.ID,
+			En:              src.En,
+			Zh:              src.Zh,
+			ZhTw:            src.ZhTw,
+			Cat:             src.Cat,
+			Tier:            src.Tier,
+			Kind:            kind,
+			Tags:            append([]string(nil), src.Tags...),
+			Stypes:          mergeGemSkillTypes(src),
+			ReqLv:           append([]int(nil), src.ReqLv...),
+			ReqTypes:        append([]string(nil), src.ReqTypes...),
+			ExcTypes:        append([]string(nil), src.ExcTypes...),
+			AltIDs:          append([]string(nil), src.AltIDs...),
+			Desc:            strings.TrimSpace(src.Desc),
+			DescZhTw:        strings.TrimSpace(src.DescZhTw),
+			StatLines:       append(append([]string(nil), src.St...), harvestGemStatExtras(src)...),
+			Cls:             append([]string(nil), src.Cls...),
+			Color:           strings.ToLower(strings.TrimSpace(src.Color)),
 			SpiritReserve:   int(src.Sr),
 			Cooldown:        src.Cd,
 			CastTime:        src.Ct,
 			AttackSpeedMult: src.Asm,
 			AttackMult:      src.Am,
 			Parts:           harvestGemParts(src.Parts),
+			LevelAttackMult: harvestLevelAttackMult(src.Ls),
 		}
 		if len(src.Attr) > 0 {
 			g.AttrStr = int(src.Attr[0])
@@ -235,6 +243,30 @@ func setGemCatalog(raw []byte) error {
 	gemCatalog = out
 	gemByKey = idx
 	return nil
+}
+
+// harvestLevelAttackMult keeps the per-level attack damage multipliers stored in
+// poe2-gems.json level stats (ls[level].am). Level 20 is the default and is
+// usually omitted there.
+func harvestLevelAttackMult(ls map[string]gemLevelStatsJSON) map[int]float64 {
+	if len(ls) == 0 {
+		return nil
+	}
+	var out map[int]float64
+	for k, lv := range ls {
+		if lv.Am == nil || *lv.Am <= 0 {
+			continue
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(k))
+		if err != nil || n <= 0 {
+			continue
+		}
+		if out == nil {
+			out = map[int]float64{}
+		}
+		out[n] = *lv.Am
+	}
+	return out
 }
 
 func harvestGemParts(src []gemPartJSON) []GemPartInfo {
@@ -289,6 +321,7 @@ func harvestGemParts(src []gemPartJSON) []GemPartInfo {
 			Projectile:       p.Projectile,
 			Area:             p.Area,
 			StatLines:        stats,
+			LevelAttackMult:  harvestLevelAttackMult(p.Ls),
 		})
 	}
 	return out
